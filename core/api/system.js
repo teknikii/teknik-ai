@@ -4,6 +4,7 @@ const path = require('path');
 const config = require('../config');
 const nodes = require('../nodes');
 const upstream = require('../upstream');
+const tools = require('../tools');
 const pkg = require('../../package.json');
 const { json, error } = require('../http');
 
@@ -18,15 +19,18 @@ function register(router) {
     json(res, 200, { ok: true, service: 'teknik-core', version: pkg.version, nodes_online: nodes.list().length });
   }, { public: true });
 
-  router.add('GET', '/api/me', async (req, res) => json(res, 200, { user: req.user.userName, key_id: req.user.keyId }));
-
   router.add('GET', '/api/status', async (req, res) => {
     const models = upstream.listModels();
+    const t = tools.availability();
     json(res, 200, {
       version: pkg.version,
       nodes: nodes.list(),
-      models: models.map((m) => ({ id: m.id, available: m.available })),
+      models: models.map((m) => ({ id: m.id, available: m.available, description: m.description })),
       default_model: config.models.default,
+      features: {
+        voice_in: upstream.available('whisper'), voice_out: upstream.available('tts'), images: upstream.available('image'),
+        pc_tools: t.pc_shell, web_search: t.web_search,
+      },
     });
   });
 
@@ -35,6 +39,20 @@ function register(router) {
       .replace(/__TEKNIK_CORE_URL__/g, config.publicUrl);
     res.writeHead(200, { 'content-type': 'text/x-shellscript; charset=utf-8' });
     res.end(script);
+  }, { public: true });
+
+  router.add('GET', '/install/code.sh', async (req, res) => {
+    const file = path.join(config.ROOT, 'home-pc', 'code.sh');
+    if (!fs.existsSync(file)) return error(res, 404, 'not available yet', 'not_found');
+    res.writeHead(200, { 'content-type': 'text/x-shellscript; charset=utf-8' });
+    res.end(fs.readFileSync(file, 'utf8').replace(/__TEKNIK_CORE_URL__/g, config.publicUrl));
+  }, { public: true });
+
+  router.add('GET', '/install/teknik-chrome.zip', async (req, res) => {
+    const file = path.join(config.ROOT, 'dist', 'teknik-chrome.zip');
+    if (!fs.existsSync(file)) return error(res, 404, 'extension not built yet', 'not_found');
+    res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="teknik-chrome.zip"' });
+    fs.createReadStream(file).pipe(res);
   }, { public: true });
 
   router.add('GET', '/install/files/:name', async (req, res, { name }) => {

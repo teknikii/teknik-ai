@@ -42,8 +42,8 @@ function onConnect(ws, tok, req) {
   if (old) { console.log(`[nodes] ${old.name} reconnected, closing old socket`); old.ws.close(4000, 'replaced'); dropNode(old, 'replaced'); }
   const node = {
     key, tokenId: tok.id, name: tok.name, ws, alive: true, version: null,
-    models: [], connectedAt: new Date(), remote: req.headers['x-forwarded-for'] || req.socket.remoteAddress,
-    inflight: new Map(),
+    models: [], capabilities: { tools: [] }, connectedAt: new Date(), remote: req.headers['x-forwarded-for'] || req.socket.remoteAddress,
+    inflight: new Map(), tools: new Map(),
   };
   nodes.set(key, node);
   console.log(`[nodes] ${node.name} connected from ${node.remote}`);
@@ -64,6 +64,7 @@ function dropNode(node, why) {
     if (f.headPending) f.reject(err); else f.queue.fail(err);
     node.inflight.delete(id);
   }
+  for (const [id, t] of node.tools) { clearTimeout(t.timer); t.resolve({ ok: false, result: '', error: `the PC ${why} before the tool finished` }); node.tools.delete(id); }
   console.log(`[nodes] ${node.name} ${why}`);
 }
 
@@ -73,7 +74,15 @@ function onMessage(node, msg) {
       node.version = msg.version || null;
       node.name = msg.name || node.name;
       node.models = Array.isArray(msg.models) ? msg.models : [];
+      node.capabilities = sanitizeCaps(msg.capabilities);
       return;
+    case 'tool_result': {
+      const t = node.tools.get(msg.id);
+      if (!t) return;
+      node.tools.delete(msg.id); clearTimeout(t.timer);
+      t.resolve({ ok: !!msg.ok, result: String(msg.result ?? ''), error: msg.error ? String(msg.error) : undefined });
+      return;
+    }
     case 'models':
       node.models = Array.isArray(msg.models) ? msg.models : [];
       return;
@@ -124,13 +133,38 @@ function request(node, { method, path, headers, body }, signal) {
   });
 }
 
+function sanitizeCaps(c) {
+  const out = { tools: [], workspace: null, sandbox: 'none' };
+  if (!c || typeof c !== 'object') return out;
+  if (Array.isArray(c.tools)) out.tools = c.tools.filter((x) => typeof x === 'string').slice(0, 50);
+  if (typeof c.workspace === 'string') out.workspace = c.workspace.slice(0, 300);
+  if (c.sandbox === 'bwrap') out.sandbox = 'bwrap';
+  return out;
+}
+
+// Run a tool on a node. Resolves {ok, result, error?}; never rejects.
+function tool(node, name, args, timeoutS = 120) {
+  const id = crypto.randomUUID();
+  const limit = (Math.min(Math.max(Number(timeoutS) || 120, 1), 600) + 10) * 1000;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { node.tools.delete(id); resolve({ ok: false, result: '', error: `the PC did not finish ${name} in time` }); }, limit);
+    node.tools.set(id, { resolve, timer });
+    send(node, { t: 'tool', id, name, args });
+  });
+}
+
+function pickToolNode(name) {
+  for (const n of nodes.values()) if (n.capabilities.tools.includes(name)) return n;
+  return null;
+}
+
 function send(node, msg) {
   try { node.ws.send(JSON.stringify(msg)); } catch (e) { console.error(`[nodes] send to ${node.name} failed`, e.message); }
 }
 
 function list() {
   return [...nodes.values()].map((n) => ({
-    name: n.name, version: n.version, models: n.models, connected_at: n.connectedAt.toISOString(),
+    name: n.name, version: n.version, models: n.models, capabilities: n.capabilities, connected_at: n.connectedAt.toISOString(),
     busy: n.inflight.size,
   }));
 }
@@ -147,4 +181,4 @@ function pickNode(model) {
 
 function closeAll() { for (const n of nodes.values()) n.ws.close(1001, 'core shutting down'); if (wss) wss.close(); }
 
-module.exports = { attach, request, list, pickNode, closeAll };
+module.exports = { attach, request, list, pickNode, tool, pickToolNode, closeAll };

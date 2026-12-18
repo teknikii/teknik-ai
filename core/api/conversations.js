@@ -1,9 +1,11 @@
 'use strict';
 // Conversations live in the core, so every app (web, CLI, Chrome, phone) sees the same history.
 const db = require('../db');
-const upstream = require('../upstream');
+const settings = require('../settings');
+const agent = require('../agent');
+const tools = require('../tools');
 const { json, error, readJson, clientGone } = require('../http');
-const { parseSSE, startSSE, sendEvent } = require('../sse');
+const { startSSE, sendEvent } = require('../sse');
 
 const UUID = /^[0-9a-f-]{36}$/i;
 
@@ -21,6 +23,13 @@ function titleFrom(content) {
   return t.length > 60 ? t.slice(0, 57).trimEnd() + '...' : t;
 }
 
+function cleanTools(t) {
+  if (!Array.isArray(t)) return null;
+  return JSON.stringify(t.filter((x) => tools.DEFS[x]));
+}
+
+function withTools(c) { return { ...c, tools: Array.isArray(c.tools) ? c.tools : tools.defaultTools(c.mode) }; }
+
 function validContent(c) {
   if (typeof c === 'string') return c.length > 0;
   return Array.isArray(c) && c.length > 0 && c.every((p) => p && typeof p.type === 'string');
@@ -29,28 +38,33 @@ function validContent(c) {
 async function list(req, res, params, url) {
   const limit = Math.min(Number(url.searchParams.get('limit')) || 50, 200);
   const before = url.searchParams.get('before');
+  const q = (url.searchParams.get('q') || '').trim();
   const r = await db.query(
-    `SELECT id, title, model, source, created_at, updated_at FROM conversations
-     WHERE user_id = $1 AND ($2::timestamptz IS NULL OR updated_at < $2)
-     ORDER BY updated_at DESC LIMIT $3`, [req.user.userId, before || null, limit]);
+    `SELECT c.id, c.title, c.model, c.source, c.mode, c.created_at, c.updated_at FROM conversations c
+     WHERE c.user_id = $1 AND ($2::timestamptz IS NULL OR c.updated_at < $2)
+       AND ($4 = '' OR c.title ILIKE '%' || $4 || '%' OR EXISTS (
+         SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.role IN ('user','assistant') AND m.content::text ILIKE '%' || $4 || '%'))
+     ORDER BY c.updated_at DESC LIMIT $3`, [req.user.userId, before || null, limit, q]);
   json(res, 200, { data: r.rows });
 }
 
 async function create(req, res) {
   const b = await readJson(req);
+  const s = await settings.get(req.user.userId);
   const r = await db.query(
-    `INSERT INTO conversations (user_id, title, model, system_prompt, source)
-     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-    [req.user.userId, b.title || null, b.model || 'teknik', b.system_prompt || null, String(b.source || 'api').slice(0, 32)]);
-  json(res, 201, r.rows[0]);
+    `INSERT INTO conversations (user_id, title, model, system_prompt, source, mode, tools)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [req.user.userId, b.title || null, b.model || s.default_model || 'teknik', b.system_prompt || null, String(b.source || 'api').slice(0, 32),
+      b.mode === 'cowork' ? 'cowork' : 'chat', cleanTools(b.tools)]);
+  json(res, 201, withTools(r.rows[0]));
 }
 
 async function get(req, res, { id }) {
   const c = await getConv(req.user, id);
   if (!c) return error(res, 404, 'conversation not found', 'not_found');
   const m = await db.query(
-    'SELECT id, role, content, reasoning, model, usage, partial, created_at FROM messages WHERE conversation_id = $1 ORDER BY id', [id]);
-  json(res, 200, { ...c, messages: m.rows });
+    'SELECT id, role, content, reasoning, tool_calls, tool_call_id, name, model, usage, partial, created_at FROM messages WHERE conversation_id = $1 ORDER BY id', [id]);
+  json(res, 200, { ...withTools(c), messages: m.rows });
 }
 
 async function update(req, res, { id }) {
@@ -59,10 +73,12 @@ async function update(req, res, { id }) {
   const b = await readJson(req);
   const r = await db.query(
     `UPDATE conversations SET title = COALESCE($2, title), model = COALESCE($3, model),
-       system_prompt = CASE WHEN $4::boolean THEN $5 ELSE system_prompt END, updated_at = now()
+       system_prompt = CASE WHEN $4::boolean THEN $5 ELSE system_prompt END,
+       mode = COALESCE($6, mode), tools = CASE WHEN $7::boolean THEN $8::jsonb ELSE tools END, updated_at = now()
      WHERE id = $1 RETURNING *`,
-    [id, b.title ?? null, b.model ?? null, 'system_prompt' in b, b.system_prompt ?? null]);
-  json(res, 200, r.rows[0]);
+    [id, b.title ?? null, b.model ?? null, 'system_prompt' in b, b.system_prompt ?? null,
+      ['chat', 'cowork'].includes(b.mode) ? b.mode : null, 'tools' in b, cleanTools(b.tools)]);
+  json(res, 200, withTools(r.rows[0]));
 }
 
 async function remove(req, res, { id }) {
@@ -80,65 +96,33 @@ async function send(req, res, { id }) {
   if (!validContent(b.content)) return error(res, 400, 'content must be a non-empty string or an array of content parts', 'invalid_request');
   const model = b.model || conv.model;
   const stream = b.stream !== false;
-
-  const userMsg = await db.query(
-    `INSERT INTO messages (conversation_id, role, content) VALUES ($1, 'user', $2) RETURNING id`,
-    [id, JSON.stringify(b.content)]);
+  const userMsg = await db.query(`INSERT INTO messages (conversation_id, role, content) VALUES ($1, 'user', $2) RETURNING id`, [id, JSON.stringify(b.content)]);
   if (!conv.title) await db.query('UPDATE conversations SET title = $2 WHERE id = $1', [id, titleFrom(b.content)]);
-
-  const history = await db.query(
-    `SELECT role, content FROM messages WHERE conversation_id = $1 AND NOT (role = 'assistant' AND partial AND content = '""'::jsonb) ORDER BY id`, [id]);
-  const messages = [];
-  if (conv.system_prompt) messages.push({ role: 'system', content: conv.system_prompt });
-  for (const m of history.rows) messages.push({ role: m.role, content: m.content });
-
   const opts = b.options && typeof b.options === 'object' ? b.options : {};
+  delete opts.tools; delete opts.messages; delete opts.stream;
   const signal = clientGone(req, res);
-  let up;
+  const emit = stream ? (ev, data) => sendEvent(res, ev, data) : () => {};
+  let result;
   try {
-    up = await upstream.send('/v1/chat/completions', { ...opts, model, messages, stream: true, stream_options: { include_usage: true } }, signal);
+    result = await agent.runTurn({
+      user: req.user, conv, model, options: opts, emit, signal, allowApprovals: stream,
+      onStart: (up) => { if (stream) { startSSE(res); sendEvent(res, 'start', { conversation_id: id, user_message_id: userMsg.rows[0].id, model, via: up.via }); } },
+    });
   } catch (e) {
-    if (e.status === 499) return;
+    if (e.status === 499 || signal.aborted) return;
     return error(res, e.status || 502, e.message, e.type || 'upstream_error');
   }
-  if (up.status >= 400) {
-    let text = ''; for await (const c of up.body) text += c.toString();
-    let msg = text; try { msg = JSON.parse(text).error.message || text; } catch { /* raw */ }
-    return error(res, up.status, `model backend error: ${msg}`.slice(0, 2000), 'upstream_error');
-  }
+  if (stream) return res.end();
+  if (result.error) return error(res, 502, result.error, 'upstream_error');
+  json(res, 200, result);
+}
 
-  if (stream) { startSSE(res); sendEvent(res, 'start', { conversation_id: id, user_message_id: userMsg.rows[0].id, model, via: up.via }); }
-
-  let text = ''; let reasoning = ''; let usage = null; let failed = null;
-  try {
-    for await (const ev of parseSSE(up.body)) {
-      if (ev.error) { failed = ev.error.message || 'model error'; break; }
-      if (ev.usage) usage = ev.usage;
-      const d = ev.choices && ev.choices[0] && ev.choices[0].delta;
-      if (!d) continue;
-      const r = d.reasoning_content || d.reasoning;
-      if (r) { reasoning += r; if (stream) sendEvent(res, 'reasoning', { text: r }); }
-      if (d.content) { text += d.content; if (stream) sendEvent(res, 'delta', { text: d.content }); }
-    }
-  } catch (e) { failed = e.message; }
-
-  const partial = !!failed || signal.aborted;
-  const saved = await db.query(
-    `INSERT INTO messages (conversation_id, role, content, reasoning, model, usage, partial)
-     VALUES ($1, 'assistant', $2, $3, $4, $5, $6) RETURNING id, created_at`,
-    [id, JSON.stringify(text), reasoning || null, up.target, usage, partial]);
-  await db.query('UPDATE conversations SET updated_at = now() WHERE id = $1', [id]);
-
-  const result = { message_id: saved.rows[0].id, content: text, reasoning: reasoning || null, usage, partial, model: up.target, via: up.via };
-  if (stream) {
-    if (failed) sendEvent(res, 'error', { message: failed, ...result });
-    else sendEvent(res, 'done', result);
-    res.end();
-  } else if (failed) {
-    error(res, 502, failed, 'upstream_error');
-  } else {
-    json(res, 200, result);
-  }
+async function approve(req, res, { id }) {
+  const conv = await getConv(req.user, id);
+  if (!conv) return error(res, 404, 'conversation not found', 'not_found');
+  const b = await readJson(req);
+  if (!agent.resolveApproval(id, String(b.call_id || ''), b.approve === true)) return error(res, 404, 'no pending approval with that call_id', 'not_found');
+  json(res, 200, { ok: true, approved: b.approve === true });
 }
 
 function register(router) {
@@ -148,6 +132,7 @@ function register(router) {
   router.add('PATCH', '/api/conversations/:id', update);
   router.add('DELETE', '/api/conversations/:id', remove);
   router.add('POST', '/api/conversations/:id/messages', send);
+  router.add('POST', '/api/conversations/:id/approvals', approve);
 }
 
 module.exports = { register, titleFrom };

@@ -10,13 +10,18 @@ const router = new Router();
 require('./api/system').register(router);
 require('./api/openai').register(router);
 require('./api/conversations').register(router);
+require('./api/account').register(router);
+require('./api/schedules').register(router);
+require('./api/audio').register(router);
+const staticApp = require('./static');
+const schedules = require('./schedules');
 
 function cors(req, res) {
-  // Apps on other origins (the Chrome extension, a local dev page) call the API with a bearer key,
-  // never cookies, so a permissive CORS policy is safe here.
-  res.setHeader('access-control-allow-origin', req.headers.origin || '*');
+  // Apps on other origins (the Chrome extension, a local dev page) call the API with a bearer key.
+  // No allow-credentials, so other sites can never use the web app's session cookie.
+  res.setHeader('access-control-allow-origin', '*');
   res.setHeader('vary', 'origin');
-  res.setHeader('access-control-allow-headers', 'authorization, content-type, x-api-key');
+  res.setHeader('access-control-allow-headers', 'authorization, content-type, x-api-key, x-teknik-app');
   res.setHeader('access-control-allow-methods', 'GET, POST, PATCH, DELETE, OPTIONS');
   res.setHeader('access-control-expose-headers', 'x-teknik-via, x-teknik-model');
 }
@@ -26,10 +31,15 @@ async function handle(req, res) {
   cors(req, res);
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   const hit = router.match(req.method, url.pathname);
-  if (!hit) return error(res, 404, `no route for ${req.method} ${url.pathname}`, 'not_found');
+  if (!hit) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && !/^\/(api|v1|node|install)(\/|$)/.test(url.pathname)) return staticApp.serve(req, res, url.pathname);
+    return error(res, 404, `no route for ${req.method} ${url.pathname}`, 'not_found');
+  }
   if (!hit.route.opts.public) {
-    req.user = await auth.checkApiKey(req);
-    if (!req.user) return error(res, 401, 'missing or invalid API key (send Authorization: Bearer tk_...)', 'unauthorized');
+    req.user = await auth.authenticate(req);
+    if (!req.user) return error(res, 401, 'not signed in (log in, or send Authorization: Bearer tk_...)', 'unauthorized');
+    // CSRF guard for cookie sessions: state-changing requests must carry a header other sites cannot set.
+    if (req.user.via === 'session' && req.method !== 'GET' && req.headers['x-teknik-app'] !== '1') return error(res, 403, 'missing x-teknik-app header', 'forbidden');
   }
   await hit.route.handler(req, res, hit.params, url);
 }
@@ -52,8 +62,9 @@ async function main() {
   const applied = await db.migrate();
   if (applied.length) console.log('[core] applied migrations:', applied.join(', '));
   const server = createServer();
+  await schedules.start();
   server.listen(config.port, config.host, () => console.log(`[core] Teknik Core listening on ${config.host}:${config.port}`));
-  const stop = () => { console.log('[core] shutting down'); nodes.closeAll(); server.close(() => db.pool.end().then(() => process.exit(0))); setTimeout(() => process.exit(0), 5000).unref(); };
+  const stop = () => { console.log('[core] shutting down'); schedules.stop(); nodes.closeAll(); server.close(() => db.pool.end().then(() => process.exit(0))); setTimeout(() => process.exit(0), 5000).unref(); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 }

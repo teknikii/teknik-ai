@@ -45,12 +45,17 @@ function listModels() {
 // Send an OpenAI-style request. `body` is an object; its `model` is replaced with the resolved target.
 // Resolves {status, headers, body: AsyncIterable<Buffer>, via}.
 async function send(path, body, signal) {
-  const { requested, target } = resolveModel(body.model);
-  const payload = JSON.stringify({ ...body, model: target });
+  const { target } = resolveModel(body.model);
+  return sendRaw(path, body.model, JSON.stringify({ ...body, model: target }), 'application/json', signal);
+}
+
+// Send a raw body (JSON or multipart) to whatever serves `model`.
+async function sendRaw(path, model, payload, contentType, signal) {
+  const { requested, target } = resolveModel(model);
   const node = nodes.pickNode(target);
   if (node) {
     const res = await nodes.request(node, {
-      method: 'POST', path, headers: { 'content-type': 'application/json' }, body: payload,
+      method: 'POST', path, headers: { 'content-type': contentType }, body: payload,
     }, signal);
     return { ...res, via: node.name, requested, target };
   }
@@ -58,7 +63,7 @@ async function send(path, body, signal) {
   if (b) {
     const r = await fetch(`${b.url}${path}`, {
       method: 'POST', body: payload, signal,
-      headers: { 'content-type': 'application/json', ...(b.apiKey ? { authorization: `Bearer ${b.apiKey}` } : {}) },
+      headers: { 'content-type': contentType, ...(b.apiKey ? { authorization: `Bearer ${b.apiKey}` } : {}) },
     });
     return { status: r.status, headers: Object.fromEntries(r.headers), body: r.body, via: b.name, requested, target };
   }
@@ -71,4 +76,4 @@ async function send(path, body, signal) {
   throw err;
 }
 
-module.exports = { resolveModel, listModels, send, available };
+module.exports = { resolveModel, listModels, send, sendRaw, available };

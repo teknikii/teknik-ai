@@ -8,8 +8,18 @@
 //   node bin/teknik.js node-token create <name>
 //   node bin/teknik.js node-token list
 //   node bin/teknik.js node-token revoke <id>
+//   node bin/teknik.js password set            (reads the new password from stdin or prompts)
 const db = require('../core/db');
 const auth = require('../core/auth');
+
+function readSecret(prompt) {
+  return new Promise((resolve) => {
+    if (!process.stdin.isTTY) { let d = ''; process.stdin.on('data', (c) => { d += c; }); process.stdin.on('end', () => resolve(d.split('\n')[0].trim())); return; }
+    process.stdout.write(prompt);
+    const rl = require('readline').createInterface({ input: process.stdin, output: null, terminal: true });
+    rl.question('', (a) => { rl.close(); process.stdout.write('\n'); resolve(a.trim()); });
+  });
+}
 
 async function main() {
   const [a, b, c] = process.argv.slice(2);
@@ -24,7 +34,14 @@ async function main() {
   else if (a === 'node-token' && b === 'create' && c) { await db.migrate(); console.log(await auth.createNodeToken(c)); }
   else if (a === 'node-token' && b === 'list') { console.table((await db.query('SELECT id, name, prefix, created_at, last_seen_at, revoked_at FROM node_tokens ORDER BY id')).rows); }
   else if (a === 'node-token' && b === 'revoke' && c) { await db.query('UPDATE node_tokens SET revoked_at = now() WHERE id = $1', [c]); console.log('revoked', c, '(it disconnects on its next reconnect; restart the core to cut it now)'); }
-  else { console.log(require('fs').readFileSync(__filename, 'utf8').split('\n').slice(2, 11).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exitCode = 1; }
+  else if (a === 'password' && b === 'set') {
+    await db.migrate();
+    const pw = await readSecret('New password for the web app: ');
+    if (!pw || pw.length < 10) throw new Error('use at least 10 characters');
+    await auth.setPassword(user, pw);
+    console.log(`password set for "${user}" (all web sessions signed out)`);
+  }
+  else { console.log(require('fs').readFileSync(__filename, 'utf8').split('\n').filter((l) => l.startsWith('//')).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exitCode = 1; }
   await db.pool.end();
 }
 main().catch((e) => { console.error(e.message); process.exit(1); });
