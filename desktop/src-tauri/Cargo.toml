@@ -18,6 +18,10 @@ tauri = { version = "2.13.1", features = [] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2.5.5"
+# Desktop auto-update (Android has no updater: new APKs come from teknik.sh/download)
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-dialog = "2.9.0"
+tokio = { version = "1", features = ["time", "sync"] }
 
 [profile.release]
 codegen-units = 1

@@ -33,6 +33,18 @@
       "deb": {
         "depends": []
       }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE4OUM3M0NFMzk5NUM5NzUKUldSMXlaVTV6bk9jcU82WFBjd3REZC9KQWw2bElkZCswWkMwQk5KU2RiQjh4eDVITk9MMFF5RTcK",
+      "endpoints": [
+        "https://github.com/teknikii/teknik-ai/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

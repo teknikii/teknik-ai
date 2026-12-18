@@ -1,0 +1,24 @@
+name: Feature request
+description: An idea for Teknik.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Teknik to do?
+    validations: { required: true }
+  - type: dropdown
+    id: shape
+    attributes:
+      label: Could this be a plugin or an MCP server instead?
+      description: Teknik prefers extending over adding new apps (see CONTRIBUTING.md).
+      options: [I don't know, Yes, it could be a plugin or MCP server, No, it needs a change in Teknik itself]
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else? (mockups, similar tools, links)

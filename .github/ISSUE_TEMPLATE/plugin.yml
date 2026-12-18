@@ -1,0 +1,47 @@
+name: Plugin or MCP server submission
+description: Suggest a plugin or MCP server for the Teknik directory on teknik.sh.
+labels: [plugin-submission]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Name
+    validations: { required: true }
+  - type: input
+    id: url
+    attributes:
+      label: Install URL or repository
+      description: The URL of its teknik-plugin.json, or the MCP server's repository.
+    validations: { required: true }
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options: [Teknik plugin (teknik-plugin.json), MCP server (HTTP), MCP server (stdio, runs on the home PC)]
+    validations: { required: true }
+  - type: textarea
+    id: does
+    attributes:
+      label: What does it do, and which tools does it add?
+    validations: { required: true }
+  - type: textarea
+    id: data
+    attributes:
+      label: What data leaves the user's machine or server, and where does it go?
+      description: Required for listing. Say "none" if nothing does.
+    validations: { required: true }
+  - type: input
+    id: license
+    attributes:
+      label: License
+      placeholder: MIT
+    validations: { required: true }
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: Tools that change things (send, write, delete, pay) are marked so Teknik asks for approval.
+          required: true
+        - label: It works with any AI provider, not just one.
+          required: true

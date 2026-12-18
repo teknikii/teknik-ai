@@ -1,6 +1,6 @@
 # Builds the Teknik native apps (Tauri 2) for Linux, Windows, macOS and Android.
 # Runs only when started by hand (Actions tab > "Teknik apps" > Run workflow) or when a v* tag is pushed.
-# A v* tag also creates a DRAFT GitHub Release with every build attached; publish it by hand.
+# A v* tag also publishes a GitHub Release with every build attached, plus latest.json for desktop auto-update.
 name: Teknik apps
 
 on:
@@ -45,12 +45,18 @@ jobs:
       - run: npm run icons
       - run: npm run prepare-app
       - run: npx tauri build --bundles deb,appimage
+        env:
+          # Signs the updater files (*.sig) so installed apps accept the update. Key: secrets/tauri-updater.key on the server.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: teknik-linux
           path: |
             desktop/src-tauri/target/release/bundle/deb/*.deb
+            desktop/src-tauri/target/release/bundle/deb/*.deb.sig
             desktop/src-tauri/target/release/bundle/appimage/*.AppImage
+            desktop/src-tauri/target/release/bundle/appimage/*.AppImage.sig
           if-no-files-found: error
 
   windows:
@@ -69,12 +75,18 @@ jobs:
       - run: npm run icons
       - run: npm run prepare-app
       - run: npx tauri build --bundles msi,nsis
+        env:
+          # Signs the updater files (*.sig) so installed apps accept the update. Key: secrets/tauri-updater.key on the server.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: teknik-windows
           path: |
             desktop/src-tauri/target/release/bundle/msi/*.msi
+            desktop/src-tauri/target/release/bundle/msi/*.msi.sig
             desktop/src-tauri/target/release/bundle/nsis/*.exe
+            desktop/src-tauri/target/release/bundle/nsis/*.exe.sig
           if-no-files-found: error
 
   macos:
@@ -94,11 +106,19 @@ jobs:
       - run: npm run icons
       - run: npm run prepare-app
       # Unsigned: on first launch, right-click the app and choose Open (Gatekeeper).
-      - run: npx tauri build --target universal-apple-darwin --bundles dmg
+      # "app" is needed for the updater archive (Teknik.app.tar.gz + .sig).
+      - run: npx tauri build --target universal-apple-darwin --bundles app,dmg
+        env:
+          # Signs the updater files (*.sig) so installed apps accept the update. Key: secrets/tauri-updater.key on the server.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: teknik-macos
-          path: desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          path: |
+            desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+            desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
           if-no-files-found: error
 
   android:
@@ -193,10 +213,23 @@ jobs:
           pick '*.AppImage' Teknik-linux-x86_64.AppImage
           pick '*.deb'      Teknik-linux-amd64.deb
           pick '*.apk'      Teknik-android-arm64.apk
+          # updater files (desktop auto-update; Android has no updater)
+          pick '*.msi.sig'        Teknik-windows-x64.msi.sig
+          pick '*setup.exe.sig'   Teknik-windows-x64-setup.exe.sig
+          pick '*.AppImage.sig'   Teknik-linux-x86_64.AppImage.sig
+          pick '*.deb.sig'        Teknik-linux-amd64.deb.sig
+          pick '*.app.tar.gz'     Teknik-macos-universal.app.tar.gz
+          pick '*.app.tar.gz.sig' Teknik-macos-universal.app.tar.gz.sig
           bash bin/build-extension.sh
           cp dist/teknik-chrome.zip out/teknik-chrome.zip
+          cp dist/teknik-firefox.zip out/teknik-firefox.zip
           (cd out && sha256sum -- * > SHA256SUMS)
           ls -la out
+      # latest.json is what installed desktop apps check (stable URL: releases/latest/download/latest.json).
+      - name: Write the updater manifest
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node desktop/scripts/updater-manifest.mjs out "$TAG" > out/latest.json && cat out/latest.json
       - uses: softprops/action-gh-release@v2
         with:
           draft: false
@@ -212,6 +245,8 @@ jobs:
             - Linux: Teknik-linux-x86_64.AppImage (chmod +x, then run) or Teknik-linux-amd64.deb.
             - Android: Teknik-android-arm64.apk (allow installing from this source when asked).
             - Chrome: teknik-chrome.zip (chrome://extensions, Developer mode, Load unpacked).
+            - Firefox: teknik-firefox.zip (about:debugging, This Firefox, Load Temporary Add-on, pick manifest.json).
+            - Desktop apps update themselves: they check latest.json and ask before installing.
             - iPhone and iPad: open https://chat.teknik.sh (or your own Core) in Safari, Share, Add to Home Screen.
 
             Verify downloads with SHA256SUMS.

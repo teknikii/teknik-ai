@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/teknikii/teknik-ai/security
+    about: Report vulnerabilities privately with "Report a vulnerability", never in a public issue.
+  - name: Docs and downloads
+    url: https://teknik.sh/docs
+    about: Install guides, self-hosting and the API.

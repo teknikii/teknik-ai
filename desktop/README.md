@@ -28,6 +28,23 @@ which also makes a **draft** release with every file attached. Outputs:
 | macOS | universal `.dmg` | unsigned: right-click the app > Open the first time |
 | Android | `Teknik-...-android.apk` | debug-signed, sideload it |
 
+## Auto-update (desktop)
+
+Windows, macOS and Linux check for a new version 20 seconds after start and then once a day, and
+the Teknik menu has "Check for updates...". The app always asks before downloading or installing.
+
+- Endpoint: `https://github.com/teknikii/teknik-ai/releases/latest/download/latest.json`, written by the
+  release job (`scripts/updater-manifest.mjs`) for every `v*` tag. Entries cover the NSIS and MSI
+  installers, the AppImage and the .deb, and the universal macOS app.
+- Every update file is signed with the Teknik updater key; the public key is in
+  `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). The build jobs sign with the GitHub secrets
+  `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. On the server the key lives in
+  `secrets/tauri-updater.key` (password in `secrets/keys.env`). If the key is lost, installed apps can no
+  longer update themselves and need one manual reinstall with a new key.
+- The updater runs from Rust only; Core pages loaded in the window get no updater or dialog access.
+- Android has no updater: new APKs come from teknik.sh/download and install over the old one (same signing key).
+- Versions 0.3.0 and older have no updater; install 0.3.1 or newer once by hand.
+
 ## Build on your own machine
 Common: Node 20+, Rust stable (`rustup`), then in `desktop/`: `npm install`, `npm run icons`, `npm run build`.
 Installers land in `src-tauri/target/release/bundle/`.
