@@ -1,0 +1,17 @@
+[Unit]
+Description=teknik.sh public site (Teknik tools + code browser) on 127.0.0.1:3410
+After=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/srv/apps/teknik-ai/site
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

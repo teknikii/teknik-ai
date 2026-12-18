@@ -1,0 +1,2 @@
+# Refresh the code browser mirrors every 10 minutes (install: crontab -u ubuntu, or a systemd timer).
+*/10 * * * * /srv/apps/teknik-ai/site/bin/sync-repos.sh >/dev/null 2>&1

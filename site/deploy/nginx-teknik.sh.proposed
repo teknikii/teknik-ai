@@ -1,0 +1,184 @@
+# teknik.sh: the new Teknik platform site. Replaces /etc/nginx/sites-enabled/teknik.sh.
+#
+#   Pages:    teknik-site.service on 127.0.0.1:3410 (site/server.js)
+#   Install:  /install/* from Teknik Core on 127.0.0.1:3400 (installers + Chrome zip)
+#   Backend:  paths that running things still depend on stay on teknik.service 127.0.0.1:3000, as today.
+#   Old pages: 301 to / (the old SPA is gone; none of it is linked from the new site).
+#
+# Must-keep backend paths (audit 2026-12-18) and who depends on them:
+#   /api/*            lunako.app dashboard calls, Luna/plugins hardcoding teknik.sh/api/... (store-thumbnail,
+#                     stocks, crew, plugins, emojis/img, avatar), /api/minecraft (Minecraft bridge),
+#                     /api/discord-bot, /api/v1 (public Luna API), /api/billing (Stripe webhook)
+#   /auth/*           Discord OAuth callback (DISCORD_REDIRECT_URI=https://teknik.sh/auth/discord/callback),
+#                     account email links (/auth/teknik/verify-email)
+#   /oauth/*          Teknik OAuth provider used by other apps (RomM bridge sign-in)
+#   /lastfm/callback  Last.fm sign-in for Luna fm
+#   /socket.io/       realtime for dashboard clients
+#   /gifs/            Luna action GIFs (nginx alias, embedded in Discord messages)
+#   /luna/*           hero, game-thumbs, item-icons, whatsnew-media, embed-media, card-designs, plugin-art,
+#                     riot.txt, map (all URLs Luna posts into Discord)
+#   /store-uploads, /store-assets, /uploads, /assets/farm, /assets/issues, /luna-emojis   Luna images
+#   /transcripts, /transcript-media   ticket transcripts linked from Discord
+#   /share/<token>    Luna share links;  /verify (+/verify/submit)  Luna member verification links
+#   /mcicon, /media, /packs           Minecraft server icons, media proxy, resource packs
+#   /internal/*       loopback-only internal routes (harmless)
+#   /bluemap/         Minecraft live map (127.0.0.1:8100)
+# Kept for Teknik Cloud (existing files and share links must survive; never delete cloud data):
+#   /api/cloud/*  (files, download, upload, mkdir, move, copy, quota, thumb, read, write, share, shares, s/<token>/*, ensure)
+#   /api/cloud-storage/provision, /api/upload/file, /api/billing/* (tier_teknik_cloud, addon_cloud_100gb),
+#   /api/stripe-webhook, /share/<token> (public share page)
+#   Storage on disk: /srv/storage/googledrive/cloud, .cloud-shares.json, .cloud-meta (Drive mount, never walk it)
+#   All of these sit under /api/ and /share/, which stay proxied to :3000 below.
+# The old SPA service worker is killed by the new site's /sw.js (and /registerSW.js, /sw-reload.js).
+
+upstream teknik_site { server 127.0.0.1:3410; keepalive 8; }
+
+server {
+    server_name teknik.sh;
+    listen 80;
+    listen [::]:80;
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    ssl_certificate /srv/teknik/server/ssl/certificate.crt;
+    ssl_certificate_key /srv/teknik/server/ssl/private.key;
+
+    # ---------------- unchanged from the old block ----------------
+    location /gifs/ {
+        alias /srv/apps/luna/data/action-gifs/;
+        autoindex off;
+        add_header Cache-Control "public, max-age=2592000, immutable";
+        add_header Access-Control-Allow-Origin "*";
+    }
+
+    location /bluemap/ {
+        limit_req zone=downloads burst=3 nodelay;
+        limit_rate 500k;
+        proxy_pass http://localhost:8100/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache_bypass $http_upgrade;
+    }
+
+    location /api/minecraft/ {
+        proxy_pass http://localhost:3000/api/minecraft/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        add_header 'Access-Control-Allow-Origin' '*' always;
+        add_header 'Access-Control-Allow-Credentials' 'true' always;
+        add_header 'Access-Control-Allow-Methods' 'GET, POST, OPTIONS' always;
+        add_header 'Access-Control-Allow-Headers' 'Origin, X-Requested-With, Content-Type, Accept, Authorization' always;
+        if ($request_method = OPTIONS) {
+            add_header 'Access-Control-Allow-Origin' '*' always;
+            add_header 'Access-Control-Allow-Credentials' 'true' always;
+            add_header 'Access-Control-Allow-Methods' 'GET, POST, OPTIONS' always;
+            add_header 'Access-Control-Allow-Headers' 'Origin, X-Requested-With, Content-Type, Accept, Authorization' always;
+            add_header 'Content-Type' 'text/plain charset=UTF-8';
+            add_header 'Content-Length' 0;
+            return 204;
+        }
+    }
+
+    location /api/discord-bot/ {
+        proxy_pass http://localhost:3000/api/discord-bot/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        add_header 'Access-Control-Allow-Origin' '*' always;
+        add_header 'Access-Control-Allow-Credentials' 'true' always;
+        add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
+        add_header 'Access-Control-Allow-Headers' 'Origin, X-Requested-With, Content-Type, Accept, Authorization' always;
+        if ($request_method = OPTIONS) {
+            add_header 'Access-Control-Allow-Origin' '*' always;
+            add_header 'Access-Control-Allow-Credentials' 'true' always;
+            add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
+            add_header 'Access-Control-Allow-Headers' 'Origin, X-Requested-With, Content-Type, Accept, Authorization' always;
+            add_header 'Content-Type' 'text/plain charset=UTF-8';
+            add_header 'Content-Length' 0;
+            return 204;
+        }
+    }
+
+    location /api/ {
+        client_max_body_size 50M;
+        limit_req zone=api burst=40 nodelay;
+        proxy_pass http://localhost:3000/api/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        add_header 'Access-Control-Allow-Origin' '*' always;
+        add_header 'Access-Control-Allow-Credentials' 'true' always;
+        add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
+        add_header 'Access-Control-Allow-Headers' 'Origin, X-Requested-With, Content-Type, Accept, Authorization' always;
+        if ($request_method = OPTIONS) {
+            add_header 'Access-Control-Allow-Origin' '*' always;
+            add_header 'Access-Control-Allow-Credentials' 'true' always;
+            add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
+            add_header 'Access-Control-Allow-Headers' 'Origin, X-Requested-With, Content-Type, Accept, Authorization' always;
+            add_header 'Content-Type' 'text/plain charset=UTF-8';
+            add_header 'Content-Length' 0;
+            return 204;
+        }
+    }
+
+    # ---------------- other backend paths still in use (old backend, :3000) ----------------
+    location ~ ^/(auth|oauth|socket\.io|lastfm|luna|store-uploads|store-assets|uploads|luna-emojis|transcripts|transcript-media|mcicon|media|packs|share|verify|internal)(/|$) {
+        client_max_body_size 50M;
+        proxy_pass http://localhost:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache_bypass $http_upgrade;
+    }
+    location ^~ /assets/farm/ {
+        proxy_pass http://localhost:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location ^~ /assets/issues/ {
+        proxy_pass http://localhost:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # ---------------- installers and downloads (Teknik Core) ----------------
+    location ^~ /install/ {
+        proxy_pass http://127.0.0.1:3420;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # ---------------- old pages: gone, send people home ----------------
+    location ~ ^/(privacy|terms)(\.html)?/?$ { return 301 https://lunako.app/$1; }
+    location ~ ^/(account|register|login|reset-password|forgot-password|two-factor|books|developers|luna-dashboard|luna-hub|luna-overview|luna-commands|guilds|server-selection|leaderboard|stocks|discover|issues|templates|changelog|minecraft|apps|store|bot-appstore|games|messages|settings|search|crosschat|voicebox|natt|link|logs|hangry|midnight-moon|downloads|sprites|images|discord|subscribe|bot-dashboard|dashboard|profile|home)(/|$) {
+        return 301 /;
+    }
+
+    # ---------------- the new site ----------------
+    location / {
+        proxy_pass http://teknik_site;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

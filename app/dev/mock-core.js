@@ -17,7 +17,7 @@ const sessions = new Set();
 const db = {
   conversations: new Map(), messages: new Map(), files: new Map(),
   memories: [{ id: 1, text: 'Owner runs Linux on a PC with an RX 6900 XT.', created_at: new Date().toISOString() }],
-  keys: [{ id: 1, name: 'owner-main', prefix: 'tk_IjP_dSE', created_at: new Date(Date.now() - 86400000).toISOString(), last_used_at: new Date().toISOString() }],
+  keys: [{ id: 1, name: 'owner-main', prefix: 'tk_ExAmPlE', created_at: new Date(Date.now() - 86400000).toISOString(), last_used_at: new Date().toISOString() }],
   schedules: [{ id: 1, name: 'Morning news', cron: '0 8 * * 1-5', prompt: 'Give me five tech headlines.', model: 'teknik', enabled: true, conversation_id: null, last_run_at: null, last_status: null, next_run_at: new Date(Date.now() + 3600e3).toISOString() }],
   settings: { instructions: '', auto_approve: [], default_model: 'teknik' },
   approvals: new Map(),
