@@ -54,7 +54,7 @@ async function api(method, p, body, k = key) {
 
 function startNode() {
   nodeProc = spawn(process.execPath, [path.join(__dirname, '..', 'node', 'teknik-node.js')], {
-    env: { ...process.env, TEKNIK_CORE: base, TEKNIK_NODE_TOKEN: nodeToken, TEKNIK_BACKEND: `http://127.0.0.1:${mockPort}`, TEKNIK_NODE_NAME: 'test-pc', TEKNIK_NODE_CONFIG: '/nonexistent' },
+    env: { ...process.env, TEKNIK_CORE: base, TEKNIK_NODE_TOKEN: nodeToken, TEKNIK_BACKEND: `http://127.0.0.1:${mockPort}`, TEKNIK_NODE_NAME: 'test-pc', TEKNIK_NODE_CONFIG: '/nonexistent', TEKNIK_WORKSPACE: require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'tkws-')) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   nodeProc.stdout.on('data', (d) => { if (process.env.DEBUG) process.stdout.write('[node] ' + d); });

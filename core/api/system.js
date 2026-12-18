@@ -12,6 +12,8 @@ const { json, error } = require('../http');
 const INSTALL_FILES = {
   'teknik-node.js': path.join(config.ROOT, 'node', 'teknik-node.js'),
   'package.json': path.join(config.ROOT, 'node', 'package.json'),
+  'teknik-tts.js': path.join(config.ROOT, 'home-pc', 'teknik-tts.js'),
+  'tts-package.json': path.join(config.ROOT, 'home-pc', 'tts-package.json'),
 };
 
 function register(router) {

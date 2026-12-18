@@ -1,29 +1,43 @@
 #!/usr/bin/env bash
 # Teknik AI home PC installer.
 # Sets up: llama.cpp (Vulkan, for AMD GPUs), llama-swap, the models, and teknik-node,
-# which connects this PC to Teknik Core so every Teknik app can use its GPU.
+# which connects this PC to Teknik Core so every Teknik app can use its GPU and tools.
 #
-#   curl -fsSL __TEKNIK_CORE_URL__/install/node.sh | bash -s -- --token tn_xxx
+#   curl -fsSL __TEKNIK_CORE_URL__/install/node.sh | bash -s -- --token tn_xxx [--all]
 #
 # Options:
-#   --token TOKEN        node token from the core (required)
+#   --token TOKEN        node token from the core (required on first install; later runs reuse the saved one)
 #   --models LIST        comma list of: main,coder,fast   (default: main,fast)
+#   --voice              speech to text (whisper.cpp, CPU) + text to speech (Kokoro, CPU)
+#   --images             image generation (stable-diffusion.cpp Vulkan + Z-Image Turbo)
+#   --all                main,coder,fast + --voice + --images
 #   --name NAME          how this PC shows up in the core (default: hostname)
+#   --workspace DIR      the only folder AI tools may touch (default: ~/TeknikWork)
+#   --no-tools           do not let the AI run shell commands or touch files on this PC
 #   --models-dir DIR     where the model files go (default: ~/.local/share/teknik/models)
 #   --skip-models        install everything but download no models
 #   --no-services        do not create/start systemd user services
+# Re-running is safe: finished downloads are kept, the config is rebuilt from what is installed.
 set -euo pipefail
 
 CORE_URL="__TEKNIK_CORE_URL__"
 TOKEN=""; MODELS="main,fast"; NAME="$(hostname)"; SKIP_MODELS=0; SERVICES=1
+VOICE=0; IMAGES=0; TOOLS=true
 TEKNIK_HOME="${TEKNIK_HOME:-$HOME/.local/share/teknik}"
 MODELS_DIR="$TEKNIK_HOME/models"
+WORKSPACE="$HOME/TeknikWork"
+NODE_CFG="$HOME/.config/teknik/node.json"
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --token) TOKEN="$2"; shift 2;;
     --models) MODELS="$2"; shift 2;;
+    --voice) VOICE=1; shift;;
+    --images) IMAGES=1; shift;;
+    --all) MODELS="main,coder,fast"; VOICE=1; IMAGES=1; shift;;
     --name) NAME="$2"; shift 2;;
+    --workspace) WORKSPACE="$2"; shift 2;;
+    --no-tools) TOOLS=false; shift;;
     --models-dir) MODELS_DIR="$2"; shift 2;;
     --skip-models) SKIP_MODELS=1; shift;;
     --no-services) SERVICES=0; shift;;
@@ -33,43 +47,81 @@ done
 
 say()  { printf '\n\033[1;33m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;31m!!\033[0m %s\n' "$*"; }
+if [ -z "$TOKEN" ] && [ -f "$NODE_CFG" ]; then
+  TOKEN="$(grep -o '"token": *"[^"]*"' "$NODE_CFG" | cut -d'"' -f4 || true)"
+fi
 [ -n "$TOKEN" ] || { echo "Missing --token (create one on the server: node bin/teknik.js node-token create home-pc)"; exit 1; }
 [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || { echo "This installer is for x86_64 Linux."; exit 1; }
-mkdir -p "$TEKNIK_HOME" "$MODELS_DIR" "$HOME/.config/teknik"
+mkdir -p "$TEKNIK_HOME" "$MODELS_DIR" "$HOME/.config/teknik" "$TEKNIK_HOME/bin"
+WORKSPACE="$(mkdir -p "$WORKSPACE" && cd "$WORKSPACE" && pwd)"
+GH_API="https://api.github.com/repos"
 
-# ---------- 1. system packages (Vulkan driver for the Radeon) ----------
-say "Checking Vulkan driver"
+# Latest release asset URL whose name matches a regex (looks through recent releases, newest first).
+gh_asset() { # repo regex
+  curl -fsSL "$GH_API/$1/releases?per_page=15" \
+    | grep -o '"browser_download_url": *"[^"]*"' | cut -d'"' -f4 | grep -E "$2" | awk 'NR==1' || true
+}
+
+# ---------- 1. system packages ----------
+say "Installing system packages (Vulkan driver, bubblewrap sandbox)"
 SUDO=""; if [ "$(id -u)" != 0 ]; then command -v sudo >/dev/null && SUDO="sudo"; fi
 if command -v apt-get >/dev/null; then
-  $SUDO apt-get update -qq && $SUDO apt-get install -y -qq mesa-vulkan-drivers libvulkan1 vulkan-tools libgomp1 curl tar >/dev/null
+  $SUDO apt-get update -qq
+  $SUDO apt-get install -y -qq mesa-vulkan-drivers libvulkan1 vulkan-tools libgomp1 bubblewrap curl tar unzip xz-utils >/dev/null
 elif command -v dnf >/dev/null; then
-  $SUDO dnf install -y -q mesa-vulkan-drivers vulkan-loader vulkan-tools libgomp curl tar
+  $SUDO dnf install -y -q mesa-vulkan-drivers vulkan-loader vulkan-tools libgomp bubblewrap curl tar unzip xz
 elif command -v pacman >/dev/null; then
-  $SUDO pacman -S --needed --noconfirm vulkan-radeon vulkan-icd-loader vulkan-tools curl tar
+  $SUDO pacman -S --needed --noconfirm vulkan-radeon vulkan-icd-loader vulkan-tools bubblewrap curl tar unzip xz
 else
-  warn "Unknown package manager: make sure the Mesa RADV Vulkan driver is installed."
+  warn "Unknown package manager: install the Mesa RADV Vulkan driver, bubblewrap, curl, tar, unzip and xz yourself."
 fi
 if command -v vulkaninfo >/dev/null; then
-  GPU="$(vulkaninfo --summary 2>/dev/null | grep -m1 -i 'deviceName' | sed 's/.*= //')"
+  GPU="$(vulkaninfo --summary 2>/dev/null | grep -m1 -i 'deviceName' | sed 's/.*= //' || true)"
   echo "Vulkan GPU: ${GPU:-not found}"
   case "$GPU" in *Radeon*|*AMD*) ;; *) warn "No Radeon seen by Vulkan. llama.cpp may fall back to CPU.";; esac
 fi
 
-# ---------- 2. Node.js (for teknik-node) ----------
+# Ubuntu 23.10+ blocks unprivileged user namespaces unless an AppArmor profile allows the program.
+# bubblewrap needs them, so give /usr/bin/bwrap that permission (the same fix Ubuntu documents).
+if [ "$TOOLS" = true ] && command -v bwrap >/dev/null \
+   && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ] \
+   && ! bwrap --ro-bind / / true 2>/dev/null; then
+  say "Allowing bubblewrap to create its sandbox (AppArmor profile)"
+  BWRAP_BIN="$(command -v bwrap)"
+  $SUDO tee /etc/apparmor.d/teknik-bwrap >/dev/null <<EOF
+abi <abi/4.0>,
+include <tunables/global>
+
+profile teknik-bwrap $BWRAP_BIN flags=(unconfined) {
+  userns,
+  include if exists <local/teknik-bwrap>
+}
+EOF
+  $SUDO apparmor_parser -r /etc/apparmor.d/teknik-bwrap || warn "Could not load the AppArmor profile; shell tools will run without a sandbox."
+fi
+if [ "$TOOLS" = true ]; then
+  if command -v bwrap >/dev/null && bwrap --ro-bind / / true 2>/dev/null; then echo "sandbox: bubblewrap works"
+  else warn "bubblewrap is not usable here: AI shell commands will run WITHOUT a sandbox (still limited to approved commands)."; fi
+fi
+
+# ---------- 2. Node.js (for teknik-node and text to speech) ----------
 NODE_BIN="$(command -v node || true)"
-if [ -z "$NODE_BIN" ] || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
-  say "Installing a private copy of Node.js 22"
-  NV="$(curl -fsSL https://nodejs.org/dist/index.json | grep -o '"version":"v22[^"]*"' | head -1 | cut -d'"' -f4)"
-  curl -fsSL "https://nodejs.org/dist/$NV/node-$NV-linux-x64.tar.xz" | tar -xJ -C "$TEKNIK_HOME"
-  rm -rf "$TEKNIK_HOME/node"; mv "$TEKNIK_HOME/node-$NV-linux-x64" "$TEKNIK_HOME/node"
+if [ -z "$NODE_BIN" ] || [ "$("$NODE_BIN" -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
+  if [ ! -x "$TEKNIK_HOME/node/bin/node" ]; then
+    say "Installing a private copy of Node.js 22"
+    NV="$(curl -fsSL https://nodejs.org/dist/index.json | grep -o '"version":"v22[^"]*"' | head -1 | cut -d'"' -f4)"
+    curl -fsSL "https://nodejs.org/dist/$NV/node-$NV-linux-x64.tar.xz" | tar -xJ -C "$TEKNIK_HOME"
+    rm -rf "$TEKNIK_HOME/node"; mv "$TEKNIK_HOME/node-$NV-linux-x64" "$TEKNIK_HOME/node"
+  fi
   NODE_BIN="$TEKNIK_HOME/node/bin/node"
 fi
 NPM_BIN="$(dirname "$NODE_BIN")/npm"
 echo "node: $NODE_BIN ($("$NODE_BIN" -v))"
+npm_install() { (cd "$1" && PATH="$(dirname "$NODE_BIN"):$PATH" "$NPM_BIN" install --omit=dev --silent --no-audit --no-fund); }
 
 # ---------- 3. llama.cpp (Vulkan build) ----------
 say "Installing llama.cpp (Vulkan)"
-TAG="$(curl -fsSL 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10' | grep -o '"tag_name": *"b[0-9]*"' | head -1 | grep -o 'b[0-9]*')"
+TAG="$(curl -fsSL "$GH_API/ggml-org/llama.cpp/releases?per_page=10" | grep -o '"tag_name": *"b[0-9]*"' | head -1 | grep -o 'b[0-9]*')"
 [ -n "$TAG" ] || { echo "Could not find a llama.cpp release"; exit 1; }
 if [ ! -f "$TEKNIK_HOME/llama.cpp/.tag" ] || [ "$(cat "$TEKNIK_HOME/llama.cpp/.tag")" != "$TAG" ]; then
   rm -rf "$TEKNIK_HOME/llama.cpp"; mkdir -p "$TEKNIK_HOME/llama.cpp"
@@ -77,87 +129,208 @@ if [ ! -f "$TEKNIK_HOME/llama.cpp/.tag" ] || [ "$(cat "$TEKNIK_HOME/llama.cpp/.t
     | tar -xz -C "$TEKNIK_HOME/llama.cpp"
   echo "$TAG" > "$TEKNIK_HOME/llama.cpp/.tag"
 fi
-LLAMA_SERVER="$(find "$TEKNIK_HOME/llama.cpp" -type f -name llama-server | head -1)"
+LLAMA_SERVER="$(find "$TEKNIK_HOME/llama.cpp" -type f -name llama-server | awk 'NR==1')"
 [ -x "$LLAMA_SERVER" ] || { echo "llama-server not found in the release"; exit 1; }
 echo "llama.cpp $TAG: $LLAMA_SERVER"
 
-# ---------- 4. llama-swap (loads one model at a time on demand) ----------
+# ---------- 4. llama-swap (loads models on demand) ----------
 say "Installing llama-swap"
-LS_TAG="$(curl -fsSL https://api.github.com/repos/mostlygeek/llama-swap/releases/latest | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)"
+LS_TAG="$(curl -fsSL "$GH_API/mostlygeek/llama-swap/releases/latest" | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)"
 LS_VER="${LS_TAG#v}"
-mkdir -p "$TEKNIK_HOME/bin"
 curl -fL --progress-bar "https://github.com/mostlygeek/llama-swap/releases/download/$LS_TAG/llama-swap_${LS_VER}_linux_amd64.tar.gz" \
   | tar -xz -C "$TEKNIK_HOME/bin" llama-swap
 echo "llama-swap $LS_TAG"
 
-# ---------- 5. models ----------
+# ---------- 5. downloads ----------
 HF="https://huggingface.co"
-fetch() { # repo file
-  local out="$MODELS_DIR/$2"
-  if [ -f "$out" ] && [ ! -f "$out.part" ]; then echo "have $2"; return; fi
-  echo "downloading $2"
-  touch "$out.part"
+fetch() { # repo path-in-repo [local-name]
+  local out="$MODELS_DIR/${3:-$(basename "$2")}"
+  if [ -f "$out" ] && [ ! -f "$out.part" ]; then echo "have $(basename "$out")"; return; fi
+  echo "downloading $(basename "$out")"
+  mkdir -p "$(dirname "$out")"; touch "$out.part"
   curl -fL -C - --retry 5 --progress-bar -o "$out" "$HF/$1/resolve/main/$2?download=true"
   rm -f "$out.part"
 }
 want() { case ",$MODELS," in *",$1,"*) return 0;; *) return 1;; esac; }
 if [ "$SKIP_MODELS" = 0 ]; then
-  say "Downloading models into $MODELS_DIR (this is the long part)"
+  say "Downloading language models into $MODELS_DIR (this is the long part)"
   want main  && { fetch unsloth/Qwen3-VL-30B-A3B-Instruct-GGUF Qwen3-VL-30B-A3B-Instruct-Q4_K_M.gguf; fetch unsloth/Qwen3-VL-30B-A3B-Instruct-GGUF mmproj-F16.gguf; }
   want coder && fetch unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf
   want fast  && fetch ggml-org/gpt-oss-20b-GGUF gpt-oss-20b-MXFP4.gguf
 fi
 
-# ---------- 6. llama-swap config ----------
+# ---------- 6. voice: whisper.cpp (speech to text) + Kokoro (text to speech), both on the CPU ----------
+# CPU on purpose: they stay loaded next to the language model instead of swapping it out of VRAM.
+if [ "$VOICE" = 1 ]; then
+  say "Installing speech to text (whisper.cpp server)"
+  W_URL="$(gh_asset ggml-org/whisper.cpp '/whisper-bin-ubuntu-x64\.tar\.gz$')"
+  [ -n "$W_URL" ] || { echo "Could not find a whisper.cpp Linux release"; exit 1; }
+  if [ ! -f "$TEKNIK_HOME/whisper/.url" ] || [ "$(cat "$TEKNIK_HOME/whisper/.url")" != "$W_URL" ]; then
+    rm -rf "$TEKNIK_HOME/whisper"; mkdir -p "$TEKNIK_HOME/whisper"
+    curl -fL --progress-bar "$W_URL" | tar -xz -C "$TEKNIK_HOME/whisper" --strip-components=1
+    echo "$W_URL" > "$TEKNIK_HOME/whisper/.url"
+  fi
+  [ -x "$TEKNIK_HOME/whisper/whisper-server" ] || { echo "whisper-server missing from $W_URL"; exit 1; }
+  [ "$SKIP_MODELS" = 0 ] && fetch ggerganov/whisper.cpp ggml-large-v3-turbo-q5_0.bin whisper/ggml-large-v3-turbo-q5_0.bin
+
+  say "Installing text to speech (Kokoro)"
+  mkdir -p "$TEKNIK_HOME/tts"
+  curl -fsSL "$CORE_URL/install/files/teknik-tts.js"    -o "$TEKNIK_HOME/tts/teknik-tts.js"
+  curl -fsSL "$CORE_URL/install/files/tts-package.json" -o "$TEKNIK_HOME/tts/package.json"
+  npm_install "$TEKNIK_HOME/tts"
+  # Download the Kokoro weights now so the first request is fast.
+  if [ "$SKIP_MODELS" = 0 ]; then
+    (cd "$TEKNIK_HOME/tts" && "$NODE_BIN" -e "
+      import('kokoro-js').then(async ({KokoroTTS}) => {
+        const {env} = await import('@huggingface/transformers'); env.cacheDir = process.argv[1];
+        await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {dtype:'q8', device:'cpu'});
+        console.log('Kokoro ready');
+      }).catch((e) => { console.error(e.message); process.exit(1); });" "$MODELS_DIR/kokoro") \
+      || warn "Kokoro download failed; it will retry on first use."
+  fi
+fi
+
+# ---------- 7. images: stable-diffusion.cpp server (Vulkan) + Z-Image Turbo ----------
+if [ "$IMAGES" = 1 ]; then
+  say "Installing image generation (stable-diffusion.cpp, Vulkan)"
+  SD_URL="$(gh_asset leejet/stable-diffusion.cpp 'Linux-Ubuntu-24\.04-x86_64-vulkan\.zip$')"
+  [ -n "$SD_URL" ] || { echo "Could not find a stable-diffusion.cpp Vulkan release"; exit 1; }
+  if [ ! -f "$TEKNIK_HOME/sd/.url" ] || [ "$(cat "$TEKNIK_HOME/sd/.url")" != "$SD_URL" ]; then
+    rm -rf "$TEKNIK_HOME/sd"; mkdir -p "$TEKNIK_HOME/sd"
+    curl -fL --progress-bar -o "$TEKNIK_HOME/sd/sd.zip" "$SD_URL"
+    unzip -q -o "$TEKNIK_HOME/sd/sd.zip" -d "$TEKNIK_HOME/sd" && rm -f "$TEKNIK_HOME/sd/sd.zip"
+    echo "$SD_URL" > "$TEKNIK_HOME/sd/.url"
+  fi
+  SD_SERVER="$(find "$TEKNIK_HOME/sd" -type f -name sd-server | awk 'NR==1')"
+  [ -n "$SD_SERVER" ] || { echo "sd-server missing from $SD_URL"; exit 1; }
+  chmod +x "$SD_SERVER"
+  if [ "$SKIP_MODELS" = 0 ]; then
+    fetch leejet/Z-Image-Turbo-GGUF z_image_turbo-Q4_K.gguf image/z_image_turbo-Q4_K.gguf
+    fetch unsloth/Qwen3-4B-Instruct-2507-GGUF Qwen3-4B-Instruct-2507-Q4_K_M.gguf image/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+    fetch Comfy-Org/z_image_turbo split_files/vae/ae.safetensors image/ae.safetensors
+  fi
+fi
+
+# ---------- 8. llama-swap config (built from whatever is installed) ----------
 # Tuned for a 16 GB Radeon + 64 GB RAM. --n-cpu-moe keeps that many layers' experts in RAM:
 # raise it if you run out of VRAM, lower it for more speed.
 say "Writing llama-swap config"
 CONF="$HOME/.config/teknik/llama-swap.yaml"
+GPU_MEMBERS=(); CPU_MEMBERS=()
+THREADS="$(( $(nproc) / 2 ))"; [ "$THREADS" -ge 1 ] || THREADS=1
+SD_SERVER="$(find "$TEKNIK_HOME/sd" -type f -name sd-server 2>/dev/null | awk 'NR==1' || true)"
+M="$MODELS_DIR"
 {
   echo "# Teknik AI models. Generated by the installer; edit freely, then: systemctl --user restart teknik-llama-swap"
   echo "healthCheckTimeout: 600"
   echo "models:"
-  if [ -f "$MODELS_DIR/Qwen3-VL-30B-A3B-Instruct-Q4_K_M.gguf" ]; then cat <<EOF
+  if [ -f "$M/Qwen3-VL-30B-A3B-Instruct-Q4_K_M.gguf" ]; then GPU_MEMBERS+=(main); cat <<EOF
   "main":
+    proxy: http://127.0.0.1:\${PORT}
     cmd: >
       $LLAMA_SERVER --host 127.0.0.1 --port \${PORT}
-      -m $MODELS_DIR/Qwen3-VL-30B-A3B-Instruct-Q4_K_M.gguf
-      --mmproj $MODELS_DIR/mmproj-F16.gguf
+      -m $M/Qwen3-VL-30B-A3B-Instruct-Q4_K_M.gguf
+      --mmproj $M/mmproj-F16.gguf
       -ngl 99 --n-cpu-moe 18 -c 32768 -ctk q8_0 -ctv q8_0 --jinja
 EOF
   fi
-  if [ -f "$MODELS_DIR/Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf" ]; then cat <<EOF
+  if [ -f "$M/Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf" ]; then GPU_MEMBERS+=(coder); cat <<EOF
   "coder":
+    proxy: http://127.0.0.1:\${PORT}
     cmd: >
       $LLAMA_SERVER --host 127.0.0.1 --port \${PORT}
-      -m $MODELS_DIR/Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf
+      -m $M/Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf
       -ngl 99 --n-cpu-moe 20 -c 65536 -ctk q8_0 -ctv q8_0 --jinja
 EOF
   fi
-  if [ -f "$MODELS_DIR/gpt-oss-20b-MXFP4.gguf" ]; then cat <<EOF
+  if [ -f "$M/gpt-oss-20b-MXFP4.gguf" ]; then GPU_MEMBERS+=(fast); cat <<EOF
   "fast":
+    proxy: http://127.0.0.1:\${PORT}
     cmd: >
       $LLAMA_SERVER --host 127.0.0.1 --port \${PORT}
-      -m $MODELS_DIR/gpt-oss-20b-MXFP4.gguf
+      -m $M/gpt-oss-20b-MXFP4.gguf
       -ngl 99 -c 32768 --jinja
 EOF
   fi
+  if [ -n "$SD_SERVER" ] && [ -f "$M/image/z_image_turbo-Q4_K.gguf" ] && [ -f "$M/image/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" ] && [ -f "$M/image/ae.safetensors" ]; then GPU_MEMBERS+=(image); cat <<EOF
+  "image":
+    proxy: http://127.0.0.1:\${PORT}
+    checkEndpoint: /v1/models
+    env:
+      - "LD_LIBRARY_PATH=$(dirname "$SD_SERVER")"
+    cmd: >
+      $SD_SERVER --listen-ip 127.0.0.1 --listen-port \${PORT}
+      --model-dir $M/image
+      --diffusion-model $M/image/z_image_turbo-Q4_K.gguf
+      --llm $M/image/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+      --vae $M/image/ae.safetensors
+      --cfg-scale 1.0 --steps 9 --sampling-method euler --vae-tiling
+EOF
+  fi
+  if [ -x "$TEKNIK_HOME/whisper/whisper-server" ] && [ -f "$M/whisper/ggml-large-v3-turbo-q5_0.bin" ]; then CPU_MEMBERS+=(whisper); cat <<EOF
+  "whisper":
+    proxy: http://127.0.0.1:\${PORT}
+    env:
+      - "LD_LIBRARY_PATH=$TEKNIK_HOME/whisper"
+    cmd: >
+      $TEKNIK_HOME/whisper/whisper-server --host 127.0.0.1 --port \${PORT}
+      -m $M/whisper/ggml-large-v3-turbo-q5_0.bin
+      --inference-path /v1/audio/transcriptions -t $THREADS
+EOF
+  fi
+  if [ -f "$TEKNIK_HOME/tts/teknik-tts.js" ] && [ -d "$TEKNIK_HOME/tts/node_modules/kokoro-js" ]; then CPU_MEMBERS+=(tts); cat <<EOF
+  "tts":
+    proxy: http://127.0.0.1:\${PORT}
+    cmd: >
+      $NODE_BIN $TEKNIK_HOME/tts/teknik-tts.js --host 127.0.0.1 --port \${PORT}
+      --cache $M/kokoro
+EOF
+  fi
+  # GPU models swap with each other (one at a time in VRAM); CPU voice models stay loaded beside them.
+  if [ ${#GPU_MEMBERS[@]} -gt 0 ] || [ ${#CPU_MEMBERS[@]} -gt 0 ]; then
+    echo "routing:"
+    echo "  router:"
+    echo "    use: group"
+    echo "    settings:"
+    echo "      groups:"
+    if [ ${#GPU_MEMBERS[@]} -gt 0 ]; then
+      echo "        \"gpu\":"
+      echo "          swap: true"
+      echo "          exclusive: false"
+      echo "          members:"
+      for x in "${GPU_MEMBERS[@]}"; do echo "            - \"$x\""; done
+    fi
+    if [ ${#CPU_MEMBERS[@]} -gt 0 ]; then
+      echo "        \"cpu\":"
+      echo "          swap: false"
+      echo "          exclusive: false"
+      echo "          persistent: true"
+      echo "          members:"
+      for x in "${CPU_MEMBERS[@]}"; do echo "            - \"$x\""; done
+    fi
+  fi
 } > "$CONF"
-grep -q '^  "' "$CONF" || warn "No models downloaded yet, so llama-swap has nothing to serve."
+if [ ${#GPU_MEMBERS[@]} -eq 0 ] && [ ${#CPU_MEMBERS[@]} -eq 0 ]; then
+  warn "No models downloaded yet, so llama-swap has nothing to serve."
+else
+  echo "models: ${GPU_MEMBERS[*]:-} ${CPU_MEMBERS[*]:-}"
+  "$TEKNIK_HOME/bin/llama-swap" -config "$CONF" -validate || warn "llama-swap says the config has a problem (see above)."
+fi
 
-# ---------- 7. teknik-node ----------
+# ---------- 9. teknik-node ----------
 say "Installing teknik-node"
 mkdir -p "$TEKNIK_HOME/teknik-node"
 curl -fsSL "$CORE_URL/install/files/teknik-node.js" -o "$TEKNIK_HOME/teknik-node/teknik-node.js"
 curl -fsSL "$CORE_URL/install/files/package.json"   -o "$TEKNIK_HOME/teknik-node/package.json"
-(cd "$TEKNIK_HOME/teknik-node" && PATH="$(dirname "$NODE_BIN"):$PATH" "$NPM_BIN" install --omit=dev --silent)
-umask 077
-cat > "$HOME/.config/teknik/node.json" <<EOF
-{ "core": "$CORE_URL", "token": "$TOKEN", "backend": "http://127.0.0.1:8080", "name": "$NAME" }
+npm_install "$TEKNIK_HOME/teknik-node"
+( umask 077
+  cat > "$NODE_CFG" <<EOF
+{ "core": "$CORE_URL", "token": "$TOKEN", "backend": "http://127.0.0.1:8080", "name": "$NAME",
+  "workspace": "$WORKSPACE", "tools": $TOOLS }
 EOF
-umask 022
+)
 
-# ---------- 8. services ----------
+# ---------- 10. services ----------
 if [ "$SERVICES" = 1 ]; then
   say "Creating systemd user services"
   UD="$HOME/.config/systemd/user"; mkdir -p "$UD"
@@ -188,19 +361,21 @@ RestartSec=5
 WantedBy=default.target
 EOF
   systemctl --user daemon-reload
-  systemctl --user enable --now teknik-llama-swap.service teknik-node.service
+  systemctl --user enable teknik-llama-swap.service teknik-node.service
+  systemctl --user restart teknik-llama-swap.service teknik-node.service
   # Keep running after you log out / before you log in.
   if [ -n "$SUDO" ] || [ "$(id -u)" = 0 ]; then $SUDO loginctl enable-linger "$USER" || true; fi
   sleep 3
-  systemctl --user --no-pager --lines=3 status teknik-node.service || true
+  systemctl --user --no-pager --lines=5 status teknik-node.service || true
 fi
 
 say "Done"
 cat <<EOF
 This PC now serves Teknik AI. Check it:
-  journalctl --user -u teknik-node -f          (connection log)
+  journalctl --user -u teknik-node -f          (connection + tool log)
   journalctl --user -u teknik-llama-swap -f    (model loading)
   curl -s http://127.0.0.1:8080/v1/models      (local models)
-Config: $CONF and ~/.config/teknik/node.json
-Add a model later: rerun this with --models main,coder,fast
+Config: $CONF and $NODE_CFG
+AI tools can only touch: $WORKSPACE
+Add more later: rerun with --models main,coder,fast, --voice, --images or --all
 EOF

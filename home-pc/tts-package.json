@@ -1,0 +1,8 @@
+{
+  "name": "teknik-tts",
+  "version": "0.2.0",
+  "private": true,
+  "description": "OpenAI-compatible text to speech (Kokoro-82M on the CPU) for Teknik AI",
+  "main": "teknik-tts.js",
+  "dependencies": { "kokoro-js": "1.2.1" }
+}

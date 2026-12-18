@@ -1,96 +1,338 @@
 #!/usr/bin/env node
 'use strict';
 // teknik-node: runs on the home PC. Dials OUT to Teknik Core over a WebSocket and
-// answers requests using the local model server (llama-swap). No open ports needed.
+//  1. answers model requests using the local model server (llama-swap), and
+//  2. runs PC tools (shell, read/write/list files) inside a workspace folder.
+// No open ports needed. Protocol: docs/contracts.md section 10.
 //
-// Config: ~/.config/teknik/node.json  {"core":"https://ai.teknik.sh","token":"tn_...","backend":"http://127.0.0.1:8080","name":"home-pc"}
-// or env TEKNIK_CORE / TEKNIK_NODE_TOKEN / TEKNIK_BACKEND / TEKNIK_NODE_NAME.
+// Config: ~/.config/teknik/node.json
+//   {"core":"https://ai.teknik.sh","token":"tn_...","backend":"http://127.0.0.1:8080",
+//    "name":"home-pc","workspace":"~/TeknikWork","tools":true}
+// or env TEKNIK_CORE / TEKNIK_NODE_TOKEN / TEKNIK_BACKEND / TEKNIK_NODE_NAME / TEKNIK_WORKSPACE / TEKNIK_TOOLS.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const WebSocket = require('ws');
+const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.1.0';
-const cfgFile = process.env.TEKNIK_NODE_CONFIG || path.join(os.homedir(), '.config', 'teknik', 'node.json');
-const fileCfg = fs.existsSync(cfgFile) ? JSON.parse(fs.readFileSync(cfgFile, 'utf8')) : {};
-const cfg = {
-  core: (process.env.TEKNIK_CORE || fileCfg.core || 'https://ai.teknik.sh').replace(/\/$/, ''),
-  token: process.env.TEKNIK_NODE_TOKEN || fileCfg.token,
-  backend: (process.env.TEKNIK_BACKEND || fileCfg.backend || 'http://127.0.0.1:8080').replace(/\/$/, ''),
-  name: process.env.TEKNIK_NODE_NAME || fileCfg.name || os.hostname(),
-};
-if (!cfg.token) { console.error(`No node token. Put it in ${cfgFile} or TEKNIK_NODE_TOKEN.`); process.exit(1); }
+const VERSION = '0.2.0';
 
 // Only these paths may be called on the local backend.
-const ALLOWED = [/^\/v1\/chat\/completions$/, /^\/v1\/completions$/, /^\/v1\/embeddings$/, /^\/v1\/models$/];
+const ALLOWED = [
+  /^\/v1\/chat\/completions$/, /^\/v1\/completions$/, /^\/v1\/embeddings$/, /^\/v1\/models$/,
+  /^\/v1\/audio\/transcriptions$/, /^\/v1\/audio\/speech$/, /^\/v1\/images\/generations$/,
+];
+const FORWARD_HEADERS = ['content-type', 'accept'];
+const TOOL_NAMES = ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir'];
+const SHELL_OUTPUT_CAP = 100 * 1024;
+const READ_CAP = 200 * 1024;
+const WRITE_CAP = 10 * 1024 * 1024;
+const LIST_CAP = 500;
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
-let ws = null; let backoff = 1000; let modelTimer = null;
-const active = new Map(); // id -> AbortController
 
-async function localModels() {
-  try {
-    const r = await fetch(`${cfg.backend}/v1/models`, { signal: AbortSignal.timeout(5000) });
-    const j = await r.json();
-    return (j.data || []).map((m) => m.id);
-  } catch { return []; }
+// ---------- config ----------
+function expandHome(p) { return p && p.startsWith('~') ? path.join(os.homedir(), p.slice(1)) : p; }
+
+function loadConfig() {
+  const cfgFile = process.env.TEKNIK_NODE_CONFIG || path.join(os.homedir(), '.config', 'teknik', 'node.json');
+  const fileCfg = fs.existsSync(cfgFile) ? JSON.parse(fs.readFileSync(cfgFile, 'utf8')) : {};
+  const toolsEnv = process.env.TEKNIK_TOOLS;
+  return {
+    cfgFile,
+    core: (process.env.TEKNIK_CORE || fileCfg.core || 'https://ai.teknik.sh').replace(/\/$/, ''),
+    token: process.env.TEKNIK_NODE_TOKEN || fileCfg.token,
+    backend: (process.env.TEKNIK_BACKEND || fileCfg.backend || 'http://127.0.0.1:8080').replace(/\/$/, ''),
+    name: process.env.TEKNIK_NODE_NAME || fileCfg.name || os.hostname(),
+    workspace: path.resolve(expandHome(process.env.TEKNIK_WORKSPACE || fileCfg.workspace || '~/TeknikWork')),
+    tools: toolsEnv !== undefined ? !/^(0|false|no|off)$/i.test(toolsEnv) : fileCfg.tools !== false,
+    sandbox: process.env.TEKNIK_SANDBOX || fileCfg.sandbox || 'auto', // auto | bwrap | none
+  };
 }
 
-function send(msg) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); }
+// ---------- workspace containment ----------
+const inside = (p, root) => p === root || p.startsWith(root + path.sep);
 
-async function handleReq(msg) {
-  const { id } = msg;
-  if (!ALLOWED.some((re) => re.test(msg.path))) { send({ t: 'error', id, message: `path not allowed: ${msg.path}` }); return; }
-  const ac = new AbortController();
-  active.set(id, ac);
-  try {
-    const r = await fetch(cfg.backend + msg.path, {
-      method: msg.method, signal: ac.signal,
-      headers: { 'content-type': 'application/json' },
-      body: msg.body ? Buffer.from(msg.body, 'base64') : undefined,
+function deepestExisting(p) {
+  let cur = p;
+  while (!fs.existsSync(cur)) {
+    const up = path.dirname(cur);
+    if (up === cur) break;
+    cur = up;
+  }
+  return cur;
+}
+
+// Resolve a tool path to an absolute path that is guaranteed to stay inside the workspace,
+// following symlinks. Throws with a readable message otherwise.
+function resolveInside(wsReal, p, { mustExist = false } = {}) {
+  if (p === undefined || p === null || p === '') p = '.';
+  if (typeof p !== 'string') throw new Error('path must be a string');
+  if (p.includes('\0')) throw new Error('path contains a NUL byte');
+  const full = path.resolve(wsReal, expandHome(p));
+  if (!inside(full, wsReal)) throw new Error(`path is outside the workspace (${wsReal}): ${p}`);
+  if (fs.existsSync(full)) {
+    const real = fs.realpathSync(full);
+    if (!inside(real, wsReal)) throw new Error(`path leads outside the workspace through a symlink: ${p}`);
+    return real;
+  }
+  // A dangling symlink at the target itself: refuse rather than write through it.
+  try { if (fs.lstatSync(full).isSymbolicLink()) throw new Error(`path is a dangling symlink: ${p}`); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  if (mustExist) throw new Error(`no such file or folder: ${p}`);
+  const anc = fs.realpathSync(deepestExisting(full));
+  if (!inside(anc, wsReal)) throw new Error(`path leads outside the workspace through a symlink: ${p}`);
+  return full;
+}
+
+// ---------- sandbox ----------
+function findOnPath(bin) {
+  for (const dir of (process.env.PATH || '').split(':')) {
+    const f = path.join(dir || '.', bin);
+    try { fs.accessSync(f, fs.constants.X_OK); return f; } catch { /* next */ }
+  }
+  return null;
+}
+
+// bubblewrap arguments: whole filesystem read-only, workspace read-write, private /tmp,
+// own PID namespace (so killing bwrap kills everything), network kept.
+function bwrapArgs(bwrap, wsReal, command) {
+  return [bwrap, [
+    '--ro-bind', '/', '/',
+    '--dev', '/dev',
+    '--proc', '/proc',
+    '--tmpfs', '/tmp',
+    '--bind', wsReal, wsReal,
+    '--chdir', wsReal,
+    '--unshare-pid',
+    '--die-with-parent',
+    '--new-session',
+    '--setenv', 'TEKNIK_SANDBOX', 'bwrap',
+    'bash', '-lc', command,
+  ]];
+}
+
+function detectSandbox(mode, wsReal) {
+  if (mode === 'none') return { kind: 'none' };
+  const bwrap = findOnPath('bwrap');
+  if (!bwrap) {
+    if (mode === 'bwrap') log('sandbox "bwrap" requested but bwrap is not installed; refusing to run shell commands');
+    return mode === 'bwrap' ? { kind: 'broken' } : { kind: 'none' };
+  }
+  const [cmd, args] = bwrapArgs(bwrap, wsReal, 'true');
+  const probe = spawnSync(cmd, args, { timeout: 10000 });
+  if (probe.status === 0) return { kind: 'bwrap', bin: bwrap };
+  log(`bwrap is installed but failed a test run (${(probe.stderr || '').toString().trim() || probe.error}); ` +
+    'on Ubuntu 24.04 this is the AppArmor user-namespace restriction.');
+  return mode === 'bwrap' ? { kind: 'broken' } : { kind: 'none' };
+}
+
+// ---------- tools ----------
+function runShell(state, { command, timeout_s }) {
+  if (typeof command !== 'string' || !command.trim()) return Promise.reject(new Error('command is required'));
+  if (state.sandbox.kind === 'broken') return Promise.reject(new Error('the sandbox is not working on this PC, so shell commands are disabled'));
+  const timeout = Math.min(Math.max(Number(timeout_s) || 120, 1), 600);
+  let cmd; let args;
+  if (state.sandbox.kind === 'bwrap') [cmd, args] = bwrapArgs(state.sandbox.bin, state.wsReal, command);
+  else { cmd = 'bash'; args = ['-lc', command]; }
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { cwd: state.wsReal, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TEKNIK_WORKSPACE: state.wsReal } });
+    let out = ''; let size = 0; let truncated = false; let timedOut = false;
+    const take = (d) => {
+      size += d.length;
+      if (out.length < SHELL_OUTPUT_CAP) out += d.toString('utf8').slice(0, SHELL_OUTPUT_CAP - out.length);
+      if (size > SHELL_OUTPUT_CAP) truncated = true;
+    };
+    child.stdout.on('data', take);
+    child.stderr.on('data', take);
+    const killGroup = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* gone */ } } };
+    const timer = setTimeout(() => { timedOut = true; killGroup(); }, timeout * 1000);
+    state.running.add(killGroup);
+    child.on('error', (e) => { clearTimeout(timer); state.running.delete(killGroup); reject(e); });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      state.running.delete(killGroup);
+      const head = [
+        timedOut ? `timed out after ${timeout}s (killed)` : `exit code: ${code === null ? `killed by ${signal}` : code}`,
+        state.sandbox.kind === 'bwrap' ? 'sandbox: bwrap' : 'sandbox: none',
+      ];
+      if (truncated) head.push(`output truncated to ${SHELL_OUTPUT_CAP} of ${size} bytes`);
+      resolve(`${head.join('\n')}\n--- output ---\n${out}`);
     });
-    send({ t: 'head', id, status: r.status, headers: { 'content-type': r.headers.get('content-type') || 'application/json' } });
-    for await (const chunk of r.body) {
-      if (ac.signal.aborted) break;
-      send({ t: 'chunk', id, data: Buffer.from(chunk).toString('base64') });
-    }
-    send({ t: 'end', id });
-  } catch (e) {
-    if (!ac.signal.aborted) send({ t: 'error', id, message: `local model server: ${e.cause ? e.cause.message || e.cause.code : e.message}` });
-  } finally {
-    active.delete(id);
+  });
+}
+
+function looksBinary(buf) {
+  const n = Math.min(buf.length, 8192);
+  for (let i = 0; i < n; i++) if (buf[i] === 0) return true;
+  return false;
+}
+
+function readFile(state, { path: p }) {
+  const full = resolveInside(state.wsReal, p, { mustExist: true });
+  const st = fs.statSync(full);
+  if (st.isDirectory()) throw new Error(`${p} is a folder, use pc_list_dir`);
+  if (!st.isFile()) throw new Error(`${p} is not a regular file`);
+  const fd = fs.openSync(full, 'r');
+  try {
+    const buf = Buffer.alloc(Math.min(st.size, READ_CAP));
+    fs.readSync(fd, buf, 0, buf.length, 0);
+    if (looksBinary(buf)) return `${p} looks like a binary file (${st.size} bytes), so its contents are not shown.`;
+    let text = buf.toString('utf8');
+    if (st.size > READ_CAP) text += `\n\n[truncated: showed the first ${READ_CAP} of ${st.size} bytes]`;
+    return text;
+  } finally { fs.closeSync(fd); }
+}
+
+function writeFile(state, { path: p, content }) {
+  if (typeof content !== 'string') throw new Error('content must be a string');
+  if (Buffer.byteLength(content) > WRITE_CAP) throw new Error(`content is larger than ${WRITE_CAP} bytes`);
+  if (!p) throw new Error('path is required');
+  const full = resolveInside(state.wsReal, p);
+  if (fs.existsSync(full) && fs.statSync(full).isDirectory()) throw new Error(`${p} is a folder`);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  // Re-check after creating parents (nothing may have swapped a folder for a symlink meanwhile).
+  if (!inside(fs.realpathSync(path.dirname(full)), state.wsReal)) throw new Error('path left the workspace');
+  fs.writeFileSync(full, content);
+  return `wrote ${Buffer.byteLength(content)} bytes to ${path.relative(state.wsReal, full) || '.'}`;
+}
+
+function listDir(state, { path: p }) {
+  const full = resolveInside(state.wsReal, p, { mustExist: true });
+  if (!fs.statSync(full).isDirectory()) throw new Error(`${p} is not a folder`);
+  const entries = fs.readdirSync(full, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  const rel = path.relative(state.wsReal, full) || '.';
+  const lines = [`${rel}/ (${entries.length} entries)`];
+  for (const e of entries.slice(0, LIST_CAP)) {
+    const fp = path.join(full, e.name);
+    if (e.isDirectory()) lines.push(`dir   ${e.name}/`);
+    else if (e.isSymbolicLink()) { let t = '?'; try { t = fs.readlinkSync(fp); } catch { /* ignore */ } lines.push(`link  ${e.name} -> ${t}`); }
+    else { let size = 0; try { size = fs.statSync(fp).size; } catch { /* ignore */ } lines.push(`file  ${e.name}  ${size} bytes`); }
+  }
+  if (entries.length > LIST_CAP) lines.push(`[${entries.length - LIST_CAP} more not shown]`);
+  return lines.join('\n');
+}
+
+async function runTool(state, name, args) {
+  if (!state.tools) throw new Error('tools are turned off on this PC');
+  args = args && typeof args === 'object' ? args : {};
+  switch (name) {
+    case 'pc_shell': return runShell(state, args);
+    case 'pc_read_file': return readFile(state, args);
+    case 'pc_write_file': return writeFile(state, args);
+    case 'pc_list_dir': return listDir(state, args);
+    default: throw new Error(`unknown tool: ${name}`);
   }
 }
 
-function connect() {
-  const url = cfg.core.replace(/^http/, 'ws') + '/node/connect';
-  ws = new WebSocket(url, { headers: { authorization: `Bearer ${cfg.token}` }, maxPayload: 64 * 1024 * 1024 });
-  ws.on('open', async () => {
-    backoff = 1000;
-    const models = await localModels();
-    log(`connected to ${cfg.core} as "${cfg.name}", models: ${models.join(', ') || '(none yet: is llama-swap running?)'}`);
-    send({ t: 'hello', name: cfg.name, version: VERSION, models });
-    clearInterval(modelTimer);
-    modelTimer = setInterval(async () => send({ t: 'models', models: await localModels() }), 30000);
+// ---------- connection ----------
+function main() {
+  const WebSocket = require('ws');
+  const cfg = loadConfig();
+  if (!cfg.token) { console.error(`No node token. Put it in ${cfg.cfgFile} or TEKNIK_NODE_TOKEN.`); process.exit(1); }
+
+  fs.mkdirSync(cfg.workspace, { recursive: true });
+  const wsReal = fs.realpathSync(cfg.workspace);
+  const state = { wsReal, tools: cfg.tools, sandbox: cfg.tools ? detectSandbox(cfg.sandbox, wsReal) : { kind: 'none' }, running: new Set() };
+  const capabilities = {
+    tools: cfg.tools ? TOOL_NAMES : [],
+    workspace: wsReal,
+    sandbox: state.sandbox.kind === 'bwrap' ? 'bwrap' : 'none',
+  };
+  log(`teknik-node ${VERSION}: workspace ${wsReal}, tools ${cfg.tools ? 'on' : 'off'}, sandbox ${state.sandbox.kind}`);
+
+  let ws = null; let backoff = 1000; let modelTimer = null;
+  const active = new Map(); // id -> AbortController
+
+  async function localModels() {
+    try {
+      const r = await fetch(`${cfg.backend}/v1/models`, { signal: AbortSignal.timeout(5000) });
+      const j = await r.json();
+      return (j.data || []).map((m) => m.id);
+    } catch { return []; }
+  }
+
+  function send(msg) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); }
+
+  async function handleReq(msg) {
+    const { id } = msg;
+    if (!ALLOWED.some((re) => re.test(msg.path))) { send({ t: 'error', id, message: `path not allowed: ${msg.path}` }); return; }
+    const ac = new AbortController();
+    active.set(id, ac);
+    const headers = {};
+    const inHeaders = msg.headers || {};
+    for (const [k, v] of Object.entries(inHeaders)) if (FORWARD_HEADERS.includes(k.toLowerCase()) && typeof v === 'string') headers[k.toLowerCase()] = v;
+    if (!headers['content-type'] && msg.body) headers['content-type'] = 'application/json';
+    try {
+      const r = await fetch(cfg.backend + msg.path, {
+        method: msg.method, signal: ac.signal, headers,
+        body: msg.body ? Buffer.from(msg.body, 'base64') : undefined,
+      });
+      send({ t: 'head', id, status: r.status, headers: { 'content-type': r.headers.get('content-type') || 'application/json' } });
+      if (r.body) {
+        for await (const chunk of r.body) {
+          if (ac.signal.aborted) break;
+          send({ t: 'chunk', id, data: Buffer.from(chunk).toString('base64') });
+        }
+      }
+      send({ t: 'end', id });
+    } catch (e) {
+      if (!ac.signal.aborted) send({ t: 'error', id, message: `local model server: ${e.cause ? e.cause.message || e.cause.code : e.message}` });
+    } finally {
+      active.delete(id);
+    }
+  }
+
+  async function handleTool(msg) {
+    const { id, name } = msg;
+    const t0 = Date.now();
+    try {
+      if (!capabilities.tools.includes(name)) throw new Error(`tool not available on this PC: ${name}`);
+      const result = await runTool(state, name, msg.args);
+      log(`tool ${name} ok (${Date.now() - t0} ms)`);
+      send({ t: 'tool_result', id, ok: true, result: String(result) });
+    } catch (e) {
+      log(`tool ${name} failed: ${e.message}`);
+      send({ t: 'tool_result', id, ok: false, result: '', error: e.message });
+    }
+  }
+
+  function connect() {
+    const url = cfg.core.replace(/^http/, 'ws') + '/node/connect';
+    ws = new WebSocket(url, { headers: { authorization: `Bearer ${cfg.token}` }, maxPayload: 64 * 1024 * 1024 });
+    ws.on('open', async () => {
+      backoff = 1000;
+      const models = await localModels();
+      log(`connected to ${cfg.core} as "${cfg.name}", models: ${models.join(', ') || '(none yet: is llama-swap running?)'}`);
+      send({ t: 'hello', name: cfg.name, version: VERSION, models, capabilities });
+      clearInterval(modelTimer);
+      modelTimer = setInterval(async () => send({ t: 'models', models: await localModels() }), 30000);
+    });
+    ws.on('message', (raw) => {
+      let msg; try { msg = JSON.parse(raw); } catch { return; }
+      if (msg.t === 'req') handleReq(msg);
+      else if (msg.t === 'tool') handleTool(msg);
+      else if (msg.t === 'cancel') { const ac = active.get(msg.id); if (ac) ac.abort(); }
+    });
+    ws.on('unexpected-response', (req, res) => {
+      log(`core refused the connection: HTTP ${res.statusCode}${res.statusCode === 401 ? ' (bad or revoked node token)' : ''}`);
+    });
+    ws.on('close', (code) => {
+      clearInterval(modelTimer);
+      for (const ac of active.values()) ac.abort();
+      active.clear();
+      log(`disconnected (${code}), retrying in ${Math.round(backoff / 1000)}s`);
+      setTimeout(connect, backoff);
+      backoff = Math.min(backoff * 2, 60000);
+    });
+    ws.on('error', (e) => log('socket error:', e.message));
+  }
+
+  connect();
+  process.on('SIGTERM', () => {
+    for (const kill of state.running) kill();
+    if (ws) ws.close(1000);
+    process.exit(0);
   });
-  ws.on('message', (raw) => {
-    let msg; try { msg = JSON.parse(raw); } catch { return; }
-    if (msg.t === 'req') handleReq(msg);
-    else if (msg.t === 'cancel') { const ac = active.get(msg.id); if (ac) ac.abort(); }
-  });
-  ws.on('unexpected-response', (req, res) => {
-    log(`core refused the connection: HTTP ${res.statusCode}${res.statusCode === 401 ? ' (bad or revoked node token)' : ''}`);
-  });
-  ws.on('close', (code) => {
-    clearInterval(modelTimer);
-    for (const ac of active.values()) ac.abort();
-    active.clear();
-    log(`disconnected (${code}), retrying in ${Math.round(backoff / 1000)}s`);
-    setTimeout(connect, backoff);
-    backoff = Math.min(backoff * 2, 60000);
-  });
-  ws.on('error', (e) => log('socket error:', e.message));
 }
 
-connect();
-process.on('SIGTERM', () => { if (ws) ws.close(1000); process.exit(0); });
+if (require.main === module) main();
+module.exports = { resolveInside, bwrapArgs, detectSandbox, runTool, looksBinary, ALLOWED, VERSION };
