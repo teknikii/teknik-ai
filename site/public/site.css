@@ -330,3 +330,8 @@ table.diff tr.del .tx { background: var(--del); } table.diff tr.del .ln { backgr
 table.diff tr.hunk td { background: var(--hunk); color: var(--muted); padding-top: 4px; padding-bottom: 4px; }
 table.diff tr.meta .tx { color: var(--muted); font-style: italic; }
 .diff-empty { padding: 16px; color: var(--muted); font-size: 14px; }
+
+/* Teknik logomark: one SVG shape, tinted with CSS (change --logo to recolor). */
+.logo-mark { display: inline-block; width: 30px; aspect-ratio: 129.9 / 111.6; background: var(--logo, var(--accent)); -webkit-mask: url(/static/img/logo.svg) center / contain no-repeat; mask: url(/static/img/logo.svg) center / contain no-repeat; flex: none; }
+.logo-mark.small { width: 22px; }
+.logo-mark.big { width: 64px; }

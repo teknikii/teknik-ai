@@ -58,7 +58,7 @@ ${extraHead}
 <a class="skip" href="#main">Skip to content</a>
 <header class="site-header">
   <div class="wrap header-row">
-    <a class="brand" href="/" aria-label="Teknik home"><img src="/static/img/favicon.svg" alt="" width="28" height="28"><span>Teknik</span></a>
+    <a class="brand" href="/" aria-label="Teknik home"><span class="logo-mark" aria-hidden="true"></span><span>Teknik</span></a>
     <nav class="nav" id="site-nav" aria-label="Main">${nav}</nav>
     <a class="gh-link" href="https://github.com/teknikii" rel="noopener">${ICONS.github}<span>GitHub</span></a>
     <button class="menu-btn" type="button" aria-label="Menu" aria-controls="site-nav" aria-expanded="false">${ICONS.menu}</button>
@@ -69,7 +69,7 @@ ${body}
 </main>
 <footer class="site-footer">
   <div class="wrap footer-row">
-    <div class="footer-brand"><img src="/static/img/favicon.svg" alt="" width="22" height="22"><span>Teknik</span></div>
+    <div class="footer-brand"><span class="logo-mark small" aria-hidden="true"></span><span>Teknik</span></div>
     <p>Open source under the MIT license. Bring your own AI: your API key or your own local model.</p>
     <nav aria-label="Footer"><a href="/tools">Tools</a><a href="/docs">Docs</a><a href="/code">Code</a><a href="/download">Download</a><a href="/cloud">Cloud</a><a href="https://github.com/teknikii" rel="noopener">GitHub</a></nav>
   </div>

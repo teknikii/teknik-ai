@@ -31,6 +31,7 @@ opposite: one repo, one API, one install, one set of apps that share history, me
 5. **Extend, don't fork.** Plugins, MCP servers and providers are the extension points, not new apps.
 6. **Safe by default.** Anything that acts on a computer needs approval unless the owner turns it off; sandboxed.
 7. **Copy style:** no emojis and no em dashes in UI copy or docs. Teknik look: dark `#0b0e0f`, teal `#4fc3ad`.
+8. **Logo:** only the original Teknik logomark from `brand/teknik-logo.svg`, one color via CSS mask (`.logo-mark`, `--logo` to recolor). Original two-tone colors for reference: green `#06cea8`, navy `#2b3659`.
 
 ---
 
@@ -51,6 +52,7 @@ opposite: one repo, one API, one install, one set of apps that share history, me
 | 2026-12-18 | teknik.sh gets a **GitHub-style code browser** on the site itself, not just GitHub links. |
 | 2026-12-18 | Repo `teknikii/teknik-ai` made **public**. |
 | 2026-12-18 | **Direction: BYO AI for everyone, self-hostable, one non-fragmented ecosystem.** |
+| 2026-12-18 | **Logo = the original Teknik logomark** (two interlocking hooks, from the old site's `teknik.svg`), used as a single-color SVG tinted with CSS (`brand/teknik-logo.svg`, `fill="currentColor"`). No white-circle version. App icons: teal mark on the dark Teknik background. Never invent a new mark. |
 
 ---
 

@@ -159,7 +159,7 @@ export class TurnView {
   constructor({ onSpeak, onApproval } = {}) {
     this.onSpeak = onSpeak; this.onApproval = onApproval;
     this.root = el('div', { class: 'msg msg-assistant' });
-    this.avatar = el('div', { class: 'avatar' }, el('img', { src: '/icons/favicon.svg', alt: '' }));
+    this.avatar = el('div', { class: 'avatar' }, el('span', { class: 'logo-mark', 'aria-hidden': 'true' }));
     this.body = el('div', { class: 'turn' });
     this.root.append(this.avatar, this.body);
     this.tools = new Map();

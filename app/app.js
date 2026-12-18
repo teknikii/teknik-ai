@@ -312,7 +312,7 @@ function renderEmpty() {
   const hour = new Date().getHours();
   const greet = hour < 5 ? 'Up late?' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   ui.thread.replaceChildren(el('div', { class: 'empty' },
-    el('div', { class: 'empty-mark' }, el('img', { src: '/icons/favicon.svg', alt: '' })),
+    el('div', { class: 'empty-mark' }, el('span', { class: 'logo-mark', 'aria-hidden': 'true' })),
     el('h1', { text: greet }),
     el('p', { text: 'What should we work on?' }),
     chips));

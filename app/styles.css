@@ -470,3 +470,10 @@ body.local-mode [data-core-only], body:not(.local-mode) [data-local-only] { disp
   .setup-alt { flex-direction: column; align-items: stretch; }
 }
 .notice.cors-help { display: block; }
+
+/* Teknik logomark: one SVG shape, tinted with CSS (change --logo to recolor). */
+.logo-mark { display: inline-block; width: 28px; aspect-ratio: 129.9 / 111.6; background: var(--logo, var(--accent)); -webkit-mask: url(/icons/logo.svg) center / contain no-repeat; mask: url(/icons/logo.svg) center / contain no-repeat; flex: none; }
+.login-logo .logo-mark { width: 56px; }
+.avatar .logo-mark { width: 18px; }
+.empty-mark .logo-mark { width: 34px; }
+.brand .logo-mark { width: 28px; }

@@ -13,7 +13,7 @@
     html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
     main { min-height: 100%; display: grid; place-items: center; padding: max(24px, env(safe-area-inset-top)) 16px 24px; }
     .card { width: 100%; max-width: 420px; background: var(--panel); border: 1px solid var(--border); border-radius: 24px; padding: 28px; }
-    .logo { width: 56px; height: 56px; border-radius: 16px; display: block; margin-bottom: 16px; }
+    .logo { width: 60px; aspect-ratio: 129.9 / 111.6; display: block; margin-bottom: 16px; background: var(--accent); -webkit-mask: url(logo.svg) center / contain no-repeat; mask: url(logo.svg) center / contain no-repeat; }
     h1 { font-size: 22px; margin: 0 0 6px; }
     p { margin: 0 0 18px; color: var(--muted); }
     label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
@@ -32,7 +32,7 @@
 <body>
   <main>
     <form class="card" id="form" autocomplete="off">
-      <img class="logo" src="icons/icon-192.png" alt="">
+      <span class="logo" aria-hidden="true"></span>
       <h1>Connect to your Teknik Core</h1>
       <p>Enter the address of the Teknik Core you want to use. You can change it later from the Teknik menu.</p>
       <label for="url">Core address</label>

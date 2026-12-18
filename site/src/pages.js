@@ -202,7 +202,7 @@ function cloud() {
 
 function chat() {
   const body = `<section class="placeholder">
-  <img src="/static/img/favicon.svg" alt="" width="56" height="56">
+  <span class="logo-mark big" aria-hidden="true"></span>
   <h1>Teknik Chat in your browser</h1>
   <p>A chat app that calls your own AI straight from this page, with your key kept in your browser. Open it at chat.teknik.sh.</p>
   <div class="cta-row"><a class="btn primary" href="/tools/chat">What it does</a><a class="btn" href="/tools/core">Self-host instead</a></div>
