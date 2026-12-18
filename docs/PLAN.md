@@ -54,6 +54,7 @@ opposite: one repo, one API, one install, one set of apps that share history, me
 | 2026-12-18 | **Direction: BYO AI for everyone, self-hostable, one non-fragmented ecosystem.** |
 | 2026-12-18 | **Teknik Code approved:** desktop editor on **Tauri 2 + CodeMirror 6** (docs/code-editor.md), terminal agent = **OpenCode + our MIT plugin** (docs/code-cli.md), not a fork. |
 | 2026-12-18 | **Go on Phase 4** (MCP, plugins, Projects), **download page** with real builds, **two-factor login** for Core. Android ships as a signed arm64 release APK. |
+| 2026-12-18 | **Teknik Crew** (owner's name idea): the "Grokbot" is NOT a chat-platform bot; it lives in the Teknik app/desktop as a crew of persistent named AI agents (Luna Crew concepts: names, faces, memory, routines, hand-offs, approvals; but in Teknik style: original geometric faces from the logomark language, teal on dark, no Luna look). **Duet** = what the crew does proactively: daily briefs, watching email + calendar (Gmail + Google Calendar, any IMAP + CalDAV, Microsoft 365), drafting (never sending without OK), push notifications. |
 | 2026-12-18 | **Logo = the original Teknik logomark** (two interlocking hooks, from the old site's `teknik.svg`), used as a single-color SVG tinted with CSS (`brand/teknik-logo.svg`, `fill="currentColor"`). No white-circle version. App icons: teal mark on the dark Teknik background. Never invent a new mark. |
 
 ---
@@ -213,6 +214,14 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Health monitoring of teknik-ai, teknik-site, searxng; error reporting.
 - Security review of the tool loop, fetch_url SSRF guard, sandbox, and the code browser.
 - **Done when:** a written threat model and all items closed.
+
+### Phase 11: Teknik Crew + Duet (approved 2026-12-18, in progress)
+- Crew members in Core: name, face, job/personality, model (any provider), own notes + shared memory, allowed tools, routines, hand-offs, group chat with the crew. Same in app, desktop and phone.
+- Task board with approvals (Refuse / Allow once / Always allow), every outward action (sending email, accepting invites) needs approval unless always-allowed.
+- Connectors: Gmail + Google Calendar (OAuth), any IMAP/SMTP + CalDAV (app passwords), Microsoft 365 (Graph OAuth). Each self-hoster registers their own OAuth apps (docs).
+- Watchers: new mail / upcoming events / schedule triggers wake a crew member. Daily brief (calendar, important mail, news, open tasks).
+- Push notifications: Web Push to the installed app (iPhone/Android/desktop) and native notifications in the desktop app.
+- **Done when:** a crew member sends a morning brief to the owner's phone, drafts replies to new mail for approval, and answers in a group chat with hand-offs.
 
 ### Phase 9: Teknik Cloud (later, owner's call)
 - Hosted storage and sync for Teknik tools (the old Cloud backend and data are preserved on `:3000`).
