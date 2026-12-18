@@ -80,7 +80,7 @@ Ryzen 5800X3D, 64 GB RAM, Linux) has **not been connected yet**.
 | `extension/` | Teknik for Chrome: side panel, page context, screenshots, approvals, Core or own-AI mode | Built, zip at `/install/teknik-chrome.zip` |
 | `node/` | teknik-node: runs on the PC, dials out to Core, proxies models, runs PC tools in bubblewrap | Tested here, not yet on the real PC |
 | `home-pc/` | `install.sh` (llama.cpp Vulkan, llama-swap, models, voice, images, services), `code.sh` (Teknik Code CLI = OpenCode configured for Teknik), `teknik-tts.js` | Never run on x86_64 yet |
-| `desktop/` | Tauri 2 wrapper for Windows, macOS, Linux, Android + `.github/workflows/apps.yml` | First CI run 2026-12-18: macOS, Linux, Android built; Windows pending |
+| `desktop/` | Tauri 2 wrapper for Windows, macOS, Linux, Android + `.github/workflows/apps.yml` | First CI run 2026-12-18: all 4 built (Windows needed one re-run after a GitHub download blip while bundling NSIS) |
 | `site/` | teknik.sh site + code browser + nginx block + sync cron | Live |
 | `migrations/` | Postgres schema 001-003 | Applied |
 | `packages/providers/` | The one provider layer (OpenAI-compatible + Anthropic) used by app, extension and core | Live |
@@ -130,7 +130,7 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
 | G2 | VRAM tuning (`--n-cpu-moe`, ctx) is calculated, not measured | OOM or slow | Measure on the PC, update defaults |
 | G3 | Image generation never executed (no GPU here) | tool may fail | Test on the PC |
 | G4 | bwrap on Ubuntu 24.04 needs an AppArmor profile (installer adds it) | PC tools run unsandboxed if it fails; node reports `sandbox:'none'` | App should warn when sandbox is `none` |
-| G5 | Native apps never compiled before the first CI run | build fixes likely | Watch the run, fix, iterate |
+| G5 | ~~Native apps never compiled~~ First run 2026-12-18 built Windows, macOS, Linux, Android (run 50394924705). Unsigned (macOS Gatekeeper, Windows SmartScreen), Android debug-signed | not yet installed on a real device | owner tests; add retries for bundler downloads; signing in Phase 7 |
 | G6 | ~~Provider code duplicated~~ DONE 2026-12-18: one `packages/providers`, synced into app/extension by `bin/sync-providers.sh` (test fails on drift) | | |
 | G7 | ~~Core cannot use cloud providers~~ DONE 2026-12-18: `/api/providers`, keys AES-256-GCM with `TEKNIK_SECRET_KEY` (in `.env`, backed up), Anthropic via the shared layer | losing `.env` = provider keys unreadable | backups include `.env` |
 | G8 | ~~Self-hosting takes manual steps~~ DONE 2026-12-18: `curl -fsSL https://teknik.sh/install/self-host.sh \| bash` (Docker Compose: core, postgres, searxng, optional caddy) + CI | Caddy/HTTPS profile untested | test on a real VPS |
