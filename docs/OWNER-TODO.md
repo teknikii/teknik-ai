@@ -1,0 +1,33 @@
+# Owner to-do: everything that needs you, in one go
+
+Claude keeps building; this list collects every step only the owner can do. Do them in any order.
+Each item says where and what. Secrets go into `/srv/apps/teknik-ai/.env` on the server (or hand them to Claude).
+
+## At home (the PC)
+- [ ] **Home PC models.** Until the Teknik Core desktop app is ready, use the installer:
+  `curl -fsSL https://ai.teknik.sh/install/node.sh | bash -s -- --all --token <node token from secrets/keys.env>`
+  Paste any error to Claude. Then check https://ai.teknik.sh shows the PC online.
+- [ ] **Teknik Code (terminal):** `curl -fsSL https://ai.teknik.sh/install/code.sh | bash`, then `teknik-code`.
+- [ ] **Try the apps on real devices:** Windows/Mac/Linux from https://teknik.sh/download, Android APK, the Teknik Code editor build, the Chrome and Firefox extensions. Note anything that looks off.
+
+## Accounts and keys
+- [ ] **Two-factor login:** ai.teknik.sh > Settings > Security: add an authenticator app and/or a passkey, save the recovery codes.
+- [ ] **Google (Gmail + Calendar):** console.cloud.google.com > new project > enable Gmail API + Google Calendar API >
+  OAuth consent screen (External, add yourself as test user, scopes `gmail.modify` + `calendar.events`) >
+  Credentials > OAuth client "Web application", redirect `https://ai.teknik.sh/api/connectors/oauth/google/callback`.
+  Give Claude `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+- [ ] **Microsoft 365 / Outlook:** entra.microsoft.com > App registrations > New (accounts in any org + personal) >
+  Web redirect `https://ai.teknik.sh/api/connectors/oauth/microsoft/callback` > Certificates & secrets: new client secret >
+  API permissions (delegated Graph): `offline_access openid email User.Read Mail.ReadWrite Mail.Send Calendars.ReadWrite`.
+  Give Claude `MS_CLIENT_ID` and `MS_CLIENT_SECRET`.
+- [ ] **Push notifications on iPhone:** add ai.teknik.sh to the Home Screen (Share > Add to Home Screen), open it from there, Settings > Connections > enable notifications.
+
+## Decisions (no rush)
+- [ ] **iPhone native app:** Apple Developer account ($99/year) for TestFlight/App Store, or stay with the installed web app.
+- [ ] **Code signing:** Windows certificate and Apple notarization, so installers stop showing "unknown publisher" warnings.
+- [ ] **Store listings:** Chrome Web Store developer account ($5 once) and Firefox Add-ons (free) to publish the extension.
+- [ ] **Teknik Cloud:** what it should be (hosted storage/sync, hosted Core) and whether it is paid.
+- [ ] **Offsite backups:** the server's offsite backup is paused (disk space); Teknik backups are local only until it resumes.
+
+## Done (for reference)
+- Web password set (Waddles2017), API key and node token in `secrets/keys.env`.

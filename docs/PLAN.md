@@ -246,7 +246,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 5. Commit with the Teknik identity and push to `teknikii/teknik-ai` (public; no secrets, check `git status` for `.env`, `secrets/`, `data/`).
 6. Update this file: decisions log, section 3 state, section 4 gaps, roadmap checkboxes.
 
-## 7. Owner checklist at home
+## 7. Owner checklist (full list: docs/OWNER-TODO.md)
 
 - [ ] Run the PC installer (phase 0 command above). Paste any error to Claude.
 - [ ] Open https://ai.teknik.sh and confirm "home-pc online".
