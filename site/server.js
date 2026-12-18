@@ -8,6 +8,8 @@ const code = require('./src/code');
 const { loadRepos, cleanPath, GitError } = require('./src/git');
 const { SITE } = require('./src/layout');
 const releases = require('./src/releases');
+const extra = require('./src/extra');
+const { loadProjects, enc, codeLinks } = require('./src/projects');
 
 const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, 'public');
@@ -16,8 +18,12 @@ const PORT = Number(process.env.SITE_PORT || 3410);
 const REPOS_FILE = process.env.SITE_REPOS_FILE || path.join(ROOT, 'repos.json');
 const REPOS_DIR = process.env.SITE_REPOS_DIR || path.join(ROOT, 'data', 'repos');
 
+const PROJECTS_FILE = process.env.SITE_PROJECTS_FILE || path.join(ROOT, 'projects.json');
 let repos = loadRepos(REPOS_FILE, REPOS_DIR);
-const reload = () => { try { repos = loadRepos(REPOS_FILE, REPOS_DIR); } catch (e) { console.error('[site] repo reload', e.message); } };
+let projects = loadProjects(PROJECTS_FILE, repos);
+const reload = () => {
+  try { repos = loadRepos(REPOS_FILE, REPOS_DIR); projects = loadProjects(PROJECTS_FILE, repos); } catch (e) { console.error('[site] repo reload', e.message); }
+};
 
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 const TYPES = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2' };
@@ -59,7 +65,9 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
 })()));`;
 
 function sitemap() {
-  const urls = ['/', '/tools', ...pages.TOOLS.map((t) => `/tools/${t.slug}`), '/docs', '/download', '/code', '/cloud', '/chat', ...[...repos.keys()].map((r) => `/code/${r}`)];
+  const urls = ['/', '/tools', ...pages.TOOLS.map((t) => `/tools/${t.slug}`), '/docs', '/download', '/code', '/cloud', '/chat', '/plugins', '/roadmap', '/changelog', '/help/local-ai',
+    ...(projects ? [...projects.list.map((p) => `/code/${p.name}`), '/code/all'] : []),
+    ...[...repos.keys()].filter((r) => !projects || r !== projects.repoName).map((r) => `/code/${r}`)];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${SITE}${u}</loc></url>`).join('\n')}\n</urlset>\n`;
 }
 
@@ -85,10 +93,48 @@ async function splitRef(repo, segs) {
 let inflight = 0;
 const MAX_INFLIGHT = 12;
 
+// Old /code/teknik-ai/... URLs (before the split into projects): send each to the project that owns the
+// path, to the original of a shared copy, or to "All code" when it spans projects.
+async function legacyTarget(url, parts) {
+  const action = parts[2];
+  const rest = parts.slice(3).join('/');
+  if (!action) return '/code/all';
+  if (action === 'tree' || action === 'blob' || action === 'raw') {
+    const { ref, p } = await splitRef(projects.repo, decodeSegs(rest));
+    const cp = cleanPath(p);
+    const r = projects.route(cp);
+    if (!cp || !r) return `/code/all/${action}/${enc(ref)}${cp ? `/${enc(cp)}` : ''}`;
+    if (r.shared) return r.href;
+    if (!r.vp) return `/code/${r.slug}/tree/${enc(ref)}`;
+    return `/code/${r.slug}/${action}/${enc(ref)}/${enc(r.vp)}`;
+  }
+  if (action === 'commits') {
+    const { ref } = await splitRef(projects.repo, decodeSegs(rest));
+    const p = cleanPath(url.searchParams.get('path') || '');
+    const r = p ? projects.route(p) : null;
+    if (r && r.slug) return `/code/${r.slug}/commits/${enc(ref)}${r.vp ? `?path=${encodeURIComponent(r.vp)}` : ''}`;
+    return `/code/all/commits/${enc(ref)}${p ? `?path=${encodeURIComponent(p)}` : ''}`;
+  }
+  return `/code/all/${parts.slice(2).join('/')}${url.search}`; // pieces are still URL-encoded
+
+}
+
+// Inside a project: a path that is a shared copy redirects to the original; a path outside the project is 404.
+function projectGuard(repo, p) {
+  if (!repo.meta || !repo.meta.project) return null;
+  const real = repo.toReal(p);
+  if (real === null) throw new GitError('not part of this project');
+  return repo.sharedFor(real) ? repo.ctx.sharedHrefFor(real) : null;
+}
+
 async function handleCode(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean); // ['code', repo, action, ...]
-  if (parts.length === 1) return send(res, 200, await code.repoList(repos), { cache: 'public, max-age=60' });
-  const repo = repos.get(parts[1]);
+  if (parts.length === 1) {
+    if (projects) return send(res, 200, await code.projectList(projects, [...repos.values()].filter((r) => r.name !== projects.repoName)), { cache: 'public, max-age=60' });
+    return send(res, 200, await code.repoList(repos), { cache: 'public, max-age=60' });
+  }
+  if (projects && parts[1] === projects.repoName) return redirect(res, await legacyTarget(url, parts), 301);
+  const repo = (projects && projects.get(parts[1])) || repos.get(parts[1]);
   if (!repo) return notFound(res);
   const action = parts[2];
   const rest = parts.slice(3).join('/');
@@ -100,6 +146,8 @@ async function handleCode(req, res, url) {
   }
   if (action === 'tree' || action === 'blob') {
     const { ref, p } = await splitRef(repo, decodeSegs(rest));
+    const to = projectGuard(repo, p);
+    if (to) return redirect(res, to, 301);
     const r = action === 'tree' ? await code.treePage(repo, ref, p) : await code.blobPage(repo, ref, p);
     if (r.redirect) return redirect(res, r.redirect, 301);
     return send(res, 200, r.html, { cache: cacheFor(r) });
@@ -107,7 +155,9 @@ async function handleCode(req, res, url) {
   if (action === 'commits') {
     const segs = decodeSegs(rest);
     const { ref } = await splitRef(repo, segs);
-    const r = await code.commitsPage(repo, ref, url.searchParams.get('page'), url.searchParams.get('path') || '');
+    const hp = url.searchParams.get('path') || '';
+    if (hp) { const to = projectGuard(repo, cleanPath(hp)); if (to) return redirect(res, to, 301); }
+    const r = await code.commitsPage(repo, ref, url.searchParams.get('page'), hp);
     return send(res, 200, r.html, { cache: 'public, max-age=60' });
   }
   if (action === 'commit' && parts.length === 4) {
@@ -118,6 +168,8 @@ async function handleCode(req, res, url) {
     const { ref, p: rawP } = await splitRef(repo, decodeSegs(rest));
     const p = cleanPath(rawP);
     if (!p) return notFound(res);
+    const to = projectGuard(repo, p);
+    if (to) return redirect(res, to.replace('/blob/', '/raw/'), 301);
     const sha = await repo.resolve(ref);
     if ((await repo.objectType(sha, p)) !== 'blob') return notFound(res);
     const { size } = await repo.blobInfo(sha, p);
@@ -177,17 +229,40 @@ async function handle(req, res) {
     case '/download': return send(res, 200, pages.download(await releases.latest()), { cache: 'public, max-age=120' });
     case '/chat': res.writeHead(302, { location: 'https://chat.teknik.sh/' }); return res.end();
     case '/cloud': return send(res, 200, pages.cloud());
+    case '/help/local-ai': return send(res, 200, extra.helpLocalAi());
+    case '/changelog': case '/roadmap': case '/plugins': {
+      // Built from the mirror of the main repo (refreshed every 10 minutes by bin/sync-repos.sh).
+      const repo = repos.get('teknik-ai') || [...repos.values()][0];
+      if (!repo) return send(res, 503, pages.notFound(), { cache: 'no-store' });
+      const links = codeLinks(projects && projects.repo === repo ? projects : null, repo.name);
+      if (p === '/changelog') return send(res, 200, extra.changelog(await extra.changelogData(repo, links)));
+      if (p === '/plugins') return send(res, 200, extra.plugins(await extra.pluginsData(repo, links), SITE));
+      let md = '';
+      try { const sha = await repo.resolve(await repo.defaultBranch()); const b = await repo.blob(sha, 'docs/PLAN.md'); md = b.text || ''; } catch { md = ''; }
+      return send(res, 200, extra.roadmap(extra.parseRoadmap(md), links));
+    }
     case '/robots.txt': return text(res, 200, `User-agent: *\nAllow: /\nDisallow: /code/*/raw/\nDisallow: /code/*/archive/\nSitemap: ${SITE}/sitemap.xml\n`);
     case '/sitemap.xml': return text(res, 200, sitemap(), 'application/xml; charset=utf-8');
     case '/favicon.ico': return serveStatic(req, res, 'img/favicon-32.png') || notFound(res);
     case '/sw.js': case '/registerSW.js': case '/sw-reload.js':
       return text(res, 200, p === '/sw.js' ? KILL_SW : "navigator.serviceWorker&&navigator.serviceWorker.getRegistrations().then(r=>r.forEach(x=>x.unregister()));", 'text/javascript; charset=utf-8', 'no-cache');
     case '/healthz': return text(res, 200, 'ok', 'text/plain', 'no-cache');
+    case '/dl': return redirect(res, '/download', 302);
     case '/install/self-host.sh': {
       // The one-command server installer (lives at install/self-host.sh in the repo).
       let sh; try { sh = fs.readFileSync(path.join(__dirname, '..', 'install', 'self-host.sh'), 'utf8'); } catch { return notFound(res); }
       return text(res, 200, sh, 'text/x-shellscript; charset=utf-8', 'no-cache');
     }
+  }
+  // Downloads go through teknik.sh: /dl/<stable name> -> the file in the current release (GitHub is the backend).
+  const dl = p.match(/^\/dl\/([A-Za-z0-9._-]{1,80})$/);
+  if (dl) {
+    const name = dl[1];
+    if (!releases.KNOWN_FILES.has(name)) return notFound(res);
+    const rel = await releases.latest();
+    const asset = rel && !rel.none && rel.assets && rel.assets[name];
+    res.writeHead(302, { location: asset ? asset.url : releases.latestUrl(name), 'cache-control': 'public, max-age=120' });
+    return res.end();
   }
   if (/^\/workbox-[\w-]+\.js$/.test(p)) return text(res, 200, '', 'text/javascript; charset=utf-8', 'no-cache');
   const tool = p.match(/^\/tools\/([a-z]+)$/);

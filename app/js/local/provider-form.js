@@ -44,6 +44,7 @@ export function providerForm({ initial = null, onSave, onCancel, saveLabel = 'Sa
     } else if (local) {
       help.append(el('p', { text: (x.help || 'Your server must allow requests from this site (CORS).').replace('{ORIGIN}', location.origin) }));
       if (location.protocol === 'https:') help.append(el('p', { text: LOCAL_BROWSER_NOTE }));
+      help.append(el('p', {}, el('a', { href: 'https://teknik.sh/help/local-ai', target: '_blank', rel: 'noopener', text: "Can't connect to your local AI? Read the setup guide" })));
     } else if (x.kind === 'anthropic') {
       help.append(el('p', { text: 'Your key is stored only in this browser and sent only to Anthropic. Get one at console.anthropic.com.' }));
     } else {

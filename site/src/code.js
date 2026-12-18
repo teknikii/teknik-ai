@@ -51,19 +51,35 @@ function repoHeader(repo, active, refName) {
     ['code', 'Code', `/code/${repo.name}/tree/${enc(refName)}`, ICONS.file],
     ['commits', 'Commits', `/code/${repo.name}/commits/${enc(refName)}`, ICONS.commit],
   ];
-  const gh = repo.meta.github ? `<a class="btn small" href="https://github.com/${esc(repo.meta.github)}" rel="noopener">${ICONS.github}<span>View on GitHub</span></a>` : '';
+  const title = repo.title || repo.name;
   return `<div class="repo-head">
-  <div class="repo-title">${ICONS.folder}<a href="/code">code</a><span class="sep">/</span><a href="/code/${repo.name}"><strong>${esc(repo.name)}</strong></a><span class="badge">Public</span></div>
-  <div class="repo-actions">${gh}</div>
+  <div class="repo-title">${ICONS.folder}<a href="/code">code</a><span class="sep">/</span><a href="/code/${repo.name}"><strong>${esc(title)}</strong></a><span class="badge">${repo.meta.project ? 'Project' : 'Public'}</span></div>
 </div>
 ${repo.meta.description ? `<p class="repo-desc">${esc(repo.meta.description)}</p>` : ''}
+${projectChips(repo)}
 <nav class="repo-tabs">${tabs.map(([k, l, href, icon]) => `<a href="${href}"${k === active ? ' aria-current="page"' : ''}>${icon}<span>${l}</span></a>`).join('')}</nav>`;
+}
+
+// "Uses" and "Used by" rows for projects (links between projects instead of duplicated code).
+function projectChips(repo) {
+  if (!repo.meta.project) return '';
+  const chip = (slug) => `<a class="chip" href="/code/${esc(slug)}">${esc(repo.ctx.title(slug))}</a>`;
+  const uses = repo.uses.filter((u) => repo.ctx.bySlug.has(u));
+  const usedBy = repo.usedBy();
+  if (!uses.length && !usedBy.length) return '';
+  return `<div class="proj-links">${uses.length ? `<div class="proj-row"><span>Uses</span>${uses.map(chip).join('')}</div>` : ''}${usedBy.length ? `<div class="proj-row"><span>Used by</span>${usedBy.map(chip).join('')}</div>` : ''}</div>`;
+}
+
+// GitHub is only the backend: a small secondary link at the bottom of code pages.
+function ghFoot(repo, ref) {
+  const url = repo.githubUrl ? repo.githubUrl(ref) : (repo.meta.github ? `https://github.com/${repo.meta.github}` : null);
+  return url ? `<p class="gh-foot"><a href="${esc(url)}" rel="noopener">${ICONS.github}<span>View on GitHub</span></a></p>` : '';
 }
 
 function breadcrumbs(repo, refName, p, leafIsFile) {
   const parts = p ? p.split('/') : [];
   let acc = '';
-  const links = [`<a href="/code/${repo.name}/tree/${enc(refName)}">${esc(repo.name)}</a>`];
+  const links = [`<a href="/code/${repo.name}/tree/${enc(refName)}">${esc(repo.title || repo.name)}</a>`];
   parts.forEach((seg, i) => {
     acc = acc ? `${acc}/${seg}` : seg;
     const last = i === parts.length - 1;
@@ -91,6 +107,11 @@ function treeTable(repo, refName, p, entries) {
   }
   for (const e of entries) {
     const full = p ? `${p}/${e.name}` : e.name;
+    if (e.type === 'shared') {
+      const sh = e.shared;
+      rows.push(`<a class="tree-row shared${e.dir ? ' dir' : ''}" href="${esc(sh.href)}" title="${esc(sh.note || `Shared: the original lives in ${sh.projectName}`)}"><span class="ic">${ICONS.link || ICONS.folder}</span><span class="nm">${esc(e.name)}${e.dir ? '/' : ''} <span class="shared-tag">shared: ${esc(sh.projectName)}</span></span><span class="sz"></span></a>`);
+      continue;
+    }
     if (e.type === 'commit') {
       rows.push(`<div class="tree-row"><span class="ic">${ICONS.folder}</span><span class="nm">${esc(e.name)} <span class="muted">@ ${e.oid.slice(0, 7)}</span></span><span class="sz">submodule</span></div>`);
       continue;
@@ -132,6 +153,35 @@ async function repoList(repos) {
   return page({ title: 'Code', body, path: '/code', active: '/code', wide: true, description: 'Browse the Teknik source code.' });
 }
 
+// /code when projects.json is set: one card per project, "All code" at the bottom, then any other repos.
+async function projectList(projects, otherRepos) {
+  let head = null;
+  try { head = await projects.repo.resolve(await projects.repo.defaultBranch()); } catch { /* empty mirror */ }
+  const cards = [];
+  for (const p of projects.list) {
+    let last = null; let count = 0;
+    if (head) { try { last = await p.lastCommit(head, ''); count = await p.countCommits(head); } catch { /* no files yet */ } }
+    cards.push(`<a class="repo-card proj-card" href="/code/${p.name}">
+  <div class="repo-card-top">${ICONS.folder}<strong>${esc(p.title)}</strong></div>
+  <p>${esc(p.meta.description)}</p>
+  <div class="proj-roots">${p.roots.map((r) => `<code>${esc(r)}</code>`).join('')}</div>
+  <div class="repo-card-meta">${count ? `<span>${count} commits</span>` : ''}${last ? `<span>Updated ${ago(last.date)}</span>` : ''}${p.uses.length ? `<span>Uses ${p.uses.map((u) => esc(projects.title(u))).join(', ')}</span>` : ''}</div>
+</a>`);
+  }
+  const others = [];
+  for (const repo of otherRepos) others.push(`<a class="repo-card" href="/code/${repo.name}"><div class="repo-card-top">${ICONS.folder}<strong>${esc(repo.name)}</strong></div><p>${esc(repo.meta.description || '')}</p></a>`);
+  const body = `<section class="page-head"><h1>Code</h1><p>Every part of Teknik, browsable here with full history. One open-source codebase, MIT licensed, split into projects so you can read each one on its own. Shared code is linked, never copied.</p></section>
+<div class="repo-grid">${cards.join('')}</div>
+<section class="all-code">
+  <a class="repo-card all-card" href="/code/all">
+    <div class="repo-card-top">${ICONS.folder}<strong>All code</strong></div>
+    <p>The whole repository in one tree, exactly as it is in git. Download it as one ZIP or browse every commit.</p>
+  </a>
+</section>
+${others.length ? `<h2 class="dl-h2">Other repositories</h2><div class="repo-grid">${others.join('')}</div>` : ''}`;
+  return page({ title: 'Code', body, path: '/code', active: '/code', wide: true, description: 'Browse the Teknik source code, project by project.' });
+}
+
 async function treePage(repo, refName, rawPath) {
   const p = cleanPath(rawPath);
   const sha = await repo.resolve(refName);
@@ -146,15 +196,24 @@ async function treePage(repo, refName, rawPath) {
     const b = await repo.blob(sha, full);
     if (b.text != null) readme = isMarkdown(readmeEntry.name) ? markdownBox(repo, refName, sha, p, b.text, readmeEntry.name) : `<section class="readme"><div class="readme-head">${ICONS.file}<span>${esc(readmeEntry.name)}</span></div><pre class="plain">${esc(b.text)}</pre></section>`;
   }
+  if (!readme && !p && repo.readmeInfo) {
+    const info = repo.readmeInfo();
+    if (info) {
+      const b = await (repo.repo || repo).blob(sha, info.real).catch(() => null);
+      if (b && b.text != null) readme = markdownBox(repo, refName, sha, '', b.text, info.title).replace('<span>' + esc(info.title) + '</span>', `<a href="${esc(info.href)}">${esc(info.real)}</a>`);
+    }
+  }
   let side = '';
   if (!p) {
     const licEntry = entries.find((e) => e.type === 'blob' && /^licen[cs]e(\.md|\.txt)?$/i.test(e.name));
     const lic = licEntry ? licenseOf((await repo.blob(sha, licEntry.name)).text) : null;
     const count = await repo.countCommits(sha);
-    const cloneUrl = repo.meta.github ? `https://github.com/${repo.meta.github}.git` : '';
+    // Projects are folders of one repo, so they offer a ZIP of just their files instead of a clone URL.
+    const cloneUrl = repo.meta.github && !repo.meta.project ? `https://github.com/${repo.meta.github}.git` : '';
     side = `<aside class="repo-side">
   <h2>About</h2>
   <p>${esc(repo.meta.description || '')}</p>
+  ${repo.meta.project ? `<p class="side-item">${ICONS.folder}<span>${repo.roots.map((r) => `<code>${esc(r)}</code>`).join(' ')}</span></p>` : ''}
   ${lic ? `<p class="side-item">${ICONS.file}<a href="/code/${repo.name}/blob/${enc(refName)}/${enc(licEntry.name)}">${esc(lic)} license</a></p>` : ''}
   <p class="side-item">${ICONS.commit}<a href="/code/${repo.name}/commits/${enc(refName)}">${count} commits</a></p>
   <p class="side-item">${ICONS.branch}<span>${refs.branches.length} branch${refs.branches.length === 1 ? '' : 'es'}, ${refs.tags.length} tag${refs.tags.length === 1 ? '' : 's'}</span></p>
@@ -173,8 +232,9 @@ async function treePage(repo, refName, rawPath) {
     ${readme}
   </div>
   ${side}
-</div>`;
-  const title = p ? `${p} at ${refName} - ${repo.name}` : repo.name;
+</div>
+${ghFoot(repo, refName)}`;
+  const title = p ? `${p} at ${refName} - ${repo.title || repo.name}` : (repo.title || repo.name);
   return { html: page({ title, body, path: `/code/${repo.name}${p ? `/tree/${refName}/${p}` : ''}`, active: '/code', wide: true, description: repo.meta.description || `${repo.name} source code`, extraHead: HL_CSS, scripts: ['/static/vendor/highlight.js', '/static/vendor/marked.js', '/static/vendor/purify.js', '/static/code.js'] }), immutable: refName === sha };
 }
 
@@ -210,8 +270,9 @@ async function blobPage(repo, refName, rawPath) {
   <div class="file-head"><span class="muted">${b.text != null ? `${lines} lines, ` : ''}${fmtSize(b.size)}</span>
     <span class="file-actions">${b.text != null ? `<button class="btn small ghost copy" type="button" data-copy-from="code" aria-label="Copy file">${ICONS.copy}<span>Copy</span></button>` : ''}<a class="btn small ghost" href="${rawUrl}">Raw</a><a class="btn small ghost" href="/code/${repo.name}/commits/${enc(refName)}?path=${encodeURIComponent(p)}">History</a></span></div>
   ${content}
-</div>`;
-  return { html: page({ title: `${p} - ${repo.name}`, body, path: `/code/${repo.name}/blob/${refName}/${p}`, active: '/code', wide: true, extraHead: HL_CSS, scripts: ['/static/vendor/highlight.js', '/static/vendor/marked.js', '/static/vendor/purify.js', '/static/code.js'] }), immutable: refName === sha };
+</div>
+${ghFoot(repo, refName)}`;
+  return { html: page({ title: `${p} - ${repo.title || repo.name}`, body, path: `/code/${repo.name}/blob/${refName}/${p}`, active: '/code', wide: true, extraHead: HL_CSS, scripts: ['/static/vendor/highlight.js', '/static/vendor/marked.js', '/static/vendor/purify.js', '/static/code.js'] }), immutable: refName === sha };
 }
 
 async function commitsPage(repo, refName, pageNum, rawPath) {
@@ -231,8 +292,9 @@ async function commitsPage(repo, refName, pageNum, rawPath) {
   const body = `${repoHeader(repo, 'commits', refName)}
 <div class="toolbar">${refPicker(repo, refs, refName, 'commits', '')}${p ? `<span class="muted">History for <a href="/code/${repo.name}/blob/${enc(refName)}/${enc(p)}">${esc(p)}</a></span>` : ''}</div>
 ${list || '<p class="muted">No commits.</p>'}
-${pager}`;
-  return { html: page({ title: `Commits - ${repo.name}`, body, path: `/code/${repo.name}/commits/${refName}`, active: '/code', wide: true, scripts: ['/static/code.js'] }) };
+${pager}
+${ghFoot(repo, refName)}`;
+  return { html: page({ title: `Commits - ${repo.title || repo.name}`, body, path: `/code/${repo.name}/commits/${refName}`, active: '/code', wide: true, scripts: ['/static/code.js'] }) };
 }
 
 async function commitPage(repo, ref) {
@@ -270,9 +332,11 @@ async function commitPage(repo, ref) {
   <span class="mono">commit ${sha.slice(0, 12)}</span>${parents ? `<span>parent ${parents}</span>` : ''}
   <a class="btn small ghost" href="/code/${repo.name}/tree/${sha}">Browse files</a></div>
 </section>
-<p class="diff-summary">${c.files.length} file${c.files.length === 1 ? '' : 's'} changed, <span class="a">${add} additions</span>, <span class="d">${del} deletions</span></p>
-${c.tooBig ? '<div class="empty-file">This commit is too large to show here.</div>' : fileBlocks}`;
-  return { html: page({ title: `${c.subject} - ${repo.name}`, body, path: `/code/${repo.name}/commit/${sha}`, active: '/code', wide: true, scripts: ['/static/code.js'] }), immutable: true };
+<p class="diff-summary">${c.files.length} file${c.files.length === 1 ? '' : 's'} changed${repo.meta.project ? ` in ${esc(repo.title)}` : ''}, <span class="a">${add} additions</span>, <span class="d">${del} deletions</span></p>
+${c.otherCount ? `<p class="also-changed">Also changed ${c.otherCount} file${c.otherCount === 1 ? '' : 's'} in other projects: ${c.others.map((o) => `<a href="/code/${esc(o.slug)}/commit/${sha}">${esc(o.name)} (${o.count})</a>`).join(', ')}.</p>` : ''}
+${c.tooBig ? '<div class="empty-file">This commit is too large to show here.</div>' : fileBlocks}
+${ghFoot(repo, sha)}`;
+  return { html: page({ title: `${c.subject} - ${repo.title || repo.name}`, body, path: `/code/${repo.name}/commit/${sha}`, active: '/code', wide: true, scripts: ['/static/code.js'] }), immutable: true };
 }
 
-module.exports = { repoList, treePage, blobPage, commitsPage, commitPage, IMAGE, langOf };
+module.exports = { repoList, projectList, treePage, blobPage, commitsPage, commitPage, IMAGE, langOf };

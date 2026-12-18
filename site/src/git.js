@@ -54,6 +54,9 @@ function cleanPath(p) {
 }
 
 const SHA_RE = /^[0-9a-f]{40}$/;
+// Pathspecs are literal (":(literal)") so names with * ? [ or a leading ":" are never treated as magic.
+const literal = (p) => `:(literal)${p}`;
+const pathList = (p) => (Array.isArray(p) ? p : p ? [p] : []).map((x) => cleanPath(x)).filter(Boolean);
 
 // ---------- repo handle ----------
 class Repo {
@@ -142,29 +145,58 @@ class Repo {
     return spawn('git', ['--git-dir', this.dir, 'cat-file', 'blob', `${sha}:${p}`], { env: GIT_ENV, windowsHide: true });
   }
 
-  archiveStream(sha, prefix) {
-    return spawn('git', ['--git-dir', this.dir, 'archive', '--format=zip', `--prefix=${prefix}/`, sha], { env: GIT_ENV, windowsHide: true });
+  // `paths` (optional): only these repo paths go into the ZIP (git archive pathspecs, after the commit).
+  archiveStream(sha, prefix, paths = []) {
+    const args = ['--git-dir', this.dir, 'archive', '--format=zip', `--prefix=${prefix}/`, sha];
+    if (paths.length) args.push('--', ...paths.map(literal));
+    return spawn('git', args, { env: GIT_ENV, windowsHide: true });
   }
 
+  // `p` may be one path or a list of paths (a project's roots); always passed after "--" as literal pathspecs.
   async lastCommit(sha, p) {
-    return this._cache(`lc:${sha}:${p}`, async () => {
+    const ps = pathList(p);
+    return this._cache(`lc:${sha}:${ps.join('\0')}`, async () => {
       const args = ['log', '-1', `--format=${LOG_FMT}`, sha];
-      if (p) args.push('--', p);
+      if (ps.length) args.push('--', ...ps.map(literal));
       return parseLog(await run(this.dir, args))[0] || null;
     });
   }
 
   async commits(sha, { skip = 0, limit = 30, p = '' } = {}) {
-    return this._cache(`log:${sha}:${skip}:${limit}:${p}`, async () => {
+    const ps = pathList(p);
+    return this._cache(`log:${sha}:${skip}:${limit}:${ps.join('\0')}`, async () => {
       const args = ['log', `--format=${LOG_FMT}`, `--skip=${skip}`, `-n`, String(limit + 1), sha];
-      if (p) args.push('--', p);
+      if (ps.length) args.push('--', ...ps.map(literal));
       const list = parseLog(await run(this.dir, args));
       return { commits: list.slice(0, limit), more: list.length > limit };
     });
   }
 
-  async countCommits(sha) {
-    return this._cache(`cnt:${sha}`, async () => Number((await run(this.dir, ['rev-list', '--count', sha])).trim()));
+  async countCommits(sha, paths = []) {
+    const ps = pathList(paths);
+    return this._cache(`cnt:${sha}:${ps.join('\0')}`, async () => {
+      const args = ['rev-list', '--count', sha];
+      if (ps.length) args.push('--', ...ps.map(literal));
+      return Number((await run(this.dir, args)).trim());
+    });
+  }
+
+  // Version tags (v1.2.3), newest first, each with the commit it points at (annotated tags are peeled).
+  async versionTags() {
+    // not cached: tags change when the mirror syncs, and for-each-ref is cheap
+    const out = await run(this.dir, ['for-each-ref', 'refs/tags', '--sort=-creatordate', '--format=%(refname:short)%09%(objectname)%09%(*objectname)%09%(creatordate:unix)']);
+    return out.split('\n').filter(Boolean).map((l) => { const [name, obj, peeled, at] = l.split('\t'); return { name, sha: peeled || obj, date: new Date(Number(at) * 1000) }; })
+      .filter((t) => /^v\d+(\.\d+)*(-[\w.]+)?$/.test(t.name) && SHA_RE.test(t.sha));
+  }
+
+  // Commits reachable from `to` but not from `from` (both full SHAs), newest first, capped.
+  async range(from, to, limit = 300) {
+    if (!SHA_RE.test(to) || (from && !SHA_RE.test(from))) throw new GitError('bad range', 400);
+    return this._cache(`range:${from}:${to}:${limit}`, async () => {
+      const args = ['log', `--format=${LOG_FMT}`, '-n', String(limit + 1), '--end-of-options', from ? `${from}..${to}` : to];
+      const list = parseLog(await run(this.dir, args));
+      return { commits: list.slice(0, limit), more: list.length > limit };
+    });
   }
 
   // Full commit with parsed diff.

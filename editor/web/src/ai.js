@@ -4,7 +4,8 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { streamChat } from './providers.js';
 import { providerFrom, aiConfigured } from './settings.js';
-import { el, icon, toast, relPath } from './ui.js';
+import { el, icon, toast, relPath, dialog } from './ui.js';
+import { runProject, systemPrompt as projectSystem } from './project-ai.js';
 
 const MAX_FILE = 60000;
 
@@ -15,8 +16,10 @@ export function lastCodeBlock(text) {
 }
 
 export class AiPanel {
-  constructor({ host, editor, getSettings, getRoot, openSettings }) {
+  constructor({ host, editor, getSettings, getRoot, openSettings, adapter, openFile, onFilesChanged }) {
     this.host = host; this.editor = editor; this.getSettings = getSettings; this.getRoot = getRoot; this.openSettings = openSettings;
+    this.adapter = adapter; this.openFile = openFile; this.onFilesChanged = onFilesChanged || (() => {});
+    this.proposals = []; this.proposalCard = null; this.reviewing = null;
     this.messages = []; this.abort = null; this.mode = 'edit';
     this.label = el('span', { class: 'ai-provider' });
     this.list = el('div', { class: 'ai-messages', 'aria-live': 'polite' });
@@ -24,17 +27,22 @@ export class AiPanel {
     this.sendBtn = el('button', { class: 'btn primary icon-btn', title: 'Send', 'aria-label': 'Send', onclick: () => (this.abort ? this.stop() : this.send()) }, icon('send'));
     this.askBtn = el('button', { type: 'button', class: 'seg', text: 'Ask', 'aria-pressed': 'false', onclick: () => this.setMode('ask') });
     this.editBtn = el('button', { type: 'button', class: 'seg', text: 'Edit file', 'aria-pressed': 'true', onclick: () => this.setMode('edit') });
+    this.projectBtn = el('button', { type: 'button', class: 'seg', text: 'Project', 'aria-pressed': 'false', title: 'Let the AI read and search the project and propose edits across files', onclick: () => this.setMode('project') });
     this.input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!this.abort) this.send(); } });
     host.append(
       el('div', { class: 'panel-head' }, el('span', { class: 'panel-title', text: 'AI' }), this.label,
         el('button', { class: 'icon-btn ghost', title: 'New conversation', 'aria-label': 'New conversation', onclick: () => this.clear() }, icon('refresh')),
         el('button', { class: 'icon-btn ghost', title: 'AI settings', 'aria-label': 'AI settings', onclick: () => this.openSettings() }, icon('gear'))),
       this.list,
-      el('div', { class: 'ai-composer' }, el('div', { class: 'segs small' }, this.askBtn, this.editBtn), el('div', { class: 'ai-row' }, this.input, this.sendBtn)));
+      el('div', { class: 'ai-composer' }, el('div', { class: 'segs small' }, this.askBtn, this.editBtn, this.projectBtn), el('div', { class: 'ai-row' }, this.input, this.sendBtn)));
     this.refresh();
   }
 
-  setMode(m) { this.mode = m; this.askBtn.setAttribute('aria-pressed', String(m === 'ask')); this.editBtn.setAttribute('aria-pressed', String(m === 'edit')); this.input.placeholder = m === 'edit' ? 'Ask for an edit to the open file' : 'Ask about your code'; }
+  setMode(m) {
+    this.mode = m;
+    this.askBtn.setAttribute('aria-pressed', String(m === 'ask')); this.editBtn.setAttribute('aria-pressed', String(m === 'edit')); this.projectBtn.setAttribute('aria-pressed', String(m === 'project'));
+    this.input.placeholder = m === 'edit' ? 'Ask for an edit to the open file' : m === 'project' ? 'Ask for a change anywhere in the project' : 'Ask about your code';
+  }
   refresh() {
     const ai = this.getSettings().ai;
     this.label.textContent = aiConfigured(ai) ? providerFrom(ai).label : 'Not set up';
@@ -92,6 +100,7 @@ export class AiPanel {
     const text = this.input.value.trim(); if (!text) return;
     const st = this.getSettings();
     if (!aiConfigured(st.ai)) { this.openSettings(); return; }
+    if (this.mode === 'project') return this.sendProject(text, st);
     const { provider, model } = providerFrom(st.ai);
     const ctx = this.context();
     const editFile = this.mode === 'edit' ? ctx.file : null;
@@ -118,4 +127,133 @@ export class AiPanel {
     this.messages.push({ role: 'assistant', content: out });
     this.renderAssistant(b, out, { final: !aborted, editFile: aborted ? null : editFile });
   }
+
+  /* ---------------- Project mode: tools + multi-file proposals ---------------- */
+  async sendProject(text, st) {
+    const root = this.getRoot();
+    if (!root) { toast('Open a folder first', 'bad'); return; }
+    if (this.proposals.some((p) => p.state === 'pending' || p.state === 'reviewing')) { toast('Finish the proposed changes first (accept or reject them)', 'bad'); return; }
+    const { provider, model } = providerFrom(st.ai);
+    this.input.value = '';
+    this.list.querySelector('.ai-empty')?.remove();
+    this.bubble('user', text);
+    this.messages.push({ role: 'user', content: text });
+    const steps = el('div', { class: 'ai-steps' }); this.list.append(steps);
+    const b = this.bubble('assistant'); b.classList.add('streaming');
+    this.abort = new AbortController();
+    this.sendBtn.replaceChildren(icon('stop')); this.sendBtn.title = 'Stop';
+    this.proposals = []; this.renderProposals();
+    const top = await this.adapter.listDir(root).catch(() => []);
+    const tab = this.editor.activeTab();
+    const system = projectSystem({ root, openRel: tab ? relPath(root, tab.path) : null, topLevel: top.map((i) => (i.dir ? `${i.name}/` : i.name)) });
+    const io = {
+      adapter: this.adapter, root,
+      readOpen: (abs) => { const t = this.editor.tabs.find((x) => x.path === abs); if (!t) return null; return (t.path === this.editor.active ? this.editor.view.state : t.state).doc.toString(); },
+      coreTool: st.ai.mode === 'core' ? (name, args) => this.coreTool(st.ai, name, args) : async () => null,
+    };
+    const label = { list_dir: (a) => `Listed ${a.path || '.'}`, read_file: (a) => `Read ${a.path}`, search: (a) => `Searched for "${a.query}"`, propose_edit: (a) => `Proposed changes to ${a.path}`, web_search: (a) => `Searched the web for "${a.query}"`, fetch_url: (a) => `Read ${a.url}` };
+    let err = null; let res = null;
+    try {
+      res = await runProject({ streamChat, provider, model, messages: this.messages, system, io, signal: this.abort.signal, useCore: st.ai.mode === 'core',
+        ui: {
+          onText: (t) => this.renderAssistant(b, t),
+          onTool: (name, args, result, ok) => { steps.append(el('div', { class: `ai-step${ok ? '' : ' bad'}`, title: String(result).slice(0, 400), text: (label[name] || ((x) => name))(args) + (ok ? '' : ' (failed)') })); this.list.scrollTop = this.list.scrollHeight; },
+          onProposal: (p) => { this.proposals = this.proposals.filter((x) => x.path !== p.path).concat(p); this.renderProposals(); },
+        } });
+    } catch (e) { if (e.name !== 'AbortError') err = e.message || String(e); }
+    b.classList.remove('streaming');
+    this.stop();
+    if (err) { b.classList.add('error'); b.textContent = `The AI could not finish: ${err}`; return; }
+    if (res) this.renderAssistant(b, res.text || (this.proposals.length ? 'Proposed changes are ready to review below.' : ''));
+    this.renderProposals();
+  }
+
+  async coreTool(ai, name, args) {
+    const r = await fetch(`${ai.coreUrl.replace(/\/+$/, '')}/api/tools/${encodeURIComponent(name)}/run`, {
+      method: 'POST', headers: { authorization: `Bearer ${ai.coreKey}`, 'content-type': 'application/json' }, body: JSON.stringify({ args }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((j.error && j.error.message) || `Core answered ${r.status}`);
+    return String(j.result || '');
+  }
+
+  renderProposals() {
+    if (this.proposalCard) this.proposalCard.remove();
+    this.proposalCard = null;
+    if (!this.proposals.length) return;
+    const open = this.proposals.filter((p) => p.state === 'pending' || p.state === 'reviewing');
+    const stateText = { pending: 'Not reviewed', reviewing: 'In review', accepted: 'Accepted', partial: 'Partly accepted', rejected: 'Rejected' };
+    const rows = this.proposals.map((p) => el('div', { class: `prop-row ${p.state}`, dataset: { path: p.rel } },
+      el('div', { class: 'prop-main' },
+        el('span', { class: 'prop-file', text: p.rel }), p.original === null ? el('span', { class: 'prop-new', text: 'new' }) : null,
+        el('span', { class: 'prop-stats' }, el('span', { class: 'add', text: `+${p.stats.add}` }), ' ', el('span', { class: 'del', text: `-${p.stats.del}` }))),
+      p.summary ? el('div', { class: 'prop-summary', text: p.summary }) : null,
+      el('div', { class: 'prop-actions' },
+        el('span', { class: 'prop-state', text: stateText[p.state] }),
+        ...(p.state === 'pending' || p.state === 'reviewing' ? [
+          el('button', { class: 'btn small', text: 'Review', onclick: () => this.reviewProposal(p) }),
+          el('button', { class: 'btn small primary', text: 'Accept', onclick: () => this.acceptProposal(p) }),
+          el('button', { class: 'btn small', text: 'Reject', onclick: () => this.rejectProposal(p) })] : []))));
+    this.proposalCard = el('div', { class: 'proposals', 'aria-label': 'Proposed changes' },
+      el('div', { class: 'prop-head' }, el('strong', { text: `Proposed changes (${this.proposals.length} ${this.proposals.length === 1 ? 'file' : 'files'})` }),
+        open.length > 1 ? el('div', { class: 'prop-all' },
+          el('button', { class: 'btn small primary', text: 'Accept all', onclick: () => this.acceptAllProposals() }),
+          el('button', { class: 'btn small', text: 'Reject all', onclick: () => this.rejectAllProposals() })) : null),
+      ...rows);
+    this.list.append(this.proposalCard); this.list.scrollTop = this.list.scrollHeight;
+  }
+
+  async ensureFile(p) {
+    if (p.original !== null) return;
+    const root = this.getRoot(); const parts = p.rel.split('/'); const name = parts.pop();
+    let dir = root;
+    for (const seg of parts) { const next = `${dir}/${seg}`; try { await this.adapter.createDir(dir, seg); } catch { /* exists */ } dir = next; }
+    try { await this.adapter.createFile(dir, name); } catch { /* exists */ }
+    this.onFilesChanged();
+  }
+
+  async reviewProposal(p) {
+    if (this.reviewing && this.reviewing !== p && this.editor.inReview()) { toast('Finish the review that is open first', 'bad'); return; }
+    await this.ensureFile(p);
+    await this.openFile(p.path);
+    const t = this.editor.activeTab(); if (!t || t.path !== p.path) return;
+    if (this.editor.inReview()) this.editor.rejectAll();
+    if (!this.editor.propose(p.content.endsWith('\n') || !this.editor.text().endsWith('\n') ? p.content : p.content + '\n')) { p.state = 'accepted'; this.renderProposals(); return; }
+    p.state = 'reviewing'; this.reviewing = p; this.renderProposals();
+  }
+
+  // Called by the workbench when the editor's review state changes.
+  onReviewChange() {
+    const p = this.reviewing; if (!p) return;
+    const tab = this.editor.tabs.find((t) => t.path === p.path);
+    if (!tab || (tab.path === this.editor.active && this.editor.inReview())) return;
+    this.reviewing = null;
+    const text = (tab.path === this.editor.active ? this.editor.view.state : tab.state).doc.toString();
+    const norm = (x) => String(x || '').replace(/\n$/, '');
+    p.state = norm(text) === norm(p.content) ? 'accepted' : norm(text) === norm(p.original) ? 'rejected' : 'partial';
+    if (p.state !== 'rejected') this.editor.save(p.path).catch((e) => toast(e.message, 'bad'));
+    this.renderProposals();
+  }
+
+  async acceptProposal(p) {
+    if (this.reviewing === p && this.editor.inReview()) { this.editor.acceptAll(); return; }
+    try {
+      await this.ensureFile(p);
+      const tab = this.editor.tabs.find((t) => t.path === p.path);
+      if (tab && this.editor.isDirty(tab.path === this.editor.active ? { ...tab, state: this.editor.view.state } : tab)) {
+        const ok = await dialog({ title: `Replace unsaved changes in ${p.rel}?`, message: 'The file has edits that are not saved. Accepting replaces them with the proposed version.', okText: 'Replace', danger: true });
+        if (!ok) return;
+      }
+      await this.adapter.writeFile(p.path, p.content);
+      this.editor.externalWrite(p.path, p.content);
+      p.state = 'accepted';
+    } catch (e) { toast(e.message || String(e), 'bad'); }
+    this.renderProposals(); this.onFilesChanged();
+  }
+  rejectProposal(p) {
+    if (this.reviewing === p && this.editor.inReview()) { this.editor.rejectAll(); return; }
+    p.state = 'rejected'; this.renderProposals();
+  }
+  async acceptAllProposals() { for (const p of this.proposals) if (p.state === 'pending' || p.state === 'reviewing') await this.acceptProposal(p); }
+  rejectAllProposals() { for (const p of this.proposals) if (p.state === 'pending' || p.state === 'reviewing') this.rejectProposal(p); }
 }

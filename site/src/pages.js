@@ -63,7 +63,7 @@ function home() {
     <div class="cta-row">
       <a class="btn primary" href="/download">${ICONS.download}<span>Download</span></a>
       <a class="btn" href="/tools">Explore the tools</a>
-      <a class="btn" href="/code/teknik-ai">${ICONS.folder}<span>Browse the code</span></a>
+      <a class="btn" href="/code">${ICONS.folder}<span>Browse the code</span></a>
     </div>
   </div>
   <div class="hero-shot">
@@ -113,8 +113,8 @@ function home() {
 <section class="section open">
   <div class="open-card">
     <h2>Read every line</h2>
-    <p>The source is browsable right here, with history, diffs and downloads. Fork it on GitHub or grab a ZIP.</p>
-    <div class="cta-row"><a class="btn primary" href="/code">Browse the code</a><a class="btn" href="${GH}" rel="noopener">${ICONS.github}<span>GitHub</span></a></div>
+    <p>The source is browsable right here, project by project, with history, diffs and downloads.</p>
+    <div class="cta-row"><a class="btn primary" href="/code">Browse the code</a><a class="btn" href="/code/all/archive/main.zip">${ICONS.download}<span>Download all of it (ZIP)</span></a></div>
   </div>
 </section>`;
   return page({ title: '', body, path: '/', active: '' });
@@ -213,9 +213,9 @@ function download(rel) {
   const has = rel && !rel.none && rel.assets;
   const asset = (f) => (has && rel.assets[f]) || null;
   // Full releases use the stable /latest/download links; previews link to the file directly.
-  const link = (f) => (rel && rel.preview && asset(f) ? asset(f).url : R.latestUrl(f));
+  // Every download goes through teknik.sh (/dl/<name>), which redirects to the file in the current release.
+  const link = (f) => `/dl/${encodeURIComponent(f)}`;
   const when = has && rel.published ? new Date(rel.published).toISOString().slice(0, 10) : '';
-  const ACTIONS = `${GH}/actions/workflows/apps.yml`;
 
   // One hidden primary button per platform; site.js reveals the visitor's. Without JS the cards below do the job.
   const primaries = R.PLATFORMS.map((p) => {
@@ -229,7 +229,7 @@ function download(rel) {
     const alt = p.alt && asset(p.alt.file);
     const buttons = a
       ? `<a class="btn primary" href="${esc(link(p.file))}">${ICONS.download}<span>${esc(p.file.split('.').pop() === 'exe' ? 'Installer' : 'Download')}</span></a>${alt ? `<a class="btn" href="${esc(link(p.alt.file))}">${esc(p.alt.label)}</a>` : ''}`
-      : `<a class="btn" href="${ACTIONS}">Builds coming soon</a>`;
+      : `<span class="btn disabled">Builds coming soon</span>`;
     return `<div class="dl-card" data-os="${p.os}">
   <div class="dl-card-head"><strong>${esc(p.label)}</strong>${a ? `<span class="dl-size">${esc(R.fmtSize(a.size))}</span>` : ''}</div>
   <span class="dl-detail">${esc(p.detail)}</span>
@@ -238,16 +238,32 @@ function download(rel) {
 </div>`;
   }).join('');
 
+  // Teknik Code editor builds live in the same release (TeknikCode-* files); until a release has them, say so.
+  const hasEditor = R.EDITOR_PLATFORMS.some((p) => asset(p.file));
+  const editorSection = hasEditor
+    ? `<p class="dl-sub">A fast, open-source editor with an AI panel that uses your own AI, git built in and change-by-change review. Same unsigned-build notes as the apps above.</p><div class="dl-grid">${R.EDITOR_PLATFORMS.map((p) => {
+      const a = asset(p.file); const alt = p.alt && asset(p.alt.file);
+      return `<div class="dl-card" data-os="${p.os}">
+  <div class="dl-card-head"><strong>${esc(p.label)}</strong>${a ? `<span class="dl-size">${esc(R.fmtSize(a.size))}</span>` : ''}</div>
+  <span class="dl-detail">${esc(p.detail)}</span>
+  <div class="cta-row">${a ? `<a class="btn primary" href="${esc(link(p.file))}">${ICONS.download}<span>${p.file.endsWith('.exe') ? 'Installer' : 'Download'}</span></a>${alt ? `<a class="btn" href="${esc(link(p.alt.file))}">${esc(p.alt.label)}</a>` : ''}` : '<span class="dl-detail">Coming with the next release</span>'}</div>
+</div>`;
+    }).join('')}</div>`
+    : `<p class="dl-sub">A fast, open-source editor with an AI panel that uses your own AI, git built in and change-by-change review. Coming with the next release for Windows, macOS and Linux. Read about it on <a href="/tools/code">the Teknik Code page</a> or follow along in the <a href="/changelog">changelog</a>.</p>`;
+
   const chromeZip = asset('teknik-chrome.zip') ? link('teknik-chrome.zip') : '/install/teknik-chrome.zip';
   const status = has
     ? `<p class="dl-version">${rel.preview ? 'Preview' : 'Latest'}: <a href="${esc(rel.url)}">${esc(rel.preview ? (rel.name || rel.tag) : rel.tag)}</a>${when ? `, ${when}` : ''}.${asset('SHA256SUMS') ? ` <a href="${esc(link('SHA256SUMS'))}">Checksums</a>` : ''}${rel.preview ? ' Other platforms arrive with the first full release.' : ''}</p>`
-    : `<p class="dl-version">Builds coming soon. Follow them on <a href="${ACTIONS}">GitHub Actions</a>; until then the web app below works everywhere.</p>`;
+    : `<p class="dl-version">Builds coming soon (see the <a href="/changelog">changelog</a>); until then the web app below works everywhere.</p>`;
 
   const body = `<section class="page-head"><h1>Download Teknik</h1><p>Free and MIT licensed. Every app works with your own AI: your API key or a model on your own machine.</p>${status}
 <div class="dl-hero">${primaries}</div></section>
 
 <h2 class="dl-h2">Desktop and Android apps</h2>
 <div class="dl-grid">${cards}</div>
+
+<h2 class="dl-h2" id="teknik-code">Teknik Code (desktop editor)</h2>
+${editorSection}
 
 <section class="prose" id="web-app">
 <h2>Web app on any device</h2>
@@ -277,7 +293,7 @@ ${codeBlock('curl -fsSL https://teknik.sh/install/self-host.sh | bash', 'Self-ho
 <p>Your core then serves its own installers, already set up with its address:</p>
 ${codeBlock('curl -fsSL https://YOUR-CORE/install/code.sh | bash', 'Teknik Code (terminal agent)')}
 ${codeBlock('curl -fsSL https://YOUR-CORE/install/node.sh | bash -s -- --token tn_...', 'Home PC with a GPU')}
-<p>More in the <a href="/docs">docs</a>. Source: <a href="/code/teknik-ai">browse it here</a> or <a href="/code/teknik-ai/archive/main.zip">download a ZIP</a>.</p>
+<p>More in the <a href="/docs">docs</a>. Source: <a href="/code/core">browse Core</a>, <a href="/code">every project</a>, or <a href="/code/all/archive/main.zip">download it all as a ZIP</a>.</p>
 </section>`;
   return page({ title: 'Download', body, path: '/download', active: '/download', description: 'Download Teknik for Windows, macOS, Linux, Android, Chrome and the web.' });
 }
@@ -343,7 +359,7 @@ ${codeBlock('curl -fsSL https://ai.example.com/install/node.sh | bash -s -- --to
 <tr><td><code>/api/audio/transcribe</code>, <code>/api/audio/speech</code></td><td>Voice in and out (needs the voice models on a PC)</td></tr>
 <tr><td><code>GET /api/status</code></td><td>Connected PCs, models and available features</td></tr>
 </tbody></table>
-<p>The full contract is in <a href="/code/teknik-ai/blob/main/docs/contracts.md">docs/contracts.md</a>.</p>
+<p>The full contract is in <a href="/code/docs/blob/main/docs/contracts.md">docs/contracts.md</a>.</p>
 
 <h2 id="tools">Tools and approvals</h2>
 <p>Chat mode can search the web (your own SearXNG), read public pages, remember things and make images. Cowork mode adds four PC tools that work only inside one workspace folder: run a command, read, write and list files. Commands and file writes wait for your Allow unless you turn on auto-approve for them. Scheduled runs never get approval tools.</p>

@@ -44,7 +44,7 @@ async function list(req, res, params, url) {
   const projectFilter = pf === 'none' ? 'none' : (UUID.test(pf) ? pf : '');
   const r = await db.query(
     `SELECT c.id, c.title, c.model, c.source, c.mode, c.project_id, c.created_at, c.updated_at FROM conversations c
-     WHERE c.user_id = $1 AND ($2::timestamptz IS NULL OR c.updated_at < $2)
+     WHERE c.user_id = $1 AND ($2::timestamptz IS NULL OR c.updated_at < $2) AND c.crew_id IS NULL AND NOT c.crew_room
        AND ($5 = '' OR ($5 = 'none' AND c.project_id IS NULL) OR c.project_id::text = $5)
        AND ($4 = '' OR c.title ILIKE '%' || $4 || '%' OR EXISTS (
          SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.role IN ('user','assistant') AND m.content::text ILIKE '%' || $4 || '%'))
@@ -111,6 +111,8 @@ async function send(req, res, { id }) {
   if (!conv) return error(res, 404, 'conversation not found', 'not_found');
   const b = await readJson(req);
   if (!validContent(b.content)) return error(res, 400, 'content must be a non-empty string or an array of content parts', 'invalid_request');
+  // Crew threads and the crew room run through Teknik Crew (persona, crew tools, task-board approvals).
+  if (conv.crew_id || conv.crew_room) return require('../crew').sendHandler(req, res, conv, b);
   const model = b.model || conv.model;
   const stream = b.stream !== false;
   const userMsg = await db.query(`INSERT INTO messages (conversation_id, role, content) VALUES ($1, 'user', $2) RETURNING id`, [id, JSON.stringify(b.content)]);

@@ -17,7 +17,10 @@ const SHOTS = process.env.EDITOR_SHOTS || '';
 const ED = path.join(__dirname, '..', 'editor');
 const skip = !fs.existsSync(PW) || !fs.existsSync(CHROME) || !fs.existsSync(path.join(ED, 'node_modules', 'esbuild'));
 
-const ORIGINAL = fs.readFileSync(path.join(ED, 'web', 'src', 'adapter-mock.js'), 'utf8').match(/'src\/server\.js': "([^"]+)"/)[1].replace(/\\n/g, '\n');
+const MOCK_SRC = fs.readFileSync(path.join(ED, 'web', 'src', 'adapter-mock.js'), 'utf8');
+const ORIGINAL = MOCK_SRC.match(/'src\/server\.js': "([^"]+)"/)[1].replace(/\\n/g, '\n');
+// Project mode: the fake model edits util.js in two places and adds a new file.
+const GREET = "import { titleCase } from './util.js';\n\nexport const greet = (name) => `Hello, ${titleCase(name)}`;\n";
 // What the fake model proposes for src/server.js: one line changed, one line added (two separate changes).
 const PROPOSED = ORIGINAL.replace("const port = Number(process.env.PORT || 3000);", "const port = Number(process.env.PORT || 8080);")
   .replace("  res.writeHead(404);", "  console.warn('unknown path', req.url);\n  res.writeHead(404);");
@@ -32,6 +35,7 @@ function provider() {
     let body = ''; req.on('data', (c) => { body += c; });
     req.on('end', () => {
       const j = JSON.parse(body); seen.push({ url: req.url, body: j, headers: req.headers });
+      if (j.tools && j.tools.length && !req.url.includes('/messages')) return projectReply(j, res, cors);
       const reply = `Changed the port and logged unknown paths.\n\n\`\`\`js\n${PROPOSED}\`\`\`\n`;
       res.writeHead(200, { ...cors, 'content-type': 'text/event-stream' });
       const parts = reply.match(/[\s\S]{1,40}/g);
@@ -48,6 +52,29 @@ function provider() {
       res.end('data: [DONE]\n\n');
     });
   });
+}
+
+// Scripted tool-calling model for Project mode (OpenAI streaming tool_calls format).
+function projectReply(j, res, cors) {
+  const done = j.messages.filter((m) => m.role === 'tool').length;
+  const call = (i, id, name, args) => ({ index: i, id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+  let calls = []; let text = '';
+  if (done === 0) { text = 'Let me look around first.'; calls = [call(0, 'c1', 'list_dir', { path: '.' }), call(1, 'c2', 'read_file', { path: 'src/util.js' }), call(2, 'c3', 'read_file', { path: '../outside.txt' })]; }
+  else if (done === 3) {
+    // build the edit from what read_file actually returned, like a real model would
+    const read = j.messages.find((m) => m.role === 'tool' && m.tool_call_id === 'c2').content;
+    const next = read.replace('String(s).toLowerCase()', 'String(s).trim().toLowerCase()') + '\nexport function titleCase(s) {\n  return String(s).replace(/\\b\\w/g, (c) => c.toUpperCase());\n}\n';
+    calls = [call(0, 'c4', 'propose_edit', { path: 'src/util.js', content: next, summary: 'Trim input and add titleCase' }), call(1, 'c5', 'propose_edit', { path: 'src/greet.js', content: GREET, summary: 'New greet helper' })];
+  }
+  else text = 'I proposed changes to src/util.js and a new src/greet.js.';
+  res.writeHead(200, { ...cors, 'content-type': 'text/event-stream' });
+  if (text) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
+  for (const c of calls) {
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ ...c, function: { name: c.function.name, arguments: '' } }] } }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: c.index, function: { arguments: c.function.arguments } }] } }] })}\n\n`);
+  }
+  res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: calls.length ? 'tool_calls' : 'stop' }] })}\n\n`);
+  res.end('data: [DONE]\n\n');
 }
 
 let browser, page, web, prov, provUrl, webUrl;
@@ -214,6 +241,161 @@ test('Ask mode answers in the panel without touching the file', { skip }, async 
   assert.equal(await page.locator('#review-bar[hidden]').count(), 1);
   assert.equal(await editorText(), before);
   assert.doesNotMatch(seen.at(-1).body.system || '', /COMPLETE updated file/);
+});
+
+async function freshProject() {
+  await page.evaluate((url) => {
+    const s = JSON.parse(localStorage.getItem('teknik.code.settings'));
+    s.ai = { ...s.ai, mode: 'own', preset: 'custom', kind: 'openai', baseUrl: `${url}/v1`, apiKey: '', model: 'edit-model' };
+    localStorage.setItem('teknik.code.settings', JSON.stringify(s));
+  }, provUrl);
+  await page.reload();
+  await page.click('#welcome-recent .recent');
+  await page.waitForSelector('.tree-row[data-path="/demo/src"]');
+}
+
+test('git: changed files in the tree and the Git panel; diff, stage, commit, switch branch', { skip }, async () => {
+  await freshProject();
+  await page.click('.tree-row[data-path="/demo/src"]');
+  await page.click('.tree-row[data-path="/demo/src/util.js"]');
+  await page.click('.cm-content'); await page.keyboard.press('Control+End');
+  await page.keyboard.type('\nexport const three = 3;');
+  await page.keyboard.press('Control+s');
+  await page.waitForSelector('.tree-row[data-path="/demo/src/util.js"] .git-badge.modified');
+  assert.equal(await page.textContent('.tree-row[data-path="/demo/src/util.js"] .git-badge'), 'M');
+  assert.equal(await page.locator('.tree-row[data-path="/demo/src"] .git-badge.dir').count(), 1, 'folder shows it contains changes');
+  assert.equal(await page.textContent('#git-count'), '1');
+  await page.keyboard.press('Control+Shift+G');
+  await page.waitForSelector('#git .git-row[data-path="src/util.js"]');
+  assert.match(await page.textContent('#st-branch'), /main \(1 changed\)/);
+  await page.click('#git .git-row[data-path="src/util.js"] .git-file');
+  await page.waitForSelector('#diff-bar:not([hidden])');
+  assert.match(await page.textContent('#diff-text'), /src\/util\.js since the last commit \(1 change\)/);
+  assert.ok(await page.locator('.cm-changedLine, .cm-insertedLine').count() > 0, 'inserted line is highlighted');
+  assert.equal(await page.locator('#review-bar[hidden]').count(), 1, 'a diff is not an AI review');
+  await shot('06-git-diff');
+  await page.click('#diff-close');
+  await page.waitForSelector('#diff-bar[hidden]', { state: 'attached' });
+  await page.click('#git .git-row[data-path="src/util.js"] [aria-label="Stage src/util.js"]');
+  await page.waitForSelector('#git .git-row[data-staged="1"][data-path="src/util.js"]');
+  await page.fill('.git-msg', 'Add three');
+  await page.keyboard.press('Control+Enter');
+  await page.waitForFunction(() => document.querySelector('#git .git-subject') && document.querySelector('#git .git-subject').textContent === 'Add three');
+  assert.equal(await page.locator('#git .git-row').count(), 0, 'nothing left to commit');
+  assert.equal(await page.locator('.tree-row[data-path="/demo/src/util.js"] .git-badge').count(), 0);
+  await page.selectOption('.git-branch', 'feature/login');
+  await page.waitForFunction(() => document.getElementById('st-branch').textContent === 'feature/login');
+});
+
+test('project AI: reads the project, proposes edits to two files; review one, accept the other', { skip }, async () => {
+  await page.click('.side-tab[data-side="files"]');
+  const utilBefore = (await files())['/demo/src/util.js'];
+  await page.click('.seg:has-text("Project")');
+  await page.fill('.ai-input', 'Trim slugify input, add titleCase and a greet helper');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.proposals .prop-row[data-path="src/greet.js"]');
+  const steps = await page.locator('.ai-step').allTextContents();
+  assert.deepEqual(steps.slice(0, 3), ['Listed .', 'Read src/util.js', 'Read ../outside.txt (failed)']);
+  const req = seen.filter((r) => r.body.tools).at(-1).body;
+  assert.ok(req.tools.some((t) => t.function.name === 'propose_edit'), 'tools are offered');
+  assert.equal(req.messages.filter((m) => m.role === 'tool').length, 5, 'all tool results went back to the model');
+  assert.ok(req.messages.some((m) => m.role === 'tool' && /outside the project/.test(m.content)), 'escape refused');
+  assert.equal((await files())['/demo/src/util.js'], utilBefore, 'nothing written before review');
+  assert.ok(!('/demo/src/greet.js' in (await files())));
+  assert.match(await page.textContent('.prop-row[data-path="src/greet.js"]'), /new/);
+  await shot('07-project-proposals');
+  // review util.js change by change
+  await page.click('.prop-row[data-path="src/util.js"] .btn:has-text("Review")');
+  await page.waitForSelector('#review-bar:not([hidden])');
+  assert.match(await page.textContent('#review-text'), /2 changes to review/);
+  await page.locator('.cm-chunkButtons button[name="accept"]').first().click();
+  await page.locator('.cm-chunkButtons button[name="reject"]').first().click();
+  await page.waitForSelector('.prop-row[data-path="src/util.js"].partial');
+  await page.waitForFunction(() => /trim\(\)/.test(window.__teknik.adapter._files.get('/demo/src/util.js')));
+  const util = (await files())['/demo/src/util.js'];
+  assert.match(util, /trim\(\)\.toLowerCase/, 'accepted change saved'); assert.doesNotMatch(util, /titleCase/, 'rejected change dropped');
+  // accept the new file without a line-by-line review
+  await page.click('.prop-row[data-path="src/greet.js"] .btn.primary:has-text("Accept")');
+  await page.waitForSelector('.prop-row[data-path="src/greet.js"].accepted');
+  assert.equal((await files())['/demo/src/greet.js'], GREET);
+  await page.waitForSelector('.tree-row[data-path="/demo/src/greet.js"]');
+  assert.equal(await page.locator('.prop-row .btn:has-text("Review")').count(), 0, 'all proposals handled');
+});
+
+test('command palette, quick open and the shortcuts list', { skip }, async () => {
+  await page.keyboard.press('Control+Shift+P');
+  await page.waitForSelector('.pal-input');
+  await page.keyboard.type('wrap');
+  assert.match(await page.textContent('.pal-item.sel'), /Toggle word wrap/);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.pal-overlay', { state: 'detached' });
+  assert.equal(await page.evaluate(() => window.__teknik.settings().editor.wrap), true);
+  assert.equal(await page.locator('.cm-lineWrapping').count(), 1);
+  await page.keyboard.press('Control+p');
+  await page.waitForSelector('.pal-input');
+  await page.keyboard.type('repy');
+  assert.match(await page.textContent('.pal-item.sel'), /tools\/report\.py/);
+  await shot('08-quick-open');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('.tab.active .tab-name').textContent === 'report.py');
+  await page.keyboard.press('Control+k');
+  await page.waitForSelector('.dlg.shortcuts');
+  const keys = await page.textContent('.dlg.shortcuts');
+  for (const k of ['Ctrl+P', 'Ctrl+Shift+P', 'Ctrl+Shift+G', 'Go to file', 'Show source control']) assert.ok(keys.includes(k), k);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.dlg.shortcuts', { state: 'detached' });
+});
+
+test('settings: tab size, tabs vs spaces, save automatically', { skip }, async () => {
+  await page.click('#btn-settings');
+  await page.selectOption('select[name="tabSize"]', '4');
+  await page.selectOption('select[name="insertSpaces"]', 'tabs');
+  await page.selectOption('select[name="autosave"]', 'delay');
+  await page.click('.dlg .btn.primary:has-text("Save")');
+  assert.deepEqual(await page.evaluate(() => [window.__teknik.editor.view.state.tabSize, window.__teknik.editor.prefs.insertSpaces]), [4, false]);
+  await page.click('.tree-row[data-path="/demo/src/styles.css"]');
+  await page.click('.cm-content'); await page.keyboard.press('Control+End');
+  await page.keyboard.type('\n/* auto */');
+  await page.waitForFunction(() => /auto/.test(window.__teknik.adapter._files.get('/demo/src/styles.css')), null, { timeout: 5000 });
+  assert.equal(await page.locator('.tab.active.dirty').count(), 0, 'saved without Ctrl+S');
+  await page.click('#btn-settings');
+  await page.selectOption('select[name="autosave"]', 'off');
+  await page.click('.dlg .btn.primary:has-text("Save")');
+});
+
+test('a 50,000-line file opens and edits smoothly (large-file mode)', { skip }, async () => {
+  const perf = await page.evaluate(async () => {
+    const T = window.__teknik;
+    const lines = []; for (let i = 0; i < 50000; i++) lines.push(`export const value${i} = { id: ${i}, name: 'item ${i}', tags: ['a', 'b'], ok: ${i % 2 === 0} };`);
+    T.adapter._files.set('/demo/big.js', lines.join('\n') + '\n');
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    let t = performance.now(); await T.openFile('/demo/big.js'); await frame(); const open = performance.now() - t;
+    const v = T.editor.view;
+    t = performance.now(); v.scrollDOM.scrollTop = v.scrollDOM.scrollHeight; await frame(); const scrollEnd = performance.now() - t;
+    t = performance.now(); T.editor.goto(25000); await frame(); const jumpMiddle = performance.now() - t;
+    const n = 200; t = performance.now();
+    for (let i = 0; i < n; i++) { const pos = v.state.selection.main.head; v.dispatch({ changes: { from: pos, insert: 'x' }, selection: { anchor: pos + 1 }, userEvent: 'input.type' }); v.coordsAtPos(pos); }
+    await frame(); const perKey = (performance.now() - t) / n;
+    return { chars: v.state.doc.length, lines: v.state.doc.lines, open, scrollEnd, jumpMiddle, perKey, large: T.editor.isLarge() };
+  });
+  console.log(`# large file: ${perf.lines} lines, ${(perf.chars / 1e6).toFixed(1)} MB; open ${perf.open.toFixed(0)} ms, scroll to end ${perf.scrollEnd.toFixed(0)} ms, jump to middle ${perf.jumpMiddle.toFixed(0)} ms, ${perf.perKey.toFixed(2)} ms per keystroke`);
+  assert.equal(perf.large, 'plain', 'a multi-MB file also drops syntax highlighting');
+  assert.equal(await page.locator('#st-large:not([hidden])').count(), 1, 'status bar says large file mode');
+  assert.ok(perf.open < 2500, `open ${perf.open}`);
+  assert.ok(perf.scrollEnd < 600, `scroll ${perf.scrollEnd}`);
+  assert.ok(perf.perKey < 10, `per keystroke ${perf.perKey}`);
+  const t0 = Date.now(); await page.keyboard.type('typed'); const typed = Date.now() - t0;
+  assert.ok(typed < 1500, `real typing took ${typed} ms`);
+  await page.evaluate(() => window.__teknik.editor.close('/demo/big.js', { force: true }));
+  // long but under 2 MB: large-file mode keeps syntax highlighting
+  const mid = await page.evaluate(async () => {
+    const T = window.__teknik; const lines = []; for (let i = 0; i < 35000; i++) lines.push(`let v${i} = ${i};`);
+    T.adapter._files.set('/demo/long.js', lines.join('\n')); await T.openFile('/demo/long.js');
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const r = { mode: T.editor.isLarge(), highlighted: document.querySelectorAll('.cm-content span').length > 10 };
+    await T.editor.close('/demo/long.js', { force: true }); return r;
+  });
+  assert.deepEqual(mid, { mode: 'large', highlighted: true });
 });
 
 test('integrated terminal runs commands', { skip }, async () => {

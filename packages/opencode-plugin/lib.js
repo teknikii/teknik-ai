@@ -162,3 +162,79 @@ export function contextBlock({ instructions, memories, history, sessionID }) {
   if (!parts.length) return '';
   return `# Teknik\nThis session is connected to the owner's Teknik platform.\n\n${parts.join('\n\n')}`;
 }
+
+// ---- subagents ----
+// OpenCode's `subagent` tool starts child sessions (parentID set) that run in the background. Mirroring each child as
+// its own conversation cluttered the app, so a child's work goes into its root session's conversation instead: every
+// finished round becomes one well-formed tool-call pair (assistant tool_calls -> tool result named "subagent"), which
+// the app shows as a collapsible tool card and which keeps the history valid for models (no orphan tool results).
+const SUB_TRANSCRIPT_LIMIT = 30000;
+
+function transcriptLine(m) {
+  if (m.role === 'user') return `Task: ${clip(contentText(m.content), 4000)}`;
+  if (m.role === 'tool') return `${m.ok === false ? 'Failed' : 'Result'}${m.name ? ` (${m.name})` : ''}: ${clip(contentText(m.content), 1500)}`;
+  const out = [];
+  if (m.content) out.push(`Subagent: ${contentText(m.content)}`);
+  for (const c of m.tool_calls || []) out.push(`Ran ${c.name}${c.arguments && Object.keys(c.arguments).length ? ` ${clip(JSON.stringify(c.arguments), 400)}` : ''}`);
+  return out.join('\n');
+}
+
+// One round of a child session as the pair written into the root conversation.
+export function subagentEntry({ rootSid, childSid, agent, round, messages }) {
+  const id = `sub_${childSid}_${round}`.replace(/[^A-Za-z0-9._:-]/g, '_').slice(0, 120);
+  const task = messages.find((m) => m.role === 'user');
+  const last = [...messages].reverse().find((m) => m.role === 'assistant' && m.content);
+  const failed = messages.some((m) => m.role === 'tool' && m.ok === false) && !last;
+  let text = messages.map(transcriptLine).filter(Boolean).join('\n\n');
+  if (text.length > SUB_TRANSCRIPT_LIMIT) text = clip(text, SUB_TRANSCRIPT_LIMIT);
+  const summary = last ? clip(contentText(last.content), 600) : 'No answer yet.';
+  const args = { agent: agent || 'subagent', session: childSid };
+  if (task) args.task = clip(contentText(task.content), 300);
+  const base = ['oc', rootSid, 'sub', childSid, String(round)].join(':').slice(0, 190);
+  return [
+    { external_id: `${base}:call`, role: 'assistant', content: '', tool_calls: [{ id, name: 'subagent', arguments: args }] },
+    { external_id: `${base}:result`, role: 'tool', tool_call_id: id, name: 'subagent', ok: !failed,
+      content: `${summary}\n\n--- Full subagent transcript ---\n${text}` },
+  ];
+}
+
+// Collects mirrored messages of child sessions; when a round ends (an assistant step without tool calls) it hands
+// the round to `emit(rootSid, pairMessages)`.
+export function createSubagentCollector({ emit }) {
+  const kids = new Map(); // childSid -> {root, agent, round, buf}
+  const mirror = createMirror({
+    flush: (childSid, msgs) => {
+      const k = kids.get(childSid);
+      if (!k) return;
+      k.buf.push(...msgs);
+      const done = msgs.some((m) => m.role === 'assistant' && !(m.tool_calls && m.tool_calls.length));
+      if (!done) return;
+      const round = ++k.round;
+      const messages = k.buf; k.buf = [];
+      emit(k.root, subagentEntry({ rootSid: k.root, childSid, agent: k.agent, round, messages }));
+    },
+    rename: () => {},
+  });
+  return {
+    onEvent(ev, { root, agent }) {
+      const sid = ev && ev.data && ev.data.sessionID;
+      if (!sid) return;
+      if (!kids.has(sid)) kids.set(sid, { root, agent, round: 0, buf: [] });
+      mirror.onEvent(ev);
+    },
+    _kids: kids,
+  };
+}
+
+// Walks parentID up to the top-level session. `getInfo(sid)` resolves to {parentID?, agent?} or throws.
+export async function rootOf(sid, getInfo, maxHops = 5) {
+  let cur = sid; let agent; let child = false;
+  for (let i = 0; i < maxHops; i++) {
+    const info = await getInfo(cur);
+    if (i === 0) agent = info && info.agent;
+    const parent = info && info.parentID;
+    if (!parent) break;
+    child = true; cur = parent;
+  }
+  return { root: cur, child, agent };
+}

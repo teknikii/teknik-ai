@@ -164,6 +164,7 @@ async function api(req, res, url) {
 
   // Phase 4: projects, MCP servers, plugins (empty in the mock).
   if (p === '/api/projects' && m === 'GET') return send(res, 200, { data: [] });
+  if (p === '/api/crew' && m === 'GET') return send(res, 200, { members: [], room_id: null, waiting_approvals: 0, faces: ['hook'], templates: [], routine_templates: [] });
   if (p === '/api/plugins/prompts' && m === 'GET') return send(res, 200, { data: [] });
   if ((p === '/api/plugins' || p === '/api/mcp/servers') && m === 'GET') return send(res, 200, { data: [] });
   if (p === '/api/memories' && m === 'GET') return send(res, 200, { data: db.memories });

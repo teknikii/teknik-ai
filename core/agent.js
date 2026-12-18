@@ -62,7 +62,7 @@ async function buildSystem(user, conv) {
 // Rebuild the OpenAI message list from storage. Images only for the last 4 user messages.
 async function buildMessages(user, conv) {
   const r = await db.query(
-    `SELECT role, content, tool_calls, tool_call_id, name, partial FROM messages WHERE conversation_id = $1 ORDER BY id`, [conv.id]);
+    `SELECT role, content, tool_calls, tool_call_id, name, partial, crew_id FROM messages WHERE conversation_id = $1 ORDER BY id`, [conv.id]);
   const rows = r.rows.filter((m) => !(m.role === 'assistant' && m.partial && !partsText(m.content) && !m.tool_calls));
   const userIdx = rows.map((m, i) => (m.role === 'user' ? i : -1)).filter((i) => i >= 0);
   const keepImages = new Set(userIdx.slice(-4));
@@ -74,7 +74,10 @@ async function buildMessages(user, conv) {
       if (Array.isArray(c)) c = keepImages.has(i) ? await files.inlineImages(user.userId, c) : c.map((p) => (p.type === 'image_url' ? { type: 'text', text: '[earlier image]' } : p));
       out.push({ role: 'user', content: c });
     } else if (m.role === 'assistant') {
-      const msg = { role: 'assistant', content: partsText(m.content) };
+      let text = partsText(m.content);
+      // Crew room: what other crew members said is labelled with their name.
+      if (conv.crewNames && m.crew_id && String(m.crew_id) !== String(conv.crewSelf || '')) text = `[${conv.crewNames.get(String(m.crew_id)) || 'Crewmate'} said] ${text}`;
+      const msg = { role: 'assistant', content: text };
       if (m.tool_calls && m.tool_calls.length) msg.tool_calls = m.tool_calls.map((t) => ({ id: t.id, type: 'function', function: { name: t.name, arguments: JSON.stringify(t.arguments || {}) } }));
       out.push(msg);
     } else if (m.role === 'tool') {
@@ -94,10 +97,10 @@ async function readError(up) {
 
 async function saveMessage(convId, m) {
   const r = await db.query(
-    `INSERT INTO messages (conversation_id, role, content, reasoning, model, usage, partial, tool_calls, tool_call_id, name, ok)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+    `INSERT INTO messages (conversation_id, role, content, reasoning, model, usage, partial, tool_calls, tool_call_id, name, ok, crew_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
     [convId, m.role, JSON.stringify(m.content ?? ''), m.reasoning || null, m.model || null, m.usage || null, !!m.partial,
-      m.tool_calls ? JSON.stringify(m.tool_calls) : null, m.tool_call_id || null, m.name || null, m.ok === undefined ? null : !!m.ok]);
+      m.tool_calls ? JSON.stringify(m.tool_calls) : null, m.tool_call_id || null, m.name || null, m.ok === undefined ? null : !!m.ok, m.crew_id || null]);
   return r.rows[0].id;
 }
 
@@ -105,12 +108,18 @@ async function saveMessage(convId, m) {
  * Run one turn after the user message has been saved.
  * emit(event, data) receives the SSE events from the contract. allowApprovals=false denies approval tools.
  * Returns {message_id, content, reasoning, usage, partial, model, via, tool_events} or throws {status} before any output.
+ * Crew hooks (all optional): extraTools [{name, description, parameters, needsApproval, run(args, ctx)}],
+ * toolFilter(name) -> bool for MCP/plugin tools, approvalPolicy(call, needs) -> 'allow'|'ask'|'deny',
+ * onApprovalResult(call, approved), speakerId (crew member id saved on this turn's messages).
  */
-async function runTurn({ user, conv, model, options = {}, emit = () => {}, signal, allowApprovals = true, onStart }) {
+async function runTurn({ user, conv, model, options = {}, emit = () => {}, signal, allowApprovals = true, onStart,
+  extraTools = [], toolFilter = null, approvalPolicy = null, onApprovalResult = null, speakerId = null }) {
   const s = await settings.get(user.userId);
   const enabled = Array.isArray(conv.tools) ? conv.tools : tools.defaultTools(conv.mode);
   // MCP servers and plugins add tools on top of the built-in ones (Phase 4).
-  const dyn = await dyntools.forUser(user.userId).catch((e) => { console.error('[agent] extra tools', e.message); return []; });
+  let dyn = await dyntools.forUser(user.userId).catch((e) => { console.error('[agent] extra tools', e.message); return []; });
+  if (toolFilter) dyn = dyn.filter((t) => toolFilter(t.name));
+  dyn = [...dyn, ...extraTools];
   const dynByName = new Map(dyn.map((t) => [t.name, t]));
   const toolSchema = [...tools.schemaFor(enabled), ...dyn.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))];
   const messages = await buildMessages(user, conv);
@@ -161,7 +170,7 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
       return { id: c.id || `call_${Date.now()}_${i}`, name: c.name, arguments: args, bad };
     });
     const stored = toolCalls.length && !failed && !aborted ? toolCalls.map(({ id, name, arguments: a }) => ({ id, name, arguments: a })) : null;
-    const id = await saveMessage(conv.id, { role: 'assistant', content: text, reasoning, model: up.target, usage, partial: !!failed || aborted, tool_calls: stored });
+    const id = await saveMessage(conv.id, { role: 'assistant', content: text, reasoning, model: up.target, usage, partial: !!failed || aborted, tool_calls: stored, crew_id: speakerId });
     await db.query('UPDATE conversations SET updated_at = now() WHERE id = $1', [conv.id]);
     last = { message_id: id, content: text, reasoning: reasoning || null, usage: totalUsage, partial: !!failed || aborted, model: up.target, via: up.via };
 
@@ -171,19 +180,23 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
     messages.push({ role: 'assistant', content: text, tool_calls: stored.map((t) => ({ id: t.id, type: 'function', function: { name: t.name, arguments: JSON.stringify(t.arguments) } })) });
     for (const call of toolCalls) {
       const extra = dynByName.get(call.name);
-      const needs = extra ? extra.needsApproval : (tools.NEEDS_APPROVAL.has(call.name) && !s.auto_approve.includes(call.name));
+      let needs = extra ? extra.needsApproval : (tools.NEEDS_APPROVAL.has(call.name) && !s.auto_approve.includes(call.name));
+      let policy = needs ? 'ask' : 'allow';
+      if (approvalPolicy && call.bad === null) { policy = await approvalPolicy(call, needs); needs = policy === 'ask'; }
       emit('tool_call', { call_id: call.id, name: call.name, arguments: call.arguments, needs_approval: needs, ...(extra ? { source: extra.source } : {}) });
       let result;
       if (call.bad !== null) result = { ok: false, result: `Your arguments were not valid JSON: ${String(call.bad).slice(0, 200)}` };
       else if (!extra && (!enabled.includes(call.name) || !tools.DEFS[call.name])) result = { ok: false, result: `Tool ${call.name} is not available here.` };
+      else if (policy === 'deny') result = { ok: false, result: 'This action is not allowed here. It was not run.' };
       else if (needs && !allowApprovals) result = { ok: false, result: 'This action needs the owner to approve it, which is not possible here. It was not run.' };
       else {
         let approved = true;
         if (needs) {
           emit('approval_required', { call_id: call.id, name: call.name, arguments: call.arguments });
           approved = await waitApproval(conv.id, call.id, signal);
+          if (onApprovalResult) await onApprovalResult(call, approved);
         }
-        const run = extra ? () => extra.run(call.arguments, { userId: user.userId, signal }) : () => tools.run(call.name, call.arguments, { userId: user.userId, signal });
+        const run = extra ? () => extra.run(call.arguments, { userId: user.userId, signal, conv }) : () => tools.run(call.name, call.arguments, { userId: user.userId, signal });
         result = approved ? await run() : { ok: false, result: 'The owner denied this action. Do not retry it; ask what they want instead.' };
       }
       const ev = { call_id: call.id, name: call.name, ok: result.ok, result: result.result.length > 4000 ? result.result.slice(0, 4000) + '...' : result.result };
@@ -191,7 +204,7 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
       emit('tool_result', ev);
       toolEvents.push({ ...ev, arguments: call.arguments });
       const content = result.file ? [{ type: 'text', text: result.result }, { type: 'image_url', image_url: { url: result.file.url } }] : result.result;
-      await saveMessage(conv.id, { role: 'tool', content, tool_call_id: call.id, name: call.name, ok: result.ok });
+      await saveMessage(conv.id, { role: 'tool', content, tool_call_id: call.id, name: call.name, ok: result.ok, crew_id: speakerId });
       messages.push({ role: 'tool', tool_call_id: call.id, content: result.result });
       if (signal && signal.aborted) break;
     }
@@ -201,4 +214,4 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
   return { ...last, tool_events: toolEvents };
 }
 
-module.exports = { runTurn, resolveApproval, buildMessages, partsText };
+module.exports = { runTurn, resolveApproval, waitApproval, buildMessages, partsText };

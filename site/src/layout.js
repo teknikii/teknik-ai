@@ -15,11 +15,13 @@ const NAV = [
   ['/tools', 'Tools'],
   ['/docs', 'Docs'],
   ['/code', 'Code'],
+  ['/plugins', 'Plugins'],
   ['/download', 'Download'],
   ['/cloud', 'Cloud'],
 ];
 
 const ICONS = {
+  link: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.6 2.6 0 013.7 3.7L10.7 8.2M9 11.5l-1.2 1.2a2.6 2.6 0 01-3.7-3.7L5.3 7.8"/></svg>',
   github: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>',
   folder: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M1.75 1A1.75 1.75 0 000 2.75v10.5C0 14.22.78 15 1.75 15h12.5A1.75 1.75 0 0016 13.25v-8.5A1.75 1.75 0 0014.25 3H7.5a.25.25 0 01-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75z"/></svg>',
   file: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M2 1.75C2 .78 2.78 0 3.75 0h6.59c.46 0 .9.18 1.23.51l2.92 2.92c.33.33.51.77.51 1.23v9.59A1.75 1.75 0 0113.25 16h-9.5A1.75 1.75 0 012 14.25V1.75zm1.75-.25a.25.25 0 00-.25.25v12.5c0 .14.11.25.25.25h9.5a.25.25 0 00.25-.25V6h-2.75A1.75 1.75 0 019 4.25V1.5H3.75zm6.75.06V4.25c0 .14.11.25.25.25h2.69L10.5 1.56z"/></svg>',
@@ -80,7 +82,6 @@ ${extraHead}
   <div class="wrap header-row">
     <a class="brand" href="/" aria-label="Teknik home"><span class="logo-mark" aria-hidden="true"></span><span>Teknik</span></a>
     <nav class="nav" id="site-nav" aria-label="Main">${nav}</nav>
-    <a class="gh-link" href="https://github.com/teknikii" rel="noopener">${ICONS.github}<span>GitHub</span></a>
     <button class="menu-btn" type="button" aria-label="Menu" aria-controls="site-nav" aria-expanded="false">${ICONS.menu}</button>
   </div>
 </header>
@@ -91,7 +92,7 @@ ${body}
   <div class="wrap footer-row">
     <div class="footer-brand"><span class="logo-mark small" aria-hidden="true"></span><span>Teknik</span></div>
     <p>Open source under the MIT license. Bring your own AI: your API key or your own local model.</p>
-    <nav aria-label="Footer"><a href="/tools">Tools</a><a href="/docs">Docs</a><a href="/code">Code</a><a href="/download">Download</a><a href="/cloud">Cloud</a><a href="https://github.com/teknikii" rel="noopener">GitHub</a></nav>
+    <nav aria-label="Footer"><a href="/tools">Tools</a><a href="/docs">Docs</a><a href="/code">Code</a><a href="/plugins">Plugins</a><a href="/download">Download</a><a href="/roadmap">Roadmap</a><a href="/changelog">Changelog</a><a href="/help/local-ai">Local AI help</a><a href="/cloud">Cloud</a><a href="https://github.com/teknikii" rel="noopener">GitHub</a></nav>
   </div>
 </footer>
 <script src="/static/site.js?v=${VERSION}" defer></script>

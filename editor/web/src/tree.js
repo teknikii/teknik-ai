@@ -2,8 +2,9 @@
 import { el, icon, dialog, toast, baseName } from './ui.js';
 
 export class FileTree {
-  constructor({ host, adapter, onOpen, onRenamed, onRemoved }) {
+  constructor({ host, adapter, onOpen, onRenamed, onRemoved, decorate }) {
     this.host = host; this.adapter = adapter; this.onOpen = onOpen; this.onRenamed = onRenamed; this.onRemoved = onRemoved;
+    this.decorate = decorate || (() => null);
     this.root = null; this.expanded = new Set(); this.selected = null; this.menu = null;
     document.addEventListener('mousedown', (e) => { if (this.menu && !this.menu.contains(e.target)) this.closeMenu(); });
   }
@@ -28,6 +29,8 @@ export class FileTree {
         onclick: () => this.activate(it), oncontextmenu: (e) => { e.preventDefault(); this.openMenu(e, it); },
         onkeydown: (e) => { if (e.key === 'Enter') this.activate(it); if (e.key === 'F2') this.rename(it); if (e.key === 'Delete') this.remove(it); },
       }, it.dir ? el('span', { class: `twisty${open ? ' open' : ''}` }, icon('chevron')) : el('span', { class: 'twisty' }), icon(it.dir ? 'folder' : 'file'), el('span', { class: 'name', text: it.name }));
+      const b = this.decorate(it.path, it.dir);
+      if (b) { row.classList.add(`git-${b.cls}`); row.append(el('span', { class: `git-badge ${b.cls}`, text: b.letter, title: b.title })); }
       const li = el('li', {}, row);
       ul.append(li);
       if (it.dir && open) { const sub = el('ul', { role: 'group' }); li.append(sub); await this.renderDir(it.path, sub, depth + 1); }

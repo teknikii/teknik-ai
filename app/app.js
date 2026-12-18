@@ -8,9 +8,11 @@ import { Settings } from './js/settings.js';
 import { createProjects } from './js/projects.js';
 import { attachPrompts } from './js/prompts.js';
 import { secondStepForm } from './js/security.js';
+import { createCrew } from './js/crew.js';
 
 const $ = (sel) => document.querySelector(sel);
 let projectsUI = null; // set once the projects module is wired (below)
+let crewUI = null;     // Teknik Crew pages under /crew (core mode only)
 const coarse = matchMedia('(pointer: coarse)').matches;
 
 const state = {
@@ -185,6 +187,15 @@ function renderBanner() {
   if (!node) ui.bannerText.append('Cowork needs your home PC, and it is offline right now.');
   else if (ws) ui.bannerText.append('Cowork can use your PC in ', el('code', { text: ws }));
   else ui.bannerText.append(`Cowork can use ${node.name}.`);
+  // The PC reports sandbox 'none' when bubblewrap is missing or blocked: commands then run with the user's full access.
+  const unsandboxed = !!node && node.capabilities && node.capabilities.sandbox === 'none';
+  ui.banner.classList.toggle('offline', !node || unsandboxed);
+  ui.banner.toggleAttribute('data-unsandboxed', unsandboxed);
+  if (unsandboxed) {
+    ui.bannerText.style.whiteSpace = 'normal';
+    ui.bannerText.append(el('span', { class: 'sandbox-warning', text: '. No sandbox: commands run with your full user access. ' }),
+      el('a', { href: 'https://github.com/teknikii/teknik-ai/blob/main/docs/security.md#pc-sandbox', target: '_blank', rel: 'noopener', text: 'Turn the sandbox on' }));
+  } else ui.bannerText.style.whiteSpace = '';
 }
 
 ui.modelSelect.addEventListener('change', async () => {
@@ -228,7 +239,7 @@ function groupLabel(d) {
   return 'Older';
 }
 
-const SOURCE_LABEL = { cli: 'CLI', chrome: 'Chrome', schedule: 'Scheduled' };
+const SOURCE_LABEL = { cli: 'Terminal', chrome: 'Chrome', schedule: 'Scheduled' };
 
 function renderConversations() {
   ui.convList.replaceChildren();
@@ -243,7 +254,7 @@ function renderConversations() {
     const g = groupLabel(c.updated_at || c.created_at);
     if (g !== last) { ui.convList.append(el('div', { class: 'conv-group', text: g })); last = g; }
     const a = el('a', { href: `/c/${c.id}`, title: c.title || 'New chat' }, c.title || 'New chat');
-    if (SOURCE_LABEL[c.source]) a.append(el('span', { class: 'src', text: SOURCE_LABEL[c.source] }));
+    if (SOURCE_LABEL[c.source]) a.append(el('span', { class: `src src-${c.source}`, text: SOURCE_LABEL[c.source] }));
     if (state.search && c.project_id && projectsUI && projectsUI.byId(c.project_id)) a.append(el('span', { class: 'src', text: projectsUI.byId(c.project_id).name }));
     a.addEventListener('click', (e) => { e.preventDefault(); openConversation(c.id); });
     const menuBtn = el('button', { type: 'button', class: 'icon-btn conv-menu-btn', 'aria-label': `Options for ${c.title || 'chat'}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', html: ICONS.dots });
@@ -326,6 +337,8 @@ function projectName(id) { const p = id && projectsUI ? projectsUI.byId(id) : nu
 function setChatTitle(title, projectId) {
   const pn = projectName(projectId);
   setTitle(pn ? `${pn} / ${title || 'New chat'}` : title);
+  // Chats that started in Teknik Code (the terminal agent) carry a small Terminal badge in the header.
+  if (state.conv && state.conv.source === 'cli') ui.title.append(' ', el('span', { class: 'src-badge', title: 'Started in Teknik Code (terminal)', text: 'Terminal' }));
 }
 
 const SUGGESTIONS = [
@@ -366,6 +379,7 @@ ui.jump.addEventListener('click', () => { stick = true; scrollToBottom(true); ui
 new ResizeObserver(() => scrollToBottom()).observe(ui.thread);
 
 async function openConversation(id, { push = true } = {}) {
+  if (crewUI) crewUI.leave();
   stopStreaming();
   setDrawer(false);
   if (push && location.pathname !== `/c/${id}`) history.pushState({ id }, '', `/c/${id}`);
@@ -387,6 +401,7 @@ async function openConversation(id, { push = true } = {}) {
 }
 
 function newChat({ push = true, project = null } = {}) {
+  if (crewUI) crewUI.leave();
   stopStreaming();
   state.conv = null; state.draftModel = null; state.draftMode = 'chat';
   state.projectPage = null; state.draftProject = project || null;
@@ -404,7 +419,8 @@ function routeFromLocation(push) {
   const m = location.pathname.match(/^\/c\/([0-9a-f-]{36})\/?$/i);
   const p = location.pathname.match(/^\/p\/([0-9a-f-]{36})\/?$/i);
   if (m) openConversation(m[1], { push });
-  else if (p && projectsUI) projectsUI.open(p[1], { push });
+  else if (p && projectsUI) { if (crewUI) crewUI.leave(); projectsUI.open(p[1], { push }); }
+  else if (/^\/crew(\/|$)/.test(location.pathname) && crewUI && backendKind() !== 'local') crewUI.open(location.pathname + location.search, { push });
   else newChat({ push: false });
 }
 
@@ -658,23 +674,31 @@ projectsUI = createProjects({
   },
   getCurrent: () => ({ projectPageId: state.projectPage, convProjectId: (state.conv && state.conv.project_id) || (state.draftProject && state.draftProject.id) || null }),
   // On a project page the composer starts a new chat in that project.
-  onOpenPage: (p) => { stopStreaming(); state.conv = null; state.draftProject = p; state.projectPage = p.id; renderModelSelect(); renderBanner(); renderConversations(); },
+  onOpenPage: (p) => { if (crewUI) crewUI.leave(); stopStreaming(); state.conv = null; state.draftProject = p; state.projectPage = p.id; renderModelSelect(); renderBanner(); renderConversations(); },
   refreshChats: () => loadConversations(),
+});
+crewUI = createCrew({
+  toast, thread: ui.thread, scroll: ui.scroll, setTitle, setDrawer, navEl: $('#crew-nav'), onSpeak: speak,
+  // Entering a crew page: no regular chat is open; the crew page has its own composer.
+  onEnter: () => { stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
+  onLeave: () => {},
 });
 attachPrompts({ input: ui.input, composer: ui.composer, onChange: () => { autosize(); updateSend(); }, enabled: () => backendKind() !== 'local' });
 
 /* ---------- boot ---------- */
 async function startApp() {
   ui.boot.hidden = true; ui.login.hidden = true; ui.setup.hidden = true; ui.shell.hidden = false;
+  crewUI.setEnabled(backendKind() !== 'local');
   routeFromLocation(false);
   await Promise.all([
     refreshStatus(),
     projectsUI.load(),
+    crewUI.load(),
     loadConversations(),
     api.get('/api/settings').then((s) => { state.settings = s; renderModelSelect(); }).catch(() => {}),
   ]);
   clearInterval(statusTimer);
-  statusTimer = setInterval(refreshStatus, 20000);
+  statusTimer = setInterval(() => { refreshStatus(); crewUI.load(); }, 20000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStatus(); });
 }
 

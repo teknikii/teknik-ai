@@ -2,7 +2,8 @@
 'use strict';
 // Admin CLI for Teknik Core (run on the server).
 //   node bin/teknik.js migrate
-//   node bin/teknik.js key create <name> [--user owner]
+//   node bin/teknik.js key create <name> [--user owner] [--scopes chat,conversations,...]   (default: full access)
+//   node bin/teknik.js scopes                  (lists the API key scopes)
 //   node bin/teknik.js key list
 //   node bin/teknik.js key revoke <id>
 //   node bin/teknik.js node-token create <name>
@@ -28,14 +29,20 @@ async function main() {
   const userIdx = process.argv.indexOf('--user');
   const user = userIdx > 0 ? process.argv[userIdx + 1] : 'owner';
   if (a === 'migrate') { if (require('../core/secrets').ensureSecretKey()) console.log('created TEKNIK_SECRET_KEY in .env'); console.log('applied:', (await db.migrate()).join(', ') || 'nothing new'); }
-  else if (a === 'key' && b === 'create' && c) { await db.migrate(); console.log(await auth.createApiKey(user, c)); }
+  else if (a === 'key' && b === 'create' && c) {
+    await db.migrate();
+    const si = process.argv.indexOf('--scopes');
+    const scopes = si > 0 ? String(process.argv[si + 1] || '').split(',').map((x) => x.trim()).filter(Boolean) : null;
+    console.log(await auth.createApiKey(user, c, scopes));
+  }
+  else if (a === 'scopes') { for (const [k, v] of Object.entries(auth.SCOPES)) console.log(`${k.padEnd(14)} ${v}`); }
   else if (a === 'key' && b === 'list') {
-    const r = await db.query(`SELECT k.id, u.name AS user, k.name, k.prefix, k.created_at, k.last_used_at, k.revoked_at FROM api_keys k JOIN users u ON u.id = k.user_id ORDER BY k.id`);
+    const r = await db.query(`SELECT k.id, u.name AS user, k.name, k.prefix, COALESCE(array_to_string(k.scopes, ','), 'full') AS scopes, k.created_at, k.last_used_at, k.revoked_at FROM api_keys k JOIN users u ON u.id = k.user_id ORDER BY k.id`);
     console.table(r.rows);
-  } else if (a === 'key' && b === 'revoke' && c) { await db.query('UPDATE api_keys SET revoked_at = now() WHERE id = $1', [c]); console.log('revoked', c); }
+  } else if (a === 'key' && b === 'revoke' && c) { await db.query('UPDATE api_keys SET revoked_at = now() WHERE id = $1', [c]); console.log('revoked', c, '(open streams on that key are cut at once)'); }
   else if (a === 'node-token' && b === 'create' && c) { await db.migrate(); console.log(await auth.createNodeToken(c)); }
   else if (a === 'node-token' && b === 'list') { console.table((await db.query('SELECT id, name, prefix, created_at, last_seen_at, revoked_at FROM node_tokens ORDER BY id')).rows); }
-  else if (a === 'node-token' && b === 'revoke' && c) { await db.query('UPDATE node_tokens SET revoked_at = now() WHERE id = $1', [c]); console.log('revoked', c, '(it disconnects on its next reconnect; restart the core to cut it now)'); }
+  else if (a === 'node-token' && b === 'revoke' && c) { await db.query('UPDATE node_tokens SET revoked_at = now() WHERE id = $1', [c]); console.log('revoked', c, '(a running Core disconnects that PC within a second)'); }
   else if (a === '2fa' && b === 'status') {
     await db.migrate();
     const u = (await db.query('SELECT id FROM users WHERE name = $1', [user])).rows[0];

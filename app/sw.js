@@ -1,10 +1,10 @@
 // Teknik service worker: caches the app shell only. Never touches /api, /v1, /install or /node.
-const VERSION = 'teknik-shell-v7';
+const VERSION = 'teknik-shell-v10';
 const SHELL = [
-  '/', '/index.html', '/styles.css', '/phase4.css', '/app.js',
+  '/', '/index.html', '/styles.css', '/phase4.css', '/crew.css', '/app.js', '/js/crew.js', '/js/crew-faces.js',
   '/js/api.js', '/js/render.js', '/js/settings.js', '/js/voice.js', '/js/backend-core.js', '/js/backend-local.js',
   '/js/local/store.js', '/js/local/config.js', '/js/providers/index.js', '/js/local/provider-form.js',
-  '/js/projects.js', '/js/prompts.js', '/js/tools-panel.js', '/js/security.js', '/vendor/qrcode.js',
+  '/js/projects.js', '/js/prompts.js', '/js/tools-panel.js', '/js/security.js', '/js/connections.js', '/vendor/qrcode.js',
   '/vendor/marked.js', '/vendor/purify.js', '/vendor/highlight.js', '/vendor/hl-dark.css', '/vendor/hl-light.css',
   '/manifest.webmanifest', '/icons/favicon.svg', '/icons/logo.svg', '/icons/favicon-32.png', '/icons/icon-192.png', '/icons/icon-512.png',
 ];
@@ -34,5 +34,25 @@ self.addEventListener('fetch', (e) => {
     const hit = await cache.match(req);
     const net = fetch(req).then((res) => { if (res.ok && SHELL.includes(url.pathname)) cache.put(req, res.clone()); return res; }).catch(() => hit);
     return hit || net;
+  }));
+});
+
+// Web Push from Teknik Core (Crew, watchers): show it, and open the right page on click.
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'Teknik', {
+    body: d.body || '', tag: d.tag || undefined, data: { url: typeof d.url === 'string' && d.url.startsWith('/') ? d.url : '/' },
+    icon: '/icons/icon-192.png', badge: '/icons/favicon-32.png',
+  }));
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || '/', self.location.origin).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
+    const same = wins.find((w) => w.url.startsWith(self.location.origin));
+    if (same) return same.focus().then((w) => (w && 'navigate' in w ? w.navigate(url) : null)).catch(() => self.clients.openWindow(url));
+    return self.clients.openWindow(url);
   }));
 });

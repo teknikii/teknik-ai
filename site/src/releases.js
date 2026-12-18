@@ -19,6 +19,19 @@ const PLATFORMS = [
     note: 'Open the APK and allow installing apps from that source when Android asks. Updates install over the old version.' },
 ];
 
+// Teknik Code (desktop editor): added to the same release by .github/workflows/editor.yml.
+const EDITOR_PLATFORMS = [
+  { os: 'windows', label: 'Windows', detail: '64-bit installer', file: 'TeknikCode-windows-x64-setup.exe', alt: { file: 'TeknikCode-windows-x64.msi', label: '.msi' } },
+  { os: 'mac', label: 'macOS', detail: 'Universal (Apple Silicon and Intel)', file: 'TeknikCode-macos-universal.dmg' },
+  { os: 'linux', label: 'Linux', detail: 'AppImage for any distro', file: 'TeknikCode-linux-x86_64.AppImage', alt: { file: 'TeknikCode-linux-amd64.deb', label: '.deb' } },
+];
+
+// Every file name /dl/<name> will redirect for (anything else is 404, so /dl cannot be used as an open redirect).
+const KNOWN_FILES = new Set([
+  ...PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), ...EDITOR_PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]),
+  'SHA256SUMS', 'TeknikCode-SHA256SUMS', 'teknik-chrome.zip', 'teknik-firefox.zip', 'latest.json',
+].filter(Boolean));
+
 const latestUrl = (file) => `https://github.com/${REPO}/releases/latest/download/${file}`;
 
 let cache = { at: 0, value: null };
@@ -66,4 +79,4 @@ function fmtSize(n) {
   return `${Math.max(1, Math.round(n / 1024))} KB`;
 }
 
-module.exports = { latest, PLATFORMS, latestUrl, fmtSize, REPO, _reset: () => { cache = { at: 0, value: null }; } };
+module.exports = { latest, PLATFORMS, EDITOR_PLATFORMS, KNOWN_FILES, latestUrl, fmtSize, REPO, _reset: () => { cache = { at: 0, value: null }; } };

@@ -45,6 +45,9 @@ async function openai(req, res, body) {
       for (const c of chunks(reply)) ev.push({ data: { choices: [{ delta: { content: c } }] } });
     }
   }
+  // Real servers end the turn with a finish_reason (OpenCode errors without one).
+  const calledTool = ev.some((e) => e.data.choices && e.data.choices[0] && e.data.choices[0].delta && e.data.choices[0].delta.tool_calls);
+  ev.push({ data: { choices: [{ index: 0, delta: {}, finish_reason: calledTool ? 'tool_calls' : 'stop' }] } });
   ev.push({ data: { choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } } });
   ev.push({ data: '[DONE]' });
   return sse(res, ev, /slow/.test(JSON.stringify(body.messages)) ? 120 : 15);

@@ -44,7 +44,7 @@ let site; let port;
 function get(p) {
   return new Promise((resolve, reject) => {
     http.get({ host: '127.0.0.1', port, path: p }, (res) => {
-      let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, text: b }));
+      let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, text: b, location: res.headers.location }));
     }).on('error', reject);
   });
 }
@@ -61,39 +61,58 @@ test.after(() => { site.close(); gh.close(); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const releases = () => require('../site/src/releases');
 
-test('no release yet: builds coming soon, link to Actions, web app still offered', async () => {
+test('no release yet: builds coming soon, no GitHub links, web app still offered', async () => {
   mode = 'none'; releases()._reset();
   const r = await get('/download');
   assert.equal(r.status, 200);
   assert.match(r.text, /Builds coming soon/);
-  assert.match(r.text, /actions\/workflows\/apps\.yml/);
-  assert.ok(!/data-os="windows" href="https:\/\/github/.test(r.text), 'no download buttons without a release');
+  const main = r.text.split('<main')[1].split('</main>')[0];
+  assert.doesNotMatch(main, /github\.com/, 'GitHub is the backend only (the footer keeps one small link)');
+  assert.ok(!/data-os="windows" href="\/dl\//.test(r.text), 'no download buttons without a release');
   assert.match(r.text, /Add to Home Screen/);
   assert.match(r.text, /href="\/install\/teknik-chrome\.zip"/, 'chrome zip falls back to the core copy');
   assert.match(r.text, /teknik\.sh\/install\/self-host\.sh/);
   assert.ok(!r.text.includes('—'), 'no em dashes');
 });
 
-test('no full release but a preview exists: its files are offered with direct links', async () => {
+test('no full release but a preview exists: its files are offered through /dl', async () => {
   mode = 'preview'; releases()._reset();
   const r = await get('/download');
-  assert.match(r.text, /Preview: <a href="https:\/\/github\.com\/teknikii\/teknik-ai\/releases\/tag\/android-preview-1">Teknik for Android, preview 1/);
-  assert.match(r.text, /data-os="android" href="https:\/\/github\.com\/teknikii\/teknik-ai\/releases\/download\/android-preview-1\/Teknik-android-arm64\.apk"/);
-  assert.ok(!/data-os="windows" href="https:\/\/github/.test(r.text), 'platforms without a file stay coming soon');
+  assert.match(r.text, /Preview: <a href="[^"]*">Teknik for Android, preview 1/);
+  assert.match(r.text, /data-os="android" href="\/dl\/Teknik-android-arm64\.apk"/);
+  assert.ok(!/data-os="windows" href="\/dl\//.test(r.text), 'platforms without a file stay coming soon');
   assert.ok(!/Checksums/.test(r.text), 'no checksums link without SHA256SUMS');
+  const d = await get('/dl/Teknik-android-arm64.apk');
+  assert.equal(d.status, 302);
+  assert.equal(d.location, 'https://github.com/teknikii/teknik-ai/releases/download/android-preview-1/Teknik-android-arm64.apk', 'a preview file redirects to that release');
 });
 
-test('latest release: stable URLs, sizes, version, checksums', async () => {
+test('latest release: on-site /dl links, sizes, version, checksums', async () => {
   mode = 'ok'; releases()._reset();
   const r = await get('/download');
-  const L = 'https://github.com/teknikii/teknik-ai/releases/latest/download/';
   for (const f of ['Teknik-windows-x64-setup.exe', 'Teknik-windows-x64.msi', 'Teknik-macos-universal.dmg', 'Teknik-linux-x86_64.AppImage', 'Teknik-linux-amd64.deb', 'Teknik-android-arm64.apk', 'teknik-chrome.zip', 'SHA256SUMS']) {
-    assert.ok(r.text.includes(L + f), `links ${f}`);
+    assert.ok(r.text.includes(`href="/dl/${f}"`), `links ${f}`);
   }
+  assert.doesNotMatch(r.text, /href="https:\/\/github\.com[^"]*releases\/(latest\/)?download/, 'no direct GitHub download links');
   assert.match(r.text, /Latest: <a href="https:\/\/github\.com\/teknikii\/teknik-ai\/releases\/tag\/v0\.3\.0">v0\.3\.0<\/a>, 2026-12-19/);
   assert.match(r.text, />79 MB</); assert.match(r.text, />18 MB</); assert.match(r.text, />3\.4 MB</);
   for (const o of ['windows', 'mac', 'linux', 'android', 'ios']) assert.match(r.text, new RegExp(`class="btn primary big dl-primary" data-os="${o}"`));
   assert.match(r.text, /SmartScreen/); assert.match(r.text, /right-click the app and choose Open/); assert.match(r.text, /chmod \+x/);
+});
+
+test('/dl redirects only known file names to the release asset', async () => {
+  mode = 'ok'; releases()._reset();
+  const ok = await get('/dl/Teknik-macos-universal.dmg');
+  assert.equal(ok.status, 302);
+  assert.equal(ok.location, 'https://example.invalid/Teknik-macos-universal.dmg', 'the asset URL GitHub reports');
+  const notInRelease = await get('/dl/TeknikCode-macos-universal.dmg');
+  assert.equal(notInRelease.status, 302);
+  assert.equal(notInRelease.location, 'https://github.com/teknikii/teknik-ai/releases/latest/download/TeknikCode-macos-universal.dmg', 'known name, not in this release: stable latest link');
+  for (const bad of ['/dl/evil.exe', '/dl/..%2F..%2Fetc%2Fpasswd', '/dl/https:%2F%2Fevil.example', '/dl/', '/dl/Teknik-windows-x64-setup.exe/x', '/dl/%00']) {
+    const r = await get(bad);
+    assert.ok(r.status === 404 || (r.status === 302 && r.location === '/download') || r.status === 301, `${bad} -> ${r.status} ${r.location || ''}`);
+    assert.ok(!r.location || !/evil|passwd/.test(r.location), `${bad} must not redirect anywhere else`);
+  }
 });
 
 test('GitHub answers are cached, and a rate limit keeps the last good release', async () => {

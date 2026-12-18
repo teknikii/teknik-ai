@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/vendor/hl-light.css" media="(prefers-color-scheme: light)">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/phase4.css">
+  <link rel="stylesheet" href="/crew.css">
   <script src="/vendor/marked.js" defer></script>
   <script src="/vendor/purify.js" defer></script>
   <script src="/vendor/highlight.js" defer></script>
@@ -76,6 +77,7 @@
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
         <input id="search" type="search" placeholder="Search chats" aria-label="Search chats">
       </label>
+      <nav id="crew-nav" class="crew-nav" aria-label="Crew" hidden></nav>
       <nav id="project-list" class="project-list" aria-label="Projects" hidden></nav>
       <nav id="conv-list" class="conv-list"></nav>
       <div class="sidebar-foot">
@@ -162,6 +164,7 @@
           <button role="tab" data-tab="providers" aria-selected="false">Providers</button>
           <button role="tab" data-tab="permissions" aria-selected="false" data-core-only>Permissions</button>
           <button role="tab" data-tab="tools" aria-selected="false" data-core-only>Tools</button>
+          <button role="tab" data-tab="connections" aria-selected="false" data-core-only>Connections</button>
           <button role="tab" data-tab="memory" aria-selected="false">Memory</button>
           <button role="tab" data-tab="schedules" aria-selected="false" data-core-only>Schedules</button>
           <button role="tab" data-tab="keys" aria-selected="false" data-core-only>API keys</button>

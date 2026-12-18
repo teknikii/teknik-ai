@@ -17,6 +17,9 @@ require('./api/providers').register(router);
 require('./api/projects').register(router);
 require('./api/mcp').register(router);
 require('./api/cli').register(router);
+require('./api/connectors').register(router);
+require('./api/push').register(router);
+require('./api/crew').register(router);
 const staticApp = require('./static');
 const schedules = require('./schedules');
 
@@ -44,6 +47,10 @@ async function handle(req, res) {
     if (!req.user) return error(res, 401, 'not signed in (log in, or send Authorization: Bearer tk_...)', 'unauthorized');
     // CSRF guard for cookie sessions: state-changing requests must carry a header other sites cannot set.
     if (req.user.via === 'session' && req.method !== 'GET' && req.headers['x-teknik-app'] !== '1') return error(res, 403, 'missing x-teknik-app header', 'forbidden');
+    // Per-key scopes: the route's own opts.scope wins, else the path decides (auth.scopeFor).
+    const need = 'scope' in hit.route.opts ? hit.route.opts.scope : auth.scopeFor(url.pathname);
+    if (!auth.hasScope(req.user, need)) return error(res, 403, `this API key lacks the "${need}" scope`, 'insufficient_scope');
+    if (req.user.via === 'key') auth.trackKeyRequest(req.user.keyId, res);
   }
   await hit.route.handler(req, res, hit.params, url);
 }
@@ -64,12 +71,14 @@ function createServer() {
 
 async function main() {
   if (require('./secrets').ensureSecretKey()) console.log('[core] created TEKNIK_SECRET_KEY in .env');
+  if (require('./push').ensureVapidKeys()) console.log('[core] created Web Push (VAPID) keys in .env');
   const applied = await db.migrate();
   if (applied.length) console.log('[core] applied migrations:', applied.join(', '));
   const server = createServer();
   await schedules.start();
+  require('./connectors/watchers').start();
   server.listen(config.port, config.host, () => console.log(`[core] Teknik Core listening on ${config.host}:${config.port}`));
-  const stop = () => { console.log('[core] shutting down'); schedules.stop(); require('./mcp/manager').closeAll().catch(() => {}); nodes.closeAll(); server.close(() => db.pool.end().then(() => process.exit(0))); setTimeout(() => process.exit(0), 5000).unref(); };
+  const stop = () => { console.log('[core] shutting down'); schedules.stop(); require('./connectors/watchers').stop(); require('./mcp/manager').closeAll().catch(() => {}); nodes.closeAll(); server.close(() => db.pool.end().then(() => process.exit(0))); setTimeout(() => process.exit(0), 5000).unref(); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 }

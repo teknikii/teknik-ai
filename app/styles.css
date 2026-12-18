@@ -145,6 +145,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .conv-item .conv-menu-btn { position: absolute; right: 4px; width: 32px; height: 32px; opacity: 0; }
 .conv-item:hover .conv-menu-btn, .conv-item.active .conv-menu-btn, .conv-item .conv-menu-btn[aria-expanded="true"] { opacity: 1; }
 .conv-item .src { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.conv-item .src-cli, .src-badge { color: var(--accent); }
+.src-badge { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 11.5px; font-weight: 600; vertical-align: middle; }
 .conv-item input.rename { flex: 1; margin: 2px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--accent); background: var(--panel-2); outline: none; min-width: 0; }
 .conv-empty { padding: 16px 12px; color: var(--muted); font-size: 14px; }
 .menu {

@@ -4,7 +4,8 @@ import { el, ICONS, copyText } from './render.js';
 import * as localCfg from './local/config.js';
 import { providerForm } from './local/provider-form.js';
 import { toolsPanel } from './tools-panel.js';
-import { securityPanel } from './security.js';
+import { securityPanel, scopePicker, scopeText } from './security.js';
+import { connectionsPanel } from './connections.js';
 
 const ORIGIN = location.origin.includes('localhost') || location.origin.includes('127.0.0.1') ? 'https://ai.teknik.sh' : location.origin;
 
@@ -162,17 +163,20 @@ export class Settings {
           try { await api.del(`/api/keys/${k.id}`); await load(); this.toast('Key revoked'); } catch (e) { this.toast(e.message, 'error'); }
         });
         list.append(el('div', { class: 'row' },
-          el('div', { class: 'row-main' }, el('b', { text: k.name }), el('small', { text: `${k.prefix}... created ${fmtDate(k.created_at)}, last used ${fmtDate(k.last_used_at)}` })),
+          el('div', { class: 'row-main' }, el('b', { text: k.name }), el('small', { text: `${k.prefix}... ${scopeText(k.scopes)}, created ${fmtDate(k.created_at)}, last used ${fmtDate(k.last_used_at)}` })),
           el('div', { class: 'row-actions' }, rev)));
       }
     };
     const input = el('input', { class: 'input', placeholder: 'Key name, for example laptop-cli', 'aria-label': 'Key name' });
+    const scopes = scopePicker();
     const form = el('form', { class: 'inline-form' }, input, el('button', { type: 'submit', class: 'btn btn-primary', text: 'Create key' }));
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = input.value.trim(); if (!name) return;
       try {
-        const k = await api.post('/api/keys', { name });
+        const want = scopes.value();
+        if (want && !want.length) { this.toast('Pick at least one scope, or Full access', 'error'); return; }
+        const k = await api.post('/api/keys', { name, scopes: want });
         input.value = '';
         reveal.replaceChildren(el('div', { class: 'key-reveal' },
           el('p', { text: `Copy the key for "${k.name}" now. It will not be shown again.` }), cmdBox(k.key)));
@@ -182,7 +186,7 @@ export class Settings {
     await load();
     return el('div', { class: 'panel' }, el('h3', { text: 'API keys' }),
       el('p', { class: 'lead', text: 'Keys let other Teknik apps and OpenAI-compatible tools use your account. Use base URL ' + ORIGIN + '/v1 with model teknik.' }),
-      form, reveal, list);
+      form, scopes.node, reveal, list);
   }
 
   async panel_schedules() {
@@ -481,3 +485,5 @@ export class Settings {
 
 // Security tab (two-step sign-in, passkeys, devices) lives in security.js.
 Settings.prototype.panel_security = function panelSecurity() { return securityPanel(this); };
+// Connections tab (email, calendar, notifications) lives in connections.js.
+Settings.prototype.panel_connections = function panelConnections() { return connectionsPanel(this); };

@@ -183,6 +183,59 @@ async fn search(root: String, query: String, case_sensitive: bool, max: usize) -
         .map_err(err)
 }
 
+/* ------------------------------ git ------------------------------ */
+// Runs `git` with an argument LIST (never a shell string) in the project folder. Only a fixed set of
+// subcommands is allowed, and option-looking values are rejected where a path or name is expected
+// (the web side always puts "--" before paths).
+
+const GIT_ALLOWED: &[&str] = &["status", "diff", "show", "add", "restore", "commit", "branch", "switch", "log", "rev-parse"];
+
+#[derive(Serialize)]
+struct GitOut {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn git_check_args(args: &[String]) -> Result<(), String> {
+    let first = args.first().ok_or("no git command")?;
+    if !GIT_ALLOWED.contains(&first.as_str()) {
+        return Err(format!("git {} is not allowed here", first));
+    }
+    if args.iter().any(|a| a.contains('\0')) {
+        return Err("bad argument".into());
+    }
+    // `switch <branch>`: the branch must not look like an option.
+    if first == "switch" && args.iter().skip(1).any(|a| a.starts_with('-') && a != "--") {
+        return Err("bad branch name".into());
+    }
+    Ok(())
+}
+
+fn git_blocking(cwd: String, args: Vec<String>) -> Result<GitOut, String> {
+    git_check_args(&args)?;
+    let out = Command::new("git")
+        .arg("-c").arg("core.quotepath=off")
+        .arg("-c").arg("color.ui=false")
+        .args(&args)
+        .current_dir(&cwd)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "git is not installed".to_string() } else { e.to_string() })?;
+    Ok(GitOut {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    })
+}
+
+#[tauri::command]
+async fn git_run(cwd: String, args: Vec<String>) -> Result<GitOut, String> {
+    tauri::async_runtime::spawn_blocking(move || git_blocking(cwd, args)).await.map_err(err)?
+}
+
 /* ------------------------------ terminal (PTY) ------------------------------ */
 
 struct PtySession {
@@ -397,7 +450,7 @@ pub fn run() {
         .manage(Lsps::default())
         .invoke_handler(tauri::generate_handler![
             list_dir, read_file, write_file, create_file, create_dir, rename_path, remove_path, search,
-            pty_spawn, pty_write, pty_resize, pty_kill, lsp_start, lsp_send, lsp_stop
+            pty_spawn, pty_write, pty_resize, pty_kill, lsp_start, lsp_send, lsp_stop, git_run
         ])
         .run(tauri::generate_context!())
         .expect("error while running Teknik Code");

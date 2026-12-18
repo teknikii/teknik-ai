@@ -174,7 +174,7 @@ server {
 
     # ---------------- old pages: gone, send people home ----------------
     location ~ ^/(privacy|terms)(\.html)?/?$ { return 301 https://lunako.app/$1; }
-    location ~ ^/(account|register|login|reset-password|forgot-password|two-factor|books|developers|luna-dashboard|luna-hub|luna-overview|luna-commands|guilds|server-selection|leaderboard|stocks|discover|issues|templates|changelog|minecraft|apps|store|bot-appstore|games|messages|settings|search|crosschat|voicebox|natt|link|logs|hangry|midnight-moon|downloads|sprites|images|discord|subscribe|bot-dashboard|dashboard|profile|home)(/|$) {
+    location ~ ^/(account|register|login|reset-password|forgot-password|two-factor|books|developers|luna-dashboard|luna-hub|luna-overview|luna-commands|guilds|server-selection|leaderboard|stocks|discover|issues|templates|minecraft|apps|store|bot-appstore|games|messages|settings|search|crosschat|voicebox|natt|link|logs|hangry|midnight-moon|downloads|sprites|images|discord|subscribe|bot-dashboard|dashboard|profile|home)(/|$) {
         return 301 /;
     }
 

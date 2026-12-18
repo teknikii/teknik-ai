@@ -54,6 +54,8 @@ opposite: one repo, one API, one install, one set of apps that share history, me
 | 2026-12-18 | **Direction: BYO AI for everyone, self-hostable, one non-fragmented ecosystem.** |
 | 2026-12-18 | **Teknik Code approved:** desktop editor on **Tauri 2 + CodeMirror 6** (docs/code-editor.md), terminal agent = **OpenCode + our MIT plugin** (docs/code-cli.md), not a fork. |
 | 2026-12-18 | **Go on Phase 4** (MCP, plugins, Projects), **download page** with real builds, **two-factor login** for Core. Android ships as a signed arm64 release APK. |
+| 2026-12-18 | **teknik.sh is the home; GitHub is backend only.** /code split into per-project sections (site/projects.json), shared code shown once and linked; downloads via teknik.sh/dl/*. |
+| 2026-12-18 | **The computer-side app is "Teknik Core"** (owner): an Ollama-like tray app that IS Core (brain: history, Crew, tools) plus the model engine (start/stop/restart, model catalog, GPU monitor, pairing). Server/Docker Core remains for always-on hosting; a desktop Core can also attach to a server Core as its GPU. |
 | 2026-12-18 | **Teknik Crew** (owner's name idea): the "Grokbot" is NOT a chat-platform bot; it lives in the Teknik app/desktop as a crew of persistent named AI agents (Luna Crew concepts: names, faces, memory, routines, hand-offs, approvals; but in Teknik style: original geometric faces from the logomark language, teal on dark, no Luna look). **Duet** = what the crew does proactively: daily briefs, watching email + calendar (Gmail + Google Calendar, any IMAP + CalDAV, Microsoft 365), drafting (never sending without OK), push notifications. |
 | 2026-12-18 | **Logo = the original Teknik logomark** (two interlocking hooks, from the old site's `teknik.svg`), used as a single-color SVG tinted with CSS (`brand/teknik-logo.svg`, `fill="currentColor"`). No white-circle version. App icons: teal mark on the dark Teknik background. Never invent a new mark. |
 
@@ -139,7 +141,7 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
 | G8 | ~~Self-hosting takes manual steps~~ DONE 2026-12-18: `curl -fsSL https://teknik.sh/install/self-host.sh \| bash` (Docker Compose: core, postgres, searxng, optional caddy) + CI | Caddy/HTTPS profile untested | test on a real VPS |
 | G9 | ~~Installers bake in ai.teknik.sh~~ DONE: each Core serves installers with its own `TEKNIK_PUBLIC_URL` | | |
 | G10 | Owner web password is short | 2FA BUILT 2026-12-18 (TOTP, passkeys, recovery codes; Settings > Security) but OFF until the owner enables it | owner turns it on |
-| G11 | Revoking a node token does not drop a live connection | stale access until reconnect | Phase 8 |
+| G11 | ~~Revoke does not drop live connections~~ DONE: Postgres NOTIFY drops nodes and API-key streams within a second | | |
 | G12 | ~~No backups~~ DONE 2026-12-18: 6-hourly pg_dump + files, 7 days | offsite copy still paused with the rest | resume with the offsite backup |
 | G13 | Chrome on public sites asks "allow local network access" for localhost AI | confusing first run | Setup screen explains it; add a help page |
 | G14 | ~~CLI history not shared~~ DONE: plugin mirrors sessions; follow-ups: subagent sessions, Terminal badge in app, nightly CI vs latest OpenCode | | |
@@ -208,14 +210,14 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Versioning: one version for the whole repo (semver), changelog on teknik.sh.
 - **Done when:** teknik.sh/download offers real installers for every platform.
 
-### Phase 8: Security and operations (G10, G11, G12)
+### Phase 8: Security and operations (G10, G11, G12) [mostly DONE 2026-12-18: key scopes, instant revoke, sandbox warning, health cron + /api/admin/health, docs/security.md threat model; open: S2 MCP sandbox on PC, S6 encrypted offsite backups, S8 safe-fetch ranges, S10 audit log, S11 file quotas]
 - Passkeys or TOTP for web login; per-key scopes; drop live node sockets on revoke.
 - Backups of `teknik_ai` and `data/files` into the existing pg_dump/offsite routine.
 - Health monitoring of teknik-ai, teknik-site, searxng; error reporting.
 - Security review of the tool loop, fetch_url SSRF guard, sandbox, and the code browser.
 - **Done when:** a written threat model and all items closed.
 
-### Phase 11: Teknik Crew + Duet (approved 2026-12-18, in progress)
+### Phase 11: Teknik Crew + Duet [LIVE 2026-12-18: Crew (8 original faces, crew room, hand-offs, routines, task board, Morning brief), connectors (IMAP/SMTP/CalDAV, Google + Microsoft OAuth pending owner app registration), watchers, Web Push]
 - Crew members in Core: name, face, job/personality, model (any provider), own notes + shared memory, allowed tools, routines, hand-offs, group chat with the crew. Same in app, desktop and phone.
 - Task board with approvals (Refuse / Allow once / Always allow), every outward action (sending email, accepting invites) needs approval unless always-allowed.
 - Connectors: Gmail + Google Calendar (OAuth), any IMAP/SMTP + CalDAV (app passwords), Microsoft 365 (Graph OAuth). Each self-hoster registers their own OAuth apps (docs).
@@ -228,7 +230,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Optional hosted Core for people who don't want to self-host. BYO AI still the default.
 - **Done when:** owner decides scope and pricing.
 
-### Phase 10: Community
+### Phase 10: Community [DONE 2026-12-18: CONTRIBUTING, CoC, SECURITY.md + private vulnerability reporting, issue/PR templates, /roadmap, /changelog, /plugins pages; Firefox extension]
 - CONTRIBUTING.md, issue templates, code of conduct, a roadmap page on teknik.sh generated from this file.
 - Plugin/MCP directory on teknik.sh.
 

@@ -1,0 +1,114 @@
+# Teknik security: threat model and controls
+
+Last reviewed: 2026-12-18 (Phase 8). Scope: Teknik Core, the web/desktop/phone app, teknik-node on the PC,
+the Chrome extension, the public site (teknik.sh, chat.teknik.sh) and the self-host stack.
+
+## 1. What we protect (assets)
+
+| Asset | Where it lives |
+|---|---|
+| Chats, memories, projects, files, crew notes | Postgres `teknik_ai`, `data/files/` |
+| Provider API keys, MCP/plugin/connector secrets, OAuth tokens, 2FA secrets | Postgres, AES-256-GCM with `TEKNIK_SECRET_KEY` (`core/secrets.js`) |
+| `TEKNIK_SECRET_KEY`, DB password, VAPID keys | `.env` (mode 600) |
+| Owner login (password hash, sessions, passkeys, recovery codes) | Postgres (scrypt / SHA-256 hashes) |
+| API keys (`tk_`), node tokens (`tn_`) | Postgres, SHA-256 hash only; shown once |
+| The owner's PC (files, shell) | Reached only through teknik-node, inside `~/TeknikWork` |
+| Email and calendar accounts | Via connector tokens (Phase 11) |
+
+## 2. Who might attack (actors)
+
+- Random internet clients hitting `ai.teknik.sh`, `teknik.sh`, `chat.teknik.sh`.
+- A malicious web page the owner visits (CSRF, cross-origin reads).
+- A prompt-injected model: hostile text in a web page, email, file or tool result that tries to make the AI do something.
+- A malicious or compromised MCP server, plugin, provider, or connector account.
+- Someone holding a leaked API key, node token, backup, or `.env`.
+- (Out of scope) the hosting provider and root on the server.
+
+## 3. Trust boundaries
+
+```
+ browser / app / extension --HTTPS--> nginx --> Core (127.0.0.1:3420) --> Postgres, data/files
+                                                 |  \--> providers (OpenAI-compatible, Anthropic)   [untrusted output]
+                                                 |  \--> MCP HTTP servers, plugins, connectors     [owner-installed, semi-trusted]
+                                                 \--WebSocket (PC dials out)--> teknik-node --> llama-swap, workspace, stdio MCP
+```
+
+- **Browser to Core:** session cookie (HttpOnly, SameSite=Lax, Secure behind TLS) or Bearer key.
+- **Core to PC:** the PC trusts Core. Whoever controls Core can ask the PC to run tools; approvals are enforced in Core, the sandbox on the PC.
+- **Model output is untrusted.** Every tool call is checked against the conversation's enabled tools and the approval policy before running.
+
+## 4. Controls, and where they live
+
+| Control | Code |
+|---|---|
+| Login: scrypt password, 10 fails / 15 min / IP | `core/auth.js` `login`, `core/api/account.js` |
+| Two-factor: TOTP (single use per step), passkeys (origin, rpId, counter), recovery codes, single-use 5 min tickets, account lockout | `core/auth.js` (2FA section), migration 007 |
+| CSRF: cookie requests that change state need `x-teknik-app: 1`; SameSite=Lax | `core/server.js` |
+| CORS: `*` without credentials, so other sites can never use the session cookie | `core/server.js` `cors` |
+| **API key scopes** (`chat`, `conversations`, `files`, `tools`, `crew`, `connectors`, `admin`); unmapped paths need `admin`; a key cannot mint a broader key; security settings need a browser session | `core/auth.js` `scopeFor/hasScope`, `core/server.js`, `core/api/account.js`, migration 010 |
+| **Instant revocation:** revoking a node token disconnects that PC within a second; revoking a key cuts its open streams; works from the CLI too (Postgres NOTIFY), plus a 60 s recheck | migration 010 triggers, `core/auth.js` `startRevokeListener`, `core/nodes.js` `revokeToken/recheckTokens` |
+| Secrets at rest: AES-256-GCM, only `last4`/names returned | `core/secrets.js`, `core/providers.js`, `core/mcp`, `core/plugins`, `core/connectors` |
+| Tool approvals: `pc_shell`, `pc_write_file`, MCP tools (unless marked auto), outward connector tools; non-stream and scheduled runs refuse approval tools | `core/agent.js`, `core/tools.js`, crew/connector `needsApproval` |
+| `fetch_url` SSRF guard: blocks loopback, private, link-local, CGNAT, multicast, IPv4-mapped IPv6, checked at connect time (DNS rebinding) and on every redirect | `core/safe-fetch.js` |
+| PC workspace containment (realpath, no symlink escape) and bubblewrap sandbox for `pc_shell` | `node/teknik-node.js` |
+| Node path allowlist (only model/audio/image endpoints proxied) | `node/teknik-node.js` `ALLOWED` |
+| Files served with CSP `sandbox`, `nosniff`, owner-only | `core/api/account.js` (`/api/files/:id`) |
+| App CSP: `script-src 'self'`, `frame-ancestors 'none'` | `core/static.js`, `deploy/nginx-chat.teknik.sh` |
+| Code browser: refs resolved to SHAs, `--` separators, no option injection, no path escape, size caps | `site/src/git.js` (tests: `test/site-code.test.js`) |
+| Backups: DB, files, `.env`, secrets every 6 h, root-only 600 | `ops/teknik-db-backup.sh` |
+| Health monitoring | `ops/teknik-health.sh`, `GET /api/admin/health` |
+
+## 5. PC sandbox
+
+<a id="pc-sandbox"></a>
+`pc_shell` runs inside bubblewrap when available: the whole filesystem read-only, only `~/TeknikWork` writable,
+a private `/tmp`, its own PID namespace. If bubblewrap is missing or blocked, teknik-node reports `sandbox: 'none'`
+and the app shows a warning on the Cowork banner: commands then run with the PC user's full access.
+
+To turn the sandbox on, the simplest fix is to rerun the PC installer: it installs bubblewrap and, on Ubuntu 24.04+,
+adds the AppArmor profile `teknik-bwrap`. By hand on Ubuntu/Debian:
+```bash
+sudo apt install bubblewrap
+# Ubuntu 24.04+ blocks unprivileged user namespaces for unknown programs; allow bwrap:
+sudo tee /etc/apparmor.d/teknik-bwrap >/dev/null <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile teknik-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/teknik-bwrap
+systemctl --user restart teknik-node
+```
+Fedora: `sudo dnf install bubblewrap`. Arch: `sudo pacman -S bubblewrap`. To refuse shell commands entirely when
+the sandbox is unavailable, set `"sandbox": "bwrap"` in `~/.config/teknik/node.json`.
+
+## 6. Monitoring
+
+`ops/teknik-health.sh` checks teknik-ai, teknik-site, Core and site HTTP, the SearXNG container, Postgres, TLS expiry
+for ai/chat/teknik.sh (warn under 14 days), disk (warn at 90%) and the age of the last backup (warn over 8 h).
+It writes `data/health/status.json` (read by `GET /api/admin/health`, admin scope) and logs to the journal with tag
+`teknik-health`: an `err` line when a check starts failing, `notice` when it recovers, no repeats.
+Install: `sudo install -m 755 ops/teknik-health.sh /usr/local/sbin/teknik-health.sh` and in `/etc/cron.d/teknik-health`:
+`*/5 * * * * root /usr/local/sbin/teknik-health.sh >/dev/null 2>&1`. Read: `journalctl -t teknik-health`.
+
+## 7. Known gaps and recommendations
+
+| # | Gap | Risk | Recommendation |
+|---|---|---|---|
+| S1 | Prompt injection: a web page, email or file can tell the model to call tools | AI tries an action the owner did not mean | Approvals stay on for every outward/PC tool; never auto-approve `mail_send`/`pc_shell` on crew members that read untrusted mail; show the tool input in full on approval cards (done) |
+| S2 | stdio MCP servers on the PC start without bubblewrap (plain spawn in the workspace) | an MCP server runs with full user access | Run them through the same bwrap wrapper as `pc_shell` (node/teknik-node.js) |
+| S3 | Core compromise = PC tool access (approvals are enforced in Core) | full Cowork power to whoever owns Core | Optional node-side confirmation/allowlist; keep 2FA on; keep Core patched |
+| S4 | API keys skip 2FA by design | a leaked full-access key is as strong as a session (except security settings) | Use scoped keys (chat-only for tools that only chat); revoke unused keys |
+| S5 | Login throttle uses `X-Forwarded-For` | spoofable if Core were exposed without nginx | Core binds 127.0.0.1; self-host compose keeps Core behind Caddy; trust XFF only from the proxy |
+| S6 | Backups hold the DB dump and `.env` (with `TEKNIK_SECRET_KEY`) side by side | stealing one backup decrypts stored secrets | Encrypt the backup set (age/gpg) before any offsite copy; offsite is paused today |
+| S7 | Plugins and MCP HTTP servers can reach internal addresses (owner-installed, by design) | a malicious plugin can probe the server's localhost | Install plugins only from trusted sources; consider running plugin HTTP through `safe-fetch` with an opt-in for local plugins |
+| S8 | `safe-fetch` misses a few special ranges (192.0.0.0/24, 198.18.0.0/15, 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24) | very low (not routable to this server's services) | Add them to `isPrivate` |
+| S9 | Session cookie `Secure` depends on `X-Forwarded-Proto` | plain-HTTP self-hosts send it without Secure | Self-host docs require HTTPS; Caddy profile sets it |
+| S10 | No audit log of security events | harder incident review | Log logins, 2FA changes, key create/revoke, approvals to a table |
+| S11 | `/api/files` has no per-user quota | disk fill by a leaked key | Quota per user; `files` scope lets you keep keys away from uploads |
+
+## 8. Reporting
+
+Security issues: open a private advisory on GitHub (`teknikii/teknik-ai`, Security tab), not a public issue.

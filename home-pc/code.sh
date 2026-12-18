@@ -28,6 +28,7 @@ done
 say()  { printf '\n\033[1;33m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;31m!!\033[0m %s\n' "$*"; }
 ENV_FILE="$HOME/.config/teknik/code.env"
+KEY_FILE="$HOME/.config/teknik/code.key"   # just the key; OpenCode reads it with {file:...}, so no env var is needed
 OC_DIR="$HOME/.config/opencode"
 OC_CFG="$OC_DIR/opencode.json"
 BIN_DIR="$HOME/.local/bin"
@@ -52,7 +53,8 @@ case "$CODE" in
   *) warn "Could not check the key (HTTP $CODE); saving it anyway.";;
 esac
 ( umask 077
-  printf 'TEKNIK_API_KEY=%s\nTEKNIK_CORE=%s\n' "$KEY" "$CORE_URL" > "$ENV_FILE" )
+  printf 'TEKNIK_API_KEY=%s\nTEKNIK_CORE=%s\n' "$KEY" "$CORE_URL" > "$ENV_FILE"
+  printf '%s\n' "$KEY" > "$KEY_FILE" )
 
 # ---------- 2. OpenCode ----------
 say "Installing OpenCode $OPENCODE_VERSION"
@@ -73,7 +75,7 @@ PROVIDER_JSON=$(cat <<EOF
   "name": "Teknik",
   "env": ["TEKNIK_API_KEY"],
   "package": "@opencode/ai/providers/openai-compatible",
-  "settings": { "baseURL": "$CORE_URL/v1", "headerTimeout": 600000 },
+  "settings": { "baseURL": "$CORE_URL/v1", "apiKey": "{file:~/.config/teknik/code.key}", "headerTimeout": 600000 },
   "models": {
     "teknik-code": { "name": "Teknik Code (Qwen3 Coder 30B, home PC)",
       "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },

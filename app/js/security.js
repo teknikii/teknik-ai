@@ -303,3 +303,39 @@ export async function securityPanel(settings) {
   await reload();
   return wrap;
 }
+
+// ---------- API key scopes (used by Settings > API keys) ----------
+const SCOPE_LABELS = {
+  chat: 'Chat with models (/v1, voice)',
+  conversations: 'Chats, projects, memories, schedules',
+  files: 'Files',
+  tools: 'Tools, MCP servers, plugins',
+  crew: 'Crew',
+  connectors: 'Email, calendar, notifications',
+  admin: 'Settings, providers, keys',
+};
+
+const ROW = 'display:flex;align-items:center;gap:8px;font-size:14px;padding:3px 0;cursor:pointer';
+
+// Returns { node, value() } where value() is null for full access or an array of scopes.
+export function scopePicker() {
+  const full = el('input', { type: 'checkbox', checked: true });
+  const boxes = Object.entries(SCOPE_LABELS).map(([id, label]) => {
+    const cb = el('input', { type: 'checkbox', value: id, disabled: true });
+    return { id, cb, row: el('label', { class: 'scope-row', style: ROW }, cb, el('span', { text: label })) };
+  });
+  const list = el('div', { class: 'scope-list', hidden: true, style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 16px;margin:6px 0 0 24px' }, ...boxes.map((b) => b.row));
+  list.hidden = true;
+  full.addEventListener('change', () => {
+    list.hidden = full.checked; list.style.display = full.checked ? 'none' : 'grid';
+    boxes.forEach((b) => { b.cb.disabled = full.checked; });
+  });
+  list.style.display = 'none';
+  const node = el('div', { class: 'scope-picker', style: 'margin:10px 0 4px' },
+    el('label', { class: 'scope-row', style: ROW }, full, el('span', { text: 'Full access' })), list);
+  return { node, value: () => (full.checked ? null : boxes.filter((b) => b.cb.checked).map((b) => b.id)) };
+}
+
+export function scopeText(scopes) {
+  return !scopes ? 'full access' : scopes.join(', ');
+}

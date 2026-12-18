@@ -14,11 +14,51 @@ async function ensureUser(name) {
   return r.rows[0];
 }
 
-async function createApiKey(userName, keyName) {
+// ---------- API key scopes ----------
+// A key with scopes NULL has full access (all keys made before scopes existed).
+// Web sessions always have full access. Routes map to one scope by path (scopeFor);
+// a route may override with opts.scope, or opts.scope = null for "any signed-in caller".
+const SCOPES = {
+  chat: 'Talk to models: /v1 (OpenAI-compatible) and voice',
+  conversations: 'Chats, projects, memories and schedules',
+  files: 'Upload and read files',
+  tools: 'Run tools directly, manage MCP servers and plugins',
+  crew: 'Crew members, their chats, routines and tasks',
+  connectors: 'Email and calendar accounts, push notifications',
+  admin: 'Settings, providers, API keys and anything not listed above',
+};
+const SCOPE_BY_PREFIX = [
+  [/^\/v1\//, 'chat'], [/^\/api\/audio(\/|$)/, 'chat'],
+  [/^\/api\/(conversations|projects|memories|schedules)(\/|$)/, 'conversations'],
+  [/^\/api\/files(\/|$)/, 'files'],
+  [/^\/api\/(tools|mcp|plugins)(\/|$)/, 'tools'],
+  [/^\/api\/crew(\/|$)/, 'crew'],
+  [/^\/api\/(connectors|push)(\/|$)/, 'connectors'],
+  [/^\/api\/(me|status)$/, null],
+];
+function scopeFor(pathname) {
+  for (const [re, scope] of SCOPE_BY_PREFIX) if (re.test(pathname)) return scope;
+  return 'admin'; // default-deny: anything new needs admin until it is mapped
+}
+function normalizeScopes(list) {
+  if (list === undefined || list === null) return null;
+  if (!Array.isArray(list)) throw Object.assign(new Error('scopes must be an array'), { status: 400 });
+  const out = [...new Set(list.map(String))];
+  const bad = out.filter((x) => !SCOPES[x]);
+  if (bad.length) throw Object.assign(new Error(`unknown scope: ${bad.join(', ')} (valid: ${Object.keys(SCOPES).join(', ')})`), { status: 400 });
+  if (!out.length) throw Object.assign(new Error('pick at least one scope'), { status: 400 });
+  return out.sort();
+}
+function hasScope(user, scope) {
+  if (!scope || !user || user.via !== 'key' || !user.scopes) return true;
+  return user.scopes.includes(scope);
+}
+
+async function createApiKey(userName, keyName, scopes = null) {
   const user = await ensureUser(userName);
   const secret = newSecret('tk');
-  await db.query('INSERT INTO api_keys (user_id, name, prefix, hash) VALUES ($1,$2,$3,$4)',
-    [user.id, keyName, secret.slice(0, 10), sha256(secret)]);
+  await db.query('INSERT INTO api_keys (user_id, name, prefix, hash, scopes) VALUES ($1,$2,$3,$4,$5)',
+    [user.id, keyName, secret.slice(0, 10), sha256(secret), normalizeScopes(scopes)]);
   return secret;
 }
 
@@ -44,10 +84,10 @@ async function checkApiKey(req) {
   const r = await db.query(
     `UPDATE api_keys k SET last_used_at = now() FROM users u
      WHERE k.hash = $1 AND k.revoked_at IS NULL AND u.id = k.user_id
-     RETURNING k.id AS key_id, u.id AS user_id, u.name AS user_name`, [sha256(token)]);
+     RETURNING k.id AS key_id, k.scopes, u.id AS user_id, u.name AS user_name`, [sha256(token)]);
   if (!r.rowCount) return null;
   const row = r.rows[0];
-  return { keyId: row.key_id, userId: row.user_id, userName: row.user_name };
+  return { keyId: row.key_id, userId: row.user_id, userName: row.user_name, scopes: row.scopes || null };
 }
 
 async function checkNodeToken(req) {
@@ -59,7 +99,65 @@ async function checkNodeToken(req) {
   return r.rowCount ? r.rows[0] : null;
 }
 
-module.exports = { createApiKey, createNodeToken, checkApiKey, checkNodeToken, ensureUser, sha256 };
+// ---------- instant revocation ----------
+// Migration 010 fires pg_notify('teknik_revoke', {kind:'node'|'key', id}) when a node token or API key is
+// revoked or deleted, from any process (the web app, the CLI, psql). One dedicated connection listens.
+const revokeHandlers = { node: new Set(), key: new Set() };
+const keyStreams = new Map(); // keyId -> Set(res) of requests still open on that key (SSE streams)
+let revokeClient = null; let revokeRetry = null;
+
+function onRevoke(kind, fn) { revokeHandlers[kind].add(fn); return () => revokeHandlers[kind].delete(fn); }
+function emitRevoke(kind, id) {
+  for (const fn of revokeHandlers[kind] || []) { try { fn(Number(id)); } catch (e) { console.error('[auth] revoke handler', e.message); } }
+}
+
+// Long requests made with an API key (streams) are closed the moment that key is revoked.
+function trackKeyRequest(keyId, res) {
+  keyId = Number(keyId);
+  if (!keyId) return;
+  const set = keyStreams.get(keyId) || keyStreams.set(keyId, new Set()).get(keyId);
+  set.add(res);
+  res.on('close', () => { set.delete(res); if (!set.size) keyStreams.delete(keyId); });
+}
+onRevoke('key', (id) => {
+  const set = keyStreams.get(id);
+  if (!set) return;
+  for (const res of set) { try { res.destroy(); } catch { /* gone */ } }
+  keyStreams.delete(id);
+});
+
+function startRevokeListener() {
+  if (revokeClient || process.env.TEKNIK_NO_REVOKE_LISTENER) return;
+  const { Client } = require('pg');
+  const c = new Client({ connectionString: require('./config').databaseUrl });
+  revokeClient = c;
+  const retry = (why) => {
+    if (revokeClient !== c) return;
+    revokeClient = null;
+    try { c.end().catch(() => {}); } catch { /* closed */ }
+    if (why) console.error('[auth] revoke listener lost:', why);
+    clearTimeout(revokeRetry);
+    revokeRetry = setTimeout(startRevokeListener, 5000); revokeRetry.unref();
+  };
+  c.on('notification', (m) => {
+    let p; try { p = JSON.parse(m.payload); } catch { return; }
+    if (p && (p.kind === 'node' || p.kind === 'key')) emitRevoke(p.kind, p.id);
+  });
+  c.on('error', (e) => retry(e.message));
+  c.on('end', () => retry(null));
+  c.connect().then(() => {
+    // Never keep the process alive just for this listener (tests and CLI scripts must be able to exit).
+    try { if (c.connection && c.connection.stream && c.connection.stream.unref) c.connection.stream.unref(); } catch { /* best effort */ }
+    return c.query('LISTEN teknik_revoke');
+  }).catch((e) => retry(e.message));
+}
+async function stopRevokeListener() {
+  const c = revokeClient; revokeClient = null; clearTimeout(revokeRetry);
+  if (c) await c.end().catch(() => {});
+}
+
+module.exports = { createApiKey, createNodeToken, checkApiKey, checkNodeToken, ensureUser, sha256,
+  SCOPES, scopeFor, normalizeScopes, hasScope, onRevoke, emitRevoke, trackKeyRequest, startRevokeListener, stopRevokeListener };
 
 // ---------- passwords + web sessions (v0.2) ----------
 const SESSION_DAYS = 30;

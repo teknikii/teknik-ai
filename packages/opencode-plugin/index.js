@@ -5,7 +5,7 @@
 // Config (opencode.json): { "package": "git+https://github.com/teknikii/teknik-ai.git#path:packages/opencode-plugin",
 //   "options": { "core": "https://YOUR-CORE", "keyEnv": "TEKNIK_API_KEY", "mirror": true, "tools": true, "context": true } }
 // The key comes from $TEKNIK_API_KEY or ~/.config/teknik/code.env. `teknik-code --continue <id>` sets TEKNIK_CONTINUE.
-import { TOOLS, resolveConfig, createClient, createMirror, contextBlock } from './lib.js';
+import { TOOLS, resolveConfig, createClient, createMirror, createSubagentCollector, rootOf, contextBlock } from './lib.js';
 
 const SESSION_EVENTS = ['session.inbox.enqueued', 'session.text.ended', 'session.reasoning.ended', 'session.tool.input.started',
   'session.tool.called', 'session.tool.success', 'session.tool.failed', 'session.step.ended', 'session.renamed'];
@@ -58,12 +58,41 @@ export default {
       }),
       rename: (sid, title) => enqueue(sid, async () => { await convFor(sid); await api.call('PUT', `/api/conversations/external/${ext(sid)}`, { title }); }),
     });
+    // Subagent (child) sessions are written into their root session's conversation as "subagent" tool cards.
+    const subagents = createSubagentCollector({ emit: (rootSid, messages) => enqueue(rootSid, async () => {
+      const conv = await convFor(rootSid);
+      await api.call('POST', `/api/conversations/${conv.id}/import`, { messages });
+    }) });
+    const agentName = (a) => (typeof a === 'string' ? a : a && (a.name || a.id)) || undefined;
+    const getInfo = async (sid) => {
+      const info = await ctx.session.get({ sessionID: sid });
+      return { parentID: info && info.parentID, agent: agentName(info && info.agent) };
+    };
+    const kinds = new Map(); // sid -> Promise<{root, child, agent}>
+    const kindOf = (sid) => {
+      if (!kinds.has(sid)) {
+        kinds.set(sid, (ctx.session && ctx.session.get ? rootOf(sid, getInfo) : Promise.reject(new Error('no session.get')))
+          .catch(() => ({ root: sid, child: false })));
+      }
+      return kinds.get(sid);
+    };
+    const order = new Map(); // sid -> promise chain, keeps each session's events in order while its kind resolves
+    const route = (ev) => {
+      const sid = ev && ev.data && ev.data.sessionID;
+      if (!sid) return;
+      const next = (order.get(sid) || Promise.resolve()).then(async () => {
+        const k = await kindOf(sid);
+        if (k.child) subagents.onEvent(ev, { root: k.root, agent: k.agent });
+        else mirror.onEvent(ev);
+      }).catch((e) => warn(`mirror: ${e.message}`));
+      order.set(sid, next);
+    };
     if (cfg.mirror && ctx.event && ctx.event.subscribe) {
       (async () => {
         try {
           for await (const ev of ctx.event.subscribe({ types: SESSION_EVENTS })) {
             if (stopped) break;
-            try { mirror.onEvent(ev); } catch (e) { warn(`mirror: ${e.message}`); }
+            route(ev);
           }
         } catch (e) { if (!stopped) warn(`event stream ended: ${e.message}`); }
       })();
@@ -89,7 +118,9 @@ export default {
     if (cfg.context && ctx.session && ctx.session.hook) {
       await ctx.session.hook('context', async (event) => {
         try {
-          const [s, h] = await Promise.all([sharedContext(), cfg.mirror ? outsideHistory(event.sessionID) : Promise.resolve([])]);
+          const k = cfg.mirror ? await kindOf(event.sessionID) : { child: true };
+          // Subagents get instructions + memories but no conversation history (they start with fresh context).
+          const [s, h] = await Promise.all([sharedContext(), k.child ? Promise.resolve([]) : outsideHistory(event.sessionID)]);
           const text = contextBlock({ instructions: s.instructions, memories: s.memories, history: h, sessionID: event.sessionID });
           if (text) event.system.push({ type: 'text', text });
         } catch (e) { warn(`could not load Teknik context: ${e.message}`); }

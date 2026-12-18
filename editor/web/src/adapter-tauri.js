@@ -1,4 +1,5 @@
 // Native adapter: every call goes to a Rust command in src-tauri/src/lib.rs. Same interface as adapter-mock.js.
+import { makeGit } from './git.js';
 export function createTauriAdapter() {
   const T = window.__TAURI__;
   const invoke = T.core.invoke;
@@ -28,6 +29,8 @@ export function createTauriAdapter() {
       onData: (cb) => on('pty-data', (p) => cb(p.id, p.data)),
       onExit: (cb) => on('pty-exit', (p) => cb(p.id)),
     },
+    // git with an argument list (never a shell string), only whitelisted subcommands (see git_run in lib.rs)
+    git: makeGit((cwd, args) => invoke('git_run', { cwd, args })),
     lsp: {
       available: true,
       start: (command, args, cwd) => invoke('lsp_start', { command, args, cwd }),

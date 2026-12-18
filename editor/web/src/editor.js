@@ -3,7 +3,7 @@ import { EditorState, Compartment } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, dropCursor,
   rectangularSelection, crosshairCursor, highlightSpecialChars } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { indentOnInput, bracketMatching, foldGutter, foldKeymap } from '@codemirror/language';
+import { indentOnInput, bracketMatching, foldGutter, foldKeymap, indentUnit } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap, autocompletion, completionKeymap } from '@codemirror/autocomplete';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { lintKeymap } from '@codemirror/lint';
@@ -15,28 +15,34 @@ export class EditorManager {
   constructor({ host, adapter, onChange, lsp }) {
     this.host = host; this.adapter = adapter; this.onChange = onChange || (() => {}); this.lsp = lsp;
     this.tabs = []; this.active = null;
-    this.langC = new Compartment(); this.mergeC = new Compartment(); this.lspC = new Compartment(); this.wrapC = new Compartment();
+    this.langC = new Compartment(); this.mergeC = new Compartment(); this.lspC = new Compartment(); this.wrapC = new Compartment(); this.indentC = new Compartment();
+    this.prefs = { wrap: false, tabSize: 2, insertSpaces: true };
     this.view = new EditorView({ parent: host, state: EditorState.create({ doc: '' }) });
     this.view.dom.hidden = true;
   }
 
+  indentExt() { const n = this.prefs.tabSize; return [EditorState.tabSize.of(n), indentUnit.of(this.prefs.insertSpaces ? ' '.repeat(n) : '\t')]; }
+
   extensions(tab) {
+    // Large-file mode: skip the per-keystroke extras (bracket matching, match highlighting, autocomplete,
+    // folding, language server) so very big files stay smooth.
+    const rich = tab.large ? [] : [foldGutter(), bracketMatching(), closeBrackets(), autocompletion(), highlightSelectionMatches(), highlightActiveLine()];
     return [
-      lineNumbers(), highlightActiveLineGutter(), highlightSpecialChars(), history(), foldGutter(), drawSelection(), dropCursor(),
-      EditorState.allowMultipleSelections.of(true), indentOnInput(), bracketMatching(), closeBrackets(), autocompletion(),
-      rectangularSelection(), crosshairCursor(), highlightActiveLine(), highlightSelectionMatches(),
+      lineNumbers(), highlightActiveLineGutter(), highlightSpecialChars(), history(), drawSelection(), dropCursor(),
+      EditorState.allowMultipleSelections.of(true), indentOnInput(), rectangularSelection(), crosshairCursor(), ...rich,
       keymap.of([
         { key: 'Mod-s', preventDefault: true, run: () => { this.save(); return true; } },
         ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap, indentWithTab,
       ]),
       teknikTheme, teknikHighlight,
-      this.langC.of(tab.lang.load()), this.mergeC.of([]), this.lspC.of(tab.lspExt || []), this.wrapC.of([]),
+      this.langC.of(tab.plain ? [] : tab.lang.load()), this.mergeC.of([]), this.lspC.of(tab.lspExt || []),
+      this.wrapC.of(this.prefs.wrap ? EditorView.lineWrapping : []), this.indentC.of(this.indentExt()),
       EditorView.updateListener.of((u) => {
         if (u.docChanged) { const t = this.tabs.find((x) => x.state === u.startState) || this.activeTab(); if (t) t.state = u.state; this.afterChange(); }
         if (u.selectionSet || u.docChanged) this.onChange({ type: 'cursor' });
         // Accepting a change only moves the diff's original side (no doc change), so watch the chunk count itself.
         const tab = this.activeTab();
-        if (tab && tab.review) {
+        if (tab && tab.review && !tab.diff) {
           const c = getChunks(u.state); const n = c ? c.chunks.length : -1;
           if (n !== tab.review.count) { tab.review.count = n; this.onChange({ type: 'review' }); if (n === 0) this.checkReviewDone(); }
         }
@@ -45,16 +51,27 @@ export class EditorManager {
   }
 
   activeTab() { return this.tabs.find((t) => t.path === this.active) || null; }
-  isDirty(t) { return t.state.doc.toString() !== t.saved; }
+  // Cheap for big files: same Text object or a different length decides it without building a string.
+  isDirty(t) {
+    const d = t.state.doc; const s = t.savedDoc;
+    if (!s) return d.toString() !== t.saved;
+    if (d === s) return false;
+    if (d.length !== s.length) return true;
+    return !d.eq(s);
+  }
 
   async open(path) {
     let tab = this.tabs.find((t) => t.path === path);
     if (!tab) {
       const text = await this.adapter.readFile(path);
       const lang = langFor(path);
-      tab = { path, lang, saved: text, review: null, lspExt: null };
-      tab.lspExt = this.lsp ? await this.lsp.extensionFor(path, lang).catch(() => null) : null;
+      const lines = text.length ? text.split('\n').length : 1;
+      // large: skip per-keystroke extras; plain: also no syntax highlighting (re-highlighting a multi-MB file on
+      // every keystroke was 13 ms vs 5 ms without it, measured in tests/editor-e2e on a slow machine).
+      tab = { path, lang, saved: text, review: null, diff: null, lspExt: null, large: text.length > 2_000_000 || lines > 30000, plain: text.length > 2_000_000 };
+      tab.lspExt = this.lsp && !tab.large ? await this.lsp.extensionFor(path, lang).catch(() => null) : null;
       tab.state = EditorState.create({ doc: text, extensions: this.extensions(tab) });
+      tab.savedDoc = tab.state.doc;
       this.tabs.push(tab);
     }
     this.activate(path);
@@ -67,6 +84,8 @@ export class EditorManager {
     if (this.activeTab()) this.activeTab().state = this.view.state;
     this.active = path;
     this.view.setState(tab.state);
+    // tabs opened earlier may have older wrap/indent settings
+    this.view.dispatch({ effects: [this.wrapC.reconfigure(this.prefs.wrap ? EditorView.lineWrapping : []), this.indentC.reconfigure(this.indentExt())] });
     this.view.dom.hidden = false;
     this.view.focus();
     this.onChange({ type: 'tabs' });
@@ -94,14 +113,24 @@ export class EditorManager {
     const tab = this.tabs.find((t) => t.path === path);
     if (!tab) return;
     if (tab.path === this.active) tab.state = this.view.state;
-    if (tab.review) this.acceptAll(); // saving accepts what is on screen
+    if (tab.diff) { if (tab.path === this.active) this.closeDiff(); else { tab.diff = null; tab.review = null; } }
+    else if (tab.review) this.acceptAll(); // saving accepts what is on screen
     const text = tab.state.doc.toString();
     await this.adapter.writeFile(tab.path, text);
-    tab.saved = text;
+    tab.saved = text; tab.savedDoc = (tab.path === this.active ? this.view.state : tab.state).doc;
     this.onChange({ type: 'saved', path: tab.path });
   }
 
   afterChange() { this.onChange({ type: 'dirty' }); }
+
+  // A file was written outside the editor (e.g. an accepted AI proposal): update its tab if open.
+  externalWrite(path, text) {
+    const tab = this.tabs.find((t) => t.path === path); if (!tab) return;
+    if (tab.path === this.active) { this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text } }); tab.state = this.view.state; }
+    else tab.state = tab.state.update({ changes: { from: 0, to: tab.state.doc.length, insert: text } }).state;
+    tab.saved = text; tab.savedDoc = (tab.path === this.active ? this.view.state : tab.state).doc;
+    this.onChange({ type: 'saved-quiet', path });
+  }
 
   // Paths changed on disk (rename/delete from the tree).
   renamed(from, to) {
@@ -131,6 +160,7 @@ export class EditorManager {
   /* ---------- AI review: show a proposed new text inline, per-change Accept / Reject ---------- */
   propose(newText) {
     const tab = this.activeTab(); if (!tab) return false;
+    if (tab.diff) this.closeDiff();
     const original = this.view.state.doc.toString();
     if (newText === original) return false;
     tab.review = { original, count: -1 };
@@ -160,8 +190,27 @@ export class EditorManager {
     // all chunks accepted or rejected: leave review mode
     queueMicrotask(() => { const tab = this.activeTab(); if (tab && tab.review && tab.review.count === 0) this.endReview(); });
   }
-  inReview() { const t = this.activeTab(); return !!(t && t.review); }
+  inReview() { const t = this.activeTab(); return !!(t && t.review && !t.diff); }
+  isLarge() { const t = this.activeTab(); return t && t.large ? (t.plain ? 'plain' : 'large') : null; }
 
   setFontSize(px) { document.documentElement.style.setProperty('--editor-font-size', `${px}px`); this.view.requestMeasure(); }
-  setWrap(on) { this.view.dispatch({ effects: this.wrapC.reconfigure(on ? EditorView.lineWrapping : []) }); }
+  setWrap(on) { this.prefs.wrap = !!on; this.view.dispatch({ effects: this.wrapC.reconfigure(on ? EditorView.lineWrapping : []) }); }
+  setIndent(tabSize, insertSpaces) { this.prefs.tabSize = tabSize; this.prefs.insertSpaces = insertSpaces; this.view.dispatch({ effects: this.indentC.reconfigure(this.indentExt()) }); }
+
+  /* ---------- Diff against the last commit (read-only view of what changed) ---------- */
+  showDiff(original) {
+    const tab = this.activeTab(); if (!tab) return false;
+    if (tab.review && !tab.diff) return false;
+    tab.diff = { original }; tab.review = { original, count: -1 };
+    this.view.dispatch({ effects: this.mergeC.reconfigure(unifiedMergeView({ original, mergeControls: false, highlightChanges: true, gutter: true, syntaxHighlightDeletions: true })) });
+    this.onChange({ type: 'diff' });
+    return true;
+  }
+  inDiff() { const t = this.activeTab(); return !!(t && t.diff); }
+  closeDiff() {
+    const tab = this.activeTab(); if (!tab || !tab.diff) return;
+    tab.diff = null; tab.review = null;
+    this.view.dispatch({ effects: this.mergeC.reconfigure([]) });
+    this.onChange({ type: 'diff' });
+  }
 }

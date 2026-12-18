@@ -335,3 +335,126 @@ Used by the Teknik plugin for OpenCode (`packages/opencode-plugin`). Conversatio
 
 External id formats the plugin uses: conversation `opencode:<sessionID>`; messages `oc:<sessionID>:<inboxID>` (prompt),
 `oc:<sessionID>:<assistantMessageID>` (assistant step), `oc:<sessionID>:<assistantMessageID>:<callID>` (tool result).
+
+## 15. Teknik Crew (Phase 11)
+
+Persistent named AI members. Core mode only (hidden in local mode). Details and design notes: `docs/crew.md`.
+
+Member object: `{id, name, role, personality, face, model, tools:[...], notes:[...], always_allow:[...], template, enabled, status:'idle'|'working'|'waiting'}`.
+`tools` are tool names; a trailing `*` allows a family (`mail_*`, `cal_*`, `mcp__github__*`). `face` is one of `GET /api/crew`'s `faces`.
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/api/crew` | | `{members, room_id, waiting_approvals, faces, templates, routine_templates}` |
+| POST | `/api/crew/members` | `{template?}` and/or `{name, role, personality, face, model, tools}` | member (409 duplicate name, any case) |
+| GET | `/api/crew/members/:id` | | member + `{thread_id, routines, available_tools}` |
+| PATCH | `/api/crew/members/:id` | any member field (`notes` max 20 x 300 chars) | member |
+| DELETE | `/api/crew/members/:id` | | `{deleted}` (thread, routines go too) |
+| POST | `/api/crew/members/:id/trigger` | `{type?='webhook', summary, data?}` | 202 `{ran, routines:[{id, ok, status}], reason?}` |
+| GET | `/api/crew/room` | | `{id}` (creates the room conversation on first use) |
+| GET | `/api/crew/conversations/:id` | | crew thread/room with `messages[]` incl. `crew_id` (who spoke) |
+| GET/POST | `/api/crew/routines` | `{member_id, name, kind:'schedule'\|'watch', when?, tz?, watch?:[types], prompt, template?, options?:{topics}}` | routine |
+| PATCH/DELETE | `/api/crew/routines/:id` | any field | routine / `{deleted}` |
+| POST | `/api/crew/routines/:id/run` | | 202 `{started}` (result lands in the member's thread) |
+| GET | `/api/crew/tasks?status=` | | `{data:[task + member_name, member_face]}` (waiting first) |
+| POST | `/api/crew/tasks` | `{title, detail?, member_id?}` | task (`created_by:'owner'`) |
+| PATCH | `/api/crew/tasks/:id` | `{title?, detail?, status?:'open'\|'done'}` | task |
+| DELETE | `/api/crew/tasks/:id` | | `{deleted}` (refuses a waiting approval first) |
+| POST | `/api/crew/tasks/:id/decide` | `{decision:'refuse'\|'once'\|'always'}` | `{status, live, result?}` |
+| POST | `/api/crew/approvals` | `{conversation_id, call_id, decision}` | same, found by the live call (used by approval cards in crew chats) |
+
+`when` is plain English ("every day at 8am", "weekdays at 9:30", "every monday and thursday at 6pm", "every 15 minutes",
+"hourly") or a 5-field cron, read in `tz` (IANA, default UTC).
+
+**Talking.** A member's thread and the crew room are ordinary conversations (`crew_id` / `crew_room`), so they use
+`POST /api/conversations/:id/messages` and stream the section 4 events. They are left out of `GET /api/conversations`.
+In the room the owner picks who answers by starting with names (`"Ava, ..."`, `"Ava and Max: ..."`, `"crew, ..."`);
+otherwise one routing call picks the best fit. Room streams add `speaker {member_id, name, face, role}` before each
+member's events, and end with `room_done {replies:[{member_id, message_id}]}` instead of a single `done`.
+
+**Crew tools** (always available to members, no approval): `crew_note_add {text}`, `crew_note_remove {number}`,
+`crew_task_add {title, detail?}`, `hand_to_crewmate {name, message}` (answers come from the crewmate's own thread;
+max 2 hops; never back to someone already in the chain).
+
+**Approvals.** Any tool that needs approval (section 4, MCP tools not marked auto, plugin tools, future `mail_send`,
+`cal_respond`) puts a task with `status:'waiting_approval'` and `approval:{tool, arguments, call_id, conversation_id, live}`
+on the board. `once` lets it run, `always` also adds the tool to the member's `always_allow`, `refuse` denies it. If nobody
+answers within 10 minutes the task stays on the board with `live:false`; approving it later runs the action, posts the
+result into the thread and the member continues.
+
+**Events for watchers (for connectors).** `require('core/crew').trigger(userId, memberId, event)` with
+`event = {type: 'mail'|'calendar'|'schedule'|'webhook', summary: string, data?: any}` runs that member's enabled watch
+routines whose `watch` list includes `type` (an empty list means any type). Resolves `{ran, routines:[{id, ok, status}], reason?}`.
+
+**Push.** Briefs, routine results and approval requests call `require('core/push').notify(userId, {title, body, url})`
+when that module exists (it is optional).
+
+## 16. Connections: email, calendar, notifications (Phase 11, Duet)
+
+Details and setup: `docs/connectors.md`. All routes need a key or session except the OAuth callback.
+
+Account object (secrets never included):
+```json
+{ "id":3, "provider":"imap|google|microsoft", "label":"Work", "email":"me@x.com", "capabilities":["mail","calendar"],
+  "settings":{"username":"me@x.com","imap":{"host","port","secure"},"smtp":{...},"caldav":{"url","username"}},
+  "watch":{"enabled":false,"interval_min":5,"notify":"important|all|none","vip":[],"keywords":[],"events_ahead_min":30,"max_per_hour":12,"crew_member_id":null},
+  "status":"ok|error|reconnect","last_error":null,"last_checked_at":null,"next_check_at":null,"created_at":".." }
+```
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/api/connectors` | | `{data:[account], providers:{imap:{configured:true}, google:{configured, redirect_uri, setup:[steps]}, microsoft:{...}}, crew:bool}` |
+| POST | `/api/connectors/imap` | `{email, password, label?, username?, imap_host?, imap_port?, imap_secure?, smtp_host?, smtp_port?, smtp_secure?, caldav_url?, caldav_username?, caldav_password?, skip_test?}` | 201 account; 400 when the login test fails (nothing saved) |
+| POST | `/api/connectors/oauth/:provider/start` | | `{url}` (google or microsoft; PKCE S256, single-use state, 10 min) ; 400 `not_configured` without client ids |
+| GET | `/api/connectors/oauth/:provider/callback?code&state` | | public; HTML page, creates or refreshes the account |
+| PATCH | `/api/connectors/:id` | `{label?, watch?:{...}, password?, imap_host?, ...}` | account |
+| DELETE | `/api/connectors/:id` | | `{deleted:true}` (tokens and passwords gone) |
+| POST | `/api/connectors/:id/check` | | runs the watcher once: `{ok, baseline, mail_new, mail_fired, events_fired, skipped_rate, account}` (502 + error on failure) |
+| GET | `/api/push/key` | | `{public_key}` (VAPID, base64url) |
+| POST | `/api/push/subscribe` | `PushSubscription.toJSON()` | 201; only known browser push services (FCM, Mozilla, WNS, Apple) |
+| POST | `/api/push/unsubscribe` | `{endpoint}` | `{unsubscribed}` |
+| GET | `/api/push/subscriptions` | | `{data:[{id, service, user_agent, created_at, last_ok_at}]}` |
+| POST | `/api/push/test` | | `{sent, devices}` ; 400 when no device is subscribed |
+
+Agent tools (dynamic, only with a connected account; `account` = optional email): `mail_search`, `mail_read`,
+`mail_draft_reply` (never sends), `mail_send`*, `mail_label`*, `mail_archive`*, `cal_list`, `cal_create`*, `cal_respond`*.
+\* always needs approval (an `approval_required` event); refused in non-streaming turns. Mail ids: Gmail/Graph ids, or
+`<mailbox>:<uid>` for IMAP; event ids: Google/Graph ids, or the CalDAV href.
+
+Watcher events handed to the Crew (`core/crew` `trigger(userId, memberId, event)`):
+`{type:'mail.new', title, summary, data:{account_id, account, id, from, subject, date, snippet, why}}` and
+`{type:'event.soon', title, summary, data:{account_id, account, id, title, start, end, location, attendees}}`.
+Without a Crew they go to the user's "Inbox" conversation (`source:'connectors'`) plus a push. Push payload (decrypted):
+`{title, body, url (in-app path), tag?}`; the service worker shows it and opens `url` on click.
+
+## 17. API key scopes, revocation, health (Phase 8)
+
+API keys may carry **scopes**; `null` means full access (every key made before migration 010). Web sessions always
+have full access. Each route needs one scope, decided by path (`core/auth.js` `scopeFor`, a route may override with
+`opts.scope`):
+
+| Scope | Paths |
+|---|---|
+| `chat` | `/v1/*`, `/api/audio/*` |
+| `conversations` | `/api/conversations*`, `/api/projects*`, `/api/memories*`, `/api/schedules*` |
+| `files` | `/api/files*` |
+| `tools` | `/api/tools/*`, `/api/mcp*`, `/api/plugins*` |
+| `crew` | `/api/crew*` |
+| `connectors` | `/api/connectors*`, `/api/push*` |
+| `admin` | everything else under `/api` (`/api/keys`, `/api/settings`, `/api/providers`, `/api/admin/*`, new routes until mapped) |
+| none | `/api/me`, `/api/status` (any signed-in caller) |
+
+A key without the scope gets `403 {error:{type:'insufficient_scope'}}`. `/api/security/*` always needs a browser session.
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/api/keys` | | `{data:[{id,name,prefix,scopes,created_at,last_used_at}], available_scopes:{scope: description}}` |
+| POST | `/api/keys` | `{name, scopes?: string[]}` (omit or null = full) | `{id, name, scopes, key}`; a scoped key can only create keys within its own scopes |
+| DELETE | `/api/keys/:id` | | `{revoked:true}`; open streams on that key are closed at once |
+| GET | `/api/admin/health` | | `{status:{checked_at, ok, checks:{name:{ok,detail}}}|null, stale}` from `ops/teknik-health.sh` |
+
+**Revocation:** migration 010 adds triggers that `NOTIFY teknik_revoke` with `{kind:'node'|'key', id}` when a node token
+or key is revoked or deleted (from the app, the CLI or psql). Core listens and disconnects that PC / closes that key's
+streams within a second; a 60 s recheck of connected node tokens backs it up.
+
+CLI: `node bin/teknik.js key create <name> --scopes chat,files`, `node bin/teknik.js scopes`.

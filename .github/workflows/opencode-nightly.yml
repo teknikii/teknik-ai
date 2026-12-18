@@ -1,0 +1,164 @@
+# Nightly compatibility check: the Teknik plugin against the LATEST OpenCode release.
+# Runs the plugin unit tests, then a real headless OpenCode session against a Teknik Core started in this job
+# (Postgres service + test/cli-mock-model.js, a mock model that ends streams with finish_reason as OpenCode requires), and checks the session was mirrored into Core.
+# On failure it opens (or comments on) one GitHub issue labeled "opencode-compat"; on success it closes it.
+name: OpenCode nightly
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: opencode-nightly
+  cancel-in-progress: true
+
+jobs:
+  compat:
+    name: Teknik plugin vs latest OpenCode
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: teknik_ai
+          POSTGRES_PASSWORD: teknik_ci
+          POSTGRES_DB: teknik_ai
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U teknik_ai" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://teknik_ai:teknik_ci@127.0.0.1:5432/teknik_ai
+      TEKNIK_HOST: 127.0.0.1
+      TEKNIK_PORT: '3420'
+      TEKNIK_PUBLIC_URL: http://127.0.0.1:3420
+      NODE_ENV: test
+      TEKNIK_DIRECT_BACKENDS: '[{"name":"mock","url":"http://127.0.0.1:4466"}]'
+    outputs:
+      opencode: ${{ steps.oc.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm ci --no-audit --no-fund
+
+      - name: Install the latest OpenCode
+        id: oc
+        run: |
+          mkdir -p "$RUNNER_TEMP/oc" && cd "$RUNNER_TEMP/oc"
+          echo '{"name":"oc","private":true}' > package.json
+          npm install --no-audit --no-fund @opencode/cli@latest
+          V="$(./node_modules/.bin/opencode --version | head -1)"
+          echo "OpenCode: $V"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "$RUNNER_TEMP/oc/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Plugin unit tests
+        run: |
+          node --test test/cli-plugin.test.js
+          node --test test/cli-subagent.test.js
+
+      - name: Start Teknik Core and the mock model
+        run: |
+          printf 'TEKNIK_SECRET_KEY=%s\n' "$(openssl rand -hex 32)" > .env
+          printf '{"default":"teknik","aliases":{"teknik":{"target":"mock-coder"},"teknik-code":{"target":"mock-coder"},"teknik-fast":{"target":"mock-coder"}}}\n' > "$RUNNER_TEMP/models.json"
+          echo "TEKNIK_MODELS_FILE=$RUNNER_TEMP/models.json" >> "$GITHUB_ENV"
+          export TEKNIK_MODELS_FILE="$RUNNER_TEMP/models.json"
+          node bin/teknik.js migrate
+          node bin/teknik.js key create nightly > "$RUNNER_TEMP/key"
+          nohup node test/cli-mock-model.js 4466 > "$RUNNER_TEMP/mock.log" 2>&1 &
+          nohup node core/server.js > "$RUNNER_TEMP/core.log" 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:3420/health >/dev/null \
+              && curl -sf -H "authorization: Bearer $(cat "$RUNNER_TEMP/key")" http://127.0.0.1:3420/v1/models | grep -q '"teknik-code".*"available":true'; then
+              echo "core ready"; exit 0; fi
+            sleep 2
+          done
+          echo "core did not become ready"; cat "$RUNNER_TEMP/core.log"; exit 1
+
+      - name: Headless OpenCode session through the Teknik plugin
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/home" XDG_CONFIG_HOME="$RUNNER_TEMP/home/.config" XDG_DATA_HOME="$RUNNER_TEMP/home/.local/share" \
+                 XDG_STATE_HOME="$RUNNER_TEMP/home/.local/state" XDG_CACHE_HOME="$RUNNER_TEMP/home/.cache"
+          mkdir -p "$HOME/.config/teknik" "$HOME/.config/opencode" "$RUNNER_TEMP/proj"
+          KEY="$(cat "$RUNNER_TEMP/key")"
+          ( umask 077
+            printf '%s\n' "$KEY" > "$HOME/.config/teknik/code.key"
+            printf 'TEKNIK_API_KEY=%s\nTEKNIK_CORE=%s\n' "$KEY" "$TEKNIK_PUBLIC_URL" > "$HOME/.config/teknik/code.env" )
+          # Same provider shape as home-pc/code.sh, with the plugin loaded from this checkout. No TEKNIK_API_KEY in the
+          # environment on purpose: the key must come from the {file:...} setting and code.env.
+          cat > "$HOME/.config/opencode/opencode.json" <<EOF
+          {
+            "\$schema": "https://opencode.ai/config.json",
+            "model": "teknik/teknik-code",
+            "providers": { "teknik": { "name": "Teknik", "env": ["TEKNIK_API_KEY"], "package": "@opencode/ai/providers/openai-compatible",
+              "settings": { "baseURL": "$TEKNIK_PUBLIC_URL/v1", "apiKey": "{file:~/.config/teknik/code.key}" },
+              "models": { "teknik-code": { "name": "Teknik Code", "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
+                "limit": { "context": 32768, "output": 4096 } } } } },
+            "plugins": [ { "package": "$GITHUB_WORKSPACE/packages/opencode-plugin",
+              "options": { "core": "$TEKNIK_PUBLIC_URL", "keyEnv": "TEKNIK_API_KEY", "mirror": true, "tools": true, "context": true } } ]
+          }
+          EOF
+          cd "$RUNNER_TEMP/proj" && git init -q
+          unset TEKNIK_API_KEY
+          timeout 180 opencode run --standalone --auto "hello from the nightly check" 2>&1 | tee "$RUNNER_TEMP/run.log"
+          grep -q "Hello from the Teknik mock model" "$RUNNER_TEMP/run.log" || { echo "OpenCode did not get the model reply through Teknik Core"; exit 1; }
+
+      - name: The session was mirrored into Core
+        run: |
+          set -euo pipefail
+          KEY="$(cat "$RUNNER_TEMP/key")"
+          for i in $(seq 1 20); do
+            CID="$(curl -sf -H "authorization: Bearer $KEY" "$TEKNIK_PUBLIC_URL/api/conversations?limit=5" \
+              | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const c=(JSON.parse(s).data||[]).find(x=>x.source==="cli");process.stdout.write(c?c.id:"")})')"
+            if [ -n "$CID" ]; then
+              ROLES="$(curl -sf -H "authorization: Bearer $KEY" "$TEKNIK_PUBLIC_URL/api/conversations/$CID" \
+                | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=JSON.parse(s).messages||[];process.stdout.write(m.map(x=>x.role+(/Hello from the Teknik mock model/.test(JSON.stringify(x.content))?"*":"")).join(","))})')"
+              echo "mirrored roles: $ROLES"
+              case "$ROLES" in *user*assistant\**) echo "mirror ok"; exit 0;; esac
+            fi
+            sleep 2
+          done
+          echo "the OpenCode session was not mirrored into Teknik Core"; exit 1
+
+      - name: Logs
+        if: failure()
+        run: |
+          echo "--- core ---"; tail -n 80 "$RUNNER_TEMP/core.log" || true
+          echo "--- mock ---"; tail -n 40 "$RUNNER_TEMP/mock.log" || true
+
+  report:
+    name: Report to the opencode-compat issue
+    needs: compat
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          RESULT: ${{ needs.compat.result }}
+          OPENCODE: ${{ needs.compat.outputs.opencode }}
+        with:
+          script: |
+            const label = 'opencode-compat';
+            const { owner, repo } = context.repo;
+            const run = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const version = process.env.OPENCODE || 'latest';
+            try { await github.rest.issues.getLabel({ owner, repo, name: label }); }
+            catch { await github.rest.issues.createLabel({ owner, repo, name: label, color: '4fc3ad', description: 'Teknik plugin vs latest OpenCode' }); }
+            const open = (await github.rest.issues.listForRepo({ owner, repo, labels: label, state: 'open', per_page: 5 })).data;
+            if (process.env.RESULT === 'success') {
+              for (const i of open) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: i.number, body: `Passing again with ${version}: ${run}` });
+                await github.rest.issues.update({ owner, repo, issue_number: i.number, state: 'closed' });
+              }
+              return;
+            }
+            const body = `The nightly check of the Teknik OpenCode plugin failed with ${version}.\n\nRun: ${run}\n\nSee docs/code-cli.md section 7 for how the plugin hooks into OpenCode.`;
+            if (open.length) await github.rest.issues.createComment({ owner, repo, issue_number: open[0].number, body });
+            else await github.rest.issues.create({ owner, repo, title: `Teknik plugin broke with OpenCode ${version}`, labels: [label], body });

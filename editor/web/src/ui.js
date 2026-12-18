@@ -17,6 +17,7 @@ export function icon(name) {
     terminal: 'M4 5h16v14H4z M7 9l3 3-3 3 M12 15h5', ai: 'M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z',
     gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M19 12l2-1-1-3-2 .5-1.5-1.5.5-2-3-1-1 2h-2l-1-2-3 1 .5 2L6 8.5 4 8l-1 3 2 1v1l-2 1 1 3 2-.5 1.5 1.5-.5 2 3 1 1-2h2l1 2 3-1-.5-2 1.5-1.5 2 .5 1-3-2-1z',
     plus: 'M12 5v14 M5 12h14', x: 'M6 6l12 12 M18 6L6 18', chevron: 'M9 6l6 6-6 6', newfolder: 'M3 6h6l2 2h10v11H3z M12 11v5 M9.5 13.5h5',
+    branch: 'M6 4v12 M6 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M18 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M18 10c0 4-6 3-12 6', minus: 'M5 12h14', command: 'M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z',
     open: 'M3 6h6l2 2h10v11H3z', send: 'M4 12l16-8-6 16-2-6z', stop: 'M7 7h10v10H7z', refresh: 'M20 12a8 8 0 1 1-2.3-5.7 M20 4v5h-5',
   };
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

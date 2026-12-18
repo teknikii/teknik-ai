@@ -5,7 +5,7 @@ import { el, toast } from './ui.js';
 const KEY = 'teknik.code.settings';
 const DEFAULTS = {
   ai: { mode: 'own', preset: 'ollama', kind: 'openai', baseUrl: 'http://localhost:11434/v1', apiKey: '', model: '', coreUrl: 'https://ai.teknik.sh', coreKey: '', coreModel: 'teknik-code' },
-  editor: { fontSize: 14, wrap: false, theme: 'system' },
+  editor: { fontSize: 14, wrap: false, theme: 'system', tabSize: 2, insertSpaces: true, fontFamily: '', autosave: 'off' },
   lsp: true, servers: {}, recent: [],
 };
 
@@ -59,19 +59,27 @@ export function openSettings({ settings, onSave }) {
   const wrap = el('input', { type: 'checkbox', name: 'wrap', checked: s.editor.wrap });
   const theme = el('select', { name: 'theme' }, ...['system', 'dark', 'light'].map((t) => el('option', { value: t, text: t[0].toUpperCase() + t.slice(1), selected: s.editor.theme === t })));
   const lsp = el('input', { type: 'checkbox', name: 'lsp', checked: s.lsp });
+  const tabSize = el('select', { name: 'tabSize' }, ...[2, 4, 8].map((n) => el('option', { value: String(n), text: String(n), selected: (s.editor.tabSize || 2) === n })));
+  const insertSpaces = el('select', { name: 'insertSpaces' }, el('option', { value: 'spaces', text: 'Spaces', selected: s.editor.insertSpaces !== false }), el('option', { value: 'tabs', text: 'Tabs', selected: s.editor.insertSpaces === false }));
+  const fontFamily = el('input', { name: 'fontFamily', type: 'text', value: s.editor.fontFamily || '', placeholder: 'Default (system monospace)', spellcheck: 'false' });
+  const autosave = el('select', { name: 'autosave' }, ...[['off', 'Off'], ['delay', 'After a short pause'], ['focus', 'When the window loses focus']].map(([v, t]) => el('option', { value: v, text: t, selected: (s.editor.autosave || 'off') === v })));
 
   const close = () => overlay.remove();
   const save = el('button', { class: 'btn primary', text: 'Save', onclick: () => {
     s.ai.preset = preset.value; s.ai.baseUrl = baseUrl.value.trim(); s.ai.apiKey = apiKey.value.trim(); s.ai.model = model.value.trim();
     s.ai.coreUrl = coreUrl.value.trim(); s.ai.coreKey = coreKey.value.trim(); s.ai.coreModel = coreModel.value.trim() || 'teknik-code';
     s.editor.fontSize = Math.min(28, Math.max(10, Number(fontSize.value) || 14)); s.editor.wrap = wrap.checked; s.editor.theme = theme.value; s.lsp = lsp.checked;
+    s.editor.tabSize = Number(tabSize.value) || 2; s.editor.insertSpaces = insertSpaces.value === 'spaces'; s.editor.fontFamily = fontFamily.value.trim().replace(/[;{}<>]/g, '').slice(0, 80); s.editor.autosave = autosave.value;
     saveSettings(s); onSave(s); close();
   } });
   const overlay = el('div', { class: 'dlg-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Settings', onmousedown: (e) => { if (e.target === overlay) close(); } },
     el('div', { class: 'dlg settings' },
       el('h3', { text: 'Settings' }),
       el('section', {}, el('h4', { text: 'AI' }), el('div', { class: 'segs' }, modeOwn, modeCore), ownBox, coreBox),
-      el('section', {}, el('h4', { text: 'Editor' }), el('div', { class: 'row wrap' }, field('Font size', fontSize), field('Theme', theme)), el('label', { class: 'check' }, wrap, 'Wrap long lines')),
+      el('section', {}, el('h4', { text: 'Editor' }),
+        el('div', { class: 'row wrap' }, field('Font size', fontSize), field('Theme', theme), field('Tab size', tabSize), field('Indent with', insertSpaces)),
+        el('div', { class: 'row wrap' }, field('Font', fontFamily), field('Save automatically', autosave)),
+        el('label', { class: 'check' }, wrap, 'Wrap long lines')),
       el('section', {}, el('h4', { text: 'Language servers' }), el('label', { class: 'check' }, lsp, 'Start language servers for go to definition, rename and errors'),
         el('p', { class: 'field-hint', text: 'Uses servers already installed on this computer: typescript-language-server, rust-analyzer, pyright-langserver, gopls, clangd.' })),
       el('div', { class: 'dlg-actions' }, el('button', { class: 'btn', text: 'Cancel', onclick: close }), save)));

@@ -33,8 +33,51 @@ export function createMockAdapter() {
     emit(id, '\x1b[36m~/demo\x1b[0m $ ');
   }
 
+
+  // A small in-memory git: HEAD is the demo project as committed, plus an index. Enough for the UI and tests.
+  const rel = (p) => p.slice(ROOT.length + 1);
+  const git = {
+    head: new Map([...files].map(([p, v]) => [rel(p), v])),
+    index: null, branch: 'main', branchList: ['main', 'feature/login'], commits: [{ hash: 'a1b2c3d', author: 'You', when: '2 days ago', subject: 'Initial commit' }],
+  };
+  const idx = () => git.index || (git.index = new Map(git.head));
+  function statusFiles() {
+    const work = new Map([...files].map(([p, v]) => [rel(p), v]));
+    const ix = idx(); const out = [];
+    const paths = new Set([...git.head.keys(), ...ix.keys(), ...work.keys()]);
+    for (const p of [...paths].sort()) {
+      const h = git.head.get(p); const i = ix.get(p); const w = work.get(p);
+      let x = ' '; let y = ' ';
+      if (h === undefined && i === undefined) { if (w !== undefined) out.push({ path: p, index: '?', work: '?', untracked: true, staged: false, unstaged: true }); continue; }
+      if (h === undefined && i !== undefined) x = 'A'; else if (h !== undefined && i === undefined) x = 'D'; else if (h !== i) x = 'M';
+      if (i !== undefined && w === undefined) y = 'D'; else if (i !== undefined && w !== i) y = 'M';
+      if (x === ' ' && y === ' ') continue;
+      out.push({ path: p, index: x, work: y, untracked: false, staged: x !== ' ', unstaged: y !== ' ' });
+    }
+    return out;
+  }
+  const gitApi = {
+    async isRepo() { return true; },
+    async status() { return { branch: git.branch, files: statusFiles() }; },
+    async headText(root, p) { return git.head.has(p) ? git.head.get(p) : null; },
+    async stage(root, rels) { const ix = idx(); for (const r of rels) { const w = files.get(`${ROOT}/${r}`); if (w === undefined) ix.delete(r); else ix.set(r, w); } },
+    async unstage(root, rels) { const ix = idx(); for (const r of rels) { if (git.head.has(r)) ix.set(r, git.head.get(r)); else ix.delete(r); } },
+    async commit(root, message) {
+      if (!String(message || '').trim()) throw new Error('Write a commit message first');
+      const ix = idx(); if ([...ix].every(([k, v]) => git.head.get(k) === v) && ix.size === git.head.size) throw new Error('nothing to commit');
+      git.head = new Map(ix); const hash = Math.random().toString(16).slice(2, 9);
+      git.commits.unshift({ hash, author: 'You', when: 'just now', subject: String(message).trim().split('\n')[0] });
+      return hash;
+    },
+    async branches() { return { current: git.branch, list: [...git.branchList] }; },
+    async switchBranch(root, name) { if (!git.branchList.includes(name)) throw new Error(`invalid reference: ${name}`); git.branch = name; },
+    async log(root, n = 20) { return git.commits.slice(0, n); },
+    _state: git,
+  };
+
   return {
     kind: 'mock',
+    git: gitApi,
     async pickFolder() { return ROOT; },
     async defaultFolder() { return ROOT; },
     async listDir(dir) {

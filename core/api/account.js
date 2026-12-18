@@ -163,22 +163,40 @@ function register(router) {
   });
 
   // API keys
+  // scopes: null = full access. Shown as `scopes: null | [..]`.
   router.add('GET', '/api/keys', async (req, res) => {
-    const r = await db.query('SELECT id, name, prefix, created_at, last_used_at FROM api_keys WHERE user_id = $1 AND revoked_at IS NULL ORDER BY id', [req.user.userId]);
-    json(res, 200, { data: r.rows });
+    const r = await db.query('SELECT id, name, prefix, scopes, created_at, last_used_at FROM api_keys WHERE user_id = $1 AND revoked_at IS NULL ORDER BY id', [req.user.userId]);
+    json(res, 200, { data: r.rows, available_scopes: auth.SCOPES });
   });
   router.add('POST', '/api/keys', async (req, res) => {
     const b = await readJson(req);
     const name = String(b.name || 'key').slice(0, 60);
-    const key = await auth.createApiKey(req.user.userName, name);
+    const scopes = auth.normalizeScopes(b.scopes);
+    // A key can never mint a key with more power than itself.
+    if (req.user.via === 'key' && req.user.scopes) {
+      const wanted = scopes || Object.keys(auth.SCOPES);
+      const extra = wanted.filter((x) => !req.user.scopes.includes(x));
+      if (extra.length) return error(res, 403, `this key cannot grant scopes it does not have: ${extra.join(', ')}`, 'insufficient_scope');
+    }
+    const key = await auth.createApiKey(req.user.userName, name, scopes);
     const r = await db.query('SELECT id FROM api_keys WHERE hash = $1', [auth.sha256(key)]);
-    json(res, 201, { id: r.rows[0].id, name, key });
+    json(res, 201, { id: r.rows[0].id, name, scopes, key });
   });
   router.add('DELETE', '/api/keys/:id', async (req, res, { id }) => {
     const r = await db.query('UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL', [Number(id) || 0, req.user.userId]);
     if (!r.rowCount) return error(res, 404, 'key not found', 'not_found');
+    auth.emitRevoke('key', Number(id)); // also cut this process's streams at once (NOTIFY covers other processes)
     json(res, 200, { revoked: true });
   });
+
+  // Owner health view: the latest result of ops/teknik-health.sh (cron writes the status JSON).
+  router.add('GET', '/api/admin/health', async (req, res) => {
+    const file = process.env.TEKNIK_HEALTH_FILE || '/srv/apps/teknik-ai/data/health/status.json';
+    let status = null;
+    try { status = JSON.parse(require('fs').readFileSync(file, 'utf8')); } catch { /* not run yet */ }
+    const stale = !status || (Date.now() - Date.parse(status.checked_at || 0)) > 15 * 60 * 1000;
+    json(res, 200, { status, stale, hint: status ? undefined : 'ops/teknik-health.sh has not run yet (see docs/security.md, Monitoring)' });
+  }, { scope: 'admin' });
 
   // Files
   router.add('POST', '/api/files', async (req, res, params, url) => {

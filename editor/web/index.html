@@ -14,6 +14,7 @@
     <div class="brand"><span class="logo-mark" aria-hidden="true"></span><span>Teknik Code</span></div>
     <span class="folder-name" id="folder-name"></span>
     <div class="title-actions">
+      <button class="icon-btn ghost" id="btn-palette" title="Commands (Ctrl+Shift+P)" aria-label="Command palette"></button>
       <button class="icon-btn ghost" id="btn-open" title="Open folder (Ctrl+O)" aria-label="Open folder"></button>
       <button class="icon-btn ghost" id="btn-terminal" title="Terminal (Ctrl+`)" aria-label="Toggle terminal"></button>
       <button class="icon-btn ghost" id="btn-ai" title="AI panel (Ctrl+L)" aria-label="Toggle AI panel"></button>
@@ -27,6 +28,7 @@
         <div class="side-tabs" role="tablist">
           <button class="side-tab" role="tab" data-side="files" aria-selected="true">Files</button>
           <button class="side-tab" role="tab" data-side="search" aria-selected="false">Search</button>
+          <button class="side-tab" role="tab" data-side="git" aria-selected="false">Git<span class="side-count" id="git-count" hidden></span></button>
         </div>
         <div class="side-actions" id="tree-actions">
           <button class="icon-btn ghost small" id="tree-new-file" title="New file (Ctrl+N)" aria-label="New file"></button>
@@ -36,6 +38,7 @@
       </div>
       <div class="side-body" id="tree"></div>
       <div class="side-body" id="search" hidden></div>
+      <div class="side-body" id="git" hidden></div>
     </aside>
 
     <main class="center">
@@ -44,6 +47,10 @@
         <span id="review-text"></span>
         <button class="btn small primary" id="review-accept">Accept all</button>
         <button class="btn small" id="review-reject">Reject all</button>
+      </div>
+      <div class="review-bar diff-bar" id="diff-bar" hidden>
+        <span id="diff-text">Changes since the last commit</span>
+        <button class="btn small" id="diff-close">Close diff</button>
       </div>
       <div class="editor-wrap">
         <div class="editor-host" id="editor-host"></div>
@@ -58,6 +65,7 @@
             <dl class="keys">
               <dt>Ctrl+O</dt><dd>Open folder</dd><dt>Ctrl+Shift+F</dt><dd>Search in files</dd>
               <dt>Ctrl+`</dt><dd>Terminal</dd><dt>Ctrl+L</dt><dd>Ask the AI</dd><dt>Ctrl+S</dt><dd>Save</dd>
+              <dt>Ctrl+P</dt><dd>Go to file</dd><dt>Ctrl+Shift+P</dt><dd>All commands</dd>
             </dl>
           </section>
         </div>
@@ -75,7 +83,8 @@
 
   <footer class="statusbar">
     <span id="st-path"></span><span class="grow"></span>
-    <span id="st-lsp"></span><span id="st-lang"></span><span id="st-pos"></span><span id="st-ai"></span>
+    <span id="st-large" hidden title="Large file mode: bracket matching, autocomplete, folding and the language server are off for this file">Large file mode</span>
+    <span id="st-branch" hidden></span><span id="st-lsp"></span><span id="st-lang"></span><span id="st-pos"></span><span id="st-ai"></span>
   </footer>
   <script type="module" src="main.js"></script>
 </body>

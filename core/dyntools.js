@@ -54,6 +54,8 @@ async function forUser(userId) {
       });
     }
   }
+  // Email + calendar tools from connected accounts (Phase 11, core/connectors/tools.js).
+  out.push(...await require('./connectors/tools').forUser(userId).catch((e) => { console.error('[dyntools] connectors', e.message); return []; }));
   return out;
 }
 

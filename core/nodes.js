@@ -34,6 +34,30 @@ function attach(server) {
     }
   }, 20000);
   timer.unref();
+  // A revoked (or deleted) node token disconnects its PC at once (pg NOTIFY from migration 010),
+  // and a recheck every 60 s catches anything the listener missed.
+  auth.startRevokeListener();
+  auth.onRevoke('node', (tokenId) => revokeToken(tokenId, 'token revoked'));
+  const recheck = setInterval(() => recheckTokens().catch((e) => console.error('[nodes] token recheck', e.message)), 60000);
+  recheck.unref();
+}
+
+function revokeToken(tokenId, why) {
+  for (const n of [...nodes.values()]) {
+    if (n.tokenId !== Number(tokenId)) continue;
+    console.log(`[nodes] ${n.name} ${why}, disconnecting`);
+    try { n.ws.close(4001, why); } catch { /* closed */ }
+    dropNode(n, why);
+    setTimeout(() => { try { n.ws.terminate(); } catch { /* gone */ } }, 1000).unref();
+  }
+}
+
+async function recheckTokens() {
+  const ids = [...new Set([...nodes.values()].map((n) => n.tokenId))];
+  if (!ids.length) return;
+  const r = await require('./db').query('SELECT id FROM node_tokens WHERE id = ANY($1::bigint[]) AND revoked_at IS NULL', [ids]);
+  const ok = new Set(r.rows.map((x) => Number(x.id)));
+  for (const id of ids) if (!ok.has(Number(id))) revokeToken(id, 'token no longer valid');
 }
 
 function onConnect(ws, tok, req) {
@@ -41,7 +65,7 @@ function onConnect(ws, tok, req) {
   const old = nodes.get(key);
   if (old) { console.log(`[nodes] ${old.name} reconnected, closing old socket`); old.ws.close(4000, 'replaced'); dropNode(old, 'replaced'); }
   const node = {
-    key, tokenId: tok.id, name: tok.name, ws, alive: true, version: null,
+    key, tokenId: Number(tok.id), name: tok.name, ws, alive: true, version: null,
     models: [], capabilities: { tools: [] }, connectedAt: new Date(), remote: req.headers['x-forwarded-for'] || req.socket.remoteAddress,
     inflight: new Map(), tools: new Map(), mcp: new Set(),
   };
@@ -210,6 +234,6 @@ function pickNode(model) {
   return best;
 }
 
-function closeAll() { for (const n of nodes.values()) n.ws.close(1001, 'core shutting down'); if (wss) wss.close(); }
+function closeAll() { for (const n of nodes.values()) n.ws.close(1001, 'core shutting down'); if (wss) wss.close(); auth.stopRevokeListener().catch(() => {}); }
 
-module.exports = { attach, request, list, pickNode, tool, pickToolNode, pickMcpNode, mcpStart, closeAll };
+module.exports = { attach, request, list, pickNode, tool, pickToolNode, pickMcpNode, mcpStart, closeAll, revokeToken, recheckTokens };

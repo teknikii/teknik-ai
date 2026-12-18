@@ -126,17 +126,34 @@ What changed from the design after running the real OpenCode 2.6.4:
 - **`--continue`.** `teknik-code --continue <id>` checks the id with Core, sets `TEKNIK_CONTINUE` and runs OpenCode with
   `--standalone` (a private server), because a shared background server would not see the variable. The first session
   of that run links to the app conversation; later messages land in the same conversation in the app.
-- **Key.** The plugin reads the key from the env (`keyEnv`, default `TEKNIK_API_KEY`) or `~/.config/teknik/code.env`,
-  so it also works when the background server was started outside the wrapper. OpenCode's own `teknik` provider still
-  reads `TEKNIK_API_KEY` from the environment, so start OpenCode through `teknik-code`.
+- **Key.** The plugin reads the key from the env (`keyEnv`, default `TEKNIK_API_KEY`) or `~/.config/teknik/code.env`.
+  OpenCode's `teknik` provider reads it from `~/.config/teknik/code.key` (just the key, mode 600, written by `code.sh`)
+  through `"apiKey": "{file:~/.config/teknik/code.key}"` in its settings, so plain `opencode`, a background server
+  started outside the wrapper, and editors launching OpenCode all work without `TEKNIK_API_KEY` in the environment.
+  Verified with OpenCode 2.6.4 installed by the real `code.sh`: no env var, request authenticated; removing the setting
+  gives Core's 401. (`{file:}` is OpenCode's own config substitution; a missing file substitutes empty.)
 - **Install.** `opencode plugin add 'git+https://github.com/teknikii/teknik-ai.git#path:packages/opencode-plugin'`
   (works against the public repo; local folders are only accepted as config entries), then `code.sh` rewrites the entry
   to `{ package, options: { core, keyEnv, mirror, tools, context } }`. If the plugin cannot be installed, Teknik Code
   still works without it. Override the source with `TEKNIK_PLUGIN=...` and the version with `TEKNIK_OPENCODE_VERSION`.
 - **Sync.** Writes are queued per session and retried (1 s, 3 s, 9 s) on network errors; 4xx errors are dropped with a
   warning. The queue is in memory: messages from a session that ends while Core is unreachable are not resent later.
-- **Not done yet:** subagent child sessions are mirrored as their own conversations; the app does not show a
-  "Terminal" badge yet (it shows the `cli` source label it already has); nightly CI against the latest OpenCode.
+- **Subagents.** OpenCode's `subagent` tool runs child sessions (with `parentID`) in the background. The plugin asks
+  `ctx.session.get` for each new session (cached, walks up to the root for grandchildren) and does not give children
+  their own conversation. Each finished child round (an assistant step with no tool calls) is imported into the ROOT
+  conversation as one pair: an assistant message with a `subagent` tool call (`{agent, session, task}`) and its `tool`
+  result (the child's answer first, then the full transcript, capped at 30 KB). The app already renders that as a
+  collapsible tool card, and the pair keeps the history valid for models (no orphan tool results). External ids:
+  `oc:<root>:sub:<child>:<round>:call|result`. Children get instructions and memories but no conversation history in
+  their context. If `session.get` is unavailable or fails, a session is mirrored as before (its own conversation).
+  Recorded real events: `test/cli-subagent.test.js`.
+- **Nightly CI.** `.github/workflows/opencode-nightly.yml` (06:17 UTC + manual) installs the latest `@opencode/cli`,
+  runs the plugin unit tests, starts Core (Postgres service) with `test/cli-mock-model.js` as the model, runs a real
+  headless `opencode run` through the plugin with no `TEKNIK_API_KEY` in the env, and checks the session was mirrored.
+  Scheduled failures open or comment on one issue labeled `opencode-compat`; a later pass closes it.
+  (`app/dev/mock-providers.js` ends streams without `finish_reason`, which OpenCode 2.6.4 rejects, hence the own mock.)
+- **Not done yet:** the app's "Terminal" badge (a patch is ready for the app owner); messages from a session that
+  ends while Core is unreachable are not resent later.
 
 Verification (real OpenCode 2.6.4 + Teknik Core on a test database + a scratch OpenAI-compatible model):
 the session appeared as a `cli` conversation with prompt, assistant, tool call, tool result and answer in order;

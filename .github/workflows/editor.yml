@@ -1,8 +1,12 @@
 # Builds Teknik Code (the desktop editor, Tauri 2) for Linux, Windows and macOS.
-# Runs only when started by hand: Actions tab > "Teknik Code editor" > Run workflow.
+# Runs when started by hand (Actions tab > "Teknik Code editor" > Run workflow) and on v* tags.
+# On a tag, the builds are added to the SAME GitHub release the "Teknik apps" workflow publishes,
+# with stable names so https://github.com/teknikii/teknik-ai/releases/latest/download/TeknikCode-... always works.
 name: Teknik Code editor
 
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       platforms:
@@ -24,7 +28,7 @@ env:
 jobs:
   linux:
     name: Linux (deb + AppImage)
-    if: inputs.platforms == 'all' || inputs.platforms == 'linux'
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'linux'
     runs-on: ubuntu-22.04
     defaults: { run: { working-directory: editor, shell: bash } }
     steps:
@@ -53,7 +57,7 @@ jobs:
 
   windows:
     name: Windows (MSI + installer)
-    if: inputs.platforms == 'all' || inputs.platforms == 'windows'
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'windows'
     runs-on: windows-latest
     defaults: { run: { working-directory: editor, shell: bash } }
     steps:
@@ -78,7 +82,7 @@ jobs:
 
   macos:
     name: macOS (universal, unsigned)
-    if: inputs.platforms == 'all' || inputs.platforms == 'macos'
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'macos'
     runs-on: macos-latest
     defaults: { run: { working-directory: editor, shell: bash } }
     steps:
@@ -99,3 +103,44 @@ jobs:
           name: teknik-code-macos
           path: editor/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
+
+  release:
+    name: Add to the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: built, merge-multiple: true }
+      - name: Rename to stable names and checksum
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          pick() { f="$(find built -type f -name "$1" | head -1)"; [ -n "$f" ] || { echo "missing $1"; exit 1; }; cp "$f" "out/$2"; }
+          pick '*setup.exe' TeknikCode-windows-x64-setup.exe
+          pick '*.msi'      TeknikCode-windows-x64.msi
+          pick '*.dmg'      TeknikCode-macos-universal.dmg
+          pick '*.AppImage' TeknikCode-linux-x86_64.AppImage
+          pick '*.deb'      TeknikCode-linux-amd64.deb
+          (cd out && sha256sum -- * > TeknikCode-SHA256SUMS)
+          ls -la out
+      # The apps workflow publishes the release for this tag (name, notes, latest flag). Wait for it so the
+      # two workflows never race to create it; if it never appears, create it ourselves (the apps workflow's
+      # release step updates an existing release, so either order ends with one release holding everything).
+      - name: Wait for the release from the apps workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          for i in $(seq 1 90); do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "release $TAG exists"; exit 0; fi
+            echo "waiting for release $TAG ($i/90)"; sleep 40
+          done
+          echo "release $TAG did not appear; this job will create it"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
