@@ -24,7 +24,7 @@ function loadModels() {
 module.exports = {
   ROOT,
   host: process.env.TEKNIK_HOST || '127.0.0.1',
-  port: Number(process.env.TEKNIK_PORT || 3400),
+  port: Number(process.env.TEKNIK_PORT || 3420),
   databaseUrl: process.env.DATABASE_URL || 'postgres://localhost/teknik_ai',
   publicUrl: (process.env.TEKNIK_PUBLIC_URL || 'https://ai.teknik.sh').replace(/\/$/, ''),
   maxBodyBytes: Number(process.env.TEKNIK_MAX_BODY || 50 * 1024 * 1024),

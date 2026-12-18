@@ -399,7 +399,7 @@ async function send({ text, page } = {}) {
   } catch (e) {
     if (e.name === 'AbortError') { turn.finish(); turn.root.appendChild(el('div', 'small muted', 'Stopped')); }
     else {
-      turn.error(e.status === 401 ? 'Your API key was not accepted. Open Settings to update it.' : e.message);
+      turn.error(e.status === 401 && e.type !== 'provider_error' ? 'Your API key was not accepted. Open Settings to update it.' : e.message);
       if (!convId) { state.attachments = sentAttachments; renderAttachments(); }
     }
   } finally {
@@ -453,6 +453,18 @@ async function refreshStatus() {
   const dot = $('status-dot'); const label = $('status-label');
   try {
     const s = await TeknikApi.json('GET', '/api/status');
+    if (s.local) {
+      const pr = s.provider;
+      dot.className = 'dot ' + (pr && pr.ok ? 'online' : 'offline');
+      dot.title = pr ? (pr.ok ? `Using ${pr.name}` : (pr.error || `${pr.name} not reachable`)) : 'No AI set up';
+      label.textContent = pr && pr.ok ? '' : 'AI offline';
+      const sel = $('model');
+      sel.innerHTML = '';
+      for (const m of s.models || []) { const o = el('option', '', m.label); o.value = m.id; sel.appendChild(o); }
+      sel.disabled = true; sel.title = 'Change the model in Settings';
+      return;
+    }
+    $('model').disabled = false; $('model').title = '';
     const online = (s.nodes || []).length > 0;
     dot.className = 'dot ' + (online ? 'online' : 'offline');
     dot.title = online ? `Home PC online (${s.nodes.map((n) => n.name).join(', ')})` : 'Home PC offline';
@@ -543,11 +555,10 @@ async function init() {
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'session' && changes.pending && changes.pending.newValue) takePending();
-    if (area === 'local' && (changes.apiKey || changes.coreUrl)) { refreshStatus(); loadRecent(); }
+    if (area === 'local' && (changes.apiKey || changes.coreUrl || changes.mode || changes.local)) { if (changes.mode) newChat(); refreshStatus(); loadRecent(); }
   });
 
-  const s = await TeknikApi.settings();
-  if (!s.apiKey) { showSetup(true); return; }
+  if (!(await TeknikApi.configured())) { showSetup(true); return; }
   startConnected();
 }
 

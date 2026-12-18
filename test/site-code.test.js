@@ -56,8 +56,14 @@ const html = async (p) => { const r = await get(p); return { ...r, text: r.body.
 test.before(async () => { server = createServer(); await new Promise((r) => server.listen(0, '127.0.0.1', r)); port = server.address().port; });
 test.after(() => { server.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
+test('/chat sends visitors to the browser app', async () => {
+  const r = await html('/chat');
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.location, 'https://chat.teknik.sh/');
+});
+
 test('pages render and have no em dashes or Luna leftovers', async () => {
-  for (const p of ['/', '/tools', '/tools/chat', '/tools/core', '/tools/chrome', '/tools/code', '/docs', '/download', '/chat', '/cloud', '/code']) {
+  for (const p of ['/', '/tools', '/tools/chat', '/tools/core', '/tools/chrome', '/tools/code', '/docs', '/download', '/cloud', '/code']) {
     const r = await html(p);
     assert.equal(r.status, 200, p);
     assert.match(r.headers['content-security-policy'], /script-src 'self'/);

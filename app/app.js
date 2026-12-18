@@ -1,5 +1,7 @@
 // Teknik App: entry point.
-import { api, streamMessage, setUnauthorizedHandler } from './js/api.js';
+import { api, streamMessage, setUnauthorizedHandler, setBackend, backendKind, savedMode, saveMode, detect } from './js/api.js';
+import { providerForm } from './js/local/provider-form.js';
+import * as localCfg from './js/local/config.js';
 import { el, ICONS, TurnView, renderUserMessage, renderStored } from './js/render.js';
 import { Recorder, toWav16k } from './js/voice.js';
 import { Settings } from './js/settings.js';
@@ -18,10 +20,11 @@ const state = {
   attachments: [],       // {id?, url?, file, preview, uploading, failed}
   search: '',
   audio: null,
+  coreAvailable: false,
 };
 
 const ui = {
-  boot: $('#boot'), login: $('#login'), shell: $('#shell'),
+  boot: $('#boot'), login: $('#login'), shell: $('#shell'), setup: $('#setup'), hint: $('#composer-hint'),
   convList: $('#conv-list'), search: $('#search'), thread: $('#thread'), scroll: $('#thread-scroll'),
   input: $('#input'), send: $('#send-btn'), composer: $('#composer'), attachments: $('#attachments'),
   fileInput: $('#file-input'), attach: $('#attach-btn'), mic: $('#mic-btn'), rec: $('#rec-indicator'), recTime: $('#rec-time'),
@@ -42,9 +45,34 @@ setUnauthorizedHandler(() => showLogin());
 
 function showLogin() {
   stopStreaming();
-  ui.boot.hidden = true; ui.shell.hidden = true; ui.login.hidden = false;
+  setBackend('core'); document.body.classList.remove('local-mode');
+  ui.boot.hidden = true; ui.shell.hidden = true; ui.setup.hidden = true; ui.login.hidden = false;
   setTimeout(() => $('#login-password').focus(), 50);
 }
+
+/* ---------- local mode: your own AI ---------- */
+function enterLocal() {
+  stopStreaming();
+  setBackend('local');
+  document.body.classList.add('local-mode');
+  ui.hint.textContent = 'Answers come from the AI you set up. Chats stay in this browser.';
+  const cfg = localCfg.load();
+  if (!cfg.providers.length) { showSetup(); return; }
+  startApp();
+}
+
+function showSetup() {
+  ui.boot.hidden = true; ui.shell.hidden = true; ui.login.hidden = true; ui.setup.hidden = false;
+  $('#setup-core').hidden = !state.coreAvailable;
+  $('#setup-form').replaceChildren(providerForm({ saveLabel: 'Start chatting', toast, onSave: async (p) => {
+    localCfg.update((c) => { c.providers.push(p); c.activeProvider = p.id; c.settings.default_model = localCfg.modelId(p.id, p.model); });
+    ui.setup.hidden = true;
+    await startApp();
+  } }));
+}
+
+$('#use-local').addEventListener('click', () => { saveMode('local'); ui.login.hidden = true; enterLocal(); });
+$('#use-core').addEventListener('click', () => { saveMode(null); showLogin(); });
 
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -77,10 +105,18 @@ async function refreshStatus() {
 
 function renderStatus() {
   const s = state.status || {};
+  if (backendKind() === 'local') {
+    const p = (s.providers || []).find((x) => x.id === s.active) || (s.providers || [])[0];
+    ui.pill.dataset.state = p && p.ok ? 'online' : 'offline';
+    ui.pill.querySelector('.label').textContent = p ? (p.ok ? p.name : `${p.name} not reachable`) : 'No AI set up';
+    ui.pill.title = p && !p.ok && p.error ? p.error : 'Your AI provider';
+  } else
+  {
   const node = (s.nodes || [])[0];
   if (s.offlineCore) { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'Server unreachable'; }
   else if (node) { ui.pill.dataset.state = 'online'; ui.pill.querySelector('.label').textContent = `${node.name} online`; ui.pill.title = `Models: ${(node.models || []).join(', ')}`; }
   else { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'Home PC offline'; ui.pill.title = 'Start your home PC to chat'; }
+  }
   const f = s.features || {};
   ui.mic.hidden = !f.voice_in || !Recorder.supported();
   document.body.classList.toggle('no-tts', !f.voice_out);
@@ -96,12 +132,16 @@ function renderModelSelect() {
   const models = (state.status && state.status.models && state.status.models.length) ? state.status.models : [{ id: currentModel(), available: true }];
   const want = currentModel();
   ui.modelSelect.replaceChildren();
-  const ids = new Set();
+  const ids = new Set(); const groups = new Map();
   for (const m of models) {
     ids.add(m.id);
-    ui.modelSelect.append(el('option', { value: m.id, text: m.id + (m.available ? '' : ' (offline)'), disabled: !m.available && m.id !== want }));
+    const opt = el('option', { value: m.id, text: (m.label || m.id) + (m.available ? '' : ' (offline)'), disabled: !m.available && m.id !== want });
+    if (m.group) {
+      if (!groups.has(m.group)) { const g = el('optgroup', { label: m.group }); groups.set(m.group, g); ui.modelSelect.append(g); }
+      groups.get(m.group).append(opt);
+    } else ui.modelSelect.append(opt);
   }
-  if (!ids.has(want)) ui.modelSelect.append(el('option', { value: want, text: `${want} (offline)` }));
+  if (!ids.has(want)) ui.modelSelect.append(el('option', { value: want, text: `${backendKind() === 'local' ? localCfg.parseModelId(want).model : want} (offline)` }));
   ui.modelSelect.value = want;
 }
 
@@ -262,7 +302,8 @@ const SUGGESTIONS = [
 
 function renderEmpty() {
   const chips = el('div', { class: 'chips' });
-  for (const s of SUGGESTIONS) {
+  const local = backendKind() === 'local';
+  for (const s of SUGGESTIONS.filter((x) => !local || (!x.mode && x.title !== 'Search the web'))) {
     chips.append(el('button', { type: 'button', class: 'chip', onclick: async () => {
       if (s.mode && s.mode !== currentMode()) { state.draftMode = s.mode; if (state.conv) await api.patch(`/api/conversations/${state.conv.id}`, { mode: s.mode }).catch(() => {}); renderBanner(); }
       ui.input.value = s.text; autosize(); updateSend(); ui.input.focus();
@@ -461,6 +502,7 @@ async function sendMessage(retryContent) {
 }
 
 function friendlyError(msg, type) {
+  if (backendKind() === 'local') return msg || 'Something went wrong.';
   if (type === 'backend_offline' || /offline/i.test(msg || '')) return 'Your home PC is offline, so Teknik cannot answer right now. Start the PC and try again.';
   return msg || 'Something went wrong.';
 }
@@ -551,12 +593,15 @@ const settings = new Settings({
   onLogout: () => { clearInterval(statusTimer); showLogin(); },
   onSettingsChanged: (s) => { state.settings = s; renderModelSelect(); },
   openConversation: (id) => openConversation(id),
+  onLocalChanged: () => { refreshStatus(); loadConversations(); state.settings = null; api.get('/api/settings').then((x) => { state.settings = x; renderModelSelect(); }).catch(() => {}); },
+  onUseCore: () => { saveMode(null); showLogin(); },
+  coreAvailable: () => state.coreAvailable,
 });
 $('#open-settings').addEventListener('click', () => { setDrawer(false); settings.open('general'); });
 
 /* ---------- boot ---------- */
 async function startApp() {
-  ui.boot.hidden = true; ui.login.hidden = true; ui.shell.hidden = false;
+  ui.boot.hidden = true; ui.login.hidden = true; ui.setup.hidden = true; ui.shell.hidden = false;
   routeFromLocation(false);
   await Promise.all([
     refreshStatus(),
@@ -570,11 +615,17 @@ async function startApp() {
 
 async function boot() {
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
-  try {
-    const me = await api.me();
-    if (me && me.user) { await startApp(); return; }
-  } catch { /* fall through */ }
-  showLogin();
+  const det = await detect();
+  state.coreAvailable = det.core;
+  // A Teknik Core serves this page: its sign-in is the default, unless this browser chose its own AI.
+  if (det.core && savedMode() !== 'local') {
+    setBackend('core');
+    if (det.signedIn) { await startApp(); return; }
+    showLogin();
+    return;
+  }
+  // No core here (for example a static host): the app runs on the visitor's own AI.
+  enterLocal();
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

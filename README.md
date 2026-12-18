@@ -7,7 +7,7 @@ does the thinking: `teknik-node` on the PC dials OUT to the core, so the PC need
 ```
  Teknik App   Teknik Code   Teknik for Chrome     (apps: later steps)
         \          |          /
-         Teknik Core  (this repo, cloud server, 127.0.0.1:3400 behind nginx)
+         Teknik Core  (this repo, cloud server, 127.0.0.1:3420 behind nginx)
                    |  WebSocket, PC dials out
          teknik-node -> llama-swap -> llama.cpp (Vulkan)   (home PC)
 ```

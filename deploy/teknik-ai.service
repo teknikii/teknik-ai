@@ -1,5 +1,5 @@
 [Unit]
-Description=Teknik AI Core (model router, history, home PC link) on 127.0.0.1:3400
+Description=Teknik AI Core (model router, history, home PC link) on 127.0.0.1:3420
 After=network-online.target postgresql.service
 
 [Service]

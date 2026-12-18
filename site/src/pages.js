@@ -8,10 +8,11 @@ const TOOLS = [
   {
     slug: 'chat', name: 'Teknik Chat', kind: 'Web app',
     tagline: 'A full chat app that runs in your browser and talks to the AI you choose.',
-    blurb: 'Streaming answers, code highlighting, image input, voice, projects of chats and a clean phone layout. Point it at your own API key or a model running on your own machine.',
+    blurb: 'Streaming answers, code highlighting, image input, memory and a clean phone layout. Point it at your own API key or a model running on your own machine.',
     img: 'app-desktop-chat.webp', imgAlt: 'Teknik Chat with a code answer',
-    status: 'Browser version launching soon',
-    points: ['Works on desktop and phone, installable as an app', 'Your key and chats stay in your browser', 'Any OpenAI-compatible endpoint: OpenAI, OpenRouter, Ollama, llama.cpp, LM Studio, vLLM'],
+    status: 'Available at chat.teknik.sh',
+    open: { href: 'https://chat.teknik.sh/', label: 'Open Teknik Chat' },
+    points: ['Works on desktop and phone, installable as an app', 'Your key and chats stay in your browser', 'Any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Ollama, llama.cpp, LM Studio, vLLM) or Anthropic'],
   },
   {
     slug: 'core', name: 'Teknik Core', kind: 'Self-hosted server',
@@ -126,7 +127,7 @@ function toolsIndex() {
 const INSTALL = {
   chat: () => `
 <h2>Use it</h2>
-<p>The browser version runs entirely on this page: you paste your endpoint and key, and the app calls your provider straight from your browser. It is launching soon at <a href="/chat">teknik.sh/chat</a>.</p>
+<p>The browser version runs entirely on this page: you paste your endpoint and key, and the app calls your provider straight from your browser. Open it at <a href="https://chat.teknik.sh/">chat.teknik.sh</a>.</p>
 <p>Already running your own Teknik Core? Its web app is built in: open your core's address in a browser and sign in.</p>
 <h2>Works with</h2>
 <ul class="checks"><li>OpenAI and OpenRouter API keys</li><li>Ollama (<code>OLLAMA_ORIGINS</code> must allow the page)</li><li>llama.cpp <code>llama-server</code>, LM Studio, vLLM and other OpenAI-compatible servers</li></ul>`,
@@ -175,6 +176,7 @@ function toolPage(slug) {
     <p class="lede">${esc(t.tagline)}</p>
     <p>${esc(t.blurb)}</p>
     <span class="status-pill">${esc(t.status)}</span>
+    ${t.open ? `<div class="cta-row"><a class="btn primary" href="${esc(t.open.href)}">${esc(t.open.label)}</a></div>` : ''}
   </div>
   <img class="framed" src="/static/img/${t.img}" alt="${esc(t.imgAlt)}">
 </section>
@@ -202,7 +204,7 @@ function chat() {
   const body = `<section class="placeholder">
   <img src="/static/img/favicon.svg" alt="" width="56" height="56">
   <h1>Teknik Chat in your browser</h1>
-  <p>A chat app that calls your own AI straight from this page, with your key kept in your browser. It is almost ready.</p>
+  <p>A chat app that calls your own AI straight from this page, with your key kept in your browser. Open it at chat.teknik.sh.</p>
   <div class="cta-row"><a class="btn primary" href="/tools/chat">What it does</a><a class="btn" href="/tools/core">Self-host instead</a></div>
 </section>`;
   return page({ title: 'Chat', body, path: '/chat', description: 'Teknik Chat runs in your browser with your own AI.' });

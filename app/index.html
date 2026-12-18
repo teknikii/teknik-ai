@@ -37,7 +37,24 @@
       </label>
       <p id="login-error" class="form-error" role="alert" hidden></p>
       <button class="btn btn-primary btn-block" type="submit">Sign in</button>
+      <button class="btn btn-ghost btn-block" id="use-local" type="button">Use your own AI instead</button>
     </form>
+  </section>
+
+  <!-- First run in local mode: pick your own AI -->
+  <section id="setup" class="setup" hidden>
+    <div class="setup-inner">
+      <div class="setup-head">
+        <div class="login-logo" aria-hidden="true"><img src="/icons/favicon.svg" alt=""></div>
+        <h1>Use your own AI</h1>
+        <p class="muted">Teknik runs in your browser and talks straight to the AI you pick: a model on your own computer (Ollama, llama.cpp, LM Studio) or a cloud provider with your own key. Your chats and keys stay in this browser.</p>
+      </div>
+      <div class="setup-card" id="setup-form"></div>
+      <div class="setup-card setup-alt" id="setup-core" hidden>
+        <div><b>Have a Teknik Core?</b><p class="muted">This site runs one. Sign in to use its models, tools and your synced history.</p></div>
+        <button class="btn" id="use-core" type="button">Sign in to Teknik Core</button>
+      </div>
+    </div>
   </section>
 
   <!-- App shell -->
@@ -121,7 +138,7 @@
             </button>
           </div>
         </form>
-        <p class="composer-hint">Teknik runs on your own computer. It can make mistakes.</p>
+        <p class="composer-hint" id="composer-hint">Teknik runs on your own computer. It can make mistakes.</p>
       </div>
       <div id="drop-overlay" class="drop-overlay" hidden><div>Drop images to attach</div></div>
     </main>
@@ -139,11 +156,13 @@
       <div class="settings-body">
         <nav class="settings-tabs" role="tablist">
           <button role="tab" data-tab="general" aria-selected="true">General</button>
-          <button role="tab" data-tab="permissions" aria-selected="false">Permissions</button>
+          <button role="tab" data-tab="providers" aria-selected="false" data-local-only>Providers</button>
+          <button role="tab" data-tab="permissions" aria-selected="false" data-core-only>Permissions</button>
           <button role="tab" data-tab="memory" aria-selected="false">Memory</button>
-          <button role="tab" data-tab="schedules" aria-selected="false">Schedules</button>
-          <button role="tab" data-tab="keys" aria-selected="false">API keys</button>
-          <button role="tab" data-tab="install" aria-selected="false">Install</button>
+          <button role="tab" data-tab="schedules" aria-selected="false" data-core-only>Schedules</button>
+          <button role="tab" data-tab="keys" aria-selected="false" data-core-only>API keys</button>
+          <button role="tab" data-tab="data" aria-selected="false" data-local-only>Your data</button>
+          <button role="tab" data-tab="install" aria-selected="false" data-core-only>Install</button>
           <button role="tab" data-tab="account" aria-selected="false">Account</button>
         </nav>
         <div class="settings-panels" id="settings-panels"></div>

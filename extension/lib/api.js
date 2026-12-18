@@ -5,6 +5,17 @@
 const DEFAULT_CORE = 'https://ai.teknik.sh';
 
 const TeknikApi = {
+  // 'core' (a Teknik Core with an API key) or 'local' (the user's own AI, see lib/local.js).
+  async mode() {
+    const s = await chrome.storage.local.get('mode');
+    return s.mode === 'local' ? 'local' : 'core';
+  },
+
+  async configured() {
+    if (await this.mode() === 'local') return !!(await TeknikLocal.config());
+    return !!(await this.settings()).apiKey;
+  },
+
   async settings() {
     const s = await chrome.storage.local.get(['coreUrl', 'apiKey']);
     return { coreUrl: (s.coreUrl || DEFAULT_CORE).replace(/\/+$/, ''), apiKey: s.apiKey || '' };
@@ -32,6 +43,7 @@ const TeknikApi = {
   },
 
   async json(method, path, opts) {
+    if (await this.mode() === 'local') return TeknikLocal.json(method, path, opts);
     const res = await this.request(method, path, opts);
     const text = await res.text();
     let data = null;
@@ -50,6 +62,7 @@ const TeknikApi = {
 
   // POST a message and call onEvent(name, data) for each SSE event. Resolves when the stream ends.
   async stream(path, body, onEvent, signal) {
+    if (await this.mode() === 'local') return TeknikLocal.stream(path, body, onEvent, signal);
     const res = await this.request('POST', path, { body, signal });
     if (!res.ok || !(res.headers.get('content-type') || '').includes('event-stream')) {
       let msg = `HTTP ${res.status}`;
@@ -82,6 +95,7 @@ const TeknikApi = {
   // Fetch an authenticated file (an /api/files/<id> url) and return a blob: URL.
   async fileUrl(url) {
     if (/^(data:|blob:)/.test(url)) return url;
+    if (await this.mode() === 'local') return null;
     const s = await this.settings();
     const abs = url.startsWith('/') ? s.coreUrl + url : url;
     if (!abs.startsWith(s.coreUrl + '/')) return null; // never send the key to another host

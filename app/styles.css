@@ -434,3 +434,39 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* ---------- local mode (your own AI) ---------- */
+.btn-ghost { background: transparent; border-color: transparent; color: var(--text-2); margin-top: 8px; }
+.btn-ghost:hover { background: var(--panel-2); color: var(--text); }
+.setup { min-height: 100dvh; display: flex; justify-content: center; padding: max(28px, env(safe-area-inset-top)) 16px 40px; overflow-y: auto; }
+.setup-inner { width: 100%; max-width: 620px; display: grid; gap: 16px; align-content: start; }
+.setup-head { text-align: center; }
+.setup-head .login-logo { display: flex; justify-content: center; }
+.setup-head h1 { margin: 18px 0 6px; font-size: 28px; letter-spacing: -0.02em; }
+.setup-head p { margin: 0 auto; max-width: 520px; line-height: 1.55; }
+.setup-card { padding: 24px; border-radius: 28px; background: var(--panel); border: 1px solid var(--border); box-shadow: var(--shadow); }
+.setup-alt { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 24px; }
+.setup-alt p { margin: 4px 0 0; font-size: 14px; }
+.field-row { display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; }
+.input-with-btn { display: flex; gap: 8px; }
+.input-with-btn input { flex: 1; min-width: 0; }
+.check-row { display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 12px; font-size: 14px; color: var(--text-2); cursor: pointer; }
+.check-row input { margin-top: 3px; accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
+.cors-help { margin: 4px 0 10px; font-size: 13.5px; line-height: 1.5; }
+.cors-help p { margin: 0; }
+.cors-help p + p { margin-top: 6px; }
+.form-msg { margin: 0 0 12px; font-size: 13.5px; color: var(--muted); min-height: 1em; }
+.form-msg:empty { display: none; }
+.form-msg.ok { color: var(--accent); }
+.form-msg.err { color: var(--danger, #e5707a); }
+.provider-row .row-main small { word-break: break-all; }
+.provider-row .badge { font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin-left: 8px; }
+.row-actions { display: flex; gap: 6px; flex: none; }
+body.local-mode .mode-switch, body.local-mode .cowork-banner { display: none !important; }
+body.local-mode [data-core-only], body:not(.local-mode) [data-local-only] { display: none !important; }
+@media (max-width: 560px) {
+  .field-row { grid-template-columns: 1fr; gap: 0; }
+  .setup-card { padding: 18px; border-radius: 22px; }
+  .setup-alt { flex-direction: column; align-items: stretch; }
+}
+.notice.cors-help { display: block; }

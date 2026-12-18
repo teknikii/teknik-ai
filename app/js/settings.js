@@ -1,6 +1,8 @@
 // Settings dialog: general, permissions, memory, schedules, API keys, install, account.
-import { api } from './api.js';
+import { api, backendKind, localData } from './api.js';
 import { el, ICONS, copyText } from './render.js';
+import * as localCfg from './local/config.js';
+import { providerForm } from './local/provider-form.js';
 
 const ORIGIN = location.origin.includes('localhost') || location.origin.includes('127.0.0.1') ? 'https://ai.teknik.sh' : location.origin;
 
@@ -25,9 +27,10 @@ function toggle(checked, onChange, label) {
 }
 
 export class Settings {
-  constructor({ dialog, toast, getStatus, onLogout, onSettingsChanged, openConversation }) {
+  constructor({ dialog, toast, getStatus, onLogout, onSettingsChanged, openConversation, onLocalChanged, onUseCore, coreAvailable }) {
     this.dialog = dialog; this.toast = toast; this.getStatus = getStatus; this.onLogout = onLogout;
     this.onSettingsChanged = onSettingsChanged; this.openConversation = openConversation;
+    this.onLocalChanged = onLocalChanged || (() => {}); this.onUseCore = onUseCore || (() => {}); this.coreAvailable = coreAvailable || (() => false);
     this.panels = dialog.querySelector('#settings-panels');
     this.tabs = [...dialog.querySelectorAll('[role="tab"]')];
     this.tabs.forEach((t) => t.addEventListener('click', () => this.show(t.dataset.tab)));
@@ -38,7 +41,12 @@ export class Settings {
 
   open(tab = 'general') { if (!this.dialog.open) this.dialog.showModal(); this.show(tab); }
 
+  get local() { return backendKind() === 'local'; }
+
   show(tab) {
+    const allowed = (t) => (this.local ? !t.hasAttribute('data-core-only') : !t.hasAttribute('data-local-only'));
+    const want = this.tabs.find((t) => t.dataset.tab === tab);
+    if (!want || !allowed(want)) tab = 'general';
     this.tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
     const sel = this.tabs.find((t) => t.dataset.tab === tab);
     if (sel) sel.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -64,9 +72,11 @@ export class Settings {
     ta.value = s.instructions || '';
     const sel = el('select', { id: 'set-default-model' });
     for (const m of (status && status.models) || [{ id: 'teknik', available: true }]) {
-      const o = el('option', { value: m.id, text: m.id + (m.available ? '' : ' (offline)') });
+      const label = m.group ? `${m.group}: ${m.label || m.id}` : (m.label || m.id);
+      const o = el('option', { value: m.id, text: label + (m.available ? '' : ' (offline)') });
       sel.append(o);
     }
+    if (s.default_model && ![...sel.options].some((o) => o.value === s.default_model)) sel.append(el('option', { value: s.default_model, text: s.default_model }));
     sel.value = s.default_model || 'teknik';
     const note = el('span', { class: 'saved-note', hidden: true, text: 'Saved' });
     const saveBtn = el('button', { type: 'button', class: 'btn btn-primary', text: 'Save' });
@@ -77,7 +87,7 @@ export class Settings {
     });
     return el('div', { class: 'panel' },
       el('h3', { text: 'General' }),
-      el('p', { class: 'lead', text: 'These apply to every conversation in every Teknik app.' }),
+      el('p', { class: 'lead', text: this.local ? 'These apply to every chat in this browser.' : 'These apply to every conversation in every Teknik app.' }),
       el('label', { class: 'field' }, el('span', { text: 'Custom instructions' }), ta,
         el('span', { class: 'hint', text: 'Teknik reads these before every reply, along with everything in Memory.' })),
       el('label', { class: 'field' }, el('span', { text: 'Default model' }), sel),
@@ -274,6 +284,7 @@ export class Settings {
   }
 
   async panel_account() {
+    if (this.local) return this.panel_account_local();
     const me = await api.me().catch(() => null);
     const status = this.getStatus();
     const out = el('button', { type: 'button', class: 'btn btn-danger', text: 'Sign out' });
@@ -288,5 +299,106 @@ export class Settings {
           [el('div', { class: 'empty-row', text: 'No computer connected right now.' })]),
         el('div', { class: 'row' }, el('div', { class: 'row-main' }, el('b', { text: 'Teknik Core' }), el('small', { text: `Version ${(status && status.version) || 'unknown'}` })))),
       el('div', { class: 'panel-actions', style: 'margin-top:18px' }, out));
+  }
+
+  /* ---------- local mode (your own AI) ---------- */
+  async panel_providers() {
+    const wrap = el('div', { class: 'panel' });
+    const render = () => {
+      const cfg = localCfg.load();
+      const active = localCfg.activeProvider(cfg);
+      const list = el('div', { class: 'row-list' });
+      if (!cfg.providers.length) list.append(el('div', { class: 'empty-row', text: 'No provider yet. Add one below.' }));
+      const st = this.getStatus() || {};
+      for (const p of cfg.providers) {
+        const reach = (st.providers || []).find((x) => x.id === p.id);
+        const edit = el('button', { type: 'button', class: 'btn', text: 'Edit' });
+        const del = el('button', { type: 'button', class: 'icon-btn', 'aria-label': `Remove ${p.name}`, title: 'Remove', html: ICONS.trash });
+        const use = el('button', { type: 'button', class: 'btn', text: 'Use', hidden: active && active.id === p.id });
+        edit.addEventListener('click', () => showForm(p));
+        del.addEventListener('click', () => {
+          if (!confirm(`Remove ${p.name}? Its API key is deleted from this browser.`)) return;
+          localCfg.update((c) => { c.providers = c.providers.filter((x) => x.id !== p.id); if (c.activeProvider === p.id) c.activeProvider = c.providers[0] ? c.providers[0].id : null; if (c.settings.default_model && c.settings.default_model.startsWith(`${p.id}::`)) c.settings.default_model = null; });
+          localData.forgetProbe(p.id); this.onLocalChanged(); render();
+        });
+        use.addEventListener('click', () => {
+          localCfg.update((c) => { c.activeProvider = p.id; c.settings.default_model = localCfg.modelId(p.id, p.model); });
+          this.onLocalChanged(); render(); this.toast(`New chats use ${p.name}`);
+        });
+        const state = reach ? (reach.ok ? 'Connected' : 'Not reachable') : '';
+        list.append(el('div', { class: 'row provider-row' },
+          el('div', { class: 'row-main' },
+            el('b', {}, p.name, ...(active && active.id === p.id ? [el('span', { class: 'badge', text: 'Default' })] : [])),
+            el('small', { text: `${p.model || 'no model'} at ${p.baseUrl}${state ? `. ${state}` : ''}` })),
+          el('div', { class: 'row-actions' }, use, edit, del)));
+      }
+      const add = el('button', { type: 'button', class: 'btn btn-primary', text: 'Add provider' });
+      add.addEventListener('click', () => showForm(null));
+      wrap.replaceChildren(el('h3', { text: 'Providers' }),
+        el('p', { class: 'lead', text: 'The AI that answers you. Keys are stored only in this browser and only sent to the provider they belong to.' }),
+        list, el('div', { class: 'panel-actions', style: 'margin-top:14px' }, add));
+    };
+    const showForm = (p) => {
+      wrap.replaceChildren(el('h3', { text: p ? `Edit ${p.name}` : 'Add a provider' }),
+        providerForm({ initial: p, toast: this.toast, onCancel: render, onSave: async (np) => {
+          localCfg.update((c) => {
+            const i = c.providers.findIndex((x) => x.id === np.id);
+            if (i >= 0) c.providers[i] = np; else c.providers.push(np);
+            if (!c.activeProvider || !c.providers.some((x) => x.id === c.activeProvider)) c.activeProvider = np.id;
+            if (c.activeProvider === np.id) c.settings.default_model = localCfg.modelId(np.id, np.model);
+          });
+          localData.forgetProbe(np.id); this.onLocalChanged(); this.toast(`${np.name} saved`); render();
+        } }));
+    };
+    render();
+    return wrap;
+  }
+
+  async panel_data() {
+    const exp = el('button', { type: 'button', class: 'btn btn-primary', text: 'Export all chats' });
+    exp.addEventListener('click', async () => {
+      try {
+        const data = await localData.exportAll();
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const a = el('a', { href: URL.createObjectURL(blob), download: `teknik-chats-${new Date().toISOString().slice(0, 10)}.json` });
+        document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        this.toast(`Exported ${data.conversations.length} chats`);
+      } catch (e) { this.toast(e.message, 'error'); }
+    });
+    const file = el('input', { type: 'file', accept: 'application/json,.json', hidden: true, 'aria-label': 'Import file' });
+    const imp = el('button', { type: 'button', class: 'btn', text: 'Import chats' });
+    imp.addEventListener('click', () => file.click());
+    file.addEventListener('change', async () => {
+      const f = file.files[0]; file.value = ''; if (!f) return;
+      try {
+        const r = await localData.importAll(JSON.parse(await f.text()));
+        this.toast(`Imported ${r.conversations} chats and ${r.memories} memories`); this.onLocalChanged();
+      } catch (e) { this.toast(e.message.includes('JSON') ? 'That file is not valid JSON.' : e.message, 'error'); }
+    });
+    const clear = el('button', { type: 'button', class: 'btn btn-danger', text: 'Delete everything in this browser' });
+    clear.addEventListener('click', async () => {
+      if (!confirm('Delete all chats, memories, providers and keys stored in this browser? This cannot be undone.')) return;
+      const { store } = await import('./local/store.js');
+      await store.clearAll();
+      try { localStorage.removeItem('teknik.local.v1'); } catch { /* ignore */ }
+      this.dialog.close(); location.reload();
+    });
+    return el('div', { class: 'panel' }, el('h3', { text: 'Your data' }),
+      el('p', { class: 'lead', text: 'In this mode everything lives in this browser: chats, memories, settings and keys. Nothing is stored on a Teknik server. Export a backup to move it to another browser.' }),
+      el('div', { class: 'panel-actions' }, exp, imp, file),
+      el('h3', { text: 'Start over', style: 'margin-top:26px' }),
+      el('div', { class: 'panel-actions' }, clear));
+  }
+
+  async panel_account_local() {
+    const items = [el('h3', { text: 'Account' }),
+      el('p', { class: 'lead', text: 'You are using your own AI. There is no account: your chats stay in this browser and go only to the providers you set up.' })];
+    if (this.coreAvailable()) {
+      const b = el('button', { type: 'button', class: 'btn', text: 'Sign in to Teknik Core instead' });
+      b.addEventListener('click', () => { this.dialog.close(); this.onUseCore(); });
+      items.push(el('div', { class: 'row-list' }, el('div', { class: 'row' }, el('div', { class: 'row-main' }, el('b', { text: 'Teknik Core on this site' }),
+        el('small', { text: 'Use its models, tools and synced history. Your local chats stay here.' })), b)));
+    }
+    return el('div', { class: 'panel' }, ...items);
   }
 }

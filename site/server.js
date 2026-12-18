@@ -174,7 +174,7 @@ async function handle(req, res) {
     case '/tools': return send(res, 200, pages.toolsIndex());
     case '/docs': return send(res, 200, pages.docs());
     case '/download': return send(res, 200, pages.download());
-    case '/chat': return send(res, 200, pages.chat());
+    case '/chat': res.writeHead(302, { location: 'https://chat.teknik.sh/' }); return res.end();
     case '/cloud': return send(res, 200, pages.cloud());
     case '/robots.txt': return text(res, 200, `User-agent: *\nAllow: /\nDisallow: /code/*/raw/\nDisallow: /code/*/archive/\nSitemap: ${SITE}/sitemap.xml\n`);
     case '/sitemap.xml': return text(res, 200, sitemap(), 'application/xml; charset=utf-8');
