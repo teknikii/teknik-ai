@@ -1,0 +1,17 @@
+{
+  "name": "teknik-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Teknik AI: one core (models, history, tools) that every Teknik app talks to",
+  "main": "core/server.js",
+  "scripts": {
+    "start": "node core/server.js",
+    "migrate": "node bin/teknik.js migrate",
+    "test": "node --test test/"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "pg": "^8.11.3",
+    "ws": "^8.16.0"
+  }
+}

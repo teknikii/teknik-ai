@@ -1,0 +1,150 @@
+'use strict';
+// Node hub: compute nodes (the home PC) dial OUT to the core over a WebSocket,
+// so the PC never needs an open port. The core sends HTTP-like requests down the
+// socket and the node streams the answer from its local llama-swap back up.
+//
+// Protocol (JSON text frames):
+//   node -> core  {t:'hello', name, version, models:[...]}   {t:'models', models:[...]}
+//                 {t:'head', id, status, headers}  {t:'chunk', id, data(base64)}  {t:'end', id}  {t:'error', id, message}
+//   core -> node  {t:'req', id, method, path, headers, body(base64|null)}  {t:'cancel', id}
+const crypto = require('crypto');
+const { WebSocketServer } = require('ws');
+const { ChunkQueue } = require('./queue');
+const auth = require('./auth');
+const config = require('./config');
+
+const nodes = new Map(); // nodeKey -> node
+let wss = null;
+
+function attach(server) {
+  wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 });
+  server.on('upgrade', async (req, socket, head) => {
+    if (!req.url.startsWith('/node/connect')) { socket.destroy(); return; }
+    let tok = null;
+    try { tok = await auth.checkNodeToken(req); } catch (e) { console.error('[nodes] auth error', e.message); }
+    if (!tok) { socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
+    wss.handleUpgrade(req, socket, head, (ws) => onConnect(ws, tok, req));
+  });
+  // Drop sockets that stop answering pings (PC went to sleep, network dropped).
+  const timer = setInterval(() => {
+    for (const n of nodes.values()) {
+      if (!n.alive) { n.ws.terminate(); continue; }
+      n.alive = false;
+      try { n.ws.ping(); } catch { /* closed */ }
+    }
+  }, 20000);
+  timer.unref();
+}
+
+function onConnect(ws, tok, req) {
+  const key = `token:${tok.id}`;
+  const old = nodes.get(key);
+  if (old) { console.log(`[nodes] ${old.name} reconnected, closing old socket`); old.ws.close(4000, 'replaced'); dropNode(old, 'replaced'); }
+  const node = {
+    key, tokenId: tok.id, name: tok.name, ws, alive: true, version: null,
+    models: [], connectedAt: new Date(), remote: req.headers['x-forwarded-for'] || req.socket.remoteAddress,
+    inflight: new Map(),
+  };
+  nodes.set(key, node);
+  console.log(`[nodes] ${node.name} connected from ${node.remote}`);
+  ws.on('pong', () => { node.alive = true; });
+  ws.on('message', (raw) => {
+    let msg; try { msg = JSON.parse(raw); } catch { return; }
+    node.alive = true;
+    onMessage(node, msg);
+  });
+  ws.on('close', () => { if (nodes.get(key) === node) dropNode(node, 'disconnected'); });
+  ws.on('error', (e) => console.error(`[nodes] ${node.name} socket error`, e.message));
+}
+
+function dropNode(node, why) {
+  if (nodes.get(node.key) === node) nodes.delete(node.key);
+  for (const [id, f] of node.inflight) {
+    const err = Object.assign(new Error(`node ${node.name} ${why}`), { status: 502 });
+    if (f.headPending) f.reject(err); else f.queue.fail(err);
+    node.inflight.delete(id);
+  }
+  console.log(`[nodes] ${node.name} ${why}`);
+}
+
+function onMessage(node, msg) {
+  switch (msg.t) {
+    case 'hello':
+      node.version = msg.version || null;
+      node.name = msg.name || node.name;
+      node.models = Array.isArray(msg.models) ? msg.models : [];
+      return;
+    case 'models':
+      node.models = Array.isArray(msg.models) ? msg.models : [];
+      return;
+  }
+  const f = node.inflight.get(msg.id);
+  if (!f) return;
+  if (msg.t === 'head') {
+    f.headPending = false;
+    clearTimeout(f.timer);
+    f.resolve({ status: msg.status, headers: msg.headers || {}, body: f.queue });
+  } else if (msg.t === 'chunk') {
+    f.queue.push(Buffer.from(msg.data, 'base64'));
+  } else if (msg.t === 'end') {
+    node.inflight.delete(msg.id);
+    f.queue.end();
+  } else if (msg.t === 'error') {
+    node.inflight.delete(msg.id);
+    const err = Object.assign(new Error(msg.message || 'node error'), { status: 502 });
+    clearTimeout(f.timer);
+    if (f.headPending) f.reject(err); else f.queue.fail(err);
+  }
+}
+
+// Send one request through a node. Resolves with {status, headers, body: AsyncIterable<Buffer>}.
+function request(node, { method, path, headers, body }, signal) {
+  const id = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    const f = { headPending: true, resolve, reject, queue: new ChunkQueue(), timer: null };
+    f.timer = setTimeout(() => {
+      node.inflight.delete(id);
+      send(node, { t: 'cancel', id });
+      reject(Object.assign(new Error(`node ${node.name} did not answer in time`), { status: 504 }));
+    }, config.upstreamTimeoutMs);
+    node.inflight.set(id, f);
+    if (signal) {
+      const onAbort = () => {
+        if (!node.inflight.has(id)) return;
+        node.inflight.delete(id);
+        clearTimeout(f.timer);
+        send(node, { t: 'cancel', id });
+        const err = Object.assign(new Error('cancelled'), { status: 499 });
+        if (f.headPending) reject(err); else f.queue.end();
+      };
+      if (signal.aborted) return onAbort();
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    send(node, { t: 'req', id, method, path, headers: headers || {}, body: body ? Buffer.from(body).toString('base64') : null });
+  });
+}
+
+function send(node, msg) {
+  try { node.ws.send(JSON.stringify(msg)); } catch (e) { console.error(`[nodes] send to ${node.name} failed`, e.message); }
+}
+
+function list() {
+  return [...nodes.values()].map((n) => ({
+    name: n.name, version: n.version, models: n.models, connected_at: n.connectedAt.toISOString(),
+    busy: n.inflight.size,
+  }));
+}
+
+// Pick the least busy node that serves this model.
+function pickNode(model) {
+  let best = null;
+  for (const n of nodes.values()) {
+    if (!n.models.includes(model)) continue;
+    if (!best || n.inflight.size < best.inflight.size) best = n;
+  }
+  return best;
+}
+
+function closeAll() { for (const n of nodes.values()) n.ws.close(1001, 'core shutting down'); if (wss) wss.close(); }
+
+module.exports = { attach, request, list, pickNode, closeAll };

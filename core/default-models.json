@@ -1,0 +1,8 @@
+{
+  "default": "teknik",
+  "aliases": {
+    "teknik":       { "target": "main",  "description": "Main brain. Reads text and images." },
+    "teknik-code":  { "target": "coder", "description": "Coding agent model." },
+    "teknik-fast":  { "target": "fast",  "description": "Fast helper for quick replies." }
+  }
+}
