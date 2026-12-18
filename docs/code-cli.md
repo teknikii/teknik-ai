@@ -1,0 +1,105 @@
+# Teknik Code, terminal (Phase 5)
+
+Design for making the terminal half of Teknik Code part of the one Teknik ecosystem: a session started in the
+terminal shows up in the Teknik App with the same history, memory and tools, and can be continued there.
+
+Status: design, 2026-12-18. Researched against OpenCode **v2.6.4** (repo `anomalyco/opencode`, formerly
+`sst/opencode`, MIT; local clone in `/srv/apps/teknik-ai-refs/opencode`). What ships today: `home-pc/code.sh`
+installs the official OpenCode and adds a `teknik` provider pointing at a Teknik Core; `teknik-code` is a wrapper.
+
+## 1. How OpenCode v2 works (the parts that matter to us)
+
+| Area | How it works in v2.6.4 | Where |
+|---|---|---|
+| Process model | A background **server** (`opencode service ...`) owns sessions; the TUI, desktop app and SDK are clients over an HTTP API (`HttpApi`, optional password auth). The same server can be reached remotely (pairing / remote access). | `packages/server/src/{api,auth,pairing,remote-access}.ts`, `packages/client`, `packages/tui` |
+| Layering | `schema` then `core` and `protocol` then `server`; `client` may only use `schema` and `protocol`; `sdk` composes client, core and server. Built on Effect 4. | `AGENTS.md` (repo root) |
+| Storage | SQLite (bun:sqlite / node), drizzle schema, event-sourced: every session change is a durable event (`aggregate: sessionID`). | `packages/core/src/database/*`, `packages/schema/src/session-event.ts` |
+| Config | `opencode.json(c)` per user/project. Relevant keys: `providers`, `model`, `plugins`, `mcp`, `permissions`, `policies`, `agents`, `instructions`, `skills`, `websearch`. | `packages/schema/src/config.ts` |
+| Providers | `providers.<id> = { name, env[], package, settings{baseURL,...}, models{...} }`; the package `@opencode/ai/providers/openai-compatible` covers any OpenAI-compatible endpoint (what `code.sh` already writes). | `packages/core/src/plugin/provider/*`, `home-pc/code.sh` |
+| Tools and permissions | Built-in tools (read, write, edit, shell, ...) gated by an ordered `permissions` ruleset; the session asks the user when a rule says so (`session.permission.*`). | `packages/schema/src/permission.ts`, `packages/core/src/shell/permissions.ts` |
+| MCP | `mcp` config block; servers become tools; plugins can also transform the MCP set (`ctx.mcp.transform`). | `packages/core/src/config/plugin/mcp.ts` |
+| Plugins | `plugins: ["pkg-or-path", { "package": "...", "options": {...} }]`, installed with `opencode plugin add '<npm or git+https://...#path:dir>'`. A plugin exports `Plugin.define({ id, setup(ctx) })`. `ctx` exposes domains: `event.subscribe`, `session.hook("context" | "retry" | "experimental.idle")`, `session.synthetic`, `tool.transform`, `provider.transform`, `model.transform`, `mcp.transform`, `storage`, `rpc`, and more. Effect must be a peer dependency (host instance shared). | `packages/plugin/README.md`, `packages/plugin/src/README.md`, `packages/plugin/src/promise/*.ts`, examples in `packages/plugins/*` |
+| Events a plugin can read | Durable: `session.created`, `session.renamed`, `session.inbox.enqueued` (user prompt item), `session.text.ended` (full assistant text), `session.reasoning.ended`, `session.tool.input.started` (`id`, `name`), `session.tool.called` (`input`), `session.tool.success` / `session.tool.failed` (`content`), `session.usage.recorded`, `session.execution.{succeeded,failed,interrupted}`, `session.deleted`. Deltas are ephemeral. | `packages/schema/src/session-event.ts` |
+
+Size and pace (why this matters for the decision): about **846k lines of TypeScript and 1.39M lines of Rust**
+in the repo, and **30 GitHub releases between 2026-10-30 (v2.2.5) and 2026-12-18 (v2.6.4)**.
+
+## 2. Options
+
+### (a) Keep OpenCode upstream + a Teknik plugin (recommended)
+
+OpenCode stays an unmodified dependency installed by its official installer. We add one small MIT package in our
+repo, `packages/opencode-plugin/` (`@teknik/opencode-plugin`), that does four things:
+
+1. **Mirror sessions into Core.** `ctx.event.subscribe()` and, per OpenCode session, create or find a Core
+   conversation (`source: "cli"`, `external_id: "opencode:<sessionID>"`), then append messages as they complete:
+   - `session.inbox.enqueued` -> user message (prompt text and image parts),
+   - `session.text.ended` -> assistant text (with `session.reasoning.ended` as `reasoning`),
+   - `session.tool.input.started` + `session.tool.called` -> assistant `tool_calls` (`id`, `name`, `input`),
+   - `session.tool.success` / `failed` -> `tool` message with `ok`,
+   - `session.usage.recorded` -> usage on the assistant message,
+   - `session.renamed` -> conversation title; `session.deleted` -> nothing (Core keeps history unless the owner deletes it).
+   Writes are batched and retried from a small local queue (`ctx.storage`) so an offline Core never blocks the terminal.
+2. **Share memory and instructions.** `ctx.session.hook("context")` prepends the owner's Teknik instructions and
+   memories (from `GET /api/settings`, `GET /api/memories`, cached for 60 s) to `event.system`.
+3. **Share Teknik tools.** `ctx.tool.transform` adds `teknik_web_search`, `teknik_remember`, `teknik_recall`,
+   `teknik_generate_image` that call Core (`POST /api/tools/:name/run`). OpenCode's own permission rules still apply.
+4. **Continue from the app.** `teknik-code --continue <conversation_id>` (wrapper flag) starts an OpenCode session
+   and injects the Core history with `ctx.session.synthetic` before the first prompt.
+
+Config the installer writes (in addition to the existing `teknik` provider):
+
+```jsonc
+{
+  "plugins": [
+    { "package": "@teknik/opencode-plugin",
+      "options": { "core": "https://YOUR-CORE", "keyEnv": "TEKNIK_API_KEY", "mirror": true, "tools": true } }
+  ]
+}
+```
+
+Install line in `home-pc/code.sh`:
+`opencode plugin add 'git+https://github.com/teknikii/teknik-ai.git#path:packages/opencode-plugin'`
+(same mechanism OpenCode uses for its own plugins in `packages/plugins/*`).
+
+### (b) Vendor or fork OpenCode into `packages/code-cli`
+
+Rejected for now. Keeping a fork of ~2.2M lines that ships several releases a week is not maintainable for this
+team, it would split the ecosystem the moment we diverge (the exact fragmentation Teknik exists to avoid), and the
+plugin API already reaches every integration point we need. Revisit only if a needed hook is missing and upstream
+refuses it.
+
+## 3. Core API additions (to add to `docs/contracts.md`)
+
+| Change | Detail |
+|---|---|
+| Conversation `external_id` | New nullable unique column per user. `POST /api/conversations` accepts `external_id`; if one exists it returns it (200) instead of creating (201). `GET /api/conversations?external_id=` finds it. |
+| Import messages without running the model | `POST /api/conversations/:id/import` with `{ messages: [{ external_id, role, content, reasoning?, tool_calls?, tool_call_id?, name?, ok?, model?, usage? }] }`. Idempotent per `external_id` (new nullable unique column on `messages`). Does not call the model. |
+| Run a Core tool directly | `POST /api/tools/:name/run` `{ args }` -> `{ ok, result, file? }` for `web_search`, `fetch_url`, `remember`, `recall`, `generate_image` only (never PC tools; those belong to the terminal itself). Same SSRF guard and limits as the tool loop. |
+| App badge | Conversations with `source: "cli"` show a "Terminal" badge. Continuing one in the app runs normal Core turns on the imported history (PC tools act in the Teknik workspace, not the CLI's repo; the app says so). |
+
+## 4. Effort
+
+| Piece | Size | Time |
+|---|---|---|
+| Core additions + tests | ~300 lines | 1 day |
+| `packages/opencode-plugin` + tests against a pinned OpenCode in CI | ~700 lines TS | 2 to 3 days |
+| `code.sh` update, `--continue`, docs on teknik.sh | small | 0.5 day |
+
+## 5. Risks and mitigations
+
+- **Upstream churn.** The v2 plugin API is new and some hooks are marked experimental. Use only `event.subscribe`,
+  `session.hook("context")`, `tool.transform` and `session.synthetic`; pin a tested OpenCode version in `code.sh`;
+  a nightly CI job runs the plugin tests against the pinned and the latest OpenCode and opens an issue on breakage.
+- **Event schema versions.** Events carry `durable.version` (for example `session.tool.success` is v2); the plugin
+  checks versions and skips unknown shapes rather than mirroring garbage.
+- **Effect peer dependency.** Declare `effect` as a peer dependency and never bundle it (required by OpenCode).
+- **Privacy.** Mirroring sends terminal prompts and tool output to the owner's own Core only; `mirror: false` turns
+  it off; secrets in tool output are not filtered by OpenCode, so the plugin truncates tool results to 8 KB.
+- **License.** OpenCode is MIT; we install it, we do not copy its code. If we ever redistribute OpenCode binaries
+  (for example inside a desktop bundle), include its LICENSE notice.
+
+## 6. Done when
+
+Start a task with `teknik-code` in a repo, see it appear live in the Teknik App with its tool calls, ask the app a
+follow-up, and run `teknik-code --continue <id>` to pick it back up in the terminal, with the same memories in both.
