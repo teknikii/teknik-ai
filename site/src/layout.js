@@ -31,10 +31,27 @@ const ICONS = {
   menu: '<svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M1 2.75A.75.75 0 011.75 2h12.5a.75.75 0 010 1.5H1.75A.75.75 0 011 2.75zm0 5A.75.75 0 011.75 7h12.5a.75.75 0 010 1.5H1.75A.75.75 0 011 7.75zM1.75 12h12.5a.75.75 0 010 1.5H1.75a.75.75 0 010-1.5z"/></svg>',
 };
 
+// Every /static/img/<file> link gets ?v=<content hash>, so a replaced picture gets a new URL
+// (browsers and Cloudflare cache images for a day; same-URL replacements would otherwise linger).
+const IMG_DIR = require('path').join(__dirname, '..', 'public', 'img');
+const imgHash = new Map();
+function imgVersion(file) {
+  const p = require('path').join(IMG_DIR, file);
+  let st; try { st = require('fs').statSync(p); } catch { return null; }
+  const hit = imgHash.get(file);
+  if (hit && hit.mtime === st.mtimeMs) return hit.v;
+  const v = require('crypto').createHash('sha1').update(require('fs').readFileSync(p)).digest('hex').slice(0, 10);
+  imgHash.set(file, { mtime: st.mtimeMs, v });
+  return v;
+}
+function fingerprintImages(html) {
+  return html.replace(/\/static\/img\/([A-Za-z0-9._-]+)(?![?A-Za-z0-9._-])/g, (m, f) => { const v = imgVersion(f); return v ? `${m}?v=${v}` : m; });
+}
+
 function page({ title, description = 'Open-source AI tools you run with your own AI.', path = '/', body, wide = false, active = '', extraHead = '', scripts = [] }) {
   const fullTitle = title ? `${title} - Teknik` : 'Teknik: open-source AI tools, your own AI';
   const nav = NAV.map(([href, label]) => `<a href="${href}"${active === href ? ' aria-current="page"' : ''}>${label}</a>`).join('');
-  return `<!doctype html>
+  return fingerprintImages(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -80,7 +97,7 @@ ${body}
 <script src="/static/site.js?v=${VERSION}" defer></script>
 ${scripts.map((s) => `<script src="${s}?v=${VERSION}" defer></script>`).join('\n')}
 </body>
-</html>`;
+</html>`);
 }
 
 function codeBlock(cmd, label) {
