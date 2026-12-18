@@ -29,12 +29,23 @@ async function fetchLatest() {
     headers: { accept: 'application/vnd.github+json', 'user-agent': 'teknik.sh-site' },
     signal: AbortSignal.timeout(5000),
   });
-  if (r.status === 404) return { none: true };
-  if (!r.ok) throw new Error(`GitHub API ${r.status}`);
-  const j = await r.json();
+  let j;
+  if (r.status === 404) {
+    // No full release yet: fall back to the newest preview (prerelease) that has files.
+    const l = await fetch(`${API}/repos/${REPO}/releases?per_page=10`, {
+      headers: { accept: 'application/vnd.github+json', 'user-agent': 'teknik.sh-site' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!l.ok) throw new Error(`GitHub API ${l.status}`);
+    j = (await l.json()).find((x) => !x.draft && (x.assets || []).length);
+    if (!j) return { none: true };
+  } else {
+    if (!r.ok) throw new Error(`GitHub API ${r.status}`);
+    j = await r.json();
+  }
   const assets = {};
   for (const a of j.assets || []) assets[a.name] = { size: a.size, url: a.browser_download_url };
-  return { tag: j.tag_name, name: j.name, published: j.published_at, url: j.html_url, assets };
+  return { tag: j.tag_name, name: j.name, published: j.published_at, url: j.html_url, assets, preview: !!j.prerelease };
 }
 
 // Returns {tag, published, url, assets} | {none:true} | null (unknown, e.g. offline and nothing cached).

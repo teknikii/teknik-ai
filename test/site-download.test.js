@@ -21,8 +21,15 @@ const RELEASE = {
 let mode = 'none'; let hits = 0;
 const gh = http.createServer((req, res) => {
   hits++;
+  if (req.url === '/repos/teknikii/teknik-ai/releases?per_page=10') {
+    // list of all releases, used only when there is no full release yet
+    const list = mode === 'preview' ? [{ draft: false, prerelease: true, tag_name: 'android-preview-1', name: 'Teknik for Android, preview 1', published_at: '2026-12-18T22:45:00Z',
+      html_url: 'https://github.com/teknikii/teknik-ai/releases/tag/android-preview-1',
+      assets: [{ name: 'Teknik-android-arm64.apk', size: 6830669, browser_download_url: 'https://github.com/teknikii/teknik-ai/releases/download/android-preview-1/Teknik-android-arm64.apk' }] }] : [];
+    res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(list));
+  }
   assert.equal(req.url, '/repos/teknikii/teknik-ai/releases/latest');
-  if (mode === 'none') { res.writeHead(404, { 'content-type': 'application/json' }); return res.end('{"message":"Not Found"}'); }
+  if (mode === 'none' || mode === 'preview') { res.writeHead(404, { 'content-type': 'application/json' }); return res.end('{"message":"Not Found"}'); }
   if (mode === 'ratelimit') { res.writeHead(403, { 'content-type': 'application/json' }); return res.end('{"message":"API rate limit exceeded"}'); }
   res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(RELEASE));
 });
@@ -65,6 +72,15 @@ test('no release yet: builds coming soon, link to Actions, web app still offered
   assert.match(r.text, /href="\/install\/teknik-chrome\.zip"/, 'chrome zip falls back to the core copy');
   assert.match(r.text, /teknik\.sh\/install\/self-host\.sh/);
   assert.ok(!r.text.includes('—'), 'no em dashes');
+});
+
+test('no full release but a preview exists: its files are offered with direct links', async () => {
+  mode = 'preview'; releases()._reset();
+  const r = await get('/download');
+  assert.match(r.text, /Preview: <a href="https:\/\/github\.com\/teknikii\/teknik-ai\/releases\/tag\/android-preview-1">Teknik for Android, preview 1/);
+  assert.match(r.text, /data-os="android" href="https:\/\/github\.com\/teknikii\/teknik-ai\/releases\/download\/android-preview-1\/Teknik-android-arm64\.apk"/);
+  assert.ok(!/data-os="windows" href="https:\/\/github/.test(r.text), 'platforms without a file stay coming soon');
+  assert.ok(!/Checksums/.test(r.text), 'no checksums link without SHA256SUMS');
 });
 
 test('latest release: stable URLs, sizes, version, checksums', async () => {

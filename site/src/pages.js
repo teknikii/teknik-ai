@@ -212,6 +212,8 @@ function download(rel) {
   const R = require('./releases');
   const has = rel && !rel.none && rel.assets;
   const asset = (f) => (has && rel.assets[f]) || null;
+  // Full releases use the stable /latest/download links; previews link to the file directly.
+  const link = (f) => (rel && rel.preview && asset(f) ? asset(f).url : R.latestUrl(f));
   const when = has && rel.published ? new Date(rel.published).toISOString().slice(0, 10) : '';
   const ACTIONS = `${GH}/actions/workflows/apps.yml`;
 
@@ -219,14 +221,14 @@ function download(rel) {
   const primaries = R.PLATFORMS.map((p) => {
     const a = asset(p.file);
     if (!a) return '';
-    return `<a class="btn primary big dl-primary" data-os="${p.os}" href="${esc(R.latestUrl(p.file))}" hidden>${ICONS.download}<span>Download for ${esc(p.label)}</span></a>`;
+    return `<a class="btn primary big dl-primary" data-os="${p.os}" href="${esc(link(p.file))}" hidden>${ICONS.download}<span>Download for ${esc(p.label)}</span></a>`;
   }).join('') + `<a class="btn primary big dl-primary" data-os="ios" href="#web-app" hidden><span>Install on iPhone or iPad</span></a>`;
 
   const cards = R.PLATFORMS.map((p) => {
     const a = asset(p.file);
     const alt = p.alt && asset(p.alt.file);
     const buttons = a
-      ? `<a class="btn primary" href="${esc(R.latestUrl(p.file))}">${ICONS.download}<span>${esc(p.file.split('.').pop() === 'exe' ? 'Installer' : 'Download')}</span></a>${alt ? `<a class="btn" href="${esc(R.latestUrl(p.alt.file))}">${esc(p.alt.label)}</a>` : ''}`
+      ? `<a class="btn primary" href="${esc(link(p.file))}">${ICONS.download}<span>${esc(p.file.split('.').pop() === 'exe' ? 'Installer' : 'Download')}</span></a>${alt ? `<a class="btn" href="${esc(link(p.alt.file))}">${esc(p.alt.label)}</a>` : ''}`
       : `<a class="btn" href="${ACTIONS}">Builds coming soon</a>`;
     return `<div class="dl-card" data-os="${p.os}">
   <div class="dl-card-head"><strong>${esc(p.label)}</strong>${a ? `<span class="dl-size">${esc(R.fmtSize(a.size))}</span>` : ''}</div>
@@ -236,9 +238,9 @@ function download(rel) {
 </div>`;
   }).join('');
 
-  const chromeZip = asset('teknik-chrome.zip') ? R.latestUrl('teknik-chrome.zip') : '/install/teknik-chrome.zip';
+  const chromeZip = asset('teknik-chrome.zip') ? link('teknik-chrome.zip') : '/install/teknik-chrome.zip';
   const status = has
-    ? `<p class="dl-version">Latest: <a href="${esc(rel.url)}">${esc(rel.tag)}</a>${when ? `, ${when}` : ''}. <a href="${esc(R.latestUrl('SHA256SUMS'))}">Checksums</a></p>`
+    ? `<p class="dl-version">${rel.preview ? 'Preview' : 'Latest'}: <a href="${esc(rel.url)}">${esc(rel.preview ? (rel.name || rel.tag) : rel.tag)}</a>${when ? `, ${when}` : ''}.${asset('SHA256SUMS') ? ` <a href="${esc(link('SHA256SUMS'))}">Checksums</a>` : ''}${rel.preview ? ' Other platforms arrive with the first full release.' : ''}</p>`
     : `<p class="dl-version">Builds coming soon. Follow them on <a href="${ACTIONS}">GitHub Actions</a>; until then the web app below works everywhere.</p>`;
 
   const body = `<section class="page-head"><h1>Download Teknik</h1><p>Free and MIT licensed. Every app works with your own AI: your API key or a model on your own machine.</p>${status}

@@ -2,7 +2,10 @@
 // HTML shell shared by every page. All dynamic text goes through esc().
 
 const SITE = 'https://teknik.sh';
-const VERSION = '20261218';
+// Asset version = fingerprint of the files, so browsers fetch new CSS/JS after every change.
+const VERSION = require('crypto').createHash('sha1')
+  .update(['site.css', 'site.js'].map((f) => require('fs').readFileSync(require('path').join(__dirname, '..', 'public', f))).join(''))
+  .digest('hex').slice(0, 10);
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
