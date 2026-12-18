@@ -133,6 +133,18 @@ export function renderUserMessage(content) {
   return wrap;
 }
 
+// MCP and plugin tools arrive as mcp__<server>__<tool> / plugin__<plugin>__<tool>.
+export function toolInfo(name, source) {
+  if (TOOL_INFO[name]) return TOOL_INFO[name];
+  const m = String(name || '').match(/^(mcp|plugin)__(.+?)__(.+)$/);
+  if (m) {
+    const owner = source ? (source.server || source.plugin) : m[2];
+    const tool = (source && source.tool) || m[3];
+    return { label: `${tool.replace(/_/g, ' ')}`, sub: m[1] === 'mcp' ? `MCP: ${owner}` : `Plugin: ${owner}`, icon: 'tool', ask: `use ${tool.replace(/_/g, ' ')} from ${owner}` };
+  }
+  return { label: name, icon: 'tool' };
+}
+
 function argSummary(name, args) {
   const info = TOOL_INFO[name];
   if (!args || typeof args !== 'object') return typeof args === 'string' ? args : '';
@@ -225,16 +237,16 @@ export class TurnView {
     this.curText = null;
   }
 
-  addToolCall({ call_id, name, arguments: args, needs_approval }) {
+  addToolCall({ call_id, name, arguments: args, needs_approval, source }) {
     this.hideTyping();
     this.endThinking();
     this.curText = null;
-    const info = TOOL_INFO[name] || { label: name, icon: 'tool' };
+    const info = toolInfo(name, source);
     const parsed = parseArgs(args);
     const card = el('div', { class: 'tool', 'data-state': needs_approval ? 'waiting' : 'running' });
     const head = el('button', { type: 'button', class: 'tool-head', 'aria-expanded': 'false' },
       el('span', { class: 'tool-icon', html: ICONS[info.icon] || ICONS.tool }),
-      el('span', { class: 'tool-title' }, el('b', { text: info.label }), el('small', { text: argSummary(name, parsed) })),
+      el('span', { class: 'tool-title' }, el('b', { text: info.label }), el('small', { text: info.sub ? `${info.sub}${argSummary(name, parsed) ? ` · ${argSummary(name, parsed)}` : ''}` : argSummary(name, parsed) })),
       el('span', { class: 'tool-status', text: STATUS_TEXT[needs_approval ? 'waiting' : 'running'] }),
       el('span', { html: ICONS.chevDown }));
     const bodyEl = el('div', { class: 'tool-body' },
@@ -242,7 +254,7 @@ export class TurnView {
     head.addEventListener('click', () => { card.classList.toggle('open'); head.setAttribute('aria-expanded', card.classList.contains('open')); });
     card.append(head, bodyEl);
     this.body.append(card);
-    const t = { card, head, bodyEl, name, args: parsed };
+    const t = { card, head, bodyEl, name, args: parsed, source };
     this.tools.set(call_id, t);
     return t;
   }
@@ -256,7 +268,7 @@ export class TurnView {
     let t = this.tools.get(call_id);
     if (!t) t = this.addToolCall({ call_id, name, arguments: args, needs_approval: true });
     this.setToolState(t, 'approval');
-    const info = TOOL_INFO[t.name] || { label: t.name };
+    const info = toolInfo(t.name, t.source);
     const box = el('div', { class: 'tool-approve' },
       el('p', { text: `Teknik wants to ${info.ask || `use ${info.label}`}. Allow it?` }));
     const allow = el('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Allow' });

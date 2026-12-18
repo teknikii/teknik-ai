@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="/vendor/hl-dark.css" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="/vendor/hl-light.css" media="(prefers-color-scheme: light)">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/phase4.css">
   <script src="/vendor/marked.js" defer></script>
   <script src="/vendor/purify.js" defer></script>
   <script src="/vendor/highlight.js" defer></script>
@@ -75,6 +76,7 @@
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
         <input id="search" type="search" placeholder="Search chats" aria-label="Search chats">
       </label>
+      <nav id="project-list" class="project-list" aria-label="Projects" hidden></nav>
       <nav id="conv-list" class="conv-list"></nav>
       <div class="sidebar-foot">
         <div id="status-pill" class="status-pill" data-state="unknown" title="Home PC status">
@@ -159,9 +161,11 @@
           <button role="tab" data-tab="general" aria-selected="true">General</button>
           <button role="tab" data-tab="providers" aria-selected="false">Providers</button>
           <button role="tab" data-tab="permissions" aria-selected="false" data-core-only>Permissions</button>
+          <button role="tab" data-tab="tools" aria-selected="false" data-core-only>Tools</button>
           <button role="tab" data-tab="memory" aria-selected="false">Memory</button>
           <button role="tab" data-tab="schedules" aria-selected="false" data-core-only>Schedules</button>
           <button role="tab" data-tab="keys" aria-selected="false" data-core-only>API keys</button>
+          <button role="tab" data-tab="security" aria-selected="false" data-core-only>Security</button>
           <button role="tab" data-tab="data" aria-selected="false" data-local-only>Your data</button>
           <button role="tab" data-tab="install" aria-selected="false" data-core-only>Install</button>
           <button role="tab" data-tab="account" aria-selected="false">Account</button>

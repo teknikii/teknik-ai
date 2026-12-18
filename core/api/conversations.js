@@ -39,23 +39,37 @@ async function list(req, res, params, url) {
   const limit = Math.min(Number(url.searchParams.get('limit')) || 50, 200);
   const before = url.searchParams.get('before');
   const q = (url.searchParams.get('q') || '').trim();
+  // ?project_id=<uuid> lists one project's chats, ?project_id=none the chats outside any project.
+  const pf = (url.searchParams.get('project_id') || '').trim();
+  const projectFilter = pf === 'none' ? 'none' : (UUID.test(pf) ? pf : '');
   const r = await db.query(
-    `SELECT c.id, c.title, c.model, c.source, c.mode, c.created_at, c.updated_at FROM conversations c
+    `SELECT c.id, c.title, c.model, c.source, c.mode, c.project_id, c.created_at, c.updated_at FROM conversations c
      WHERE c.user_id = $1 AND ($2::timestamptz IS NULL OR c.updated_at < $2)
+       AND ($5 = '' OR ($5 = 'none' AND c.project_id IS NULL) OR c.project_id::text = $5)
        AND ($4 = '' OR c.title ILIKE '%' || $4 || '%' OR EXISTS (
          SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.role IN ('user','assistant') AND m.content::text ILIKE '%' || $4 || '%'))
-     ORDER BY c.updated_at DESC LIMIT $3`, [req.user.userId, before || null, limit, q]);
+     ORDER BY c.updated_at DESC LIMIT $3`, [req.user.userId, before || null, limit, q, projectFilter]);
   json(res, 200, { data: r.rows });
+}
+
+// A project id the user owns, null for "no project", or throws 404.
+async function projectFor(user, id) {
+  if (id === null || id === undefined || id === '') return null;
+  const r = UUID.test(String(id)) ? await db.query('SELECT id FROM projects WHERE id = $1 AND user_id = $2', [id, user.userId]) : { rowCount: 0 };
+  if (!r.rowCount) throw Object.assign(new Error('project not found'), { status: 404, type: 'not_found' });
+  return r.rows[0].id;
 }
 
 async function create(req, res) {
   const b = await readJson(req);
   const s = await settings.get(req.user.userId);
+  const projectId = await projectFor(req.user, b.project_id);
   const r = await db.query(
-    `INSERT INTO conversations (user_id, title, model, system_prompt, source, mode, tools)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    `INSERT INTO conversations (user_id, title, model, system_prompt, source, mode, tools, project_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
     [req.user.userId, b.title || null, b.model || s.default_model || 'teknik', b.system_prompt || null, String(b.source || 'api').slice(0, 32),
-      b.mode === 'cowork' ? 'cowork' : 'chat', cleanTools(b.tools)]);
+      b.mode === 'cowork' ? 'cowork' : 'chat', cleanTools(b.tools), projectId]);
+  if (projectId) await db.query('UPDATE projects SET updated_at = now() WHERE id = $1', [projectId]);
   json(res, 201, withTools(r.rows[0]));
 }
 
@@ -71,13 +85,16 @@ async function update(req, res, { id }) {
   const c = await getConv(req.user, id);
   if (!c) return error(res, 404, 'conversation not found', 'not_found');
   const b = await readJson(req);
+  const moveProject = 'project_id' in b;
+  const projectId = moveProject ? await projectFor(req.user, b.project_id) : null;
   const r = await db.query(
     `UPDATE conversations SET title = COALESCE($2, title), model = COALESCE($3, model),
+       project_id = CASE WHEN $9::boolean THEN $10::uuid ELSE project_id END,
        system_prompt = CASE WHEN $4::boolean THEN $5 ELSE system_prompt END,
        mode = COALESCE($6, mode), tools = CASE WHEN $7::boolean THEN $8::jsonb ELSE tools END, updated_at = now()
      WHERE id = $1 RETURNING *`,
     [id, b.title ?? null, b.model ?? null, 'system_prompt' in b, b.system_prompt ?? null,
-      ['chat', 'cowork'].includes(b.mode) ? b.mode : null, 'tools' in b, cleanTools(b.tools)]);
+      ['chat', 'cowork'].includes(b.mode) ? b.mode : null, 'tools' in b, cleanTools(b.tools), moveProject, projectId]);
   json(res, 200, withTools(r.rows[0]));
 }
 

@@ -1,0 +1,12 @@
+{
+  "name": "@teknik/opencode-plugin",
+  "version": "0.1.0",
+  "description": "Connects OpenCode to Teknik Core: terminal sessions show up in the Teknik app, with your Teknik memory, instructions and tools.",
+  "type": "module",
+  "license": "MIT",
+  "main": "index.js",
+  "exports": { ".": "./index.js", "./server": "./index.js" },
+  "files": ["index.js", "lib.js", "README.md"],
+  "repository": { "type": "git", "url": "git+https://github.com/teknikii/teknik-ai.git", "directory": "packages/opencode-plugin" },
+  "engines": { "node": ">=18" }
+}

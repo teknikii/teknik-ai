@@ -1,7 +1,7 @@
 // Browser-only storage for local mode: conversations, messages and memories in IndexedDB.
 // Nothing here ever leaves the browser except what is sent to the user's own AI provider.
 const DB_NAME = 'teknik-local';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // 2: projects
 let dbp = null;
 
 function open() {
@@ -16,6 +16,7 @@ function open() {
         m.createIndex('conversation_id', 'conversation_id');
       }
       if (!db.objectStoreNames.contains('memories')) db.createObjectStore('memories', { keyPath: 'id', autoIncrement: true });
+      if (!db.objectStoreNames.contains('projects')) db.createObjectStore('projects', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -65,9 +66,13 @@ export const store = {
     return { ...m, id };
   },
   async deleteMemory(id) { return tx(['memories'], 'readwrite', (t) => wrap(t.objectStore('memories').delete(id))); },
+  async listProjects() { return tx(['projects'], 'readonly', (t) => wrap(t.objectStore('projects').getAll())); },
+  async getProject(id) { return tx(['projects'], 'readonly', (t) => wrap(t.objectStore('projects').get(id))); },
+  async putProject(p) { await tx(['projects'], 'readwrite', (t) => wrap(t.objectStore('projects').put(p))); return p; },
+  async deleteProject(id) { return tx(['projects'], 'readwrite', (t) => wrap(t.objectStore('projects').delete(id))); },
   async clearAll() {
-    return tx(['conversations', 'messages', 'memories'], 'readwrite', (t) => {
-      t.objectStore('conversations').clear(); t.objectStore('messages').clear(); t.objectStore('memories').clear();
+    return tx(['conversations', 'messages', 'memories', 'projects'], 'readwrite', (t) => {
+      t.objectStore('conversations').clear(); t.objectStore('messages').clear(); t.objectStore('memories').clear(); t.objectStore('projects').clear();
     });
   },
 };

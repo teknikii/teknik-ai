@@ -14,6 +14,9 @@ require('./api/account').register(router);
 require('./api/schedules').register(router);
 require('./api/audio').register(router);
 require('./api/providers').register(router);
+require('./api/projects').register(router);
+require('./api/mcp').register(router);
+require('./api/cli').register(router);
 const staticApp = require('./static');
 const schedules = require('./schedules');
 
@@ -66,7 +69,7 @@ async function main() {
   const server = createServer();
   await schedules.start();
   server.listen(config.port, config.host, () => console.log(`[core] Teknik Core listening on ${config.host}:${config.port}`));
-  const stop = () => { console.log('[core] shutting down'); schedules.stop(); nodes.closeAll(); server.close(() => db.pool.end().then(() => process.exit(0))); setTimeout(() => process.exit(0), 5000).unref(); };
+  const stop = () => { console.log('[core] shutting down'); schedules.stop(); require('./mcp/manager').closeAll().catch(() => {}); nodes.closeAll(); server.close(() => db.pool.end().then(() => process.exit(0))); setTimeout(() => process.exit(0), 5000).unref(); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 }

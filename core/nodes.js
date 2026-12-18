@@ -43,7 +43,7 @@ function onConnect(ws, tok, req) {
   const node = {
     key, tokenId: tok.id, name: tok.name, ws, alive: true, version: null,
     models: [], capabilities: { tools: [] }, connectedAt: new Date(), remote: req.headers['x-forwarded-for'] || req.socket.remoteAddress,
-    inflight: new Map(), tools: new Map(),
+    inflight: new Map(), tools: new Map(), mcp: new Set(),
   };
   nodes.set(key, node);
   console.log(`[nodes] ${node.name} connected from ${node.remote}`);
@@ -64,6 +64,8 @@ function dropNode(node, why) {
     if (f.headPending) f.reject(err); else f.queue.fail(err);
     node.inflight.delete(id);
   }
+  for (const sid of node.mcp) { const fn = mcpListeners.get(sid); if (fn) fn({ t: 'mcp_exit', id: sid, code: null, error: `the PC ${why}` }); }
+  node.mcp.clear();
   for (const [id, t] of node.tools) { clearTimeout(t.timer); t.resolve({ ok: false, result: '', error: `the PC ${why} before the tool finished` }); node.tools.delete(id); }
   console.log(`[nodes] ${node.name} ${why}`);
 }
@@ -86,6 +88,15 @@ function onMessage(node, msg) {
     case 'models':
       node.models = Array.isArray(msg.models) ? msg.models : [];
       return;
+    case 'mcp_msg':
+    case 'mcp_exit': {
+      // stdio MCP servers running on this PC: hand frames to the core-side transport.
+      if (!node.mcp.has(msg.id)) return;
+      if (msg.t === 'mcp_exit') node.mcp.delete(msg.id);
+      const fn = mcpListeners.get(msg.id);
+      if (fn) fn(msg);
+      return;
+    }
   }
   const f = node.inflight.get(msg.id);
   if (!f) return;
@@ -139,6 +150,7 @@ function sanitizeCaps(c) {
   if (Array.isArray(c.tools)) out.tools = c.tools.filter((x) => typeof x === 'string').slice(0, 50);
   if (typeof c.workspace === 'string') out.workspace = c.workspace.slice(0, 300);
   if (c.sandbox === 'bwrap') out.sandbox = 'bwrap';
+  out.mcp = c.mcp === true;
   return out;
 }
 
@@ -151,6 +163,25 @@ function tool(node, name, args, timeoutS = 120) {
     node.tools.set(id, { resolve, timer });
     send(node, { t: 'tool', id, name, args });
   });
+}
+
+// ---- stdio MCP servers on a node (Phase 4) ----
+const mcpListeners = new Map(); // session id -> fn(frame)
+
+function pickMcpNode() {
+  for (const n of nodes.values()) if (n.capabilities.mcp) return n;
+  return null;
+}
+
+// Start an MCP server process on the node. onFrame gets {t:'mcp_msg', data} and {t:'mcp_exit'}.
+function mcpStart(node, sid, spec, onFrame) {
+  mcpListeners.set(sid, onFrame);
+  node.mcp.add(sid);
+  send(node, { t: 'mcp_start', id: sid, command: spec.command, args: spec.args || [], env: spec.env || {} });
+  return {
+    send: (data) => send(node, { t: 'mcp_msg', id: sid, data }),
+    stop: () => { mcpListeners.delete(sid); if (node.mcp.delete(sid)) send(node, { t: 'mcp_stop', id: sid }); },
+  };
 }
 
 function pickToolNode(name) {
@@ -181,4 +212,4 @@ function pickNode(model) {
 
 function closeAll() { for (const n of nodes.values()) n.ws.close(1001, 'core shutting down'); if (wss) wss.close(); }
 
-module.exports = { attach, request, list, pickNode, tool, pickToolNode, closeAll };
+module.exports = { attach, request, list, pickNode, tool, pickToolNode, pickMcpNode, mcpStart, closeAll };

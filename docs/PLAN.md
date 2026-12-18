@@ -137,11 +137,11 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
 | G7 | ~~Core cannot use cloud providers~~ DONE 2026-12-18: `/api/providers`, keys AES-256-GCM with `TEKNIK_SECRET_KEY` (in `.env`, backed up), Anthropic via the shared layer | losing `.env` = provider keys unreadable | backups include `.env` |
 | G8 | ~~Self-hosting takes manual steps~~ DONE 2026-12-18: `curl -fsSL https://teknik.sh/install/self-host.sh \| bash` (Docker Compose: core, postgres, searxng, optional caddy) + CI | Caddy/HTTPS profile untested | test on a real VPS |
 | G9 | ~~Installers bake in ai.teknik.sh~~ DONE: each Core serves installers with its own `TEKNIK_PUBLIC_URL` | | |
-| G10 | Owner web password is short | brute force risk (throttled 10/15 min/IP) | Phase 8: passkeys / 2FA |
+| G10 | Owner web password is short | 2FA BUILT 2026-12-18 (TOTP, passkeys, recovery codes; Settings > Security) but OFF until the owner enables it | owner turns it on |
 | G11 | Revoking a node token does not drop a live connection | stale access until reconnect | Phase 8 |
 | G12 | ~~No backups~~ DONE 2026-12-18: 6-hourly pg_dump + files, 7 days | offsite copy still paused with the rest | resume with the offsite backup |
 | G13 | Chrome on public sites asks "allow local network access" for localhost AI | confusing first run | Setup screen explains it; add a help page |
-| G14 | Teknik Code CLI is OpenCode + config, history not shared with Core | not one ecosystem yet | Phase 5 |
+| G14 | ~~CLI history not shared~~ DONE: plugin mirrors sessions; follow-ups: subagent sessions, Terminal badge in app, nightly CI vs latest OpenCode | | |
 | G15 | iOS native needs an Apple Developer account ($99/yr) | iPhone = installed web app for now | Phase 7 |
 
 ---
@@ -179,20 +179,20 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - teknik.sh `/docs/self-host` rewritten around it; a "Deploy" section for a $5 VPS and for a home server.
 - **Done when:** a fresh Ubuntu VPS goes from zero to a working Core with one command, tested in CI.
 
-### Phase 4: Extensions instead of forks
+### Phase 4: Extensions instead of forks [DONE 2026-12-18: MCP (HTTP + stdio on the PC), plugins (docs/plugins.md), Projects]
 - MCP client in Core: owner adds MCP servers (stdio on the PC through teknik-node, or HTTP); their tools appear in the
   tool loop with the same approval rules.
 - Simple Teknik plugins: a manifest (tools, prompts, settings) loaded by Core; same contract for every app.
 - Projects: group chats with shared instructions and files (the feature Claude/ChatGPT have).
 - **Done when:** a third-party MCP server and one example plugin work in App, Chrome and Code without app changes.
 
-### Phase 5: Teknik Code, terminal (fixes G14) [APPROVED 2026-12-18, in progress]
+### Phase 5: Teknik Code, terminal (fixes G14) [DONE 2026-12-18: packages/opencode-plugin, Core /api/conversations/external, /import, /api/tools/:name/run; verified with OpenCode 2.6.4]
 - Decide: keep OpenCode (MIT) as a dependency with a Teknik provider + Core session sync, or fork it into
   `packages/code-cli/`. Study `opencode`, `aider`, `cline` in the refs.
 - Conversations created from the terminal appear in the app (source `cli`), same memory and tools.
 - **Done when:** start a task in the terminal, continue it in the app.
 
-### Phase 6: Teknik Code, desktop editor (from scratch, MIT) [APPROVED 2026-12-18: Tauri 2 + CodeMirror 6, in progress]
+### Phase 6: Teknik Code, desktop editor (from scratch, MIT) [M1+M2 DONE 2026-12-18 in editor/ (tests in browser + Rust core verified); first native build via .github/workflows/editor.yml]
 - Design doc first (`docs/code-editor.md`): stack choice between (a) Rust + `gpui` (Apache-2.0, very fast, steep) and
   (b) Tauri + CodeMirror 6 / Monaco (reuses the app's web stack and providers, faster to ship). Reference: Zed's
   design only, never its code.

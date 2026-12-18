@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "id": "unit-converter",
+  "name": "Unit Converter",
+  "version": "1.0.0",
+  "description": "Exact unit conversions for length, mass, volume, temperature, speed and data sizes. Example of a plugin with its own HTTP endpoint.",
+  "base_url": "http://127.0.0.1:3450/",
+  "settings": {
+    "fields": [
+      { "key": "decimals", "label": "Decimal places", "type": "number", "default": 4, "help": "How many decimals to round results to." }
+    ]
+  },
+  "prompts": [
+    { "name": "convert", "title": "Convert units", "description": "Ask for an exact conversion", "prompt": "Convert this exactly, using the unit converter tool, and show the formula: " }
+  ],
+  "tools": [
+    {
+      "name": "convert",
+      "description": "Convert a value between units. Units: m, km, cm, mm, mi, yd, ft, in, kg, g, mg, lb, oz, l, ml, gal, qt, pt, cup, floz, c, f, k, kmh, mph, ms, knot, b, kb, mb, gb, tb, kib, mib, gib, tib.",
+      "read_only": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "value": { "type": "number" },
+          "from": { "type": "string", "description": "unit to convert from" },
+          "to": { "type": "string", "description": "unit to convert to" }
+        },
+        "required": ["value", "from", "to"]
+      },
+      "endpoint": "convert"
+    }
+  ]
+}

@@ -162,6 +162,10 @@ async function api(req, res, url) {
     if (mm[2] === '/messages') { if (process.env.OFFLINE) return err(res, 503, 'Your home PC is offline, so no model is available right now.', 'backend_offline'); return streamReply(req, res, c, await readJson(req)); }
   }
 
+  // Phase 4: projects, MCP servers, plugins (empty in the mock).
+  if (p === '/api/projects' && m === 'GET') return send(res, 200, { data: [] });
+  if (p === '/api/plugins/prompts' && m === 'GET') return send(res, 200, { data: [] });
+  if ((p === '/api/plugins' || p === '/api/mcp/servers') && m === 'GET') return send(res, 200, { data: [] });
   if (p === '/api/memories' && m === 'GET') return send(res, 200, { data: db.memories });
   if (p === '/api/memories' && m === 'POST') { const b = await readJson(req); const x = { id: memId++, text: b.text, created_at: now() }; db.memories.unshift(x); return send(res, 201, x); }
   if ((mm = p.match(/^\/api\/memories\/(\d+)$/)) && m === 'DELETE') { db.memories = db.memories.filter((x) => x.id !== Number(mm[1])); return send(res, 200, { deleted: true }); }

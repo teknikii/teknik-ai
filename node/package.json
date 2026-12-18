@@ -1,8 +1,10 @@
 {
   "name": "teknik-node",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Connects this computer's local models to Teknik Core",
   "main": "teknik-node.js",
-  "dependencies": { "ws": "^8.16.0" }
+  "dependencies": {
+    "ws": "^8.16.0"
+  }
 }

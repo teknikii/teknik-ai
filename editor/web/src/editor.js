@@ -1,0 +1,167 @@
+// Tabs + one CodeMirror view. Each open file keeps its own EditorState; switching tabs swaps the state.
+import { EditorState, Compartment } from '@codemirror/state';
+import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, dropCursor,
+  rectangularSelection, crosshairCursor, highlightSpecialChars } from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { indentOnInput, bracketMatching, foldGutter, foldKeymap } from '@codemirror/language';
+import { closeBrackets, closeBracketsKeymap, autocompletion, completionKeymap } from '@codemirror/autocomplete';
+import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
+import { lintKeymap } from '@codemirror/lint';
+import { unifiedMergeView, getChunks, acceptChunk, rejectChunk } from '@codemirror/merge';
+import { teknikTheme, teknikHighlight } from './theme.js';
+import { langFor } from './lang.js';
+
+export class EditorManager {
+  constructor({ host, adapter, onChange, lsp }) {
+    this.host = host; this.adapter = adapter; this.onChange = onChange || (() => {}); this.lsp = lsp;
+    this.tabs = []; this.active = null;
+    this.langC = new Compartment(); this.mergeC = new Compartment(); this.lspC = new Compartment(); this.wrapC = new Compartment();
+    this.view = new EditorView({ parent: host, state: EditorState.create({ doc: '' }) });
+    this.view.dom.hidden = true;
+  }
+
+  extensions(tab) {
+    return [
+      lineNumbers(), highlightActiveLineGutter(), highlightSpecialChars(), history(), foldGutter(), drawSelection(), dropCursor(),
+      EditorState.allowMultipleSelections.of(true), indentOnInput(), bracketMatching(), closeBrackets(), autocompletion(),
+      rectangularSelection(), crosshairCursor(), highlightActiveLine(), highlightSelectionMatches(),
+      keymap.of([
+        { key: 'Mod-s', preventDefault: true, run: () => { this.save(); return true; } },
+        ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap, indentWithTab,
+      ]),
+      teknikTheme, teknikHighlight,
+      this.langC.of(tab.lang.load()), this.mergeC.of([]), this.lspC.of(tab.lspExt || []), this.wrapC.of([]),
+      EditorView.updateListener.of((u) => {
+        if (u.docChanged) { const t = this.tabs.find((x) => x.state === u.startState) || this.activeTab(); if (t) t.state = u.state; this.afterChange(); }
+        if (u.selectionSet || u.docChanged) this.onChange({ type: 'cursor' });
+        // Accepting a change only moves the diff's original side (no doc change), so watch the chunk count itself.
+        const tab = this.activeTab();
+        if (tab && tab.review) {
+          const c = getChunks(u.state); const n = c ? c.chunks.length : -1;
+          if (n !== tab.review.count) { tab.review.count = n; this.onChange({ type: 'review' }); if (n === 0) this.checkReviewDone(); }
+        }
+      }),
+    ];
+  }
+
+  activeTab() { return this.tabs.find((t) => t.path === this.active) || null; }
+  isDirty(t) { return t.state.doc.toString() !== t.saved; }
+
+  async open(path) {
+    let tab = this.tabs.find((t) => t.path === path);
+    if (!tab) {
+      const text = await this.adapter.readFile(path);
+      const lang = langFor(path);
+      tab = { path, lang, saved: text, review: null, lspExt: null };
+      tab.lspExt = this.lsp ? await this.lsp.extensionFor(path, lang).catch(() => null) : null;
+      tab.state = EditorState.create({ doc: text, extensions: this.extensions(tab) });
+      this.tabs.push(tab);
+    }
+    this.activate(path);
+    return tab;
+  }
+
+  activate(path) {
+    const tab = this.tabs.find((t) => t.path === path);
+    if (!tab) return;
+    if (this.activeTab()) this.activeTab().state = this.view.state;
+    this.active = path;
+    this.view.setState(tab.state);
+    this.view.dom.hidden = false;
+    this.view.focus();
+    this.onChange({ type: 'tabs' });
+  }
+
+  async close(path, { force = false } = {}) {
+    const i = this.tabs.findIndex((t) => t.path === path);
+    if (i < 0) return true;
+    const tab = this.tabs[i];
+    if (tab.path === this.active) tab.state = this.view.state;
+    if (!force && this.isDirty(tab) && !(await this.confirmDiscard(tab))) return false;
+    this.tabs.splice(i, 1);
+    if (this.active === path) {
+      const next = this.tabs[i] || this.tabs[i - 1];
+      if (next) this.activate(next.path);
+      else { this.active = null; this.view.setState(EditorState.create({ doc: '' })); this.view.dom.hidden = true; }
+    }
+    this.onChange({ type: 'tabs' });
+    return true;
+  }
+
+  async confirmDiscard() { return true; } // replaced by the workbench with a real dialog
+
+  async save(path = this.active) {
+    const tab = this.tabs.find((t) => t.path === path);
+    if (!tab) return;
+    if (tab.path === this.active) tab.state = this.view.state;
+    if (tab.review) this.acceptAll(); // saving accepts what is on screen
+    const text = tab.state.doc.toString();
+    await this.adapter.writeFile(tab.path, text);
+    tab.saved = text;
+    this.onChange({ type: 'saved', path: tab.path });
+  }
+
+  afterChange() { this.onChange({ type: 'dirty' }); }
+
+  // Paths changed on disk (rename/delete from the tree).
+  renamed(from, to) {
+    for (const t of this.tabs) {
+      if (t.path === from || t.path.startsWith(from + '/') || t.path.startsWith(from + '\\')) {
+        const np = to + t.path.slice(from.length);
+        if (this.active === t.path) this.active = np;
+        t.path = np;
+      }
+    }
+    this.onChange({ type: 'tabs' });
+  }
+  removed(path) {
+    for (const t of [...this.tabs]) if (t.path === path || t.path.startsWith(path + '/') || t.path.startsWith(path + '\\')) this.close(t.path, { force: true });
+  }
+
+  text() { return this.view.state.doc.toString(); }
+  selection() { const r = this.view.state.selection.main; return r.empty ? null : { from: r.from, to: r.to, text: this.view.state.sliceDoc(r.from, r.to) }; }
+  cursorInfo() { const r = this.view.state.selection.main; const line = this.view.state.doc.lineAt(r.head); return { line: line.number, col: r.head - line.from + 1 }; }
+  goto(line, col = 1) {
+    const doc = this.view.state.doc; const l = doc.line(Math.min(Math.max(1, line), doc.lines));
+    const pos = Math.min(l.from + col - 1, l.to);
+    this.view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
+    this.view.focus();
+  }
+
+  /* ---------- AI review: show a proposed new text inline, per-change Accept / Reject ---------- */
+  propose(newText) {
+    const tab = this.activeTab(); if (!tab) return false;
+    const original = this.view.state.doc.toString();
+    if (newText === original) return false;
+    tab.review = { original, count: -1 };
+    this.view.dispatch({
+      changes: { from: 0, to: this.view.state.doc.length, insert: newText },
+      effects: this.mergeC.reconfigure(unifiedMergeView({ original, mergeControls: true, highlightChanges: true, gutter: true, syntaxHighlightDeletions: true })),
+    });
+    this.onChange({ type: 'review' });
+    return true;
+  }
+  chunks() { const c = getChunks(this.view.state); return c ? c.chunks.length : 0; }
+  acceptChunkAt(i = 0) { const c = getChunks(this.view.state); if (!c || !c.chunks[i]) return false; return acceptChunk(this.view, c.chunks[i].fromB); }
+  rejectChunkAt(i = 0) { const c = getChunks(this.view.state); if (!c || !c.chunks[i]) return false; return rejectChunk(this.view, c.chunks[i].fromB); }
+  endReview() {
+    const tab = this.activeTab(); if (tab) tab.review = null;
+    this.view.dispatch({ effects: this.mergeC.reconfigure([]) });
+    this.onChange({ type: 'review' });
+  }
+  acceptAll() { this.endReview(); }
+  rejectAll() {
+    const tab = this.activeTab(); if (!tab || !tab.review) return;
+    const { original } = tab.review;
+    this.endReview();
+    this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: original } });
+  }
+  checkReviewDone() {
+    // all chunks accepted or rejected: leave review mode
+    queueMicrotask(() => { const tab = this.activeTab(); if (tab && tab.review && tab.review.count === 0) this.endReview(); });
+  }
+  inReview() { const t = this.activeTab(); return !!(t && t.review); }
+
+  setFontSize(px) { document.documentElement.style.setProperty('--editor-font-size', `${px}px`); this.view.requestMeasure(); }
+  setWrap(on) { this.view.dispatch({ effects: this.wrapC.reconfigure(on ? EditorView.lineWrapping : []) }); }
+}

@@ -15,6 +15,25 @@ function throttled(ip) {
   return list.length >= 10;
 }
 
+async function startSession(req, res, user) {
+  const s = await auth.createSession(user.userId, req.headers['user-agent']);
+  const secure = (req.headers['x-forwarded-proto'] || '') === 'https' ? '; Secure' : '';
+  res.setHeader('set-cookie', `tk_session=${s.secret}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${s.maxAge}${secure}`);
+}
+
+// Security settings change how you sign in, so they need the web session (not an API key),
+// and the risky ones also need the password.
+function needSession(req, res) {
+  if (req.user.via === 'session') return true;
+  error(res, 403, 'security settings need a signed-in browser session, not an API key', 'forbidden');
+  return false;
+}
+async function checkPassword(req, b) {
+  if (typeof b.password !== 'string' || !b.password) return false;
+  const u = await auth.login(b.password);
+  return !!u && u.userId === req.user.userId;
+}
+
 function clientIp(req) { return String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim(); }
 
 function register(router) {
@@ -22,12 +41,37 @@ function register(router) {
     const ip = clientIp(req);
     if (throttled(ip)) return error(res, 429, 'too many attempts, wait 15 minutes', 'rate_limited');
     const b = await readJson(req);
-    const u = typeof b.password === 'string' && b.password ? await auth.login(b.password) : null;
-    if (!u) { fails.get(ip).push(Date.now()); return error(res, 401, 'wrong password', 'unauthorized'); }
-    const s = await auth.createSession(u.userId, req.headers['user-agent']);
-    const secure = (req.headers['x-forwarded-proto'] || '') === 'https' ? '; Secure' : '';
-    res.setHeader('set-cookie', `tk_session=${s.secret}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${s.maxAge}${secure}`);
-    json(res, 200, { user: { name: u.userName } });
+    const r = typeof b.password === 'string' && b.password ? await auth.passwordStep(b.password) : null;
+    if (!r) { fails.get(ip).push(Date.now()); return error(res, 401, 'wrong password', 'unauthorized'); }
+    // Two-factor accounts get a short-lived single-use ticket, not a session.
+    if (r.needs_2fa) return json(res, 200, { needs_2fa: true, ticket: r.ticket, methods: r.methods });
+    await startSession(req, res, r.user);
+    json(res, 200, { user: { name: r.user.userName } });
+  }, { public: true });
+
+  // Second step: {ticket, code} or {ticket, recovery_code}
+  router.add('POST', '/api/auth/2fa', async (req, res) => {
+    const b = await readJson(req);
+    const r = await auth.secondStep(String(b.ticket || ''), { code: b.code ? String(b.code) : '', recovery_code: b.recovery_code ? String(b.recovery_code) : '' });
+    if (!r.ok) return error(res, r.status, r.message, r.type);
+    await startSession(req, res, r.user);
+    const st = await auth.twoFactorState(r.user.userId);
+    json(res, 200, { user: { name: r.user.userName }, used_recovery_code: r.used_recovery, recovery_codes_left: st.recovery_codes_left });
+  }, { public: true });
+
+  router.add('POST', '/api/auth/2fa/passkey/options', async (req, res) => {
+    const b = await readJson(req);
+    const o = await auth.passkeyLoginOptions(String(b.ticket || ''));
+    if (!o) return error(res, 401, 'Sign-in expired. Enter your password again.', 'ticket_expired');
+    json(res, 200, o);
+  }, { public: true });
+
+  router.add('POST', '/api/auth/2fa/passkey', async (req, res) => {
+    const b = await readJson(req);
+    const r = await auth.passkeySecondStep(String(b.ticket || ''), b.credential);
+    if (!r.ok) return error(res, r.status, r.message, r.type);
+    await startSession(req, res, r.user);
+    json(res, 200, { user: { name: r.user.userName } });
   }, { public: true });
 
   router.add('POST', '/api/auth/logout', async (req, res) => {
@@ -37,6 +81,86 @@ function register(router) {
   }, { public: true });
 
   router.add('GET', '/api/me', async (req, res) => json(res, 200, { user: { name: req.user.userName }, via: req.user.via }));
+
+
+  // ---------- security: two-factor login, passkeys, sessions ----------
+  router.add('GET', '/api/security', async (req, res) => {
+    if (!needSession(req, res)) return;
+    const st = await auth.twoFactorState(req.user.userId);
+    const pk = await db.query('SELECT id, name, created_at, last_used_at FROM passkeys WHERE user_id = $1 ORDER BY id', [req.user.userId]);
+    const ss = await db.query('SELECT id, created_at, last_seen_at, user_agent FROM sessions WHERE user_id = $1 AND expires_at > now() ORDER BY last_seen_at DESC', [req.user.userId]);
+    json(res, 200, {
+      two_factor: st.enabled,
+      totp: { enabled: st.totp, enabled_at: st.totp_enabled_at },
+      recovery_codes_left: st.recovery_codes_left,
+      passkeys: pk.rows,
+      sessions: ss.rows.map((r) => ({ ...r, current: String(r.id) === String(req.user.sessionId) })),
+      webauthn: { rp_id: auth.webauthnRp().rpId },
+    });
+  });
+
+  router.add('POST', '/api/security/totp/setup', async (req, res) => {
+    if (!needSession(req, res)) return;
+    const b = await readJson(req);
+    if (!(await checkPassword(req, b))) return error(res, 401, 'wrong password', 'unauthorized');
+    json(res, 200, await auth.totpSetup(req.user));
+  });
+
+  router.add('POST', '/api/security/totp/confirm', async (req, res) => {
+    if (!needSession(req, res)) return;
+    const b = await readJson(req);
+    const r = await auth.totpConfirm(req.user, String(b.code || ''), req.user.sessionId);
+    if (!r.ok) return error(res, r.status, r.message, 'invalid_request');
+    json(res, 200, { enabled: true, recovery_codes: r.recovery_codes });
+  });
+
+  router.add('POST', '/api/security/totp/disable', async (req, res) => {
+    if (!needSession(req, res)) return;
+    const b = await readJson(req);
+    if (!(await checkPassword(req, b))) return error(res, 401, 'wrong password', 'unauthorized');
+    if (!(await auth.verifySecondFactorForUser(req.user.userId, { code: b.code, recovery_code: b.recovery_code }))) return error(res, 401, 'That code is not right.', 'bad_code');
+    await auth.totpDisable(req.user.userId);
+    json(res, 200, { disabled: true });
+  });
+
+  router.add('POST', '/api/security/recovery-codes', async (req, res) => {
+    if (!needSession(req, res)) return;
+    const b = await readJson(req);
+    if (!(await checkPassword(req, b))) return error(res, 401, 'wrong password', 'unauthorized');
+    const st = await auth.twoFactorState(req.user.userId);
+    if (!st.enabled) return error(res, 400, 'Turn on two-factor sign-in first.', 'invalid_request');
+    if (st.totp && !(await auth.verifySecondFactorForUser(req.user.userId, { code: b.code, recovery_code: b.recovery_code }))) return error(res, 401, 'That code is not right.', 'bad_code');
+    json(res, 200, { recovery_codes: await auth.newRecoveryCodes(req.user.userId) });
+  });
+
+  router.add('POST', '/api/security/passkeys/options', async (req, res) => {
+    if (!needSession(req, res)) return;
+    const b = await readJson(req);
+    if (!(await checkPassword(req, b))) return error(res, 401, 'wrong password', 'unauthorized');
+    json(res, 200, await auth.passkeyRegistrationOptions(req.user));
+  });
+
+  router.add('POST', '/api/security/passkeys', async (req, res) => {
+    if (!needSession(req, res)) return;
+    const b = await readJson(req);
+    const r = await auth.passkeyRegister(req.user, b.credential, b.name, req.user.sessionId);
+    json(res, 201, r);
+  });
+
+  router.add('DELETE', '/api/security/passkeys/:id', async (req, res, { id }) => {
+    if (!needSession(req, res)) return;
+    const b = await readJson(req);
+    if (!(await checkPassword(req, b))) return error(res, 401, 'wrong password', 'unauthorized');
+    if (!(await auth.passkeyDelete(req.user.userId, id))) return error(res, 404, 'passkey not found', 'not_found');
+    json(res, 200, { deleted: true });
+  });
+
+  router.add('DELETE', '/api/security/sessions/:id', async (req, res, { id }) => {
+    if (!needSession(req, res)) return;
+    const r = await db.query('DELETE FROM sessions WHERE id = $1 AND user_id = $2', [Number(id) || 0, req.user.userId]);
+    if (!r.rowCount) return error(res, 404, 'session not found', 'not_found');
+    json(res, 200, { revoked: true, current: String(id) === String(req.user.sessionId) });
+  });
 
   // API keys
   router.add('GET', '/api/keys', async (req, res) => {

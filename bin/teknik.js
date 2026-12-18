@@ -9,6 +9,8 @@
 //   node bin/teknik.js node-token list
 //   node bin/teknik.js node-token revoke <id>
 //   node bin/teknik.js password set            (reads the new password from stdin or prompts)
+//   node bin/teknik.js 2fa status [--user owner]
+//   node bin/teknik.js 2fa disable [--user owner]   (turns off codes, passkeys and recovery codes; for lockouts)
 const db = require('../core/db');
 const auth = require('../core/auth');
 
@@ -34,6 +36,18 @@ async function main() {
   else if (a === 'node-token' && b === 'create' && c) { await db.migrate(); console.log(await auth.createNodeToken(c)); }
   else if (a === 'node-token' && b === 'list') { console.table((await db.query('SELECT id, name, prefix, created_at, last_seen_at, revoked_at FROM node_tokens ORDER BY id')).rows); }
   else if (a === 'node-token' && b === 'revoke' && c) { await db.query('UPDATE node_tokens SET revoked_at = now() WHERE id = $1', [c]); console.log('revoked', c, '(it disconnects on its next reconnect; restart the core to cut it now)'); }
+  else if (a === '2fa' && b === 'status') {
+    await db.migrate();
+    const u = (await db.query('SELECT id FROM users WHERE name = $1', [user])).rows[0];
+    if (!u) throw new Error(`no user "${user}"`);
+    const st = await auth.twoFactorState(u.id);
+    console.log(`two-factor: ${st.enabled ? 'ON' : 'off'} | authenticator app: ${st.totp ? 'on' : 'off'} | passkeys: ${st.passkeys} | recovery codes left: ${st.recovery_codes_left}`);
+  }
+  else if (a === '2fa' && b === 'disable') {
+    await db.migrate();
+    if (!(await auth.disableAllTwoFactor(user))) throw new Error(`no user "${user}"`);
+    console.log(`two-factor sign-in turned off for "${user}" (authenticator app, passkeys and recovery codes removed)`);
+  }
   else if (a === 'password' && b === 'set') {
     await db.migrate();
     const pw = await readSecret('New password for the web app: ');

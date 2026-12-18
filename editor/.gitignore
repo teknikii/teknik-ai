@@ -1,0 +1,6 @@
+node_modules/
+web/dist/
+web/src/providers.js
+src-tauri/target/
+src-tauri/gen/
+src-tauri/icons/

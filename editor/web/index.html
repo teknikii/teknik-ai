@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost https: http:; font-src 'self' data:">
+  <title>Teknik Code</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="xterm.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="titlebar">
+    <div class="brand"><span class="logo-mark" aria-hidden="true"></span><span>Teknik Code</span></div>
+    <span class="folder-name" id="folder-name"></span>
+    <div class="title-actions">
+      <button class="icon-btn ghost" id="btn-open" title="Open folder (Ctrl+O)" aria-label="Open folder"></button>
+      <button class="icon-btn ghost" id="btn-terminal" title="Terminal (Ctrl+`)" aria-label="Toggle terminal"></button>
+      <button class="icon-btn ghost" id="btn-ai" title="AI panel (Ctrl+L)" aria-label="Toggle AI panel"></button>
+      <button class="icon-btn ghost" id="btn-settings" title="Settings" aria-label="Settings"></button>
+    </div>
+  </header>
+
+  <div class="workbench">
+    <aside class="sidebar" aria-label="Sidebar">
+      <div class="side-head">
+        <div class="side-tabs" role="tablist">
+          <button class="side-tab" role="tab" data-side="files" aria-selected="true">Files</button>
+          <button class="side-tab" role="tab" data-side="search" aria-selected="false">Search</button>
+        </div>
+        <div class="side-actions" id="tree-actions">
+          <button class="icon-btn ghost small" id="tree-new-file" title="New file (Ctrl+N)" aria-label="New file"></button>
+          <button class="icon-btn ghost small" id="tree-new-folder" title="New folder" aria-label="New folder"></button>
+          <button class="icon-btn ghost small" id="tree-refresh" title="Refresh" aria-label="Refresh"></button>
+        </div>
+      </div>
+      <div class="side-body" id="tree"></div>
+      <div class="side-body" id="search" hidden></div>
+    </aside>
+
+    <main class="center">
+      <div class="tabs" id="tabs" role="tablist" aria-label="Open files"></div>
+      <div class="review-bar" id="review-bar" hidden>
+        <span id="review-text"></span>
+        <button class="btn small primary" id="review-accept">Accept all</button>
+        <button class="btn small" id="review-reject">Reject all</button>
+      </div>
+      <div class="editor-wrap">
+        <div class="editor-host" id="editor-host"></div>
+        <div class="editor-empty" id="editor-empty">
+          <section class="welcome">
+            <span class="logo-mark big" aria-hidden="true"></span>
+            <h1>Teknik Code</h1>
+            <p>An open-source editor that works with your own AI.</p>
+            <button class="btn primary" id="welcome-open">Open folder</button>
+            <p class="welcome-note" id="welcome-note"></p>
+            <div class="welcome-recent" id="welcome-recent"></div>
+            <dl class="keys">
+              <dt>Ctrl+O</dt><dd>Open folder</dd><dt>Ctrl+Shift+F</dt><dd>Search in files</dd>
+              <dt>Ctrl+`</dt><dd>Terminal</dd><dt>Ctrl+L</dt><dd>Ask the AI</dd><dt>Ctrl+S</dt><dd>Save</dd>
+            </dl>
+          </section>
+        </div>
+      </div>
+      <section class="terminal-panel" id="terminal-panel" hidden aria-label="Terminal">
+        <div class="panel-head"><span class="panel-title">Terminal</span>
+          <button class="btn small ghost" id="term-restart">Restart</button>
+          <button class="icon-btn ghost small" id="term-close" aria-label="Close terminal"></button></div>
+        <div class="terminal" id="terminal"></div>
+      </section>
+    </main>
+
+    <aside class="ai-panel" id="ai" aria-label="AI"></aside>
+  </div>
+
+  <footer class="statusbar">
+    <span id="st-path"></span><span class="grow"></span>
+    <span id="st-lsp"></span><span id="st-lang"></span><span id="st-pos"></span><span id="st-ai"></span>
+  </footer>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

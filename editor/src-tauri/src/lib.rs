@@ -1,0 +1,404 @@
+//! Teknik Code native side: file system, project search, terminals (PTY) and a language-server bridge.
+//! The web UI calls these as Tauri commands (see web/src/adapter-tauri.js). MIT licensed.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child as ProcChild, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
+
+use portable_pty::{native_pty_system, Child as PtyChild, CommandBuilder, MasterPty, PtySize};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+const MAX_OPEN_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_SEARCH_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+/* ------------------------------ files ------------------------------ */
+
+#[derive(Serialize)]
+struct Entry {
+    name: String,
+    path: String,
+    dir: bool,
+}
+
+fn check_name(name: &str) -> Result<(), String> {
+    let n = name.trim();
+    if n.is_empty() || n == "." || n == ".." || n.contains('/') || n.contains('\\') {
+        return Err(format!("\"{}\" is not a valid name", name));
+    }
+    Ok(())
+}
+
+fn exists_msg(e: std::io::Error, name: &str) -> String {
+    if e.kind() == std::io::ErrorKind::AlreadyExists {
+        format!("{} already exists", name.trim())
+    } else {
+        e.to_string()
+    }
+}
+
+#[tauri::command]
+fn list_dir(dir: String) -> Result<Vec<Entry>, String> {
+    let mut out = Vec::new();
+    for ent in std::fs::read_dir(&dir).map_err(err)? {
+        let ent = ent.map_err(err)?;
+        let path = ent.path();
+        let is_dir = match ent.file_type() {
+            Ok(ft) if ft.is_symlink() => path.is_dir(),
+            Ok(ft) => ft.is_dir(),
+            Err(_) => false,
+        };
+        out.push(Entry {
+            name: ent.file_name().to_string_lossy().into_owned(),
+            path: path.to_string_lossy().into_owned(),
+            dir: is_dir,
+        });
+    }
+    out.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    Ok(out)
+}
+
+#[tauri::command]
+fn read_file(path: String) -> Result<String, String> {
+    let meta = std::fs::metadata(&path).map_err(err)?;
+    if meta.len() > MAX_OPEN_BYTES {
+        return Err("This file is too large to open in the editor (over 20 MB).".into());
+    }
+    let bytes = std::fs::read(&path).map_err(err)?;
+    String::from_utf8(bytes).map_err(|_| "This file is not text (or not UTF-8), so it cannot be opened here.".to_string())
+}
+
+#[tauri::command]
+fn write_file(path: String, text: String) -> Result<(), String> {
+    std::fs::write(&path, text.as_bytes()).map_err(err)
+}
+
+#[tauri::command]
+fn create_file(dir: String, name: String) -> Result<String, String> {
+    check_name(&name)?;
+    let p = Path::new(&dir).join(name.trim());
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&p).map_err(|e| exists_msg(e, &name))?;
+    Ok(p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn create_dir(dir: String, name: String) -> Result<String, String> {
+    check_name(&name)?;
+    let p = Path::new(&dir).join(name.trim());
+    std::fs::create_dir(&p).map_err(|e| exists_msg(e, &name))?;
+    Ok(p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn rename_path(path: String, new_name: String) -> Result<String, String> {
+    check_name(&new_name)?;
+    let from = PathBuf::from(&path);
+    let parent = from.parent().ok_or("cannot rename this path")?;
+    let to = parent.join(new_name.trim());
+    if to.exists() {
+        return Err(format!("{} already exists", new_name.trim()));
+    }
+    std::fs::rename(&from, &to).map_err(err)?;
+    Ok(to.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn remove_path(path: String) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    let meta = std::fs::symlink_metadata(&p).map_err(err)?;
+    if meta.is_dir() {
+        std::fs::remove_dir_all(&p).map_err(err)
+    } else {
+        std::fs::remove_file(&p).map_err(err)
+    }
+}
+
+/* ------------------------------ search ------------------------------ */
+
+#[derive(Serialize)]
+struct Hit {
+    path: String,
+    line: usize,
+    col: usize,
+    text: String,
+}
+
+fn search_blocking(root: String, query: String, case_sensitive: bool, max: usize) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    if query.is_empty() {
+        return hits;
+    }
+    let needle = if case_sensitive { query.clone() } else { query.to_lowercase() };
+    // Respects .gitignore and skips hidden folders such as .git.
+    for ent in ignore::WalkBuilder::new(&root).build().flatten() {
+        if hits.len() >= max {
+            break;
+        }
+        if !ent.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            continue;
+        }
+        let path = ent.path();
+        match std::fs::metadata(path) {
+            Ok(m) if m.len() <= MAX_SEARCH_FILE_BYTES => {}
+            _ => continue,
+        }
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(_) => continue,
+        };
+        if bytes.iter().take(8000).any(|b| *b == 0) {
+            continue; // binary
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        for (i, line) in text.lines().enumerate() {
+            let hay = if case_sensitive { line.to_string() } else { line.to_lowercase() };
+            if let Some(byte_col) = hay.find(&needle) {
+                let col = hay[..byte_col].chars().count() + 1;
+                hits.push(Hit {
+                    path: path.to_string_lossy().into_owned(),
+                    line: i + 1,
+                    col,
+                    text: line.chars().take(300).collect(),
+                });
+                if hits.len() >= max {
+                    break;
+                }
+            }
+        }
+    }
+    hits
+}
+
+#[tauri::command]
+async fn search(root: String, query: String, case_sensitive: bool, max: usize) -> Result<Vec<Hit>, String> {
+    tauri::async_runtime::spawn_blocking(move || search_blocking(root, query, case_sensitive, max.min(10000)))
+        .await
+        .map_err(err)
+}
+
+/* ------------------------------ terminal (PTY) ------------------------------ */
+
+struct PtySession {
+    master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn Write + Send>,
+    child: Box<dyn PtyChild + Send + Sync>,
+}
+
+#[derive(Default)]
+struct Ptys {
+    next: AtomicU32,
+    map: Mutex<HashMap<u32, PtySession>>,
+}
+
+#[derive(Clone, Serialize)]
+struct PtyData {
+    id: u32,
+    data: String,
+}
+
+#[derive(Clone, Serialize)]
+struct IdOnly {
+    id: u32,
+}
+
+#[tauri::command]
+fn pty_spawn(app: AppHandle, ptys: State<'_, Ptys>, cwd: Option<String>, cols: u16, rows: u16) -> Result<u32, String> {
+    let pair = native_pty_system()
+        .openpty(PtySize { rows: rows.max(2), cols: cols.max(2), pixel_width: 0, pixel_height: 0 })
+        .map_err(err)?;
+    let mut cmd = CommandBuilder::new_default_prog();
+    if let Some(dir) = cwd.filter(|d| Path::new(d).is_dir()) {
+        cmd.cwd(dir);
+    }
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+    let child = pair.slave.spawn_command(cmd).map_err(err)?;
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().map_err(err)?;
+    let writer = pair.master.take_writer().map_err(err)?;
+    let id = ptys.next.fetch_add(1, Ordering::SeqCst) + 1;
+    ptys.map.lock().map_err(err)?.insert(id, PtySession { master: pair.master, writer, child });
+
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        let mut carry: Vec<u8> = Vec::new();
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    carry.extend_from_slice(&buf[..n]);
+                    // Only send complete UTF-8; keep a split multi-byte character for the next read.
+                    let text = match std::str::from_utf8(&carry) {
+                        Ok(s) => {
+                            let s = s.to_string();
+                            carry.clear();
+                            s
+                        }
+                        Err(e) if e.error_len().is_none() => {
+                            let ok = e.valid_up_to();
+                            let s = String::from_utf8_lossy(&carry[..ok]).into_owned();
+                            carry.drain(..ok);
+                            s
+                        }
+                        Err(_) => {
+                            let s = String::from_utf8_lossy(&carry).into_owned();
+                            carry.clear();
+                            s
+                        }
+                    };
+                    if !text.is_empty() {
+                        let _ = app.emit("pty-data", PtyData { id, data: text });
+                    }
+                }
+            }
+        }
+        let _ = app.emit("pty-exit", IdOnly { id });
+    });
+    Ok(id)
+}
+
+#[tauri::command]
+fn pty_write(ptys: State<'_, Ptys>, id: u32, data: String) -> Result<(), String> {
+    let mut map = ptys.map.lock().map_err(err)?;
+    let s = map.get_mut(&id).ok_or("terminal is closed")?;
+    s.writer.write_all(data.as_bytes()).map_err(err)?;
+    s.writer.flush().map_err(err)
+}
+
+#[tauri::command]
+fn pty_resize(ptys: State<'_, Ptys>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+    let map = ptys.map.lock().map_err(err)?;
+    let s = map.get(&id).ok_or("terminal is closed")?;
+    s.master
+        .resize(PtySize { rows: rows.max(2), cols: cols.max(2), pixel_width: 0, pixel_height: 0 })
+        .map_err(err)
+}
+
+#[tauri::command]
+fn pty_kill(ptys: State<'_, Ptys>, id: u32) -> Result<(), String> {
+    if let Some(mut s) = ptys.map.lock().map_err(err)?.remove(&id) {
+        let _ = s.child.kill();
+    }
+    Ok(())
+}
+
+/* ------------------------------ language servers ------------------------------ */
+
+struct LspProc {
+    child: ProcChild,
+    stdin: ChildStdin,
+}
+
+#[derive(Default)]
+struct Lsps {
+    next: AtomicU32,
+    map: Mutex<HashMap<u32, LspProc>>,
+}
+
+#[derive(Clone, Serialize)]
+struct LspMessage {
+    id: u32,
+    message: String,
+}
+
+fn lsp_command(program: &str, args: &[String], cwd: &Option<String>) -> Command {
+    let mut c = Command::new(program);
+    c.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    if let Some(dir) = cwd {
+        c.current_dir(dir);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    c
+}
+
+#[tauri::command]
+fn lsp_start(app: AppHandle, lsps: State<'_, Lsps>, command: String, args: Vec<String>, cwd: Option<String>) -> Result<u32, String> {
+    let spawned = lsp_command(&command, &args, &cwd).spawn();
+    // npm installs language servers as .cmd shims on Windows
+    #[cfg(windows)]
+    let spawned = spawned.or_else(|_| lsp_command(&format!("{}.cmd", command), &args, &cwd).spawn());
+    let mut child = spawned.map_err(|e| format!("could not start {}: {}", command, e))?;
+    let stdin = child.stdin.take().ok_or("no stdin")?;
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let id = lsps.next.fetch_add(1, Ordering::SeqCst) + 1;
+    lsps.map.lock().map_err(err)?.insert(id, LspProc { child, stdin });
+
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            // headers
+            let mut len: Option<usize> = None;
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => {
+                        let _ = app.emit("lsp-exit", IdOnly { id });
+                        return;
+                    }
+                    Ok(_) => {}
+                }
+                let l = line.trim_end();
+                if l.is_empty() {
+                    break;
+                }
+                if let Some(v) = l.strip_prefix("Content-Length:") {
+                    len = v.trim().parse().ok();
+                }
+            }
+            let Some(n) = len else { continue };
+            let mut body = vec![0u8; n];
+            if reader.read_exact(&mut body).is_err() {
+                let _ = app.emit("lsp-exit", IdOnly { id });
+                return;
+            }
+            let message = String::from_utf8_lossy(&body).into_owned();
+            let _ = app.emit("lsp-message", LspMessage { id, message });
+        }
+    });
+    Ok(id)
+}
+
+#[tauri::command]
+fn lsp_send(lsps: State<'_, Lsps>, id: u32, message: String) -> Result<(), String> {
+    let mut map = lsps.map.lock().map_err(err)?;
+    let p = map.get_mut(&id).ok_or("language server is not running")?;
+    let frame = format!("Content-Length: {}\r\n\r\n{}", message.as_bytes().len(), message);
+    p.stdin.write_all(frame.as_bytes()).map_err(err)?;
+    p.stdin.flush().map_err(err)
+}
+
+#[tauri::command]
+fn lsp_stop(lsps: State<'_, Lsps>, id: u32) -> Result<(), String> {
+    if let Some(mut p) = lsps.map.lock().map_err(err)?.remove(&id) {
+        let _ = p.child.kill();
+        let _ = p.child.wait();
+    }
+    Ok(())
+}
+
+/* ------------------------------ app ------------------------------ */
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Ptys::default())
+        .manage(Lsps::default())
+        .invoke_handler(tauri::generate_handler![
+            list_dir, read_file, write_file, create_file, create_dir, rename_path, remove_path, search,
+            pty_spawn, pty_write, pty_resize, pty_kill, lsp_start, lsp_send, lsp_stop
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Teknik Code");
+}

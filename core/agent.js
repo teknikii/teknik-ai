@@ -7,6 +7,8 @@ const tools = require('./tools');
 const files = require('./files');
 const settings = require('./settings');
 const nodes = require('./nodes');
+const dyntools = require('./dyntools');
+const projects = require('./projects');
 const { parseSSE } = require('./sse');
 
 const MAX_ROUNDS = 8;
@@ -52,6 +54,7 @@ async function buildSystem(user, conv) {
   }
   if (s.instructions) lines.push(`The owner's instructions:\n${s.instructions}`);
   if (mem.rows.length) lines.push(`Things you remember about the owner:\n${mem.rows.map((m) => `- ${m.text}`).reverse().join('\n')}`);
+  if (conv.project_id) { const pc = await projects.context(conv.project_id); if (pc) lines.push(pc); }
   if (conv.system_prompt) lines.push(conv.system_prompt);
   return lines.join('\n\n');
 }
@@ -106,7 +109,10 @@ async function saveMessage(convId, m) {
 async function runTurn({ user, conv, model, options = {}, emit = () => {}, signal, allowApprovals = true, onStart }) {
   const s = await settings.get(user.userId);
   const enabled = Array.isArray(conv.tools) ? conv.tools : tools.defaultTools(conv.mode);
-  const toolSchema = tools.schemaFor(enabled);
+  // MCP servers and plugins add tools on top of the built-in ones (Phase 4).
+  const dyn = await dyntools.forUser(user.userId).catch((e) => { console.error('[agent] extra tools', e.message); return []; });
+  const dynByName = new Map(dyn.map((t) => [t.name, t]));
+  const toolSchema = [...tools.schemaFor(enabled), ...dyn.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))];
   const messages = await buildMessages(user, conv);
   const toolEvents = [];
   let started = false; let last = null; let totalUsage = null;
@@ -164,11 +170,12 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
 
     messages.push({ role: 'assistant', content: text, tool_calls: stored.map((t) => ({ id: t.id, type: 'function', function: { name: t.name, arguments: JSON.stringify(t.arguments) } })) });
     for (const call of toolCalls) {
-      const needs = tools.NEEDS_APPROVAL.has(call.name) && !s.auto_approve.includes(call.name);
-      emit('tool_call', { call_id: call.id, name: call.name, arguments: call.arguments, needs_approval: needs });
+      const extra = dynByName.get(call.name);
+      const needs = extra ? extra.needsApproval : (tools.NEEDS_APPROVAL.has(call.name) && !s.auto_approve.includes(call.name));
+      emit('tool_call', { call_id: call.id, name: call.name, arguments: call.arguments, needs_approval: needs, ...(extra ? { source: extra.source } : {}) });
       let result;
       if (call.bad !== null) result = { ok: false, result: `Your arguments were not valid JSON: ${String(call.bad).slice(0, 200)}` };
-      else if (!enabled.includes(call.name) || !tools.DEFS[call.name]) result = { ok: false, result: `Tool ${call.name} is not available here.` };
+      else if (!extra && (!enabled.includes(call.name) || !tools.DEFS[call.name])) result = { ok: false, result: `Tool ${call.name} is not available here.` };
       else if (needs && !allowApprovals) result = { ok: false, result: 'This action needs the owner to approve it, which is not possible here. It was not run.' };
       else {
         let approved = true;
@@ -176,7 +183,8 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
           emit('approval_required', { call_id: call.id, name: call.name, arguments: call.arguments });
           approved = await waitApproval(conv.id, call.id, signal);
         }
-        result = approved ? await tools.run(call.name, call.arguments, { userId: user.userId, signal }) : { ok: false, result: 'The owner denied this action. Do not retry it; ask what they want instead.' };
+        const run = extra ? () => extra.run(call.arguments, { userId: user.userId, signal }) : () => tools.run(call.name, call.arguments, { userId: user.userId, signal });
+        result = approved ? await run() : { ok: false, result: 'The owner denied this action. Do not retry it; ask what they want instead.' };
       }
       const ev = { call_id: call.id, name: call.name, ok: result.ok, result: result.result.length > 4000 ? result.result.slice(0, 4000) + '...' : result.result };
       if (result.file) ev.file = result.file;

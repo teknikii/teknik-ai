@@ -3,7 +3,9 @@
 Design for making the terminal half of Teknik Code part of the one Teknik ecosystem: a session started in the
 terminal shows up in the Teknik App with the same history, memory and tools, and can be continued there.
 
-Status: design, 2026-12-18. Researched against OpenCode **v2.6.4** (repo `anomalyco/opencode`, formerly
+Status: **built 2026-12-18** (option (a)): `packages/opencode-plugin`, Core endpoints in `core/api/cli.js` (contracts
+section 14), `home-pc/code.sh` pins OpenCode **2.6.4** and installs the plugin. Verified with the real OpenCode 2.6.4
+binary against a local Core (see section 7). Researched against OpenCode **v2.6.4** (repo `anomalyco/opencode`, formerly
 `sst/opencode`, MIT; local clone in `/srv/apps/teknik-ai-refs/opencode`). What ships today: `home-pc/code.sh`
 installs the official OpenCode and adds a `teknik` provider pointing at a Teknik Core; `teknik-code` is a wrapper.
 
@@ -103,3 +105,41 @@ refuses it.
 
 Start a task with `teknik-code` in a repo, see it appear live in the Teknik App with its tool calls, ask the app a
 follow-up, and run `teknik-code --continue <id>` to pick it back up in the terminal, with the same memories in both.
+
+## 7. As built (2026-12-18)
+
+What changed from the design after running the real OpenCode 2.6.4:
+
+- **Plugin shape.** `Plugin.define` is an identity function, so the plugin is a plain ES module exporting
+  `{ id: 'teknik', setup(ctx) }` with no dependencies at all (no `effect`, no `@opencode/plugin`). Tools use JSON Schema
+  inputs, which OpenCode accepts.
+- **Tools need `options: { codemode: false }`.** Without it OpenCode folds plugin tools into its `execute` code-mode tool
+  and the model never sees `teknik_*` directly.
+- **Event order.** A tool runs and `session.tool.success` fires *before* the assistant step's `session.step.ended`.
+  The mirror buffers each assistant step (text, reasoning, tool calls, results) and writes it, then its tool results,
+  when the step ends. Prompts are written on `session.inbox.enqueued`; `session.created` is not delivered to plugins.
+  Real event shapes are recorded in `test/cli-plugin.test.js`.
+- **Core API.** Instead of extending `POST /api/conversations`, linking uses `PUT|GET /api/conversations/external/:id`
+  (find, create, or link with `conversation_id`), plus `/import` and `/api/tools/:name/run` as designed.
+- **Context.** The `context` session hook appends one system part: Teknik instructions, memories (cached 60 s) and,
+  for continued conversations, the messages that did not come from this terminal session (last 40, about 20 KB max).
+- **`--continue`.** `teknik-code --continue <id>` checks the id with Core, sets `TEKNIK_CONTINUE` and runs OpenCode with
+  `--standalone` (a private server), because a shared background server would not see the variable. The first session
+  of that run links to the app conversation; later messages land in the same conversation in the app.
+- **Key.** The plugin reads the key from the env (`keyEnv`, default `TEKNIK_API_KEY`) or `~/.config/teknik/code.env`,
+  so it also works when the background server was started outside the wrapper. OpenCode's own `teknik` provider still
+  reads `TEKNIK_API_KEY` from the environment, so start OpenCode through `teknik-code`.
+- **Install.** `opencode plugin add 'git+https://github.com/teknikii/teknik-ai.git#path:packages/opencode-plugin'`
+  (works against the public repo; local folders are only accepted as config entries), then `code.sh` rewrites the entry
+  to `{ package, options: { core, keyEnv, mirror, tools, context } }`. If the plugin cannot be installed, Teknik Code
+  still works without it. Override the source with `TEKNIK_PLUGIN=...` and the version with `TEKNIK_OPENCODE_VERSION`.
+- **Sync.** Writes are queued per session and retried (1 s, 3 s, 9 s) on network errors; 4xx errors are dropped with a
+  warning. The queue is in memory: messages from a session that ends while Core is unreachable are not resent later.
+- **Not done yet:** subagent child sessions are mirrored as their own conversations; the app does not show a
+  "Terminal" badge yet (it shows the `cli` source label it already has); nightly CI against the latest OpenCode.
+
+Verification (real OpenCode 2.6.4 + Teknik Core on a test database + a scratch OpenAI-compatible model):
+the session appeared as a `cli` conversation with prompt, assistant, tool call, tool result and answer in order;
+instructions and memories reached the model; `teknik_remember` saved a memory in Core and `teknik_recall` read it back;
+`teknik-code --continue <id>` (installed by the real `code.sh`, plugin installed through `opencode plugin add`) gave the
+model the app conversation's history and appended the new turns to it.

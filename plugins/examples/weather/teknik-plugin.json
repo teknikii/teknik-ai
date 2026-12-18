@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "weather",
+  "name": "Weather",
+  "version": "1.0.0",
+  "description": "Current weather and a 3-day forecast from Open-Meteo (free, no key). Example of a plugin with no server: the tool is a templated HTTP request.",
+  "prompts": [
+    { "name": "weather", "title": "Weather", "description": "Ask about the weather somewhere", "prompt": "What is the weather right now and for the next 3 days in " }
+  ],
+  "tools": [
+    {
+      "name": "forecast",
+      "description": "Current weather and a 3-day daily forecast for a latitude/longitude. Look up the coordinates of a place first if you do not know them.",
+      "read_only": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "latitude": { "type": "number" },
+          "longitude": { "type": "number" }
+        },
+        "required": ["latitude", "longitude"]
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://api.open-meteo.com/v1/forecast?latitude={{args.latitude}}&longitude={{args.longitude}}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code&forecast_days=3&timezone=auto"
+      }
+    }
+  ]
+}

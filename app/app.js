@@ -5,8 +5,12 @@ import * as localCfg from './js/local/config.js';
 import { el, ICONS, TurnView, renderUserMessage, renderStored } from './js/render.js';
 import { Recorder, toWav16k } from './js/voice.js';
 import { Settings } from './js/settings.js';
+import { createProjects } from './js/projects.js';
+import { attachPrompts } from './js/prompts.js';
+import { secondStepForm } from './js/security.js';
 
 const $ = (sel) => document.querySelector(sel);
+let projectsUI = null; // set once the projects module is wired (below)
 const coarse = matchMedia('(pointer: coarse)').matches;
 
 const state = {
@@ -21,6 +25,8 @@ const state = {
   search: '',
   audio: null,
   coreAvailable: false,
+  draftProject: null,    // project for a chat not created yet
+  projectPage: null,     // id of the project page being shown
 };
 
 const ui = {
@@ -31,6 +37,7 @@ const ui = {
   modelSelect: $('#model-select'), modeButtons: [...document.querySelectorAll('.mode-switch [data-mode]')],
   title: $('#topbar-title'), banner: $('#cowork-banner'), bannerText: $('#cowork-text'),
   pill: $('#status-pill'), jump: $('#jump-bottom'), drop: $('#drop-overlay'), scrim: $('#scrim'),
+  projectList: $('#project-list'),
 };
 
 /* ---------- toasts ---------- */
@@ -81,8 +88,9 @@ $('#login-form').addEventListener('submit', async (e) => {
   const btn = e.submitter || e.target.querySelector('button[type="submit"]');
   err.hidden = true; btn.disabled = true;
   try {
-    await api.login(pw);
+    const r = await api.login(pw);
     $('#login-password').value = '';
+    if (r && r.needs_2fa) { showSecondStep(r); return; }
     ui.login.hidden = true;
     await startApp();
   } catch (ex) {
@@ -90,6 +98,19 @@ $('#login-form').addEventListener('submit', async (e) => {
     err.hidden = false;
   } finally { btn.disabled = false; }
 });
+
+// Two-step sign-in: the password was right, now ask for a code or a passkey.
+function showSecondStep({ ticket, methods }) {
+  const pwForm = $('#login-form');
+  const done = () => { step.remove(); pwForm.hidden = false; };
+  const step = secondStepForm({
+    ticket, methods,
+    onDone: async () => { done(); ui.login.hidden = true; await startApp(); },
+    onBack: () => { done(); setTimeout(() => $('#login-password').focus(), 30); },
+  });
+  pwForm.hidden = true;
+  ui.login.append(step);
+}
 
 /* ---------- status ---------- */
 let statusTimer = null;
@@ -211,16 +232,19 @@ const SOURCE_LABEL = { cli: 'CLI', chrome: 'Chrome', schedule: 'Scheduled' };
 
 function renderConversations() {
   ui.convList.replaceChildren();
-  if (!state.conversations.length) {
+  const visible = state.search ? state.conversations : state.conversations.filter((c) => !c.project_id);
+  if (projectsUI) projectsUI.render();
+  if (!visible.length) {
     ui.convList.append(el('div', { class: 'conv-empty', text: state.search ? 'No chats match that search.' : 'Your chats will show up here.' }));
     return;
   }
   let last = null;
-  for (const c of state.conversations) {
+  for (const c of visible) {
     const g = groupLabel(c.updated_at || c.created_at);
     if (g !== last) { ui.convList.append(el('div', { class: 'conv-group', text: g })); last = g; }
     const a = el('a', { href: `/c/${c.id}`, title: c.title || 'New chat' }, c.title || 'New chat');
     if (SOURCE_LABEL[c.source]) a.append(el('span', { class: 'src', text: SOURCE_LABEL[c.source] }));
+    if (state.search && c.project_id && projectsUI && projectsUI.byId(c.project_id)) a.append(el('span', { class: 'src', text: projectsUI.byId(c.project_id).name }));
     a.addEventListener('click', (e) => { e.preventDefault(); openConversation(c.id); });
     const menuBtn = el('button', { type: 'button', class: 'icon-btn conv-menu-btn', 'aria-label': `Options for ${c.title || 'chat'}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', html: ICONS.dots });
     menuBtn.addEventListener('click', (e) => { e.stopPropagation(); openConvMenu(c, menuBtn); });
@@ -261,7 +285,7 @@ function startRename(c) {
     if (done) return; done = true;
     const title = input.value.trim();
     if (save && title && title !== c.title) {
-      try { await api.patch(`/api/conversations/${c.id}`, { title }); c.title = title; if (state.conv && state.conv.id === c.id) { state.conv.title = title; setTitle(title); } }
+      try { await api.patch(`/api/conversations/${c.id}`, { title }); c.title = title; if (state.conv && state.conv.id === c.id) { state.conv.title = title; setChatTitle(title, state.conv.project_id); } }
       catch (e) { toast(e.message, 'error'); }
     }
     renderConversations();
@@ -298,6 +322,11 @@ ui.scrim.addEventListener('click', () => setDrawer(false));
 
 /* ---------- thread ---------- */
 function setTitle(t) { ui.title.textContent = t || 'New chat'; document.title = t ? `${t} - Teknik` : 'Teknik'; }
+function projectName(id) { const p = id && projectsUI ? projectsUI.byId(id) : null; return p ? p.name : null; }
+function setChatTitle(title, projectId) {
+  const pn = projectName(projectId);
+  setTitle(pn ? `${pn} / ${title || 'New chat'}` : title);
+}
 
 const SUGGESTIONS = [
   { title: 'Explain something', text: 'How is Vulkan different from ROCm for running AI models on an AMD GPU?' },
@@ -317,10 +346,11 @@ function renderEmpty() {
   }
   const hour = new Date().getHours();
   const greet = hour < 5 ? 'Up late?' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const proj = state.draftProject;
   ui.thread.replaceChildren(el('div', { class: 'empty' },
     el('div', { class: 'empty-mark' }, el('span', { class: 'logo-mark', 'aria-hidden': 'true' })),
     el('h1', { text: greet }),
-    el('p', { text: 'What should we work on?' }),
+    el('p', { text: proj ? `New chat in ${proj.name}. It sees the project's instructions and files.` : 'What should we work on?' }),
     chips));
 }
 
@@ -343,8 +373,8 @@ async function openConversation(id, { push = true } = {}) {
   try {
     const c = await api.get(`/api/conversations/${id}`);
     const { messages, ...conv } = c;
-    state.conv = conv;
-    setTitle(conv.title);
+    state.conv = conv; state.projectPage = null; state.draftProject = null;
+    setChatTitle(conv.title, conv.project_id);
     ui.thread.replaceChildren(...renderStored(messages || [], makeTurn));
     if (!(messages || []).length) renderEmpty();
     renderModelSelect(); renderBanner(); renderConversations(); renderStatus();
@@ -356,11 +386,12 @@ async function openConversation(id, { push = true } = {}) {
   if (!coarse) ui.input.focus();
 }
 
-function newChat({ push = true } = {}) {
+function newChat({ push = true, project = null } = {}) {
   stopStreaming();
   state.conv = null; state.draftModel = null; state.draftMode = 'chat';
+  state.projectPage = null; state.draftProject = project || null;
   if (push && location.pathname !== '/') history.pushState({}, '', '/');
-  setTitle(null);
+  setChatTitle(null, project && project.id);
   renderEmpty(); renderModelSelect(); renderBanner(); renderConversations();
   setDrawer(false);
   if (!coarse) ui.input.focus();
@@ -371,7 +402,10 @@ window.addEventListener('popstate', () => routeFromLocation(false));
 
 function routeFromLocation(push) {
   const m = location.pathname.match(/^\/c\/([0-9a-f-]{36})\/?$/i);
-  if (m) openConversation(m[1], { push }); else newChat({ push: false });
+  const p = location.pathname.match(/^\/p\/([0-9a-f-]{36})\/?$/i);
+  if (m) openConversation(m[1], { push });
+  else if (p && projectsUI) projectsUI.open(p[1], { push });
+  else newChat({ push: false });
 }
 
 /* ---------- composer ---------- */
@@ -434,7 +468,14 @@ main.addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; ui.dro
 async function ensureConversation() {
   if (state.conv) return state.conv;
   const body = { source: 'app', model: currentModel(), mode: currentMode() };
+  if (state.draftProject) body.project_id = state.draftProject.id;
   const c = await api.post('/api/conversations', body);
+  if (state.draftProject) {
+    const pr = projectsUI.byId(state.draftProject.id);
+    projectsUI.bump(state.draftProject.id, { chat_count: ((pr && pr.chat_count) || 0) + 1 });
+    state.draftProject = null;
+  }
+  if (state.projectPage) { state.projectPage = null; ui.thread.replaceChildren(); setChatTitle(null, c.project_id); }
   state.conv = c;
   history.pushState({ id: c.id }, '', `/c/${c.id}`);
   state.conversations.unshift(c);
@@ -523,7 +564,7 @@ async function refreshAfterSend(id) {
     const r = await api.get('/api/conversations?limit=100' + (state.search ? `&q=${encodeURIComponent(state.search)}` : ''));
     state.conversations = r.data || [];
     const c = state.conversations.find((x) => x.id === id);
-    if (c && state.conv && state.conv.id === id) { state.conv.title = c.title; setTitle(c.title); }
+    if (c && state.conv && state.conv.id === id) { state.conv.title = c.title; setChatTitle(c.title, c.project_id); }
     renderConversations();
   } catch { /* ignore */ }
 }
@@ -605,12 +646,30 @@ const settings = new Settings({
 });
 $('#open-settings').addEventListener('click', () => { setDrawer(false); settings.open('general'); });
 
+/* ---------- projects + plugin prompts ---------- */
+projectsUI = createProjects({
+  toast, listEl: ui.projectList, thread: ui.thread, setTitle, setDrawer,
+  openConversation: (id) => openConversation(id),
+  newChatIn: (project) => newChat({ project }),
+  attachToNewChat: (project, f) => {
+    newChat({ project });
+    state.attachments.push({ id: f.id, url: f.url, file: { name: f.name }, preview: f.url });
+    renderAttachments(); updateSend(); ui.input.focus();
+  },
+  getCurrent: () => ({ projectPageId: state.projectPage, convProjectId: (state.conv && state.conv.project_id) || (state.draftProject && state.draftProject.id) || null }),
+  // On a project page the composer starts a new chat in that project.
+  onOpenPage: (p) => { stopStreaming(); state.conv = null; state.draftProject = p; state.projectPage = p.id; renderModelSelect(); renderBanner(); renderConversations(); },
+  refreshChats: () => loadConversations(),
+});
+attachPrompts({ input: ui.input, composer: ui.composer, onChange: () => { autosize(); updateSend(); }, enabled: () => backendKind() !== 'local' });
+
 /* ---------- boot ---------- */
 async function startApp() {
   ui.boot.hidden = true; ui.login.hidden = true; ui.setup.hidden = true; ui.shell.hidden = false;
   routeFromLocation(false);
   await Promise.all([
     refreshStatus(),
+    projectsUI.load(),
     loadConversations(),
     api.get('/api/settings').then((s) => { state.settings = s; renderModelSelect(); }).catch(() => {}),
   ]);

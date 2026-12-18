@@ -46,7 +46,60 @@ function loadConfig() {
     workspace: path.resolve(expandHome(process.env.TEKNIK_WORKSPACE || fileCfg.workspace || '~/TeknikWork')),
     tools: toolsEnv !== undefined ? !/^(0|false|no|off)$/i.test(toolsEnv) : fileCfg.tools !== false,
     sandbox: process.env.TEKNIK_SANDBOX || fileCfg.sandbox || 'auto', // auto | bwrap | none
+    // Run stdio MCP servers that the owner configured in Core (Settings, Tools). "mcp": false turns it off.
+    mcp: process.env.TEKNIK_MCP !== undefined ? !/^(0|false|no|off)$/i.test(process.env.TEKNIK_MCP) : fileCfg.mcp !== false,
   };
+}
+
+// ---------- stdio MCP servers (Phase 4) ----------
+// Core sends {t:'mcp_start', id, command, args, env}; we spawn it (no shell) in the workspace folder and relay
+// newline-delimited JSON-RPC both ways: {t:'mcp_msg', id, data} in and out, {t:'mcp_stop', id} to end it,
+// and we report {t:'mcp_exit', id, code, stderr} when it stops.
+const MCP_MAX = 16;
+const MCP_LINE_MAX = 4 * 1024 * 1024;
+function createMcpHost(send, cwd) {
+  const procs = new Map();
+  function stop(id) {
+    const p = procs.get(id);
+    if (!p) return;
+    p.stopping = true;
+    try { p.child.kill('SIGTERM'); } catch { /* gone */ }
+    setTimeout(() => { try { p.child.kill('SIGKILL'); } catch { /* gone */ } }, 3000).unref();
+  }
+  function start(msg) {
+    const { id } = msg;
+    if (procs.has(id)) return;
+    if (procs.size >= MCP_MAX) { send({ t: 'mcp_exit', id, code: null, error: 'too many MCP servers running on this PC' }); return; }
+    if (typeof msg.command !== 'string' || !msg.command.trim()) { send({ t: 'mcp_exit', id, code: null, error: 'no command' }); return; }
+    const args = Array.isArray(msg.args) ? msg.args.map(String) : [];
+    const env = { ...process.env };
+    for (const [k, v] of Object.entries(msg.env && typeof msg.env === 'object' ? msg.env : {})) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) env[k] = String(v);
+    let child;
+    try { child = spawn(msg.command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
+    catch (e) { send({ t: 'mcp_exit', id, code: null, error: `could not start: ${e.message}` }); return; }
+    const p = { child, stderr: '', buf: '', stopping: false };
+    procs.set(id, p);
+    child.stdout.on('data', (chunk) => {
+      p.buf += chunk.toString('utf8');
+      let i;
+      while ((i = p.buf.indexOf('\n')) >= 0) {
+        const line = p.buf.slice(0, i).replace(/\r$/, ''); p.buf = p.buf.slice(i + 1);
+        if (line.trim()) send({ t: 'mcp_msg', id, data: line });
+      }
+      if (p.buf.length > MCP_LINE_MAX) { p.buf = ''; stop(id); }
+    });
+    child.stderr.on('data', (c) => { p.stderr = (p.stderr + c.toString('utf8')).slice(-2000); });
+    child.stdin.on('error', () => {});
+    child.on('error', (e) => { if (!procs.has(id)) return; procs.delete(id); send({ t: 'mcp_exit', id, code: null, error: `could not start ${msg.command}: ${e.code || e.message}` }); });
+    child.on('exit', (code) => { if (!procs.has(id)) return; procs.delete(id); send({ t: 'mcp_exit', id, code, stderr: p.stderr }); });
+  }
+  function message(msg) {
+    const p = procs.get(msg.id);
+    if (!p || typeof msg.data !== 'string') return;
+    try { p.child.stdin.write(`${msg.data}\n`); } catch { /* exiting */ }
+  }
+  function stopAll() { for (const id of [...procs.keys()]) stop(id); }
+  return { start, message, stop, stopAll, procs };
 }
 
 // ---------- workspace containment ----------
@@ -236,10 +289,12 @@ function main() {
     tools: cfg.tools ? TOOL_NAMES : [],
     workspace: wsReal,
     sandbox: state.sandbox.kind === 'bwrap' ? 'bwrap' : 'none',
+    mcp: cfg.mcp,
   };
   log(`teknik-node ${VERSION}: workspace ${wsReal}, tools ${cfg.tools ? 'on' : 'off'}, sandbox ${state.sandbox.kind}`);
 
   let ws = null; let backoff = 1000; let modelTimer = null;
+  const mcpHost = createMcpHost((m) => send(m), wsReal);
   const active = new Map(); // id -> AbortController
 
   async function localModels() {
@@ -311,6 +366,9 @@ function main() {
       if (msg.t === 'req') handleReq(msg);
       else if (msg.t === 'tool') handleTool(msg);
       else if (msg.t === 'cancel') { const ac = active.get(msg.id); if (ac) ac.abort(); }
+      else if (msg.t === 'mcp_start') { if (cfg.mcp) mcpHost.start(msg); else send({ t: 'mcp_exit', id: msg.id, code: null, error: 'MCP is turned off on this PC' }); }
+      else if (msg.t === 'mcp_msg') mcpHost.message(msg);
+      else if (msg.t === 'mcp_stop') mcpHost.stop(msg.id);
     });
     ws.on('unexpected-response', (req, res) => {
       log(`core refused the connection: HTTP ${res.statusCode}${res.statusCode === 401 ? ' (bad or revoked node token)' : ''}`);
@@ -319,6 +377,7 @@ function main() {
       clearInterval(modelTimer);
       for (const ac of active.values()) ac.abort();
       active.clear();
+      mcpHost.stopAll(); // Core starts them again on the next use
       log(`disconnected (${code}), retrying in ${Math.round(backoff / 1000)}s`);
       setTimeout(connect, backoff);
       backoff = Math.min(backoff * 2, 60000);
@@ -329,10 +388,11 @@ function main() {
   connect();
   process.on('SIGTERM', () => {
     for (const kill of state.running) kill();
+    mcpHost.stopAll();
     if (ws) ws.close(1000);
     process.exit(0);
   });
 }
 
 if (require.main === module) main();
-module.exports = { resolveInside, bwrapArgs, detectSandbox, runTool, looksBinary, ALLOWED, VERSION };
+module.exports = { resolveInside, bwrapArgs, detectSandbox, runTool, looksBinary, createMcpHost, ALLOWED, VERSION };

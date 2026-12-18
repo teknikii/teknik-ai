@@ -83,8 +83,11 @@ async function listConversations(q) {
 
 async function createConversation(body) {
   const cfg = cfgs.load();
+  let projectId = null;
+  if (body.project_id) { if (!(await store.getProject(body.project_id))) throw notFound('project'); projectId = body.project_id; }
   const c = { id: uuid(), title: body.title || null, model: body.model || cfgs.defaultModel(cfg), system_prompt: body.system_prompt || null,
-    source: 'local', mode: 'chat', tools: ['remember', 'recall'], created_at: nowIso(), updated_at: nowIso() };
+    source: 'local', mode: 'chat', tools: ['remember', 'recall'], project_id: projectId, created_at: nowIso(), updated_at: nowIso() };
+  if (projectId) { const p = await store.getProject(projectId); p.updated_at = nowIso(); await store.putProject(p); }
   return store.putConversation(c);
 }
 
@@ -100,8 +103,69 @@ async function patchConversation(id, b) {
   if (typeof b.title === 'string') c.title = b.title.slice(0, 200);
   if (typeof b.model === 'string' && b.model) c.model = b.model;
   if ('system_prompt' in b) c.system_prompt = b.system_prompt || null;
+  if ('project_id' in b) {
+    if (b.project_id && !(await store.getProject(b.project_id))) throw notFound('project');
+    c.project_id = b.project_id || null;
+  }
   c.updated_at = nowIso();
   return store.putConversation(c);
+}
+
+/* ---------- projects (in this browser) ---------- */
+const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|ya?ml|xml|html?|css|js|mjs|ts|tsx|jsx|py|rb|go|rs|java|c|h|cpp|cs|sh|sql|toml|ini|cfg|conf|log)$/i;
+const PROJECT_BUDGET = 60000;
+
+function fileKind(f) {
+  if (String(f.mime || '').startsWith('image/')) return 'image';
+  if (String(f.mime || '').startsWith('text/') || /json|xml|yaml|javascript|markdown|csv/.test(f.mime || '') || TEXT_EXT.test(f.name || '')) return 'text';
+  return 'other';
+}
+
+function dataUrlText(url) {
+  const m = String(url || '').match(/^data:[^;,]*(;base64)?,(.*)$/s);
+  if (!m) return '';
+  try {
+    if (!m[1]) return decodeURIComponent(m[2]);
+    const bin = atob(m[2]);
+    return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+  } catch { return ''; }
+}
+
+async function projectSummaries() {
+  const [projects, convs] = await Promise.all([store.listProjects(), store.listConversations()]);
+  return projects.map((p) => ({ id: p.id, name: p.name, instructions: p.instructions, created_at: p.created_at, updated_at: p.updated_at,
+    chat_count: convs.filter((c) => c.project_id === p.id).length, file_count: (p.files || []).length }))
+    .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+}
+
+const projectFiles = (p) => (p.files || []).map(({ text, ...f }) => ({ ...f, kind: f.kind || fileKind(f) }));
+
+async function getProject(id) {
+  const p = await store.getProject(id);
+  if (!p) throw notFound('project');
+  const convs = (await store.listConversations()).filter((c) => c.project_id === id)
+    .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+  return { ...p, files: projectFiles(p), conversations: convs };
+}
+
+async function projectContext(id) {
+  const p = id && await store.getProject(id);
+  if (!p) return '';
+  const lines = [`This chat is part of the project "${p.name}".`];
+  if ((p.instructions || '').trim()) lines.push(`Project instructions:\n${p.instructions.trim()}`);
+  let budget = PROJECT_BUDGET; const images = []; const skipped = [];
+  for (const f of p.files || []) {
+    const kind = f.kind || fileKind(f);
+    if (kind === 'image') { images.push(f.name); continue; }
+    if (kind !== 'text' || !f.text || budget <= 200) { skipped.push(f.name); continue; }
+    let body = f.text.slice(0, Math.min(30000, budget));
+    if (body.length < f.text.length) body += `\n[file truncated, ${f.text.length - body.length} more characters not shown]`;
+    budget -= body.length;
+    lines.push(`<project_file name="${f.name.replace(/"/g, "'")}">\n${body}\n</project_file>`);
+  }
+  if (images.length) lines.push(`Project images the user can attach to a message: ${images.join(', ')}.`);
+  if (skipped.length) lines.push(`Project files not shown here (too large or not text): ${skipped.join(', ')}.`);
+  return lines.join('\n\n');
 }
 
 /* ---------- settings + memories ---------- */
@@ -135,7 +199,7 @@ export async function exportAll() {
   const conversations = [];
   for (const c of await store.listConversations()) conversations.push({ ...c, messages: await store.messages(c.id) });
   const cfg = cfgs.load();
-  return { format: 'teknik-local-export', version: 1, exported_at: nowIso(), conversations, memories: await store.memories(), settings: { instructions: cfg.settings.instructions } };
+  return { format: 'teknik-local-export', version: 1, exported_at: nowIso(), conversations, memories: await store.memories(), projects: await store.listProjects(), settings: { instructions: cfg.settings.instructions } };
 }
 
 export async function importAll(data) {
@@ -149,6 +213,7 @@ export async function importAll(data) {
     for (const m of messages) { const { id, ...rest } = m; await store.addMessage({ ...rest, conversation_id: conv.id }); }
     convs++;
   }
+  for (const pr of Array.isArray(data.projects) ? data.projects : []) if (pr && pr.id && pr.name) await store.putProject({ files: [], instructions: '', ...pr });
   const have = new Set((await store.memories()).map((m) => m.text));
   for (const m of data.memories || []) if (m && m.text && !have.has(m.text)) { await store.addMemory(m.text); mems++; }
   if (data.settings && typeof data.settings.instructions === 'string' && !cfgs.load().settings.instructions) patchSettings({ instructions: data.settings.instructions });
@@ -165,7 +230,12 @@ export async function request(method, path, body) {
     if (method === 'GET' && p === '/api/status') return status();
     if (p === '/api/settings') return method === 'GET' ? getSettings() : patchSettings(body || {});
     if (p === '/api/conversations') {
-      if (method === 'GET') return { data: await listConversations(url.searchParams.get('q') || '') };
+      if (method === 'GET') {
+        let data = await listConversations(url.searchParams.get('q') || '');
+        const pf = url.searchParams.get('project_id');
+        if (pf === 'none') data = data.filter((c) => !c.project_id); else if (pf) data = data.filter((c) => c.project_id === pf);
+        return { data };
+      }
       if (method === 'POST') return createConversation(body || {});
     }
     if ((m = p.match(/^\/api\/conversations\/([^/]+)$/))) {
@@ -182,6 +252,55 @@ export async function request(method, path, body) {
       }
     }
     if ((m = p.match(/^\/api\/memories\/(\d+)$/)) && method === 'DELETE') { await store.deleteMemory(Number(m[1])); return { deleted: true }; }
+    if (p === '/api/projects') {
+      if (method === 'GET') return { data: await projectSummaries() };
+      if (method === 'POST') {
+        const name = String((body && body.name) || '').trim().slice(0, 80);
+        if (!name) throw new ApiError('name required', 400, 'invalid_request');
+        const pr = { id: uuid(), name, instructions: String((body && body.instructions) || '').slice(0, 20000), files: [], created_at: nowIso(), updated_at: nowIso() };
+        await store.putProject(pr);
+        return { ...pr, files: [], conversations: [] };
+      }
+    }
+    if ((m = p.match(/^\/api\/projects\/([^/]+)$/))) {
+      if (method === 'GET') return getProject(m[1]);
+      const pr = await store.getProject(m[1]);
+      if (!pr) throw notFound('project');
+      if (method === 'PATCH') {
+        if (body && 'name' in body) { const n = String(body.name || '').trim().slice(0, 80); if (!n) throw new ApiError('name required', 400, 'invalid_request'); pr.name = n; }
+        if (body && 'instructions' in body) pr.instructions = String(body.instructions || '').slice(0, 20000);
+        pr.updated_at = nowIso();
+        await store.putProject(pr);
+        const { files, ...rest } = pr; return rest;
+      }
+      if (method === 'DELETE') {
+        for (const c of (await store.listConversations()).filter((x) => x.project_id === pr.id)) { c.project_id = null; await store.putConversation(c); }
+        await store.deleteProject(pr.id);
+        return { deleted: true, id: pr.id };
+      }
+    }
+    if ((m = p.match(/^\/api\/projects\/([^/]+)\/files$/)) && method === 'POST') {
+      const pr = await store.getProject(m[1]);
+      if (!pr) throw notFound('project');
+      const f = body && body.file;
+      if (!f || !f.id || !f.url) throw new ApiError('file not found', 404, 'not_found');
+      const kind = fileKind(f);
+      const entry = { id: f.id, name: f.name || 'file', mime: f.mime || '', size: f.size || 0, url: f.url, kind, added_at: nowIso() };
+      if (kind === 'text') entry.text = dataUrlText(f.url).slice(0, 200000);
+      pr.files = [...(pr.files || []).filter((x) => x.id !== f.id), entry];
+      pr.updated_at = nowIso();
+      await store.putProject(pr);
+      return { files: projectFiles(pr) };
+    }
+    if ((m = p.match(/^\/api\/projects\/([^/]+)\/files\/([^/]+)$/)) && method === 'DELETE') {
+      const pr = await store.getProject(m[1]);
+      if (!pr) throw notFound('project');
+      const before = (pr.files || []).length;
+      pr.files = (pr.files || []).filter((x) => x.id !== m[2]);
+      if (pr.files.length === before) throw new ApiError('file not in this project', 404, 'not_found');
+      await store.putProject(pr);
+      return { files: projectFiles(pr) };
+    }
   } catch (e) {
     if (e instanceof ApiError) throw e;
     throw new ApiError(e.message || 'Local storage error', 500, 'local_error');
@@ -209,6 +328,7 @@ async function buildSystem(conv) {
   if (cfg.settings.instructions) lines.push(`The user's instructions:\n${cfg.settings.instructions}`);
   const mem = (await store.memories()).slice(-60);
   if (mem.length) lines.push(`Things you remember about the user:\n${mem.map((x) => `- ${x.text}`).join('\n')}`);
+  if (conv.project_id) { const pc = await projectContext(conv.project_id); if (pc) lines.push(pc); }
   if (conv.system_prompt) lines.push(conv.system_prompt);
   return lines.join('\n\n');
 }

@@ -3,6 +3,8 @@ import { api, backendKind, localData } from './api.js';
 import { el, ICONS, copyText } from './render.js';
 import * as localCfg from './local/config.js';
 import { providerForm } from './local/provider-form.js';
+import { toolsPanel } from './tools-panel.js';
+import { securityPanel } from './security.js';
 
 const ORIGIN = location.origin.includes('localhost') || location.origin.includes('127.0.0.1') ? 'https://ai.teknik.sh' : location.origin;
 
@@ -93,6 +95,9 @@ export class Settings {
       el('label', { class: 'field' }, el('span', { text: 'Default model' }), sel),
       el('div', { class: 'panel-actions' }, saveBtn, note));
   }
+
+  // MCP servers and plugins (Phase 4). Lives in tools-panel.js.
+  async panel_tools() { return toolsPanel({ toast: this.toast, getStatus: this.getStatus }); }
 
   async panel_permissions() {
     const s = await this.loadSettings();
@@ -473,3 +478,6 @@ export class Settings {
     return el('div', { class: 'panel' }, ...items);
   }
 }
+
+// Security tab (two-step sign-in, passkeys, devices) lives in security.js.
+Settings.prototype.panel_security = function panelSecurity() { return securityPanel(this); };

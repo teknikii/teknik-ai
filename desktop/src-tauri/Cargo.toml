@@ -1,6 +1,6 @@
 [package]
 name = "teknik"
-version = "0.2.0"
+version = "0.3.0"
 description = "Teknik: your own AI, on every device"
 license = "MIT"
 edition = "2021"

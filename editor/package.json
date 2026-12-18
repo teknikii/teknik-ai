@@ -1,0 +1,47 @@
+{
+  "name": "teknik-code",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Teknik Code: the Teknik desktop editor (Tauri 2 + CodeMirror 6)",
+  "scripts": {
+    "sync-providers": "node scripts/sync-providers.mjs",
+    "build:web": "npm run sync-providers && node scripts/build.mjs",
+    "dev:web": "npm run build:web && node dev/serve.mjs",
+    "icons": "tauri icon ../app/icons/icon-512.png",
+    "tauri": "tauri",
+    "build": "npm run build:web && tauri build"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-cpp": "6.0.3",
+    "@codemirror/lang-css": "6.3.1",
+    "@codemirror/lang-go": "6.0.1",
+    "@codemirror/lang-html": "6.4.12",
+    "@codemirror/lang-java": "6.0.3",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/lang-python": "6.2.1",
+    "@codemirror/lang-rust": "6.0.2",
+    "@codemirror/lang-sql": "6.10.0",
+    "@codemirror/lang-yaml": "6.1.4",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/lint": "6.9.8",
+    "@codemirror/lsp-client": "6.3.2",
+    "@codemirror/merge": "6.13.0",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@lezer/highlight": "1.2.5",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "dompurify": "3.5.1",
+    "marked": "15.0.12"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "esbuild": "0.28.2"
+  }
+}
