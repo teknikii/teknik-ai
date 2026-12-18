@@ -54,9 +54,16 @@
     open(n.url);
   });
 
+  // "Your own AI": the bundled app runs in local mode (no core), talking straight to the provider.
+  document.getElementById('local').addEventListener('click', function () {
+    save('local');
+    window.location.replace('index.html');
+  });
+
   var changing = /[?&]change=1/.test(location.search);
   var last = saved();
-  input.value = last || DEFAULT;
-  if (last && !changing) open(last);
+  if (last === 'local' && !changing) { window.location.replace('index.html'); return; }
+  input.value = (last && last !== 'local') ? last : DEFAULT;
+  if (last && last !== 'local' && !changing) open(last);
   else input.focus();
 })();
