@@ -1,0 +1,250 @@
+# Teknik AI: master plan
+
+The single place that records what Teknik is, every decision made so far, what exists today, and what comes next.
+If you are picking this project up (a person or an AI session), read this file first, then `docs/contracts.md`.
+
+Last updated: 2026-12-18.
+
+---
+
+## 1. Vision
+
+**Teknik is one open-source, non-fragmented AI ecosystem that anyone can use with their own AI.**
+
+Today the open-source answer to "Claude/ChatGPT, but mine" is 30+ separate GitHub projects (a chat UI here, a coding
+agent there, a browser extension somewhere else), each solving a slice and none fitting together. Teknik is the
+opposite: one repo, one API, one install, one set of apps that share history, memory and tools.
+
+- **Bring your own AI.** Any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Together, DeepSeek, Mistral,
+  Ollama, llama.cpp, LM Studio, vLLM) or Anthropic. Local or cloud. Teknik never sells or routes AI by default.
+- **Self-host everything.** One command brings up the whole stack on your own server or PC.
+- **Every surface.** Web, phone (all OS), desktop (all OS), browser extension, terminal, editor.
+- **MIT licensed.** Fork it, ship it, sell it.
+
+### Principles (apply to every change)
+
+1. **One repo, one contract.** New pieces live in `teknikii/teknik-ai` and speak `docs/contracts.md`. No side repos
+   that drift.
+2. **Share code, never duplicate it.** One provider layer, one UI kit, one tool runtime, used by every app.
+3. **BYO AI is the default path.** The owner's GPU and `ai.teknik.sh` are just one user of the platform.
+4. **Self-hosting stays one command.** If a feature makes self-hosting harder, it is not done.
+5. **Extend, don't fork.** Plugins, MCP servers and providers are the extension points, not new apps.
+6. **Safe by default.** Anything that acts on a computer needs approval unless the owner turns it off; sandboxed.
+7. **Copy style:** no emojis and no em dashes in UI copy or docs. Teknik look: dark `#0b0e0f`, teal `#4fc3ad`.
+
+---
+
+## 2. Decisions log (owner)
+
+| Date | Decision |
+|---|---|
+| 2026-12-18 | Build a personal "Claude-like" fleet on a local AI. Brand it **Teknik** (personal brand), not Luna. |
+| 2026-12-18 | Architecture: one Core + thin apps (App, Code, Chrome), engines hidden inside. Cloud server hosts Core, home PC does inference. |
+| 2026-12-18 | Wants uncensored models available (abliterated Qwen3, Hermes) and full-computer agents, sandboxed. |
+| 2026-12-18 | Platforms: phone (all OS), desktop (all OS), web on desktop and phone. |
+| 2026-12-18 | Clone the reference projects to blend the best ideas (see section 9). |
+| 2026-12-18 | **teknik.sh becomes the public open-source tools site.** All old pages removed ("ignore everything in the past"). |
+| 2026-12-18 | **Exception: Teknik Cloud stays** in the brand as "coming soon"; its backend paths and data are kept. |
+| 2026-12-18 | **License: MIT** for all Teknik code. |
+| 2026-12-18 | **Public tools use the visitor's own AI**, never the owner's. First wave: web chat, self-host Core, Chrome extension, Teknik Code. |
+| 2026-12-18 | Editor is called **Teknik Code** (same name as the terminal agent). Built **from scratch, MIT**. Zed is reference only (GPL, never copy or translate its code); `gpui` (Apache-2.0) may be used as a dependency. |
+| 2026-12-18 | teknik.sh gets a **GitHub-style code browser** on the site itself, not just GitHub links. |
+| 2026-12-18 | Repo `teknikii/teknik-ai` made **public**. |
+| 2026-12-18 | **Direction: BYO AI for everyone, self-hostable, one non-fragmented ecosystem.** |
+
+---
+
+## 3. What exists today
+
+### 3.1 Live services
+
+| URL | What | Runs as |
+|---|---|---|
+| https://teknik.sh | Public site: home, tools, docs, download, cloud teaser, code browser | `teknik-site.service`, `127.0.0.1:3410`, code in `site/` |
+| https://teknik.sh/code | GitHub-style browser of our repos (tree, blob, raw, commits, diffs, ZIP) | same, reads bare mirrors in `site/data/repos/` |
+| https://chat.teknik.sh | Public Teknik Chat, browser-only "your own AI" mode | nginx static from `app/`, no backend |
+| https://ai.teknik.sh | Owner's private Teknik Core + web app (login) | `teknik-ai.service`, `127.0.0.1:3420`, code in `core/` + `app/` |
+| (internal) | SearXNG for the web_search tool | Docker `teknik-searxng`, `127.0.0.1:8888` |
+
+Everything is on the cloud server (aarch64, 4 cores, 23 GB RAM, no GPU). The owner's home PC (RX 6900 XT 16 GB,
+Ryzen 5800X3D, 64 GB RAM, Linux) has **not been connected yet**.
+
+### 3.2 Components in the repo
+
+| Path | Component | State |
+|---|---|---|
+| `core/` | Teknik Core: auth (keys, sessions), model router, node hub, conversations, tool loop with approvals, files, memory, settings, schedules, voice, static app | Live, tested |
+| `app/` | Teknik App: web/PWA chat, Core mode + local "own AI" mode | Live (ai.teknik.sh, chat.teknik.sh) |
+| `extension/` | Teknik for Chrome: side panel, page context, screenshots, approvals, Core or own-AI mode | Built, zip at `/install/teknik-chrome.zip` |
+| `node/` | teknik-node: runs on the PC, dials out to Core, proxies models, runs PC tools in bubblewrap | Tested here, not yet on the real PC |
+| `home-pc/` | `install.sh` (llama.cpp Vulkan, llama-swap, models, voice, images, services), `code.sh` (Teknik Code CLI = OpenCode configured for Teknik), `teknik-tts.js` | Never run on x86_64 yet |
+| `desktop/` | Tauri 2 wrapper for Windows, macOS, Linux, Android + `.github/workflows/apps.yml` | First CI build running 2026-12-18 |
+| `site/` | teknik.sh site + code browser + nginx block + sync cron | Live |
+| `migrations/` | Postgres schema 001-003 | Applied |
+| `docs/contracts.md` | The API and node protocol contract | Source of truth |
+| `test/` | 8 test files, 60 tests, run with `npm test` (one file at a time) | All pass |
+
+### 3.3 Models (home PC, via llama-swap)
+
+| Alias | llama-swap name | Model | Notes |
+|---|---|---|---|
+| `teknik` | `main` | Qwen3-VL-30B-A3B-Instruct Q4_K_M + mmproj F16 | vision, `--n-cpu-moe 18`, 32k ctx, q8 KV |
+| `teknik-code` | `coder` | Qwen3-Coder-30B-A3B-Instruct Q4_K_M | `--n-cpu-moe 20`, 64k ctx |
+| `teknik-fast` | `fast` | gpt-oss-20b MXFP4 | fully on GPU |
+| (service) | `whisper` | whisper.cpp large-v3-turbo q5_0, CPU | speech to text |
+| (service) | `tts` | Kokoro-82M via `teknik-tts.js`, CPU | text to speech |
+| (service) | `image` | stable-diffusion.cpp, Z-Image Turbo Q4_K, Vulkan | image generation |
+
+GPU models swap one at a time; whisper and tts stay loaded on the CPU.
+
+### 3.4 Infrastructure facts
+
+- **Database:** Postgres 16 db `teknik_ai` (role `teknik_ai`); tests use `teknik_ai_test` (wiped every run).
+- **Secrets:** `.env` (DB URL, port) and `secrets/keys.env` (node token, API key, web password), both gitignored, mode 600.
+  Never print or commit them. Create keys with `node bin/teknik.js key create <name>`.
+- **nginx:** `/etc/nginx/sites-available/{ai.teknik.sh,chat.teknik.sh,teknik.sh}`; copies in `deploy/` and `site/deploy/`.
+  TLS by certbot (ai, chat) and `/srv/teknik/server/ssl` (teknik.sh, behind Cloudflare).
+- **teknik.sh switch:** old nginx block backed up at `/srv/backups/nginx-teknik.sh-20261218-213855`. Backend paths
+  that Luna, lunako.app, OAuth, Teknik Cloud and Minecraft depend on are still proxied to the old backend on `:3000`
+  (see `site/deploy/nginx-teknik.sh.proposed` comments). Old page paths 301 to `/`; `/privacy` and `/terms` 301 to lunako.app.
+- **Ports:** Core 3420 (NOT 3400: the old backend's `KO_RUNNER_URL` points at 3400), site 3410, SearXNG 8888.
+- **Cron:** `*/10 * * * * site/bin/sync-repos.sh` refreshes the code browser mirrors.
+- **Reference clones:** `/srv/apps/teknik-ai-refs/` (15 projects, licenses in its README). Not part of the product.
+- **Gotcha:** never `pkill -f <pattern>` when the pattern appears in the same shell command; it kills the shell.
+
+---
+
+## 4. Known gaps, risks and untested pieces
+
+| # | Item | Impact | Plan |
+|---|---|---|---|
+| G1 | Home PC installer never run on real x86_64 + Radeon | Core has no models until it works | Owner runs it; fix whatever breaks (phase 0) |
+| G2 | VRAM tuning (`--n-cpu-moe`, ctx) is calculated, not measured | OOM or slow | Measure on the PC, update defaults |
+| G3 | Image generation never executed (no GPU here) | tool may fail | Test on the PC |
+| G4 | bwrap on Ubuntu 24.04 needs an AppArmor profile (installer adds it) | PC tools run unsandboxed if it fails; node reports `sandbox:'none'` | App should warn when sandbox is `none` |
+| G5 | Native apps never compiled before the first CI run | build fixes likely | Watch the run, fix, iterate |
+| G6 | Provider code duplicated (`app/js/local/providers.js`, `extension/lib/local.js`) | fragmentation, double bugs | Phase 1 |
+| G7 | Core cannot use cloud providers from Settings, no Anthropic upstream | self-hosters without a GPU are stuck | Phase 2 |
+| G8 | Self-hosting Core takes manual steps | blocks "anyone can host it" | Phase 3 |
+| G9 | Installers bake in `https://ai.teknik.sh` when served by the owner's Core | public visitors must use their own Core URL | Phase 3 (installers parameterized) |
+| G10 | Owner web password is short | brute force risk (throttled 10/15 min/IP) | Phase 8: passkeys / 2FA |
+| G11 | Revoking a node token does not drop a live connection | stale access until reconnect | Phase 8 |
+| G12 | No backups for `teknik_ai` DB and `data/files` | data loss | Phase 8: add to the existing pg_dump routine |
+| G13 | Chrome on public sites asks "allow local network access" for localhost AI | confusing first run | Setup screen explains it; add a help page |
+| G14 | Teknik Code CLI is OpenCode + config, history not shared with Core | not one ecosystem yet | Phase 5 |
+| G15 | iOS native needs an Apple Developer account ($99/yr) | iPhone = installed web app for now | Phase 7 |
+
+---
+
+## 5. Roadmap
+
+Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one ecosystem" foundation and come first.
+
+### Phase 0: Bring up the owner's home PC (owner + Claude)
+- Owner runs `curl -fsSL https://ai.teknik.sh/install/node.sh | bash -s -- --all --token <node token>`.
+- Fix installer issues found on the real machine; record measured VRAM and tokens/sec per model in this file.
+- Owner installs Teknik Code CLI: `curl -fsSL https://ai.teknik.sh/install/code.sh | bash`.
+- **Done when:** ai.teknik.sh shows "home-pc online", chat, vision, Cowork, voice and image all work end to end.
+
+### Phase 1: One shared provider layer (fixes G6)
+- New `packages/providers/`: a dependency-free ES module that streams chat from OpenAI-compatible and Anthropic
+  APIs, normalizes events (text, reasoning, tool calls, usage, errors), lists models, and handles the
+  tools-unsupported fallback. Works in browsers, the extension and Node 18+.
+- `app/`, `extension/` and `core/` import it; delete the duplicated code.
+- Shared tests with the mock providers in `app/dev/mock-providers.js`.
+- **Done when:** one provider implementation, all 60+ tests pass, app and extension behave the same.
+
+### Phase 2: BYO providers in Core (fixes G7)
+- Core settings gain a Providers list (same presets as chat.teknik.sh), keys stored encrypted at rest
+  (key from `.env`), never returned to clients after saving.
+- Router order: connected nodes, then configured providers; aliases (`teknik`, `teknik-code`, `teknik-fast`) can map to
+  any provider's model. Anthropic supported through the shared layer (tool calls translated both ways).
+- App Settings UI for providers in Core mode.
+- **Done when:** a Core with no PC and only an OpenRouter or Anthropic key runs chat, tools, schedules and Cowork-less flows.
+
+### Phase 3: One-command self-host (fixes G8, G9)
+- `docker-compose.yml` at the repo root: core, postgres, searxng, optional caddy for TLS; volumes for data and files.
+- `install/self-host.sh`: asks domain + admin password, writes `.env`, starts compose, prints the node token and API key.
+- Installers take the Core URL from where they are downloaded (no baked-in ai.teknik.sh for other people).
+- teknik.sh `/docs/self-host` rewritten around it; a "Deploy" section for a $5 VPS and for a home server.
+- **Done when:** a fresh Ubuntu VPS goes from zero to a working Core with one command, tested in CI.
+
+### Phase 4: Extensions instead of forks
+- MCP client in Core: owner adds MCP servers (stdio on the PC through teknik-node, or HTTP); their tools appear in the
+  tool loop with the same approval rules.
+- Simple Teknik plugins: a manifest (tools, prompts, settings) loaded by Core; same contract for every app.
+- Projects: group chats with shared instructions and files (the feature Claude/ChatGPT have).
+- **Done when:** a third-party MCP server and one example plugin work in App, Chrome and Code without app changes.
+
+### Phase 5: Teknik Code, terminal (fixes G14)
+- Decide: keep OpenCode (MIT) as a dependency with a Teknik provider + Core session sync, or fork it into
+  `packages/code-cli/`. Study `opencode`, `aider`, `cline` in the refs.
+- Conversations created from the terminal appear in the app (source `cli`), same memory and tools.
+- **Done when:** start a task in the terminal, continue it in the app.
+
+### Phase 6: Teknik Code, desktop editor (from scratch, MIT)
+- Design doc first (`docs/code-editor.md`): stack choice between (a) Rust + `gpui` (Apache-2.0, very fast, steep) and
+  (b) Tauri + CodeMirror 6 / Monaco (reuses the app's web stack and providers, faster to ship). Reference: Zed's
+  design only, never its code.
+- MVP: file tree, tabs, editor with LSP, terminal panel, AI panel using the shared provider layer and Core tools,
+  inline edits with diff review, project search.
+- **Done when:** the editor opens a repo, edits with AI, and runs on Windows, macOS and Linux from CI.
+
+### Phase 7: Platforms and releases (G5, G15)
+- Make the native CI green; publish releases on tags (draft first); auto-update for desktop.
+- Android: signed release APK, then Play Store if wanted. iOS: TestFlight once there is an Apple Developer account.
+- Chrome Web Store listing for the extension; Firefox port.
+- Versioning: one version for the whole repo (semver), changelog on teknik.sh.
+- **Done when:** teknik.sh/download offers real installers for every platform.
+
+### Phase 8: Security and operations (G10, G11, G12)
+- Passkeys or TOTP for web login; per-key scopes; drop live node sockets on revoke.
+- Backups of `teknik_ai` and `data/files` into the existing pg_dump/offsite routine.
+- Health monitoring of teknik-ai, teknik-site, searxng; error reporting.
+- Security review of the tool loop, fetch_url SSRF guard, sandbox, and the code browser.
+- **Done when:** a written threat model and all items closed.
+
+### Phase 9: Teknik Cloud (later, owner's call)
+- Hosted storage and sync for Teknik tools (the old Cloud backend and data are preserved on `:3000`).
+- Optional hosted Core for people who don't want to self-host. BYO AI still the default.
+- **Done when:** owner decides scope and pricing.
+
+### Phase 10: Community
+- CONTRIBUTING.md, issue templates, code of conduct, a roadmap page on teknik.sh generated from this file.
+- Plugin/MCP directory on teknik.sh.
+
+---
+
+## 6. How to resume work
+
+1. Read this file, then `docs/contracts.md`, then `README.md`.
+2. `cd /srv/apps/teknik-ai && npm test` (runs each test file on its own; all must pass before and after changes).
+3. Change code; keep the contract in sync; add tests; break the new check on purpose once to prove the test can fail.
+4. Deploy: `sudo systemctl restart teknik-ai` (Core + app) or `teknik-site` (site). chat.teknik.sh serves `app/` directly.
+   Extension zip: `bash bin/build-extension.sh`.
+5. Commit with the Teknik identity and push to `teknikii/teknik-ai` (public; no secrets, check `git status` for `.env`, `secrets/`, `data/`).
+6. Update this file: decisions log, section 3 state, section 4 gaps, roadmap checkboxes.
+
+## 7. Owner checklist at home
+
+- [ ] Run the PC installer (phase 0 command above). Paste any error to Claude.
+- [ ] Open https://ai.teknik.sh and confirm "home-pc online".
+- [ ] Install Teknik Code CLI and try `teknik-code`.
+- [ ] Load the Chrome extension from `/install/teknik-chrome.zip` (Developer mode, Load unpacked).
+- [ ] Install the web app on the phone (Share, Add to Home Screen).
+- [ ] Decide: Phase 1 to 3 order OK? Editor stack (gpui or Tauri + CodeMirror)?
+
+## 8. Glossary
+
+- **Core:** the server every Teknik app talks to (history, tools, routing). Self-hostable.
+- **Node:** a computer with models (the home PC) connected to a Core by `teknik-node`.
+- **Local mode / own AI:** an app talking straight to a provider with no Core (chat.teknik.sh).
+- **Cowork:** chat mode where the AI can use PC tools inside `~/TeknikWork`, with approval.
+
+## 9. Reference projects (in `/srv/apps/teknik-ai-refs/`)
+
+opencode (MIT), cline (Apache-2.0), aider (Apache-2.0), goose (Apache-2.0), openwork (check), open-webui (branding
+clause, ideas only), LibreChat (MIT), page-assist (MIT), open-interpreter (Apache-2.0), browser-use (MIT),
+continue (Apache-2.0), jan (Apache-2.0, Tauri desktop+mobile reference), llama-swap (MIT, used as is),
+searxng (AGPL, used as is in Docker), zed (GPL, reference only; gpui Apache-2.0).
+Rule: copy only from MIT/Apache code and keep notices; GPL/AGPL and Open WebUI are for ideas only.

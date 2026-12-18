@@ -1,5 +1,7 @@
 # Teknik AI
 
+**Start here:** [docs/PLAN.md](docs/PLAN.md) (vision, decisions, current state, roadmap) and [docs/contracts.md](docs/contracts.md) (the API).
+
 One core, many apps. Teknik Core runs on the cloud server (`https://ai.teknik.sh`) and owns
 history, model routing and (later) tools, memory and permissions. The home PC (RX 6900 XT)
 does the thinking: `teknik-node` on the PC dials OUT to the core, so the PC needs no open ports.
