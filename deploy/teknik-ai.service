@@ -1,0 +1,14 @@
+[Unit]
+Description=Teknik AI Core (model router, history, home PC link) on 127.0.0.1:3400
+After=network-online.target postgresql.service
+
+[Service]
+User=ubuntu
+WorkingDirectory=/srv/apps/teknik-ai
+ExecStart=/usr/bin/node core/server.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
