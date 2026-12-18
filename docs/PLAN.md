@@ -111,6 +111,9 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
   (see `site/deploy/nginx-teknik.sh.proposed` comments). Old page paths 301 to `/`; `/privacy` and `/terms` 301 to lunako.app.
 - **Ports:** Core 3420 (NOT 3400: the old backend's `KO_RUNNER_URL` points at 3400), site 3410, SearXNG 8888.
 - **Cron:** `*/10 * * * * site/bin/sync-repos.sh` refreshes the code browser mirrors.
+- **Backups:** `/etc/cron.d/teknik-ai-backup` runs `/usr/local/sbin/teknik-db-backup.sh` (copy of `ops/teknik-db-backup.sh`) every 6 h:
+  `pg_dump teknik_ai` + `data/files` tarball into `/srv/backups/teknik-ai/` (root only, 7 days, daily after day 1).
+  Restore: `zcat db-<stamp>.sql.gz | sudo -u postgres psql teknik_ai` (into an emptied db) and untar files into `data/`.
 - **Reference clones:** `/srv/apps/teknik-ai-refs/` (15 projects, licenses in its README). Not part of the product.
 - **Gotcha:** never `pkill -f <pattern>` when the pattern appears in the same shell command; it kills the shell.
 
@@ -131,7 +134,7 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
 | G9 | Installers bake in `https://ai.teknik.sh` when served by the owner's Core | public visitors must use their own Core URL | Phase 3 (installers parameterized) |
 | G10 | Owner web password is short | brute force risk (throttled 10/15 min/IP) | Phase 8: passkeys / 2FA |
 | G11 | Revoking a node token does not drop a live connection | stale access until reconnect | Phase 8 |
-| G12 | No backups for `teknik_ai` DB and `data/files` | data loss | Phase 8: add to the existing pg_dump routine |
+| G12 | ~~No backups~~ DONE 2026-12-18: 6-hourly pg_dump + files, 7 days | offsite copy still paused with the rest | resume with the offsite backup |
 | G13 | Chrome on public sites asks "allow local network access" for localhost AI | confusing first run | Setup screen explains it; add a help page |
 | G14 | Teknik Code CLI is OpenCode + config, history not shared with Core | not one ecosystem yet | Phase 5 |
 | G15 | iOS native needs an Apple Developer account ($99/yr) | iPhone = installed web app for now | Phase 7 |
