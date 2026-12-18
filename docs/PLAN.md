@@ -52,6 +52,8 @@ opposite: one repo, one API, one install, one set of apps that share history, me
 | 2026-12-18 | teknik.sh gets a **GitHub-style code browser** on the site itself, not just GitHub links. |
 | 2026-12-18 | Repo `teknikii/teknik-ai` made **public**. |
 | 2026-12-18 | **Direction: BYO AI for everyone, self-hostable, one non-fragmented ecosystem.** |
+| 2026-12-18 | **Teknik Code approved:** desktop editor on **Tauri 2 + CodeMirror 6** (docs/code-editor.md), terminal agent = **OpenCode + our MIT plugin** (docs/code-cli.md), not a fork. |
+| 2026-12-18 | **Go on Phase 4** (MCP, plugins, Projects), **download page** with real builds, **two-factor login** for Core. Android ships as a signed arm64 release APK. |
 | 2026-12-18 | **Logo = the original Teknik logomark** (two interlocking hooks, from the old site's `teknik.svg`), used as a single-color SVG tinted with CSS (`brand/teknik-logo.svg`, `fill="currentColor"`). No white-circle version. App icons: teal mark on the dark Teknik background. Never invent a new mark. |
 
 ---
@@ -184,13 +186,13 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Projects: group chats with shared instructions and files (the feature Claude/ChatGPT have).
 - **Done when:** a third-party MCP server and one example plugin work in App, Chrome and Code without app changes.
 
-### Phase 5: Teknik Code, terminal (fixes G14) [DESIGNED: docs/code-cli.md, OpenCode + our plugin; awaiting owner OK]
+### Phase 5: Teknik Code, terminal (fixes G14) [APPROVED 2026-12-18, in progress]
 - Decide: keep OpenCode (MIT) as a dependency with a Teknik provider + Core session sync, or fork it into
   `packages/code-cli/`. Study `opencode`, `aider`, `cline` in the refs.
 - Conversations created from the terminal appear in the app (source `cli`), same memory and tools.
 - **Done when:** start a task in the terminal, continue it in the app.
 
-### Phase 6: Teknik Code, desktop editor (from scratch, MIT) [DESIGNED: docs/code-editor.md recommends Tauri 2 + CodeMirror 6; awaiting owner OK]
+### Phase 6: Teknik Code, desktop editor (from scratch, MIT) [APPROVED 2026-12-18: Tauri 2 + CodeMirror 6, in progress]
 - Design doc first (`docs/code-editor.md`): stack choice between (a) Rust + `gpui` (Apache-2.0, very fast, steep) and
   (b) Tauri + CodeMirror 6 / Monaco (reuses the app's web stack and providers, faster to ship). Reference: Zed's
   design only, never its code.
