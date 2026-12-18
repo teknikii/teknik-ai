@@ -1,0 +1,95 @@
+// Teknik Core client shared by the side panel and the options page.
+// Talks to the core with an API key (Bearer tk_...). See docs/contracts.md.
+'use strict';
+
+const DEFAULT_CORE = 'https://ai.teknik.sh';
+
+const TeknikApi = {
+  async settings() {
+    const s = await chrome.storage.local.get(['coreUrl', 'apiKey']);
+    return { coreUrl: (s.coreUrl || DEFAULT_CORE).replace(/\/+$/, ''), apiKey: s.apiKey || '' };
+  },
+
+  async saveSettings(coreUrl, apiKey) {
+    await chrome.storage.local.set({ coreUrl: (coreUrl || DEFAULT_CORE).replace(/\/+$/, ''), apiKey });
+  },
+
+  async request(method, path, { body, raw, contentType, signal, settings } = {}) {
+    const s = settings || await this.settings();
+    if (!s.apiKey) throw Object.assign(new Error('No API key set'), { status: 401 });
+    const headers = { authorization: `Bearer ${s.apiKey}` };
+    let payload;
+    if (raw !== undefined) { payload = raw; headers['content-type'] = contentType || 'application/octet-stream'; }
+    else if (body !== undefined) { payload = JSON.stringify(body); headers['content-type'] = 'application/json'; }
+    let res;
+    try {
+      res = await fetch(s.coreUrl + path, { method, headers, body: payload, signal });
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      throw Object.assign(new Error(`Cannot reach ${s.coreUrl}`), { status: 0 });
+    }
+    return res;
+  },
+
+  async json(method, path, opts) {
+    const res = await this.request(method, path, opts);
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* not json */ }
+    if (!res.ok) {
+      const msg = (data && data.error && data.error.message) || `HTTP ${res.status}`;
+      throw Object.assign(new Error(msg), { status: res.status, type: data && data.error && data.error.type });
+    }
+    return data;
+  },
+
+  // Check a core URL + key pair without saving them.
+  async check(coreUrl, apiKey) {
+    return this.json('GET', '/api/me', { settings: { coreUrl: coreUrl.replace(/\/+$/, ''), apiKey } });
+  },
+
+  // POST a message and call onEvent(name, data) for each SSE event. Resolves when the stream ends.
+  async stream(path, body, onEvent, signal) {
+    const res = await this.request('POST', path, { body, signal });
+    if (!res.ok || !(res.headers.get('content-type') || '').includes('event-stream')) {
+      let msg = `HTTP ${res.status}`;
+      try { const j = await res.json(); msg = (j.error && j.error.message) || msg; } catch { /* ignore */ }
+      throw Object.assign(new Error(msg), { status: res.status });
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        let ev = 'message'; const data = [];
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) ev = line.slice(6).trim();
+          else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+        }
+        if (!data.length) continue;
+        let parsed; try { parsed = JSON.parse(data.join('\n')); } catch { continue; }
+        onEvent(ev, parsed);
+      }
+    }
+  },
+
+  // Fetch an authenticated file (an /api/files/<id> url) and return a blob: URL.
+  async fileUrl(url) {
+    if (/^(data:|blob:)/.test(url)) return url;
+    const s = await this.settings();
+    const abs = url.startsWith('/') ? s.coreUrl + url : url;
+    if (!abs.startsWith(s.coreUrl + '/')) return null; // never send the key to another host
+    const res = await this.request('GET', abs.slice(s.coreUrl.length), { settings: s });
+    if (!res.ok) return null;
+    return URL.createObjectURL(await res.blob());
+  },
+};
+
+self.TeknikApi = TeknikApi;
+self.TEKNIK_DEFAULT_CORE = DEFAULT_CORE;

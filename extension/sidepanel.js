@@ -1,0 +1,566 @@
+// Teknik for Chrome: side panel chat.
+// Streams from POST /api/conversations/:id/messages (docs/contracts.md section 4).
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+
+const PAGE_OPEN = '[Page context]\n';
+const PAGE_CLOSE = '\n[/Page context]\n\n';
+const MODELS = [
+  { id: 'teknik', label: 'Teknik' },
+  { id: 'teknik-fast', label: 'Fast' },
+  { id: 'teknik-code', label: 'Code' },
+];
+const TOOL_LABELS = {
+  web_search: 'Web search', fetch_url: 'Read web page', remember: 'Remember', recall: 'Recall',
+  generate_image: 'Make image', pc_shell: 'Run command on PC', pc_read_file: 'Read file on PC',
+  pc_write_file: 'Write file on PC', pc_list_dir: 'List folder on PC',
+};
+
+const state = {
+  convId: null,
+  busy: false,
+  abort: null,
+  usePage: false,
+  attachments: [], // {id, url, preview, name}
+  model: 'teknik',
+};
+
+// The tab Teknik should read. In the real side panel that is the active tab of this window.
+// ?tab=<id> pins a tab (used by the automated test, which opens this page as a normal tab).
+async function targetTab() {
+  const pinned = new URLSearchParams(location.search).get('tab');
+  if (pinned) return chrome.tabs.get(Number(pinned));
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  return tab;
+}
+
+// Ask for site access. Must be called first thing in a click handler (needs the user gesture).
+function requestSiteAccess() {
+  try { return chrome.permissions.request({ origins: ['<all_urls>'] }).catch(() => false); } catch { return Promise.resolve(false); }
+}
+
+async function readPage(tabId) {
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => ({
+      title: document.title,
+      url: location.href,
+      selection: String(window.getSelection() || '').slice(0, 5000),
+      text: (document.body ? document.body.innerText : '').replace(/\n{3,}/g, '\n\n').slice(0, 20000),
+    }),
+  });
+  if (!res || !res.result) throw new Error('Could not read this page.');
+  return res.result;
+}
+
+function pageContext(page) {
+  const lines = [`Title: ${page.title || ''}`, `URL: ${page.url || ''}`];
+  if (page.selection) lines.push(`Selected text:\n${page.selection}`);
+  lines.push(`Page text:\n${page.text || ''}`);
+  return PAGE_OPEN + lines.join('\n') + PAGE_CLOSE;
+}
+
+// ---------- markdown ----------
+function renderMarkdown(target, text) {
+  const html = DOMPurify.sanitize(marked.parse(text || '', { breaks: true, gfm: true }));
+  target.innerHTML = html;
+  target.querySelectorAll('a').forEach((a) => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
+  target.querySelectorAll('pre').forEach((pre) => {
+    const b = el('button', 'copy', 'Copy');
+    b.addEventListener('click', () => {
+      navigator.clipboard.writeText(pre.querySelector('code') ? pre.querySelector('code').innerText : pre.innerText);
+      b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1200);
+    });
+    pre.appendChild(b);
+  });
+}
+
+async function setAuthImage(img, url) {
+  try { const u = await TeknikApi.fileUrl(url); if (u) img.src = u; } catch { /* leave blank */ }
+}
+
+// ---------- message rendering ----------
+function scrollDown(force) {
+  const m = $('messages');
+  if (force || m.scrollHeight - m.scrollTop - m.clientHeight < 120) m.scrollTop = m.scrollHeight;
+}
+
+function hideWelcome() { const w = $('welcome'); if (w) w.remove(); }
+
+function renderUser(content) {
+  hideWelcome();
+  const wrap = el('div', 'msg user');
+  let text = '';
+  const images = [];
+  if (typeof content === 'string') text = content;
+  else if (Array.isArray(content)) {
+    for (const p of content) {
+      if (p.type === 'text') text += (text ? '\n' : '') + p.text;
+      else if (p.type === 'image_url' && p.image_url) images.push(p.image_url.url);
+    }
+  }
+  if (text.startsWith(PAGE_OPEN) && text.includes(PAGE_CLOSE)) {
+    const idx = text.indexOf(PAGE_CLOSE);
+    const ctx = text.slice(PAGE_OPEN.length, idx);
+    text = text.slice(idx + PAGE_CLOSE.length);
+    const title = (ctx.match(/^Title: (.*)$/m) || [])[1] || 'this page';
+    const d = el('details', 'ctx');
+    d.appendChild(el('summary', '', `With page: ${title}`));
+    d.appendChild(el('pre', '', ctx));
+    wrap.appendChild(d);
+  }
+  if (text) wrap.appendChild(el('div', 'bubble', text));
+  if (images.length) {
+    const row = el('div', 'imgs');
+    for (const u of images) { const img = el('img'); img.alt = 'attached image'; setAuthImage(img, u); row.appendChild(img); }
+    wrap.appendChild(row);
+  }
+  $('messages').appendChild(wrap);
+  scrollDown(true);
+}
+
+// An assistant turn: an ordered list of reasoning, text and tool blocks.
+class AssistantTurn {
+  constructor() {
+    hideWelcome();
+    this.root = el('div', 'msg assistant');
+    $('messages').appendChild(this.root);
+    this.text = null; this.textBuf = '';
+    this.reason = null; this.reasonBuf = '';
+    this.tools = new Map();
+    this.pendingRender = false;
+  }
+  reasoning(t) {
+    if (this.text && !this.textBuf) { this.text.remove(); this.text = null; }
+    if (!this.reason) {
+      this.reason = el('details', 'reasoning');
+      this.reason.appendChild(el('summary', '', 'Thinking'));
+      this.reasonBody = el('div', 'r');
+      this.reason.appendChild(this.reasonBody);
+      this.root.appendChild(this.reason);
+      this.reasonBuf = '';
+    }
+    this.reasonBuf += t;
+    this.reasonBody.textContent = this.reasonBuf;
+    scrollDown();
+  }
+  delta(t) {
+    this.reason = null;
+    if (!this.text) { this.text = el('div', 'md cursor'); this.root.appendChild(this.text); this.textBuf = ''; }
+    this.textBuf += t;
+    if (!this.pendingRender) {
+      this.pendingRender = true;
+      requestAnimationFrame(() => { this.pendingRender = false; if (this.text) { renderMarkdown(this.text, this.textBuf); this.text.classList.add('cursor'); } scrollDown(); });
+    }
+  }
+  setText(t) { this.delta(''); this.textBuf = t; renderMarkdown(this.text, t); }
+  closeText() {
+    if (this.text && !this.textBuf) this.text.remove();
+    else if (this.text) { renderMarkdown(this.text, this.textBuf); this.text.classList.remove('cursor'); }
+    this.text = null; this.reason = null;
+  }
+  tool(callId, name, args) {
+    this.closeText();
+    let t = this.tools.get(callId);
+    if (t) return t;
+    const box = el('div', 'tool');
+    const head = el('div', 'head');
+    head.appendChild(el('span', 'name', TOOL_LABELS[name] || name));
+    const st = el('span', 'state', 'Running');
+    head.appendChild(st);
+    box.appendChild(head);
+    const a = summarizeArgs(name, args);
+    if (a) box.appendChild(el('div', 'args', a));
+    this.root.appendChild(box);
+    t = { box, st, name };
+    this.tools.set(callId, t);
+    scrollDown();
+    return t;
+  }
+  approval(callId, name, args, onAnswer) {
+    const t = this.tool(callId, name, args);
+    t.box.classList.add('pending-approval');
+    t.st.textContent = 'Needs your OK';
+    const row = el('div', 'approve');
+    const yes = el('button', 'primary', 'Allow');
+    const no = el('button', '', 'Deny');
+    row.append(yes, no);
+    t.box.appendChild(row);
+    const answer = async (approve) => {
+      yes.disabled = true; no.disabled = true;
+      try {
+        await onAnswer(approve);
+        row.replaceWith(el('div', 'small muted', approve ? 'Allowed' : 'Denied'));
+        t.box.classList.remove('pending-approval');
+        // The result may already have arrived while this answer was in flight.
+        if (!t.box.classList.contains('ok') && !t.box.classList.contains('fail')) t.st.textContent = approve ? 'Running' : 'Denied';
+      } catch (e) {
+        yes.disabled = false; no.disabled = false;
+        t.st.textContent = `Could not send answer: ${e.message}`;
+      }
+    };
+    yes.addEventListener('click', () => answer(true));
+    no.addEventListener('click', () => answer(false));
+    scrollDown(true);
+  }
+  toolResult(callId, name, ok, result, file) {
+    const t = this.tool(callId, name, {});
+    t.box.classList.remove('pending-approval');
+    t.box.classList.add(ok ? 'ok' : 'fail');
+    t.st.textContent = ok ? 'Done' : 'Failed';
+    const old = t.box.querySelector('.approve'); if (old) old.remove();
+    if (result) {
+      const d = el('details');
+      d.appendChild(el('summary', 'small muted', 'Result'));
+      d.appendChild(el('pre', '', String(result)));
+      t.box.appendChild(d);
+    }
+    if (file && file.url) { const img = el('img'); img.alt = 'tool image'; setAuthImage(img, file.url); t.box.appendChild(img); }
+    scrollDown();
+  }
+  error(msg) { this.closeText(); this.root.appendChild(el('div', 'error-line', msg)); scrollDown(true); }
+  finish() { this.closeText(); }
+}
+
+function summarizeArgs(name, args) {
+  if (!args || typeof args !== 'object') return '';
+  if (args.query) return args.query;
+  if (args.url) return args.url;
+  if (args.command) return args.command;
+  if (args.prompt) return args.prompt;
+  if (args.path) return args.path;
+  if (args.text) return args.text;
+  const s = JSON.stringify(args);
+  return s === '{}' ? '' : s.slice(0, 300);
+}
+
+function renderHistory(conv) {
+  $('messages').innerHTML = '';
+  let turn = null;
+  for (const m of conv.messages || []) {
+    if (m.role === 'user') { turn = null; renderUser(m.content); continue; }
+    if (m.role === 'assistant') {
+      if (!turn) turn = new AssistantTurn();
+      if (m.reasoning) { turn.reasoning(m.reasoning); turn.reason = null; }
+      const text = typeof m.content === 'string' ? m.content : '';
+      if (text) { turn.setText(text); turn.closeText(); }
+      for (const c of m.tool_calls || []) turn.tool(c.id, c.name, c.arguments);
+      if (m.partial) turn.root.appendChild(el('div', 'small muted', 'Stopped early'));
+      continue;
+    }
+    if (m.role === 'tool' && turn) {
+      let text = ''; let file = null;
+      if (typeof m.content === 'string') text = m.content;
+      else if (Array.isArray(m.content)) {
+        for (const p of m.content) {
+          if (p.type === 'text') text += p.text;
+          else if (p.type === 'image_url') file = { url: p.image_url.url };
+        }
+      }
+      turn.toolResult(m.tool_call_id, m.name, true, text, file);
+      const t = turn.tools.get(m.tool_call_id); if (t) t.st.textContent = 'Done';
+    }
+  }
+  if (!(conv.messages || []).length) showWelcome();
+  scrollDown(true);
+}
+
+function showWelcome() {
+  $('messages').innerHTML = `
+    <div class="welcome" id="welcome">
+      <h2>Ask about anything</h2>
+      <div>Turn on <b>Use this page</b> to ask about the tab you are on, or add a <b>Screenshot</b> so Teknik can see it.</div>
+    </div>`;
+}
+
+// ---------- attachments + toggles ----------
+function renderAttachments() {
+  const row = $('attach-row');
+  row.innerHTML = '';
+  if (state.usePage) {
+    const c = el('span', 'chip');
+    c.appendChild(el('span', '', 'This page will be sent'));
+    const x = el('button', '', 'x'); x.title = 'Remove';
+    x.addEventListener('click', () => setUsePage(false));
+    c.appendChild(x);
+    row.appendChild(c);
+  }
+  state.attachments.forEach((a, i) => {
+    const c = el('span', 'chip');
+    const img = el('img'); img.src = a.preview; img.alt = '';
+    c.appendChild(img);
+    c.appendChild(el('span', '', a.name));
+    const x = el('button', '', 'x'); x.title = 'Remove';
+    x.addEventListener('click', () => { state.attachments.splice(i, 1); renderAttachments(); });
+    c.appendChild(x);
+    row.appendChild(c);
+  });
+}
+
+function setUsePage(on) {
+  state.usePage = on;
+  $('btn-page').classList.toggle('on', on);
+  renderAttachments();
+}
+
+async function takeScreenshot() {
+  const access = requestSiteAccess();
+  const btn = $('btn-shot');
+  btn.disabled = true;
+  try {
+    await access;
+    const tab = await targetTab();
+    if (!tab) throw new Error('No tab to capture.');
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    const blob = await (await fetch(dataUrl)).blob();
+    const f = await TeknikApi.json('POST', '/api/files?name=screenshot.png', { raw: blob, contentType: 'image/png' });
+    state.attachments.push({ id: f.id, url: f.url, preview: dataUrl, name: 'Screenshot' });
+    renderAttachments();
+  } catch (e) {
+    flash(`Screenshot failed: ${e.message}`);
+  } finally { btn.disabled = false; }
+}
+
+function flash(msg) {
+  const t = new AssistantTurn();
+  t.error(msg);
+}
+
+// ---------- sending ----------
+function setBusy(b) {
+  state.busy = b;
+  $('btn-send').classList.toggle('hidden', b);
+  $('btn-stop').classList.toggle('hidden', !b);
+  $('input').disabled = false;
+}
+
+async function ensureConversation() {
+  if (state.convId) return state.convId;
+  const c = await TeknikApi.json('POST', '/api/conversations', { body: { source: 'chrome', model: state.model } });
+  state.convId = c.id;
+  return c.id;
+}
+
+async function send({ text, page } = {}) {
+  if (state.busy) return;
+  const typed = text !== undefined ? text : $('input').value.trim();
+  if (!typed && !state.attachments.length && !state.usePage && !page) return;
+  setBusy(true);
+  let body = typed;
+  try {
+    if (!page && state.usePage) {
+      const tab = await targetTab();
+      if (!tab) throw new Error('No tab to read.');
+      page = await readPage(tab.id);
+    }
+  } catch (e) {
+    setBusy(false);
+    flash(`Could not read the page: ${/permission|Cannot access/i.test(e.message) ? 'Chrome blocked access to this page.' : e.message}`);
+    return;
+  }
+  if (page) body = pageContext(page) + (typed || 'Summarize this page.');
+  let content = body;
+  if (state.attachments.length) {
+    content = [{ type: 'text', text: body || 'What is in this image?' }];
+    for (const a of state.attachments) content.push({ type: 'image_url', image_url: { url: a.url } });
+  }
+
+  $('input').value = ''; autoGrow();
+  const sentAttachments = state.attachments;
+  state.attachments = [];
+  setUsePage(false);
+  renderUser(content);
+  const turn = new AssistantTurn();
+  turn.delta('');
+
+  const ac = new AbortController();
+  state.abort = ac;
+  let convId;
+  try {
+    convId = await ensureConversation();
+    await TeknikApi.stream(`/api/conversations/${convId}/messages`, { content, model: state.model, stream: true }, (ev, d) => {
+      switch (ev) {
+        case 'reasoning': turn.reasoning(d.text || ''); break;
+        case 'delta': turn.delta(d.text || ''); break;
+        case 'tool_call': turn.tool(d.call_id, d.name, d.arguments); break;
+        case 'approval_required':
+          turn.approval(d.call_id, d.name, d.arguments, (approve) =>
+            TeknikApi.json('POST', `/api/conversations/${convId}/approvals`, { body: { call_id: d.call_id, approve } }));
+          break;
+        case 'tool_result': turn.toolResult(d.call_id, d.name, d.ok, d.result, d.file); break;
+        case 'error': turn.error(d.message || 'Something went wrong.'); break;
+        case 'done': turn.finish(); break;
+        default: break;
+      }
+    }, ac.signal);
+    turn.finish();
+  } catch (e) {
+    if (e.name === 'AbortError') { turn.finish(); turn.root.appendChild(el('div', 'small muted', 'Stopped')); }
+    else {
+      turn.error(e.status === 401 ? 'Your API key was not accepted. Open Settings to update it.' : e.message);
+      if (!convId) { state.attachments = sentAttachments; renderAttachments(); }
+    }
+  } finally {
+    state.abort = null;
+    setBusy(false);
+    loadRecent();
+  }
+}
+
+// ---------- recent chats ----------
+async function loadRecent() {
+  const nav = $('recent');
+  try {
+    const r = await TeknikApi.json('GET', '/api/conversations?limit=50');
+    const mine = (r.data || []).filter((c) => c.source === 'chrome').slice(0, 10);
+    nav.innerHTML = '';
+    if (!mine.length) { nav.appendChild(el('div', 'empty small muted', 'No chats from Chrome yet.')); return; }
+    for (const c of mine) {
+      const b = el('button', 'item' + (c.id === state.convId ? ' active' : ''), c.title || 'New chat');
+      b.title = c.title || '';
+      b.addEventListener('click', () => openConversation(c.id));
+      nav.appendChild(b);
+    }
+  } catch { /* status dot shows connection problems */ }
+}
+
+async function openConversation(id) {
+  if (state.busy) return;
+  try {
+    const conv = await TeknikApi.json('GET', `/api/conversations/${id}`);
+    state.convId = conv.id;
+    renderHistory(conv);
+    $('recent').classList.add('hidden');
+    loadRecent();
+  } catch (e) { flash(`Could not open that chat: ${e.message}`); }
+}
+
+function newChat() {
+  if (state.abort) state.abort.abort();
+  state.convId = null;
+  state.attachments = [];
+  setUsePage(false);
+  $('recent').classList.add('hidden');
+  showWelcome();
+  $('input').focus();
+  loadRecent();
+}
+
+// ---------- status + models ----------
+async function refreshStatus() {
+  const dot = $('status-dot'); const label = $('status-label');
+  try {
+    const s = await TeknikApi.json('GET', '/api/status');
+    const online = (s.nodes || []).length > 0;
+    dot.className = 'dot ' + (online ? 'online' : 'offline');
+    dot.title = online ? `Home PC online (${s.nodes.map((n) => n.name).join(', ')})` : 'Home PC offline';
+    label.textContent = online ? '' : 'PC offline';
+    const avail = Object.fromEntries((s.models || []).map((m) => [m.id, m.available]));
+    const sel = $('model');
+    const cur = state.model;
+    sel.innerHTML = '';
+    for (const m of MODELS) {
+      const o = el('option', '', m.label + (avail[m.id] ? '' : ' (offline)'));
+      o.value = m.id;
+      sel.appendChild(o);
+    }
+    sel.value = cur;
+  } catch (e) {
+    dot.className = 'dot offline';
+    dot.title = e.status === 401 ? 'API key not accepted' : 'Cannot reach Teknik';
+    label.textContent = e.status === 401 ? 'Key rejected' : 'No connection';
+  }
+}
+
+function fillModelsOffline() {
+  const sel = $('model');
+  sel.innerHTML = '';
+  for (const m of MODELS) { const o = el('option', '', m.label); o.value = m.id; sel.appendChild(o); }
+  sel.value = state.model;
+}
+
+// ---------- context menu hand-off ----------
+async function takePending() {
+  const { pending } = await chrome.storage.session.get('pending');
+  if (!pending) return;
+  await chrome.storage.session.remove('pending');
+  if (Date.now() - pending.id > 120000) return;
+  if (pending.type === 'selection') {
+    const quote = (pending.selection || '').split('\n').map((l) => `> ${l}`).join('\n');
+    $('input').value = `About this selection from "${pending.title}":\n${quote}\n\n`;
+    autoGrow();
+    $('input').focus();
+    $('input').setSelectionRange($('input').value.length, $('input').value.length);
+  } else if (pending.type === 'summarize') {
+    if (pending.error || !pending.page) { flash(pending.error || 'Could not read the page.'); return; }
+    newChat();
+    send({ text: 'Summarize this page.', page: pending.page });
+  }
+}
+
+// ---------- wiring ----------
+function autoGrow() {
+  const t = $('input');
+  t.style.height = 'auto';
+  t.style.height = Math.min(t.scrollHeight, 180) + 'px';
+}
+
+async function showSetup(show) {
+  $('setup').classList.toggle('hidden', !show);
+  $('messages').classList.toggle('hidden', show);
+  $('composer').classList.toggle('hidden', show);
+  $('recent').classList.add('hidden');
+  if (show) {
+    renderSetup($('setup'), {
+      onSaved: () => setTimeout(() => { showSetup(false); startConnected(); }, 500),
+    });
+  }
+}
+
+async function init() {
+  const saved = await chrome.storage.local.get('model');
+  if (saved.model) state.model = saved.model;
+  fillModelsOffline();
+
+  $('btn-send').addEventListener('click', () => send());
+  $('btn-stop').addEventListener('click', () => { if (state.abort) state.abort.abort(); });
+  $('btn-new').addEventListener('click', newChat);
+  $('btn-history').addEventListener('click', () => { $('recent').classList.toggle('hidden'); loadRecent(); });
+  $('btn-settings').addEventListener('click', () => showSetup($('setup').classList.contains('hidden')));
+  $('btn-page').addEventListener('click', () => {
+    if (state.usePage) { setUsePage(false); return; }
+    requestSiteAccess();
+    setUsePage(true);
+  });
+  $('btn-shot').addEventListener('click', takeScreenshot);
+  $('model').addEventListener('change', (e) => { state.model = e.target.value; chrome.storage.local.set({ model: state.model }); });
+  $('input').addEventListener('input', autoGrow);
+  $('input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'session' && changes.pending && changes.pending.newValue) takePending();
+    if (area === 'local' && (changes.apiKey || changes.coreUrl)) { refreshStatus(); loadRecent(); }
+  });
+
+  const s = await TeknikApi.settings();
+  if (!s.apiKey) { showSetup(true); return; }
+  startConnected();
+}
+
+let started = false;
+function startConnected() {
+  refreshStatus();
+  loadRecent();
+  takePending();
+  $('input').focus();
+  if (started) return;
+  started = true;
+  setInterval(refreshStatus, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStatus(); });
+}
+
+init();

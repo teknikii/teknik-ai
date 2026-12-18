@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Teknik</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="title">
+        <span class="mark"><img src="icons/icon32.png" alt=""></span>
+        <span>Teknik</span>
+        <span class="dot" id="status-dot" title="Checking home PC"></span>
+        <span class="status-label" id="status-label"></span>
+      </div>
+      <button class="ghost" id="btn-history" title="Recent chats">Chats</button>
+      <button class="ghost" id="btn-new" title="New chat">New</button>
+      <button class="ghost" id="btn-settings" title="Settings">Settings</button>
+    </header>
+
+    <div id="setup" class="hidden"></div>
+
+    <nav class="recent hidden" id="recent"></nav>
+
+    <main class="messages" id="messages">
+      <div class="welcome" id="welcome">
+        <h2>Ask about anything</h2>
+        <div>Turn on <b>Use this page</b> to ask about the tab you are on, or add a <b>Screenshot</b> so Teknik can see it.</div>
+      </div>
+    </main>
+
+    <footer class="composer" id="composer">
+      <div class="attach-row" id="attach-row"></div>
+      <textarea id="input" rows="2" placeholder="Message Teknik"></textarea>
+      <div class="tools-row">
+        <button id="btn-page" title="Send this page's text with your message">Use this page</button>
+        <button id="btn-shot" title="Attach a screenshot of the visible tab">Screenshot</button>
+        <span class="spacer"></span>
+        <select id="model" title="Model"></select>
+        <button class="primary" id="btn-send">Send</button>
+        <button class="hidden" id="btn-stop">Stop</button>
+      </div>
+    </footer>
+  </div>
+  <script src="vendor/marked.min.js"></script>
+  <script src="vendor/purify.min.js"></script>
+  <script src="lib/api.js"></script>
+  <script src="lib/setup.js"></script>
+  <script src="sidepanel.js"></script>
+</body>
+</html>
