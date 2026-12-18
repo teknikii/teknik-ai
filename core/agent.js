@@ -91,10 +91,10 @@ async function readError(up) {
 
 async function saveMessage(convId, m) {
   const r = await db.query(
-    `INSERT INTO messages (conversation_id, role, content, reasoning, model, usage, partial, tool_calls, tool_call_id, name)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+    `INSERT INTO messages (conversation_id, role, content, reasoning, model, usage, partial, tool_calls, tool_call_id, name, ok)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
     [convId, m.role, JSON.stringify(m.content ?? ''), m.reasoning || null, m.model || null, m.usage || null, !!m.partial,
-      m.tool_calls ? JSON.stringify(m.tool_calls) : null, m.tool_call_id || null, m.name || null]);
+      m.tool_calls ? JSON.stringify(m.tool_calls) : null, m.tool_call_id || null, m.name || null, m.ok === undefined ? null : !!m.ok]);
   return r.rows[0].id;
 }
 
@@ -183,7 +183,7 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
       emit('tool_result', ev);
       toolEvents.push({ ...ev, arguments: call.arguments });
       const content = result.file ? [{ type: 'text', text: result.result }, { type: 'image_url', image_url: { url: result.file.url } }] : result.result;
-      await saveMessage(conv.id, { role: 'tool', content, tool_call_id: call.id, name: call.name });
+      await saveMessage(conv.id, { role: 'tool', content, tool_call_id: call.id, name: call.name, ok: result.ok });
       messages.push({ role: 'tool', tool_call_id: call.id, content: result.result });
       if (signal && signal.aborted) break;
     }

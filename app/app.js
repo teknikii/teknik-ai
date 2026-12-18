@@ -1,0 +1,580 @@
+// Teknik App: entry point.
+import { api, streamMessage, setUnauthorizedHandler } from './js/api.js';
+import { el, ICONS, TurnView, renderUserMessage, renderStored } from './js/render.js';
+import { Recorder, toWav16k } from './js/voice.js';
+import { Settings } from './js/settings.js';
+
+const $ = (sel) => document.querySelector(sel);
+const coarse = matchMedia('(pointer: coarse)').matches;
+
+const state = {
+  status: null,
+  settings: null,
+  conversations: [],
+  conv: null,            // current conversation object (without messages)
+  draftModel: null,      // model for a chat not created yet
+  draftMode: 'chat',
+  streaming: null,       // {controller, turn}
+  attachments: [],       // {id?, url?, file, preview, uploading, failed}
+  search: '',
+  audio: null,
+};
+
+const ui = {
+  boot: $('#boot'), login: $('#login'), shell: $('#shell'),
+  convList: $('#conv-list'), search: $('#search'), thread: $('#thread'), scroll: $('#thread-scroll'),
+  input: $('#input'), send: $('#send-btn'), composer: $('#composer'), attachments: $('#attachments'),
+  fileInput: $('#file-input'), attach: $('#attach-btn'), mic: $('#mic-btn'), rec: $('#rec-indicator'), recTime: $('#rec-time'),
+  modelSelect: $('#model-select'), modeButtons: [...document.querySelectorAll('.mode-switch [data-mode]')],
+  title: $('#topbar-title'), banner: $('#cowork-banner'), bannerText: $('#cowork-text'),
+  pill: $('#status-pill'), jump: $('#jump-bottom'), drop: $('#drop-overlay'), scrim: $('#scrim'),
+};
+
+/* ---------- toasts ---------- */
+function toast(message, kind = '') {
+  const t = el('div', { class: `toast ${kind}`, text: message });
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), kind === 'error' ? 5000 : 2600);
+}
+
+/* ---------- auth ---------- */
+setUnauthorizedHandler(() => showLogin());
+
+function showLogin() {
+  stopStreaming();
+  ui.boot.hidden = true; ui.shell.hidden = true; ui.login.hidden = false;
+  setTimeout(() => $('#login-password').focus(), 50);
+}
+
+$('#login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pw = $('#login-password').value;
+  const err = $('#login-error');
+  const btn = e.submitter || e.target.querySelector('button[type="submit"]');
+  err.hidden = true; btn.disabled = true;
+  try {
+    await api.login(pw);
+    $('#login-password').value = '';
+    ui.login.hidden = true;
+    await startApp();
+  } catch (ex) {
+    err.textContent = ex.status === 429 ? 'Too many tries. Wait a few minutes and try again.' : (ex.status === 401 ? 'That password is not right.' : ex.message);
+    err.hidden = false;
+  } finally { btn.disabled = false; }
+});
+
+/* ---------- status ---------- */
+let statusTimer = null;
+async function refreshStatus() {
+  try {
+    state.status = await api.status();
+  } catch (e) {
+    if (e.status === 401) return;
+    state.status = state.status ? { ...state.status, nodes: [], offlineCore: true } : { nodes: [], models: [], features: {}, offlineCore: true };
+  }
+  renderStatus();
+}
+
+function renderStatus() {
+  const s = state.status || {};
+  const node = (s.nodes || [])[0];
+  if (s.offlineCore) { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'Server unreachable'; }
+  else if (node) { ui.pill.dataset.state = 'online'; ui.pill.querySelector('.label').textContent = `${node.name} online`; ui.pill.title = `Models: ${(node.models || []).join(', ')}`; }
+  else { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'Home PC offline'; ui.pill.title = 'Start your home PC to chat'; }
+  const f = s.features || {};
+  ui.mic.hidden = !f.voice_in || !Recorder.supported();
+  document.body.classList.toggle('no-tts', !f.voice_out);
+  document.querySelectorAll('.speak-btn').forEach((b) => { b.hidden = !f.voice_out; });
+  renderModelSelect();
+  renderBanner();
+}
+
+function currentModel() { return (state.conv && state.conv.model) || state.draftModel || (state.settings && state.settings.default_model) || (state.status && state.status.default_model) || 'teknik'; }
+function currentMode() { return (state.conv && state.conv.mode) || state.draftMode || 'chat'; }
+
+function renderModelSelect() {
+  const models = (state.status && state.status.models && state.status.models.length) ? state.status.models : [{ id: currentModel(), available: true }];
+  const want = currentModel();
+  ui.modelSelect.replaceChildren();
+  const ids = new Set();
+  for (const m of models) {
+    ids.add(m.id);
+    ui.modelSelect.append(el('option', { value: m.id, text: m.id + (m.available ? '' : ' (offline)'), disabled: !m.available && m.id !== want }));
+  }
+  if (!ids.has(want)) ui.modelSelect.append(el('option', { value: want, text: `${want} (offline)` }));
+  ui.modelSelect.value = want;
+}
+
+function renderBanner() {
+  const mode = currentMode();
+  ui.modeButtons.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === mode)));
+  const show = mode === 'cowork';
+  ui.banner.hidden = !show;
+  if (!show) return;
+  const node = ((state.status && state.status.nodes) || [])[0];
+  const ws = node && node.capabilities && node.capabilities.workspace;
+  ui.banner.classList.toggle('offline', !node);
+  ui.bannerText.replaceChildren();
+  if (!node) ui.bannerText.append('Cowork needs your home PC, and it is offline right now.');
+  else if (ws) ui.bannerText.append('Cowork can use your PC in ', el('code', { text: ws }));
+  else ui.bannerText.append(`Cowork can use ${node.name}.`);
+}
+
+ui.modelSelect.addEventListener('change', async () => {
+  const model = ui.modelSelect.value;
+  if (state.conv) {
+    try { state.conv = { ...state.conv, ...(await api.patch(`/api/conversations/${state.conv.id}`, { model })) }; }
+    catch (e) { toast(e.message, 'error'); }
+  } else state.draftModel = model;
+  renderModelSelect();
+});
+
+ui.modeButtons.forEach((b) => b.addEventListener('click', async () => {
+  const mode = b.dataset.mode;
+  if (mode === currentMode()) return;
+  if (state.conv) {
+    try { state.conv = { ...state.conv, ...(await api.patch(`/api/conversations/${state.conv.id}`, { mode })) }; }
+    catch (e) { toast(e.message, 'error'); return; }
+  } else state.draftMode = mode;
+  renderBanner();
+  toast(mode === 'cowork' ? 'Cowork on: Teknik can use your PC, with your approval' : 'Chat mode');
+}));
+
+/* ---------- conversation list ---------- */
+async function loadConversations() {
+  const q = state.search ? `&q=${encodeURIComponent(state.search)}` : '';
+  try {
+    const r = await api.get(`/api/conversations?limit=100${q}`);
+    state.conversations = r.data || [];
+  } catch (e) { if (e.status !== 401) toast(e.message, 'error'); }
+  renderConversations();
+}
+
+function groupLabel(d) {
+  const now = new Date(); const day = 86400000;
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const t = new Date(d).getTime();
+  if (t >= start) return 'Today';
+  if (t >= start - day) return 'Yesterday';
+  if (t >= start - 7 * day) return 'Previous 7 days';
+  if (t >= start - 30 * day) return 'Previous 30 days';
+  return 'Older';
+}
+
+const SOURCE_LABEL = { cli: 'CLI', chrome: 'Chrome', schedule: 'Scheduled' };
+
+function renderConversations() {
+  ui.convList.replaceChildren();
+  if (!state.conversations.length) {
+    ui.convList.append(el('div', { class: 'conv-empty', text: state.search ? 'No chats match that search.' : 'Your chats will show up here.' }));
+    return;
+  }
+  let last = null;
+  for (const c of state.conversations) {
+    const g = groupLabel(c.updated_at || c.created_at);
+    if (g !== last) { ui.convList.append(el('div', { class: 'conv-group', text: g })); last = g; }
+    const a = el('a', { href: `/c/${c.id}`, title: c.title || 'New chat' }, c.title || 'New chat');
+    if (SOURCE_LABEL[c.source]) a.append(el('span', { class: 'src', text: SOURCE_LABEL[c.source] }));
+    a.addEventListener('click', (e) => { e.preventDefault(); openConversation(c.id); });
+    const menuBtn = el('button', { type: 'button', class: 'icon-btn conv-menu-btn', 'aria-label': `Options for ${c.title || 'chat'}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', html: ICONS.dots });
+    menuBtn.addEventListener('click', (e) => { e.stopPropagation(); openConvMenu(c, menuBtn); });
+    const item = el('div', { class: 'conv-item' + (state.conv && state.conv.id === c.id ? ' active' : ''), 'data-id': c.id }, a, menuBtn);
+    ui.convList.append(item);
+  }
+}
+
+let openMenu = null;
+function closeMenu() { if (openMenu) { openMenu.btn.setAttribute('aria-expanded', 'false'); openMenu.node.remove(); openMenu = null; } }
+document.addEventListener('click', closeMenu);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+
+function openConvMenu(c, btn) {
+  closeMenu();
+  const node = el('div', { class: 'menu', role: 'menu' },
+    el('button', { role: 'menuitem', type: 'button', html: `${ICONS.edit}<span>Rename</span>`, onclick: () => { closeMenu(); startRename(c); } }),
+    el('button', { role: 'menuitem', type: 'button', class: 'danger', html: `${ICONS.trash}<span>Delete</span>`, onclick: () => { closeMenu(); deleteConversation(c); } }));
+  document.body.append(node);
+  const r = btn.getBoundingClientRect();
+  const w = node.offsetWidth; const h = node.offsetHeight;
+  node.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - w - 8))}px`;
+  node.style.top = `${r.bottom + h + 8 > innerHeight ? r.top - h - 4 : r.bottom + 4}px`;
+  btn.setAttribute('aria-expanded', 'true');
+  openMenu = { node, btn };
+  node.addEventListener('click', (e) => e.stopPropagation());
+  node.querySelector('button').focus();
+}
+
+function startRename(c) {
+  const item = ui.convList.querySelector(`.conv-item[data-id="${c.id}"]`);
+  if (!item) return;
+  const input = el('input', { class: 'rename', value: c.title || '', 'aria-label': 'Chat name' });
+  item.replaceChildren(input);
+  input.focus(); input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return; done = true;
+    const title = input.value.trim();
+    if (save && title && title !== c.title) {
+      try { await api.patch(`/api/conversations/${c.id}`, { title }); c.title = title; if (state.conv && state.conv.id === c.id) { state.conv.title = title; setTitle(title); } }
+      catch (e) { toast(e.message, 'error'); }
+    }
+    renderConversations();
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); });
+  input.addEventListener('blur', () => finish(true));
+}
+
+async function deleteConversation(c) {
+  if (!confirm(`Delete "${c.title || 'this chat'}"? This cannot be undone.`)) return;
+  try {
+    await api.del(`/api/conversations/${c.id}`);
+    state.conversations = state.conversations.filter((x) => x.id !== c.id);
+    if (state.conv && state.conv.id === c.id) newChat();
+    renderConversations();
+    toast('Chat deleted');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+let searchTimer = null;
+ui.search.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { state.search = ui.search.value.trim(); loadConversations(); }, 250);
+});
+
+/* ---------- drawer ---------- */
+function setDrawer(open) {
+  ui.shell.classList.toggle('drawer-open', open);
+  ui.scrim.hidden = !open;
+}
+$('#open-drawer').addEventListener('click', () => setDrawer(true));
+$('#close-drawer').addEventListener('click', () => setDrawer(false));
+ui.scrim.addEventListener('click', () => setDrawer(false));
+
+/* ---------- thread ---------- */
+function setTitle(t) { ui.title.textContent = t || 'New chat'; document.title = t ? `${t} - Teknik` : 'Teknik'; }
+
+const SUGGESTIONS = [
+  { title: 'Explain something', text: 'How is Vulkan different from ROCm for running AI models on an AMD GPU?' },
+  { title: 'Write code', text: 'Write a bash script that backs up my home folder to an external drive every night.' },
+  { title: 'Search the web', text: 'What changed in the latest llama.cpp release?' },
+  { title: 'Use my PC', text: 'List the ten biggest files in my workspace and tell me what they are.', mode: 'cowork' },
+];
+
+function renderEmpty() {
+  const chips = el('div', { class: 'chips' });
+  for (const s of SUGGESTIONS) {
+    chips.append(el('button', { type: 'button', class: 'chip', onclick: async () => {
+      if (s.mode && s.mode !== currentMode()) { state.draftMode = s.mode; if (state.conv) await api.patch(`/api/conversations/${state.conv.id}`, { mode: s.mode }).catch(() => {}); renderBanner(); }
+      ui.input.value = s.text; autosize(); updateSend(); ui.input.focus();
+    } }, el('b', { text: s.title }), s.text));
+  }
+  const hour = new Date().getHours();
+  const greet = hour < 5 ? 'Up late?' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  ui.thread.replaceChildren(el('div', { class: 'empty' },
+    el('div', { class: 'empty-mark' }, el('img', { src: '/icons/favicon.svg', alt: '' })),
+    el('h1', { text: greet }),
+    el('p', { text: 'What should we work on?' }),
+    chips));
+}
+
+function makeTurn() {
+  return new TurnView({ onSpeak: speak, onApproval: sendApproval });
+}
+
+function nearBottom() { const s = ui.scroll; return s.scrollHeight - s.scrollTop - s.clientHeight < 120; }
+function scrollToBottom(force = false) { if (force || stick) ui.scroll.scrollTop = ui.scroll.scrollHeight; }
+let stick = true;
+ui.scroll.addEventListener('scroll', () => { stick = nearBottom(); ui.jump.hidden = stick; }, { passive: true });
+ui.jump.addEventListener('click', () => { stick = true; scrollToBottom(true); ui.jump.hidden = true; });
+new ResizeObserver(() => scrollToBottom()).observe(ui.thread);
+
+async function openConversation(id, { push = true } = {}) {
+  stopStreaming();
+  setDrawer(false);
+  if (push && location.pathname !== `/c/${id}`) history.pushState({ id }, '', `/c/${id}`);
+  ui.thread.replaceChildren(el('div', { class: 'empty' }, el('div', { class: 'typing' }, el('span'), el('span'), el('span'))));
+  try {
+    const c = await api.get(`/api/conversations/${id}`);
+    const { messages, ...conv } = c;
+    state.conv = conv;
+    setTitle(conv.title);
+    ui.thread.replaceChildren(...renderStored(messages || [], makeTurn));
+    if (!(messages || []).length) renderEmpty();
+    renderModelSelect(); renderBanner(); renderConversations(); renderStatus();
+    stick = true; scrollToBottom(true);
+  } catch (e) {
+    if (e.status === 404) { toast('That chat no longer exists', 'error'); newChat(); return; }
+    ui.thread.replaceChildren(el('div', { class: 'notice', text: e.message }));
+  }
+  if (!coarse) ui.input.focus();
+}
+
+function newChat({ push = true } = {}) {
+  stopStreaming();
+  state.conv = null; state.draftModel = null; state.draftMode = 'chat';
+  if (push && location.pathname !== '/') history.pushState({}, '', '/');
+  setTitle(null);
+  renderEmpty(); renderModelSelect(); renderBanner(); renderConversations();
+  setDrawer(false);
+  if (!coarse) ui.input.focus();
+}
+$('#new-chat').addEventListener('click', () => newChat());
+document.querySelector('[data-nav="home"]').addEventListener('click', (e) => { e.preventDefault(); newChat(); });
+window.addEventListener('popstate', () => routeFromLocation(false));
+
+function routeFromLocation(push) {
+  const m = location.pathname.match(/^\/c\/([0-9a-f-]{36})\/?$/i);
+  if (m) openConversation(m[1], { push }); else newChat({ push: false });
+}
+
+/* ---------- composer ---------- */
+function autosize() {
+  ui.input.style.height = 'auto';
+  ui.input.style.height = `${Math.min(ui.input.scrollHeight, innerHeight * 0.4)}px`;
+}
+function updateSend() {
+  if (state.streaming) { ui.send.disabled = false; return; }
+  const uploading = state.attachments.some((a) => a.uploading);
+  const has = ui.input.value.trim() || state.attachments.some((a) => a.id);
+  ui.send.disabled = !has || uploading;
+}
+ui.input.addEventListener('input', () => { autosize(); updateSend(); });
+ui.input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse) { e.preventDefault(); if (!ui.send.disabled && !state.streaming) ui.composer.requestSubmit(); }
+});
+ui.composer.addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (state.streaming) { stopStreaming(); return; }
+  sendMessage();
+});
+
+function renderAttachments() {
+  ui.attachments.hidden = !state.attachments.length;
+  ui.attachments.replaceChildren(...state.attachments.map((a) => {
+    const rm = el('button', { type: 'button', 'aria-label': 'Remove image', html: ICONS.close });
+    rm.addEventListener('click', () => { state.attachments = state.attachments.filter((x) => x !== a); URL.revokeObjectURL(a.preview); renderAttachments(); updateSend(); });
+    return el('div', { class: 'att' + (a.uploading ? ' uploading' : '') + (a.failed ? ' failed' : ''), title: a.failed ? 'Upload failed' : (a.file.name || 'image') }, el('img', { src: a.preview, alt: '' }), rm);
+  }));
+}
+
+async function addFiles(files) {
+  const imgs = [...files].filter((f) => f.type && f.type.startsWith('image/'));
+  if (!imgs.length) { if (files.length) toast('Only images can be attached', 'error'); return; }
+  for (const file of imgs) {
+    if (file.size > 25 * 1024 * 1024) { toast(`${file.name || 'Image'} is over 25 MB`, 'error'); continue; }
+    const a = { file, preview: URL.createObjectURL(file), uploading: true };
+    state.attachments.push(a);
+    renderAttachments(); updateSend();
+    api.uploadFile(file).then((r) => { a.id = r.id; a.url = r.url || `/api/files/${r.id}`; })
+      .catch((e) => { a.failed = true; toast(`Upload failed: ${e.message}`, 'error'); })
+      .finally(() => { a.uploading = false; renderAttachments(); updateSend(); });
+  }
+}
+ui.attach.addEventListener('click', () => ui.fileInput.click());
+ui.fileInput.addEventListener('change', () => { addFiles(ui.fileInput.files); ui.fileInput.value = ''; });
+ui.input.addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData && e.clipboardData.files || [])];
+  if (files.some((f) => f.type.startsWith('image/'))) { e.preventDefault(); addFiles(files); }
+});
+let dragDepth = 0;
+const main = document.querySelector('.main');
+main.addEventListener('dragenter', (e) => { if ([...e.dataTransfer.types].includes('Files')) { dragDepth++; ui.drop.hidden = false; } });
+main.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) ui.drop.hidden = true; });
+main.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+main.addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; ui.drop.hidden = true; addFiles(e.dataTransfer.files); });
+
+/* ---------- sending ---------- */
+async function ensureConversation() {
+  if (state.conv) return state.conv;
+  const body = { source: 'app', model: currentModel(), mode: currentMode() };
+  const c = await api.post('/api/conversations', body);
+  state.conv = c;
+  history.pushState({ id: c.id }, '', `/c/${c.id}`);
+  state.conversations.unshift(c);
+  renderConversations();
+  return c;
+}
+
+async function sendMessage(retryContent) {
+  let content = retryContent;
+  if (!content) {
+    const text = ui.input.value.trim();
+    const imgs = state.attachments.filter((a) => a.id);
+    if (!text && !imgs.length) return;
+    content = imgs.length
+      ? [...(text ? [{ type: 'text', text }] : []), ...imgs.map((a) => ({ type: 'image_url', image_url: { url: a.url } }))]
+      : text;
+    ui.input.value = ''; autosize();
+    state.attachments.forEach((a) => URL.revokeObjectURL(a.preview));
+    state.attachments = []; renderAttachments();
+  }
+  let conv;
+  try { conv = await ensureConversation(); } catch (e) { toast(e.message, 'error'); return; }
+
+  if (ui.thread.querySelector('.empty')) ui.thread.replaceChildren();
+  ui.thread.append(renderUserMessage(content));
+  const turn = makeTurn();
+  ui.thread.append(turn.root);
+  turn.showTyping();
+  stick = true; scrollToBottom(true);
+
+  const controller = new AbortController();
+  state.streaming = { controller, turn, convId: conv.id };
+  setStreamingUI(true);
+  let finished = false; let model = currentModel();
+  try {
+    await streamMessage(conv.id, { content, model }, {
+      signal: controller.signal,
+      onEvent: (name, d) => {
+        switch (name) {
+          case 'start': if (d && d.model) model = d.model; break;
+          case 'reasoning': turn.addReasoning(d.text || ''); break;
+          case 'delta': turn.addDelta(d.text || ''); break;
+          case 'tool_call': turn.addToolCall(d); break;
+          case 'approval_required': turn.requireApproval(d); if (!document.hasFocus()) notifyApproval(d); break;
+          case 'tool_result': turn.toolResult(d); break;
+          case 'done':
+            finished = true;
+            if (d && d.content && !turn.fullText() && !turn.tools.size) turn.setText(d.content);
+            turn.finish({ meta: (d && d.model) || model });
+            break;
+          case 'error':
+            finished = true;
+            turn.error(friendlyError(d && d.message), () => { turn.root.remove(); sendMessage(content); });
+            turn.finish({ meta: model });
+            break;
+          default: break;
+        }
+        scrollToBottom();
+      },
+    });
+    if (!finished) { turn.finish({ meta: model }); }
+  } catch (e) {
+    if (e.name === 'AbortError') { turn.note('Stopped.'); turn.finish({ meta: model }); }
+    else { turn.error(friendlyError(e.message, e.type), () => { turn.root.remove(); sendMessage(content); }); turn.finish(); }
+  } finally {
+    state.streaming = null;
+    setStreamingUI(false);
+    renderStatus();
+    refreshAfterSend(conv.id);
+  }
+}
+
+function friendlyError(msg, type) {
+  if (type === 'backend_offline' || /offline/i.test(msg || '')) return 'Your home PC is offline, so Teknik cannot answer right now. Start the PC and try again.';
+  return msg || 'Something went wrong.';
+}
+
+function notifyApproval(d) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try { new Notification('Teknik needs your approval', { body: `Allow ${d.name}?`, icon: '/icons/icon-192.png' }); } catch { /* ignore */ }
+}
+
+async function refreshAfterSend(id) {
+  try {
+    const r = await api.get('/api/conversations?limit=100' + (state.search ? `&q=${encodeURIComponent(state.search)}` : ''));
+    state.conversations = r.data || [];
+    const c = state.conversations.find((x) => x.id === id);
+    if (c && state.conv && state.conv.id === id) { state.conv.title = c.title; setTitle(c.title); }
+    renderConversations();
+  } catch { /* ignore */ }
+}
+
+function setStreamingUI(on) {
+  ui.send.classList.toggle('stop', on);
+  ui.send.setAttribute('aria-label', on ? 'Stop' : 'Send');
+  updateSend();
+}
+
+function stopStreaming() {
+  if (state.streaming) { state.streaming.controller.abort(); state.streaming = null; setStreamingUI(false); }
+}
+
+async function sendApproval(callId, approve) {
+  const id = state.streaming ? state.streaming.convId : state.conv && state.conv.id;
+  try { await api.post(`/api/conversations/${id}/approvals`, { call_id: callId, approve }); }
+  catch (e) { toast(e.message, 'error'); throw e; }
+}
+
+/* ---------- voice ---------- */
+const recorder = new Recorder();
+let recTimer = null;
+ui.mic.addEventListener('click', async () => {
+  if (ui.mic.classList.contains('recording')) {
+    clearInterval(recTimer);
+    ui.mic.classList.remove('recording'); ui.rec.hidden = true;
+    const blob = await recorder.stop();
+    if (!blob || !blob.size) return;
+    ui.mic.disabled = true;
+    const prevPh = ui.input.placeholder; ui.input.placeholder = 'Transcribing';
+    try {
+      const wav = await toWav16k(blob);
+      const r = await api.post('/api/audio/transcribe', wav, { headers: { 'content-type': 'audio/wav' } });
+      const text = (r && r.text || '').trim();
+      if (text) { ui.input.value = ui.input.value ? `${ui.input.value.replace(/\s+$/, '')} ${text}` : text; autosize(); updateSend(); ui.input.focus(); }
+      else toast('No speech heard');
+    } catch (e) { toast(friendlyError(e.message, e.type), 'error'); }
+    finally { ui.mic.disabled = false; ui.input.placeholder = prevPh; }
+    return;
+  }
+  try { await recorder.start(); } catch (e) { toast(e.name === 'NotAllowedError' ? 'Microphone access was blocked' : `Microphone: ${e.message}`, 'error'); return; }
+  ui.mic.classList.add('recording'); ui.mic.setAttribute('aria-label', 'Stop dictation'); ui.rec.hidden = false;
+  const t0 = Date.now();
+  ui.recTime.textContent = '0:00';
+  recTimer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); ui.recTime.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; if (s >= 300) ui.mic.click(); }, 500);
+});
+
+async function speak(text, btn) {
+  if (state.audio) {
+    const same = state.audio.btn === btn;
+    state.audio.el.pause(); state.audio.btn.innerHTML = ICONS.speaker; URL.revokeObjectURL(state.audio.url); state.audio = null;
+    if (same) return;
+  }
+  btn.disabled = true;
+  try {
+    const plain = text.replace(/```[\s\S]*?```/g, ' code block omitted. ').replace(/[#*_`>|]/g, '').slice(0, 4000);
+    const res = await api.post('/api/audio/speech', { text: plain }, { raw: true });
+    const url = URL.createObjectURL(await res.blob());
+    const audio = new Audio(url);
+    state.audio = { el: audio, btn, url };
+    btn.innerHTML = ICONS.stopAudio;
+    audio.addEventListener('ended', () => { btn.innerHTML = ICONS.speaker; URL.revokeObjectURL(url); if (state.audio && state.audio.el === audio) state.audio = null; });
+    await audio.play();
+  } catch (e) { toast(friendlyError(e.message, e.type), 'error'); }
+  finally { btn.disabled = false; }
+}
+
+/* ---------- settings ---------- */
+const settings = new Settings({
+  dialog: $('#settings'), toast,
+  getStatus: () => state.status,
+  onLogout: () => { clearInterval(statusTimer); showLogin(); },
+  onSettingsChanged: (s) => { state.settings = s; renderModelSelect(); },
+  openConversation: (id) => openConversation(id),
+});
+$('#open-settings').addEventListener('click', () => { setDrawer(false); settings.open('general'); });
+
+/* ---------- boot ---------- */
+async function startApp() {
+  ui.boot.hidden = true; ui.login.hidden = true; ui.shell.hidden = false;
+  routeFromLocation(false);
+  await Promise.all([
+    refreshStatus(),
+    loadConversations(),
+    api.get('/api/settings').then((s) => { state.settings = s; renderModelSelect(); }).catch(() => {}),
+  ]);
+  clearInterval(statusTimer);
+  statusTimer = setInterval(refreshStatus, 20000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStatus(); });
+}
+
+async function boot() {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+  try {
+    const me = await api.me();
+    if (me && me.user) { await startApp(); return; }
+  } catch { /* fall through */ }
+  showLogin();
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

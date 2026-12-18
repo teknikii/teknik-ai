@@ -194,6 +194,7 @@ test('tool loop: model calls remember, core runs it, model answers', async () =>
   const full = await call('GET', `/api/conversations/${c.json.id}`);
   assert.deepEqual(full.json.messages.map((m) => m.role), ['user', 'assistant', 'tool', 'assistant']);
   assert.equal(full.json.messages[1].tool_calls[0].name, 'remember');
+  assert.equal(full.json.messages[2].ok, true);
   // the second model call carried the tool call + result in OpenAI shape
   const msgs = seen.model.at(-1).messages;
   assert.equal(msgs.at(-2).tool_calls[0].function.name, 'remember');

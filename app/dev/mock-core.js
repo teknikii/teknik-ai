@@ -1,0 +1,209 @@
+#!/usr/bin/env node
+'use strict';
+// Mock Teknik Core for developing the app without the real backend.
+//   node app/dev/mock-core.js [port]     password: "teknik"
+// Serves app/ statically (SPA fallback) and fakes the contract endpoints in memory.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const ROOT = path.join(__dirname, '..');
+const PORT = Number(process.argv[2] || process.env.PORT || 4455);
+const PASSWORD = 'teknik';
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
+
+const sessions = new Set();
+const db = {
+  conversations: new Map(), messages: new Map(), files: new Map(),
+  memories: [{ id: 1, text: 'Owner runs Linux on a PC with an RX 6900 XT.', created_at: new Date().toISOString() }],
+  keys: [{ id: 1, name: 'owner-main', prefix: 'tk_IjP_dSE', created_at: new Date(Date.now() - 86400000).toISOString(), last_used_at: new Date().toISOString() }],
+  schedules: [{ id: 1, name: 'Morning news', cron: '0 8 * * 1-5', prompt: 'Give me five tech headlines.', model: 'teknik', enabled: true, conversation_id: null, last_run_at: null, last_status: null, next_run_at: new Date(Date.now() + 3600e3).toISOString() }],
+  settings: { instructions: '', auto_approve: [], default_model: 'teknik' },
+  approvals: new Map(),
+};
+let msgId = 1; let keyId = 2; let memId = 2; let schedId = 2;
+const now = () => new Date().toISOString();
+
+// Seed a few conversations so the sidebar has something.
+function seed(title, ago, source = 'app') {
+  const id = crypto.randomUUID();
+  const t = new Date(Date.now() - ago).toISOString();
+  db.conversations.set(id, { id, title, model: 'teknik', system_prompt: null, source, mode: 'chat', tools: [], created_at: t, updated_at: t });
+  db.messages.set(id, [
+    { id: msgId++, role: 'user', content: title, created_at: t },
+    { id: msgId++, role: 'assistant', content: `Here is a short answer about **${title}**.\n\n\`\`\`bash\necho "hello from ${title.split(' ')[0]}"\n\`\`\``, reasoning: 'Thinking about it briefly.', model: 'main', created_at: t },
+  ]);
+}
+seed('Set up llama.cpp with Vulkan', 3600e3);
+seed('Bash backup script', 30 * 3600e3, 'cli');
+seed('Summarize this article', 4 * 86400e3, 'chrome');
+
+const status = (online = true) => ({
+  version: '0.2.0-mock', default_model: 'teknik',
+  nodes: online ? [{ name: 'home-pc', version: '0.2.0', models: ['main', 'fast', 'whisper', 'tts', 'image'], capabilities: { tools: ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir'], workspace: '/home/teknik/TeknikWork', sandbox: 'bwrap' }, connected_at: now(), busy: 0 }] : [],
+  models: [
+    { id: 'teknik', available: online, description: 'Main brain' },
+    { id: 'teknik-code', available: false, description: 'Coding' },
+    { id: 'teknik-fast', available: online, description: 'Fast' },
+  ],
+  features: { voice_in: online, voice_out: online, images: online, pc_tools: online, web_search: true },
+});
+
+function send(res, code, obj, headers = {}) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'content-type': 'application/json', ...headers });
+  res.end(body);
+}
+const err = (res, code, message, type = 'error') => send(res, code, { error: { message, type, code } });
+const readBody = (req) => new Promise((r) => { const c = []; req.on('data', (d) => c.push(d)); req.on('end', () => r(Buffer.concat(c))); });
+const readJson = async (req) => { const b = await readBody(req); try { return b.length ? JSON.parse(b) : {}; } catch { return {}; } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function cookie(req) { const m = (req.headers.cookie || '').match(/tk_session=([^;]+)/); return m && m[1]; }
+
+function sse(res, event, data) { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); }
+
+async function streamReply(req, res, conv, body) {
+  const list = db.messages.get(conv.id);
+  const userMsg = { id: msgId++, role: 'user', content: body.content, created_at: now() };
+  list.push(userMsg);
+  if (!conv.title) conv.title = (typeof body.content === 'string' ? body.content : (body.content.find((p) => p.type === 'text') || {}).text || 'Image chat').slice(0, 60);
+  conv.updated_at = now();
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+  let closed = false; res.on('close', () => { closed = true; });
+  sse(res, 'start', { conversation_id: conv.id, user_message_id: userMsg.id, model: body.model || conv.model, via: 'home-pc' });
+  const text = typeof body.content === 'string' ? body.content : body.content.filter((x) => x.type === 'text').map((x) => x.text).join(' ');
+  for (const w of ['Let me ', 'check what ', 'tools I need.']) { if (closed) return; sse(res, 'reasoning', { text: w }); await sleep(40); }
+
+  const wantsTool = /tool|pc|file|search|image/i.test(text);
+  const toolMsgs = [];
+  if (wantsTool) {
+    const isPc = conv.mode === 'cowork' || /pc|file/i.test(text);
+    const call = isPc
+      ? { call_id: 'call_' + msgId, name: 'pc_shell', arguments: { command: 'du -ah . | sort -rh | head -5' } }
+      : (/image/i.test(text) ? { call_id: 'call_' + msgId, name: 'generate_image', arguments: { prompt: 'a teal fox in the snow' } } : { call_id: 'call_' + msgId, name: 'web_search', arguments: { query: 'llama.cpp release notes' } });
+    const needs = call.name === 'pc_shell' && !db.settings.auto_approve.includes('pc_shell');
+    sse(res, 'tool_call', { ...call, needs_approval: needs });
+    let approved = true;
+    if (needs) {
+      sse(res, 'approval_required', call);
+      approved = await new Promise((resolve) => { db.approvals.set(call.call_id, resolve); setTimeout(() => resolve(false), 600000); res.on('close', () => resolve(false)); });
+      db.approvals.delete(call.call_id);
+      if (closed) return;
+    }
+    await sleep(150);
+    let result; let file;
+    if (!approved) result = 'Denied by the owner.';
+    else if (call.name === 'pc_shell') result = 'exit 0\n4.2G\t.\n3.1G\t./models\n800M\t./videos\n200M\t./photos';
+    else if (call.name === 'generate_image') { result = 'Image created.'; file = { id: 'gen1', url: '/icons/icon-512.png', mime: 'image/png' }; }
+    else result = '1. llama.cpp b13467 - Vulkan fixes\n   https://github.com/ggml-org/llama.cpp/releases\n2. New --n-cpu-moe docs';
+    sse(res, 'tool_result', { call_id: call.call_id, name: call.name, ok: approved, result, file });
+    toolMsgs.push({ id: msgId++, role: 'assistant', content: '', tool_calls: [{ id: call.call_id, name: call.name, arguments: call.arguments }], model: 'main', created_at: now() });
+    toolMsgs.push({ id: msgId++, role: 'tool', tool_call_id: call.call_id, name: call.name, content: file ? [{ type: 'text', text: result }, { type: 'image_url', image_url: { url: file.url } }] : (approved ? result : 'Denied by the owner.'), created_at: now() });
+  }
+  if (/fail/i.test(text)) { sse(res, 'error', { message: 'The model backend crashed (mock).' }); res.end(); return; }
+  const reply = wantsTool
+    ? 'Here is what I found:\n\n| Item | Size |\n|---|---|\n| models | 3.1G |\n| videos | 800M |\n\nWant me to clean anything up?'
+    : `Sure. Here is an example:\n\n\`\`\`python\ndef hello(name):\n    return f"Hello, {name}"\n\nprint(hello("Teknik"))\n\`\`\`\n\nThat prints a greeting. You can also use \`inline code\` and **bold** text.\n\n- One\n- Two\n- Three`;
+  const slow = /slow|long/i.test(text);
+  const parts = reply.match(/.{1,6}/gs);
+  for (const p of parts) { if (closed) break; sse(res, 'delta', { text: p }); await sleep(slow ? 120 : 12); }
+  list.push(...toolMsgs);
+  const final = { id: msgId++, role: 'assistant', content: closed ? reply.slice(0, 40) : reply, reasoning: 'Let me check what tools I need.', model: 'main', partial: closed, usage: { prompt_tokens: 40, completion_tokens: 80 }, created_at: now() };
+  list.push(final);
+  if (closed) return;
+  sse(res, 'done', { message_id: final.id, content: reply, usage: final.usage, partial: false, model: 'main', via: 'home-pc' });
+  res.end();
+}
+
+async function api(req, res, url) {
+  const p = url.pathname; const m = req.method;
+  if (p === '/api/auth/login' && m === 'POST') {
+    const b = await readJson(req);
+    if (b.password !== PASSWORD) return err(res, 401, 'wrong password', 'unauthorized');
+    const sid = crypto.randomBytes(16).toString('hex'); sessions.add(sid);
+    return send(res, 200, { user: { name: 'owner' } }, { 'set-cookie': `tk_session=${sid}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000` });
+  }
+  if (!sessions.has(cookie(req))) return err(res, 401, 'not signed in', 'unauthorized');
+  if (m !== 'GET' && req.headers['x-teknik-app'] !== '1') return err(res, 403, 'missing x-teknik-app header', 'forbidden');
+
+  if (p === '/api/auth/logout') { sessions.delete(cookie(req)); return send(res, 200, { ok: true }, { 'set-cookie': 'tk_session=; Path=/; Max-Age=0' }); }
+  if (p === '/api/me') return send(res, 200, { user: 'owner', via: 'session' });
+  if (p === '/api/status') return send(res, 200, status(!process.env.OFFLINE));
+  if (p === '/api/settings' && m === 'GET') return send(res, 200, db.settings);
+  if (p === '/api/settings' && m === 'PATCH') { Object.assign(db.settings, await readJson(req)); return send(res, 200, db.settings); }
+
+  if (p === '/api/files' && m === 'POST') {
+    const body = await readBody(req); const id = crypto.randomUUID();
+    db.files.set(id, { body, mime: req.headers['content-type'] });
+    return send(res, 201, { id, name: url.searchParams.get('name'), mime: req.headers['content-type'], size: body.length, url: `/api/files/${id}` });
+  }
+  let mm;
+  if ((mm = p.match(/^\/api\/files\/([\w-]+)$/))) { const f = db.files.get(mm[1]); if (!f) return err(res, 404, 'no file'); res.writeHead(200, { 'content-type': f.mime }); return res.end(f.body); }
+
+  if (p === '/api/conversations' && m === 'GET') {
+    const q = (url.searchParams.get('q') || '').toLowerCase();
+    const data = [...db.conversations.values()].filter((c) => !q || (c.title || '').toLowerCase().includes(q)).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    return send(res, 200, { data });
+  }
+  if (p === '/api/conversations' && m === 'POST') {
+    const b = await readJson(req); const id = crypto.randomUUID();
+    const c = { id, title: b.title || null, model: b.model || 'teknik', system_prompt: null, source: b.source || 'api', mode: b.mode || 'chat', tools: [], created_at: now(), updated_at: now() };
+    db.conversations.set(id, c); db.messages.set(id, []);
+    return send(res, 201, c);
+  }
+  if ((mm = p.match(/^\/api\/conversations\/([\w-]+)(\/messages|\/approvals)?$/))) {
+    const c = db.conversations.get(mm[1]);
+    if (!c) return err(res, 404, 'conversation not found', 'not_found');
+    if (!mm[2] && m === 'GET') return send(res, 200, { ...c, messages: db.messages.get(c.id) });
+    if (!mm[2] && m === 'PATCH') { Object.assign(c, await readJson(req)); return send(res, 200, c); }
+    if (!mm[2] && m === 'DELETE') { db.conversations.delete(c.id); return send(res, 200, { deleted: true, id: c.id }); }
+    if (mm[2] === '/approvals') { const b = await readJson(req); const r = db.approvals.get(b.call_id); if (!r) return err(res, 404, 'no pending approval'); r(!!b.approve); return send(res, 200, { ok: true }); }
+    if (mm[2] === '/messages') { if (process.env.OFFLINE) return err(res, 503, 'Your home PC is offline, so no model is available right now.', 'backend_offline'); return streamReply(req, res, c, await readJson(req)); }
+  }
+
+  if (p === '/api/memories' && m === 'GET') return send(res, 200, { data: db.memories });
+  if (p === '/api/memories' && m === 'POST') { const b = await readJson(req); const x = { id: memId++, text: b.text, created_at: now() }; db.memories.unshift(x); return send(res, 201, x); }
+  if ((mm = p.match(/^\/api\/memories\/(\d+)$/)) && m === 'DELETE') { db.memories = db.memories.filter((x) => x.id !== Number(mm[1])); return send(res, 200, { deleted: true }); }
+
+  if (p === '/api/keys' && m === 'GET') return send(res, 200, { data: db.keys });
+  if (p === '/api/keys' && m === 'POST') { const b = await readJson(req); const key = 'tk_' + crypto.randomBytes(24).toString('base64url'); const k = { id: keyId++, name: b.name, prefix: key.slice(0, 10), created_at: now(), last_used_at: null }; db.keys.push(k); return send(res, 201, { id: k.id, name: k.name, key }); }
+  if ((mm = p.match(/^\/api\/keys\/(\d+)$/)) && m === 'DELETE') { db.keys = db.keys.filter((x) => x.id !== Number(mm[1])); return send(res, 200, { revoked: true }); }
+
+  if (p === '/api/schedules' && m === 'GET') return send(res, 200, { data: db.schedules });
+  if (p === '/api/schedules' && m === 'POST') { const b = await readJson(req); const s = { id: schedId++, enabled: true, model: 'teknik', ...b, conversation_id: null, last_run_at: null, last_status: null, next_run_at: new Date(Date.now() + 7200e3).toISOString() }; db.schedules.push(s); return send(res, 201, s); }
+  if ((mm = p.match(/^\/api\/schedules\/(\d+)(\/run)?$/))) {
+    const s = db.schedules.find((x) => x.id === Number(mm[1])); if (!s) return err(res, 404, 'no schedule');
+    if (mm[2]) { s.last_run_at = now(); s.last_status = 'ok'; return send(res, 200, { ok: true }); }
+    if (m === 'PATCH') { Object.assign(s, await readJson(req)); return send(res, 200, s); }
+    if (m === 'DELETE') { db.schedules = db.schedules.filter((x) => x !== s); return send(res, 200, { deleted: true }); }
+  }
+
+  if (p === '/api/audio/transcribe') { const b = await readBody(req); return send(res, 200, { text: b.length > 44 ? 'This is a transcribed test sentence.' : '' }); }
+  if (p === '/api/audio/speech') {
+    // one second of silence as WAV
+    const n = 16000; const buf = Buffer.alloc(44 + n * 2); buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write('WAVEfmt ', 8); buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22); buf.writeUInt32LE(16000, 24); buf.writeUInt32LE(32000, 28); buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34); buf.write('data', 36); buf.writeUInt32LE(n * 2, 40);
+    res.writeHead(200, { 'content-type': 'audio/wav' }); return res.end(buf);
+  }
+  return err(res, 404, `mock: no route ${m} ${p}`, 'not_found');
+}
+
+function serveStatic(req, res, url) {
+  let p = decodeURIComponent(url.pathname);
+  if (p === '/') p = '/index.html';
+  const file = path.join(ROOT, path.normalize(p).replace(/^(\.\.[/\\])+/, ''));
+  if (file.startsWith(ROOT) && !file.includes(`${path.sep}dev${path.sep}`) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
+    return fs.createReadStream(file).pipe(res);
+  }
+  if (path.extname(p)) { res.writeHead(404); return res.end('not found'); }
+  res.writeHead(200, { 'content-type': MIME['.html'] });
+  fs.createReadStream(path.join(ROOT, 'index.html')).pipe(res);
+}
+
+http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://mock');
+  if (url.pathname.startsWith('/api/')) return api(req, res, url).catch((e) => { console.error(e); err(res, 500, e.message); });
+  if (url.pathname.startsWith('/install/')) { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('# mock install file\n'); }
+  serveStatic(req, res, url);
+}).listen(PORT, '127.0.0.1', () => console.log(`mock core on http://127.0.0.1:${PORT}  (password: ${PASSWORD})`));

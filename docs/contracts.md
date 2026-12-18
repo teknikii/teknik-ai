@@ -76,7 +76,7 @@ Message object (as returned in `messages[]`):
 ```json
 { "id":12,"role":"user|assistant|tool","content": "text" | [parts],
   "reasoning":null,"tool_calls":[{"id":"call_1","name":"web_search","arguments":{...}}] | null,
-  "tool_call_id":null,"name":null,"model":"main","usage":{...},"partial":false,"created_at":".." }
+  "tool_call_id":null,"name":null,"ok":null,"model":"main","usage":{...},"partial":false,"created_at":".." }
 ```
 For `role:'tool'` messages: `content` is the result text, `tool_call_id` and `name` are set,
 and if the tool produced an image, `content` is `[{"type":"text","text":".."},{"type":"image_url","image_url":{"url":"/api/files/<id>"}}]`.

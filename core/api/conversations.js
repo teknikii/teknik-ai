@@ -63,7 +63,7 @@ async function get(req, res, { id }) {
   const c = await getConv(req.user, id);
   if (!c) return error(res, 404, 'conversation not found', 'not_found');
   const m = await db.query(
-    'SELECT id, role, content, reasoning, tool_calls, tool_call_id, name, model, usage, partial, created_at FROM messages WHERE conversation_id = $1 ORDER BY id', [id]);
+    'SELECT id, role, content, reasoning, tool_calls, tool_call_id, name, ok, model, usage, partial, created_at FROM messages WHERE conversation_id = $1 ORDER BY id', [id]);
   json(res, 200, { ...withTools(c), messages: m.rows });
 }
 
