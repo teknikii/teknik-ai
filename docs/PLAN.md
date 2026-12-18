@@ -193,7 +193,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Conversations created from the terminal appear in the app (source `cli`), same memory and tools.
 - **Done when:** start a task in the terminal, continue it in the app.
 
-### Phase 6: Teknik Code, desktop editor (from scratch, MIT) [M1+M2 DONE 2026-12-18 in editor/ (tests in browser + Rust core verified); first native build via .github/workflows/editor.yml]
+### Phase 6: Teknik Code, desktop editor (from scratch, MIT) [M1+M2 DONE 2026-12-18 in editor/; first native build GREEN on Windows, macOS, Linux (run 50406748057, artifacts only, not yet in releases or on /download)]
 - Design doc first (`docs/code-editor.md`): stack choice between (a) Rust + `gpui` (Apache-2.0, very fast, steep) and
   (b) Tauri + CodeMirror 6 / Monaco (reuses the app's web stack and providers, faster to ship). Reference: Zed's
   design only, never its code.
@@ -201,7 +201,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
   inline edits with diff review, project search.
 - **Done when:** the editor opens a repo, edits with AI, and runs on Windows, macOS and Linux from CI.
 
-### Phase 7: Platforms and releases (G5, G15)
+### Phase 7: Platforms and releases (G5, G15) [v0.3.0 PUBLISHED 2026-12-18: all 4 apps + Chrome zip + SHA256SUMS at releases/latest/download/*, teknik.sh/download live; still to do: signing (Windows/macOS), auto-update, store listings, editor in releases]
 - Make the native CI green; publish releases on tags (draft first); auto-update for desktop.
 - Android: signed release APK, then Play Store if wanted. iOS: TestFlight once there is an Apple Developer account.
 - Chrome Web Store listing for the extension; Firefox port.
