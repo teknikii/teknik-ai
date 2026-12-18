@@ -335,3 +335,22 @@ table.diff tr.meta .tx { color: var(--muted); font-style: italic; }
 .logo-mark { display: inline-block; width: 30px; aspect-ratio: 129.9 / 111.6; background: var(--logo, var(--accent)); -webkit-mask: url(/static/img/logo.svg) center / contain no-repeat; mask: url(/static/img/logo.svg) center / contain no-repeat; flex: none; }
 .logo-mark.small { width: 22px; }
 .logo-mark.big { width: 64px; }
+
+/* Download page */
+.dl-version { color: var(--muted); font-size: 15px; margin-top: 10px; }
+.dl-hero { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
+.dl-hero:empty { display: none; }
+.btn.big { padding: 14px 22px; font-size: 16.5px; border-radius: 14px; gap: 10px; }
+.dl-h2 { margin: 40px 0 16px; font-size: 22px; }
+.dl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.dl-card { display: flex; flex-direction: column; gap: 6px; padding: 20px; border: 1px solid var(--border); border-radius: 18px; background: var(--panel); min-width: 0; }
+.dl-card.mine { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.dl-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.dl-card-head strong { font-size: 17px; }
+.dl-size, .dl-detail { color: var(--muted); font-size: 14px; }
+.dl-card .cta-row { margin-top: 8px; }
+.dl-note { color: var(--muted); font-size: 13.5px; line-height: 1.5; margin: 6px 0 0; }
+#web-app, #chrome, #self-host { margin-top: 0; padding-top: 0; padding-bottom: 0; }
+#self-host { padding-bottom: 64px; }
+#web-app h2, #chrome h2, #self-host h2 { margin-top: 40px; }
+.dl-primary[hidden] { display: none; }

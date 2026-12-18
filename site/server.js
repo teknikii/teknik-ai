@@ -7,6 +7,7 @@ const pages = require('./src/pages');
 const code = require('./src/code');
 const { loadRepos, cleanPath, GitError } = require('./src/git');
 const { SITE } = require('./src/layout');
+const releases = require('./src/releases');
 
 const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, 'public');
@@ -173,7 +174,7 @@ async function handle(req, res) {
     case '/': return send(res, 200, pages.home());
     case '/tools': return send(res, 200, pages.toolsIndex());
     case '/docs': return send(res, 200, pages.docs());
-    case '/download': return send(res, 200, pages.download());
+    case '/download': return send(res, 200, pages.download(await releases.latest()), { cache: 'public, max-age=120' });
     case '/chat': res.writeHead(302, { location: 'https://chat.teknik.sh/' }); return res.end();
     case '/cloud': return send(res, 200, pages.cloud());
     case '/robots.txt': return text(res, 200, `User-agent: *\nAllow: /\nDisallow: /code/*/raw/\nDisallow: /code/*/archive/\nSitemap: ${SITE}/sitemap.xml\n`);

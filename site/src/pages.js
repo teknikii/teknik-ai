@@ -12,6 +12,7 @@ const TOOLS = [
     img: 'app-desktop-chat.webp', imgAlt: 'Teknik Chat with a code answer',
     status: 'Available at chat.teknik.sh',
     open: { href: 'https://chat.teknik.sh/', label: 'Open Teknik Chat' },
+    more: { href: '/download', label: 'Desktop and phone apps' },
     points: ['Works on desktop and phone, installable as an app', 'Your key and chats stay in your browser', 'Any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Ollama, llama.cpp, LM Studio, vLLM) or Anthropic'],
   },
   {
@@ -60,7 +61,8 @@ function home() {
     <h1>AI tools you run with <span class="accent">your own AI</span>.</h1>
     <p class="lede">A chat app, a self-hosted AI hub, a browser extension and a coding agent. Bring your API key, or run models on your own GPU. Nothing goes through us.</p>
     <div class="cta-row">
-      <a class="btn primary" href="/tools">Explore the tools</a>
+      <a class="btn primary" href="/download">${ICONS.download}<span>Download</span></a>
+      <a class="btn" href="/tools">Explore the tools</a>
       <a class="btn" href="/code/teknik-ai">${ICONS.folder}<span>Browse the code</span></a>
     </div>
   </div>
@@ -172,7 +174,7 @@ function toolPage(slug) {
     <p class="lede">${esc(t.tagline)}</p>
     <p>${esc(t.blurb)}</p>
     <span class="status-pill">${esc(t.status)}</span>
-    ${t.open ? `<div class="cta-row"><a class="btn primary" href="${esc(t.open.href)}">${esc(t.open.label)}</a></div>` : ''}
+    ${t.open ? `<div class="cta-row"><a class="btn primary" href="${esc(t.open.href)}">${esc(t.open.label)}</a>${t.more ? `<a class="btn" href="${esc(t.more.href)}">${esc(t.more.label)}</a>` : ''}</div>` : ''}
   </div>
   <img class="framed" src="/static/img/${t.img}" alt="${esc(t.imgAlt)}">
 </section>
@@ -206,20 +208,76 @@ function chat() {
   return page({ title: 'Chat', body, path: '/chat', description: 'Teknik Chat runs in your browser with your own AI.' });
 }
 
-function download() {
-  const rows = [
-    ['Teknik for Chrome', 'Side panel extension, load unpacked', '/install/teknik-chrome.zip', 'teknik-chrome.zip'],
-    ['Teknik Core source', 'Server, apps and installers (ZIP of main)', '/code/teknik-ai/archive/main.zip', 'teknik-ai-main.zip'],
-  ];
-  const body = `<section class="page-head"><h1>Download</h1><p>Everything is free and MIT licensed.</p></section>
-<div class="dl-list">${rows.map(([n, d, href]) => `<a class="dl-row" href="${href}"><div><strong>${esc(n)}</strong><span>${esc(d)}</span></div>${ICONS.download}</a>`).join('')}
-<div class="dl-row muted"><div><strong>Teknik desktop and phone apps</strong><span>Windows, macOS, Linux, Android and iOS builds are on the way. Until then, install the web app from your browser menu.</span></div></div>
-<div class="dl-row muted"><div><strong>Teknik Code editor</strong><span>In development.</span></div></div>
-</div>
-<section class="prose"><h2>Installers</h2><p>Your own Teknik Core serves the home PC and terminal installers, already set up for your server:</p>
-${codeBlock('curl -fsSL https://YOUR-CORE/install/node.sh | bash -s -- --token tn_...', 'Home PC')}
-${codeBlock('curl -fsSL https://YOUR-CORE/install/code.sh | bash', 'Teknik Code')}</section>`;
-  return page({ title: 'Download', body, path: '/download', active: '/download' });
+function download(rel) {
+  const R = require('./releases');
+  const has = rel && !rel.none && rel.assets;
+  const asset = (f) => (has && rel.assets[f]) || null;
+  const when = has && rel.published ? new Date(rel.published).toISOString().slice(0, 10) : '';
+  const ACTIONS = `${GH}/actions/workflows/apps.yml`;
+
+  // One hidden primary button per platform; site.js reveals the visitor's. Without JS the cards below do the job.
+  const primaries = R.PLATFORMS.map((p) => {
+    const a = asset(p.file);
+    if (!a) return '';
+    return `<a class="btn primary big dl-primary" data-os="${p.os}" href="${esc(R.latestUrl(p.file))}" hidden>${ICONS.download}<span>Download for ${esc(p.label)}</span></a>`;
+  }).join('') + `<a class="btn primary big dl-primary" data-os="ios" href="#web-app" hidden><span>Install on iPhone or iPad</span></a>`;
+
+  const cards = R.PLATFORMS.map((p) => {
+    const a = asset(p.file);
+    const alt = p.alt && asset(p.alt.file);
+    const buttons = a
+      ? `<a class="btn primary" href="${esc(R.latestUrl(p.file))}">${ICONS.download}<span>${esc(p.file.split('.').pop() === 'exe' ? 'Installer' : 'Download')}</span></a>${alt ? `<a class="btn" href="${esc(R.latestUrl(p.alt.file))}">${esc(p.alt.label)}</a>` : ''}`
+      : `<a class="btn" href="${ACTIONS}">Builds coming soon</a>`;
+    return `<div class="dl-card" data-os="${p.os}">
+  <div class="dl-card-head"><strong>${esc(p.label)}</strong>${a ? `<span class="dl-size">${esc(R.fmtSize(a.size))}</span>` : ''}</div>
+  <span class="dl-detail">${esc(p.detail)}</span>
+  <div class="cta-row">${buttons}</div>
+  <p class="dl-note">${esc(p.note)}</p>
+</div>`;
+  }).join('');
+
+  const chromeZip = asset('teknik-chrome.zip') ? R.latestUrl('teknik-chrome.zip') : '/install/teknik-chrome.zip';
+  const status = has
+    ? `<p class="dl-version">Latest: <a href="${esc(rel.url)}">${esc(rel.tag)}</a>${when ? `, ${when}` : ''}. <a href="${esc(R.latestUrl('SHA256SUMS'))}">Checksums</a></p>`
+    : `<p class="dl-version">Builds coming soon. Follow them on <a href="${ACTIONS}">GitHub Actions</a>; until then the web app below works everywhere.</p>`;
+
+  const body = `<section class="page-head"><h1>Download Teknik</h1><p>Free and MIT licensed. Every app works with your own AI: your API key or a model on your own machine.</p>${status}
+<div class="dl-hero">${primaries}</div></section>
+
+<h2 class="dl-h2">Desktop and Android apps</h2>
+<div class="dl-grid">${cards}</div>
+
+<section class="prose" id="web-app">
+<h2>Web app on any device</h2>
+<p>Teknik Chat runs in the browser and installs like an app. Open <a href="https://chat.teknik.sh/">chat.teknik.sh</a> (or your own Teknik Core), then:</p>
+<ul>
+<li><strong>iPhone and iPad:</strong> in Safari, tap Share, then Add to Home Screen.</li>
+<li><strong>Android:</strong> in Chrome, open the menu and choose Install app (or Add to Home screen).</li>
+<li><strong>Desktop:</strong> in Chrome or Edge, click the install icon at the right end of the address bar.</li>
+</ul>
+</section>
+
+<section class="prose" id="chrome">
+<h2>Teknik for Chrome</h2>
+<div class="cta-row"><a class="btn primary" href="${esc(chromeZip)}">${ICONS.download}<span>teknik-chrome.zip</span></a></div>
+<ol>
+<li>Unzip it into a folder you will keep.</li>
+<li>Open <code>chrome://extensions</code> and turn on Developer mode.</li>
+<li>Click Load unpacked and pick the folder.</li>
+<li>Open the Teknik side panel and choose Teknik Core (address + API key) or Your own AI.</li>
+</ol>
+</section>
+
+<section class="prose" id="self-host">
+<h2>Run your own Teknik Core</h2>
+<p>One command on a Linux server or home box installs the core, the web app, history, tools and web search with Docker:</p>
+${codeBlock('curl -fsSL https://teknik.sh/install/self-host.sh | bash', 'Self-host')}
+<p>Your core then serves its own installers, already set up with its address:</p>
+${codeBlock('curl -fsSL https://YOUR-CORE/install/code.sh | bash', 'Teknik Code (terminal agent)')}
+${codeBlock('curl -fsSL https://YOUR-CORE/install/node.sh | bash -s -- --token tn_...', 'Home PC with a GPU')}
+<p>More in the <a href="/docs">docs</a>. Source: <a href="/code/teknik-ai">browse it here</a> or <a href="/code/teknik-ai/archive/main.zip">download a ZIP</a>.</p>
+</section>`;
+  return page({ title: 'Download', body, path: '/download', active: '/download', description: 'Download Teknik for Windows, macOS, Linux, Android, Chrome and the web.' });
 }
 
 function docs() {

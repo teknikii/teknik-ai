@@ -39,4 +39,20 @@
       location.href = base + ref + (p ? '/' + p : '');
     });
   });
+
+  // Download page: reveal the primary button for this visitor's platform and highlight its card.
+  const prim = document.querySelectorAll('.dl-primary');
+  if (prim.length) {
+    const ua = navigator.userAgent || '';
+    const plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+    let os = '';
+    if (/iPhone|iPad|iPod/.test(ua) || (/Mac/.test(plat) && navigator.maxTouchPoints > 1)) os = 'ios';
+    else if (/Android/i.test(ua)) os = 'android';
+    else if (/Win/i.test(plat) || /Windows/.test(ua)) os = 'windows';
+    else if (/Mac/i.test(plat) || /Mac OS X/.test(ua)) os = 'mac';
+    else if (/Linux|X11|CrOS/i.test(plat + ' ' + ua)) os = 'linux';
+    prim.forEach((a) => { if (a.dataset.os === os) a.hidden = false; });
+    const card = document.querySelector(`.dl-card[data-os="${os}"]`);
+    if (card) card.classList.add('mine');
+  }
 })();

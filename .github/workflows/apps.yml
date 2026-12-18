@@ -170,24 +170,48 @@ jobs:
   #         APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
 
   release:
-    name: Draft release
+    name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux, windows, macos, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
+        with: { path: built, merge-multiple: true }
+      # Stable names (no version) so https://github.com/teknikii/teknik-ai/releases/latest/download/<name>
+      # always points at the newest build. teknik.sh/download links to these.
+      - name: Rename to stable names and checksum
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          pick() { f="$(find built -type f -name "$1" | head -1)"; [ -n "$f" ] || { echo "missing $1"; exit 1; }; cp "$f" "out/$2"; }
+          pick '*.msi'      Teknik-windows-x64.msi
+          pick '*setup.exe' Teknik-windows-x64-setup.exe
+          pick '*.dmg'      Teknik-macos-universal.dmg
+          pick '*.AppImage' Teknik-linux-x86_64.AppImage
+          pick '*.deb'      Teknik-linux-amd64.deb
+          pick '*.apk'      Teknik-android-arm64.apk
+          bash bin/build-extension.sh
+          cp dist/teknik-chrome.zip out/teknik-chrome.zip
+          (cd out && sha256sum -- * > SHA256SUMS)
+          ls -la out
       - uses: softprops/action-gh-release@v2
         with:
-          draft: true
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
           name: Teknik ${{ github.ref_name }}
-          files: dist/*
+          files: out/*
           body: |
-            Teknik native apps. Pick yours:
-            - Windows: the .msi (or the -setup.exe)
-            - macOS: the .dmg (unsigned: right-click the app, then Open, the first time)
-            - Linux: the .AppImage (chmod +x, then run) or the .deb
-            - Android: the .apk (allow installing from this source when asked)
-            - iPhone/iPad: open your Teknik Core in Safari, Share, Add to Home Screen
+            Teknik apps for every platform. Downloads and install notes: https://teknik.sh/download
+
+            - Windows: Teknik-windows-x64-setup.exe (or the .msi). Unsigned for now: SmartScreen, More info, Run anyway.
+            - macOS: Teknik-macos-universal.dmg (Intel and Apple Silicon). Unsigned: right-click the app, Open, the first time.
+            - Linux: Teknik-linux-x86_64.AppImage (chmod +x, then run) or Teknik-linux-amd64.deb.
+            - Android: Teknik-android-arm64.apk (allow installing from this source when asked).
+            - Chrome: teknik-chrome.zip (chrome://extensions, Developer mode, Load unpacked).
+            - iPhone and iPad: open https://chat.teknik.sh (or your own Core) in Safari, Share, Add to Home Screen.
+
+            Verify downloads with SHA256SUMS.

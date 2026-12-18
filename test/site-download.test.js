@@ -1,0 +1,117 @@
+'use strict';
+// teknik.sh/download: release data from a mocked GitHub API, caching, fallbacks, and OS detection in site.js.
+const test = require('node:test');
+const assert = require('node:assert');
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const vm = require('vm');
+
+const MB = 1024 * 1024;
+const RELEASE = {
+  tag_name: 'v0.3.0', name: 'Teknik v0.3.0', published_at: '2026-12-19T10:00:00Z', html_url: 'https://github.com/teknikii/teknik-ai/releases/tag/v0.3.0',
+  assets: [
+    ['Teknik-windows-x64-setup.exe', 3 * MB], ['Teknik-windows-x64.msi', 4 * MB], ['Teknik-macos-universal.dmg', 3.4 * MB],
+    ['Teknik-linux-x86_64.AppImage', 79 * MB], ['Teknik-linux-amd64.deb', 5 * MB], ['Teknik-android-arm64.apk', 18 * MB],
+    ['teknik-chrome.zip', 64 * 1024], ['SHA256SUMS', 600],
+  ].map(([name, size]) => ({ name, size: Math.round(size), browser_download_url: `https://example.invalid/${name}` })),
+};
+
+let mode = 'none'; let hits = 0;
+const gh = http.createServer((req, res) => {
+  hits++;
+  assert.equal(req.url, '/repos/teknikii/teknik-ai/releases/latest');
+  if (mode === 'none') { res.writeHead(404, { 'content-type': 'application/json' }); return res.end('{"message":"Not Found"}'); }
+  if (mode === 'ratelimit') { res.writeHead(403, { 'content-type': 'application/json' }); return res.end('{"message":"API rate limit exceeded"}'); }
+  res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(RELEASE));
+});
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'teknik-dl-'));
+fs.writeFileSync(path.join(tmp, 'repos.json'), '[]');
+process.env.SITE_REPOS_FILE = path.join(tmp, 'repos.json');
+process.env.SITE_REPOS_DIR = path.join(tmp, 'repos');
+process.env.SITE_GH_TTL_MS = '300';
+
+let site; let port;
+function get(p) {
+  return new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: p }, (res) => {
+      let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, text: b }));
+    }).on('error', reject);
+  });
+}
+
+test.before(async () => {
+  await new Promise((r) => gh.listen(0, '127.0.0.1', r));
+  process.env.SITE_GH_API = `http://127.0.0.1:${gh.address().port}`;
+  const { createServer } = require('../site/server');
+  site = createServer();
+  await new Promise((r) => site.listen(0, '127.0.0.1', r));
+  port = site.address().port;
+});
+test.after(() => { site.close(); gh.close(); });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const releases = () => require('../site/src/releases');
+
+test('no release yet: builds coming soon, link to Actions, web app still offered', async () => {
+  mode = 'none'; releases()._reset();
+  const r = await get('/download');
+  assert.equal(r.status, 200);
+  assert.match(r.text, /Builds coming soon/);
+  assert.match(r.text, /actions\/workflows\/apps\.yml/);
+  assert.ok(!/data-os="windows" href="https:\/\/github/.test(r.text), 'no download buttons without a release');
+  assert.match(r.text, /Add to Home Screen/);
+  assert.match(r.text, /href="\/install\/teknik-chrome\.zip"/, 'chrome zip falls back to the core copy');
+  assert.match(r.text, /teknik\.sh\/install\/self-host\.sh/);
+  assert.ok(!r.text.includes('—'), 'no em dashes');
+});
+
+test('latest release: stable URLs, sizes, version, checksums', async () => {
+  mode = 'ok'; releases()._reset();
+  const r = await get('/download');
+  const L = 'https://github.com/teknikii/teknik-ai/releases/latest/download/';
+  for (const f of ['Teknik-windows-x64-setup.exe', 'Teknik-windows-x64.msi', 'Teknik-macos-universal.dmg', 'Teknik-linux-x86_64.AppImage', 'Teknik-linux-amd64.deb', 'Teknik-android-arm64.apk', 'teknik-chrome.zip', 'SHA256SUMS']) {
+    assert.ok(r.text.includes(L + f), `links ${f}`);
+  }
+  assert.match(r.text, /Latest: <a href="https:\/\/github\.com\/teknikii\/teknik-ai\/releases\/tag\/v0\.3\.0">v0\.3\.0<\/a>, 2026-12-19/);
+  assert.match(r.text, />79 MB</); assert.match(r.text, />18 MB</); assert.match(r.text, />3\.4 MB</);
+  for (const o of ['windows', 'mac', 'linux', 'android', 'ios']) assert.match(r.text, new RegExp(`class="btn primary big dl-primary" data-os="${o}"`));
+  assert.match(r.text, /SmartScreen/); assert.match(r.text, /right-click the app and choose Open/); assert.match(r.text, /chmod \+x/);
+});
+
+test('GitHub answers are cached, and a rate limit keeps the last good release', async () => {
+  mode = 'ok'; releases()._reset(); hits = 0;
+  await get('/download'); await get('/download'); await get('/download');
+  assert.equal(hits, 1, 'one API call inside the cache window');
+  mode = 'ratelimit'; await sleep(350);
+  const r = await get('/download');
+  assert.equal(hits, 2);
+  assert.match(r.text, /v0\.3\.0/, 'still shows the release after a 403');
+  assert.ok(!/Builds coming soon/.test(r.text));
+});
+
+test('site.js reveals the right button for each platform', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'site', 'public', 'site.js'), 'utf8');
+  const cases = [
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130', 'Win32', 0, 'windows'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) Safari/605', 'MacIntel', 0, 'mac'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605', 'MacIntel', 5, 'ios'],
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604', 'iPhone', 5, 'ios'],
+    ['Mozilla/5.0 (Linux; Android 15; Pixel 9) Chrome/130 Mobile', 'Linux armv81', 5, 'android'],
+    ['Mozilla/5.0 (X11; Linux x86_64) Firefox/133', 'Linux x86_64', 0, 'linux'],
+  ];
+  for (const [ua, platform, touch, want] of cases) {
+    const btns = ['windows', 'mac', 'linux', 'android', 'ios'].map((o) => ({ dataset: { os: o }, hidden: true }));
+    const cards = {}; for (const o of ['windows', 'mac', 'linux', 'android']) cards[o] = { classList: { added: [], add(c) { this.added.push(c); } } };
+    const document = {
+      querySelector: (sel) => { const m = sel.match(/^\.dl-card\[data-os="(\w+)"\]$/); return m ? cards[m[1]] || null : null; },
+      querySelectorAll: (sel) => (sel === '.dl-primary' ? btns : []),
+      getElementById: () => null, addEventListener: () => {},
+    };
+    vm.runInNewContext(src, { document, navigator: { userAgent: ua, platform, maxTouchPoints: touch }, window: {}, location: { pathname: '/download' }, console });
+    const shown = btns.filter((b) => !b.hidden).map((b) => b.dataset.os);
+    assert.deepEqual(shown, [want], ua);
+    if (cards[want]) assert.deepEqual(cards[want].classList.added, ['mine']);
+  }
+});

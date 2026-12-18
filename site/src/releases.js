@@ -1,0 +1,58 @@
+'use strict';
+// Latest Teknik release from GitHub, for /download. Unauthenticated API (60 requests/hour per IP),
+// cached for 10 minutes; on errors or rate limits the last good answer is kept.
+const REPO = process.env.SITE_GH_REPO || 'teknikii/teknik-ai';
+const API = (process.env.SITE_GH_API || 'https://api.github.com').replace(/\/$/, '');
+const TTL = Number(process.env.SITE_GH_TTL_MS || 10 * 60 * 1000);
+
+// Stable asset names written by the release job in .github/workflows/apps.yml.
+const PLATFORMS = [
+  { os: 'windows', label: 'Windows', detail: '64-bit installer', file: 'Teknik-windows-x64-setup.exe',
+    alt: { file: 'Teknik-windows-x64.msi', label: '.msi' },
+    note: 'Not code-signed yet: when SmartScreen says "Windows protected your PC", choose More info, then Run anyway.' },
+  { os: 'mac', label: 'macOS', detail: 'Universal (Apple Silicon and Intel)', file: 'Teknik-macos-universal.dmg',
+    note: 'Not notarized yet: open the dmg, drag Teknik to Applications, then the first time right-click the app and choose Open.' },
+  { os: 'linux', label: 'Linux', detail: 'AppImage for any distro', file: 'Teknik-linux-x86_64.AppImage',
+    alt: { file: 'Teknik-linux-amd64.deb', label: '.deb' },
+    note: 'Make the AppImage runnable with chmod +x Teknik-linux-x86_64.AppImage, then run it. On Debian or Ubuntu you can install the .deb instead.' },
+  { os: 'android', label: 'Android', detail: 'Phones from the last 8 years (arm64)', file: 'Teknik-android-arm64.apk',
+    note: 'Open the APK and allow installing apps from that source when Android asks. Updates install over the old version.' },
+];
+
+const latestUrl = (file) => `https://github.com/${REPO}/releases/latest/download/${file}`;
+
+let cache = { at: 0, value: null };
+let inflight = null;
+
+async function fetchLatest() {
+  const r = await fetch(`${API}/repos/${REPO}/releases/latest`, {
+    headers: { accept: 'application/vnd.github+json', 'user-agent': 'teknik.sh-site' },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (r.status === 404) return { none: true };
+  if (!r.ok) throw new Error(`GitHub API ${r.status}`);
+  const j = await r.json();
+  const assets = {};
+  for (const a of j.assets || []) assets[a.name] = { size: a.size, url: a.browser_download_url };
+  return { tag: j.tag_name, name: j.name, published: j.published_at, url: j.html_url, assets };
+}
+
+// Returns {tag, published, url, assets} | {none:true} | null (unknown, e.g. offline and nothing cached).
+async function latest() {
+  if (cache.value && Date.now() - cache.at < TTL) return cache.value;
+  if (!inflight) {
+    inflight = fetchLatest()
+      .then((v) => { cache = { at: Date.now(), value: v }; return v; })
+      .catch((e) => { console.error('[site] releases', e.message); cache.at = Date.now() - TTL + 60000; return cache.value; })
+      .finally(() => { inflight = null; });
+  }
+  return inflight;
+}
+
+function fmtSize(n) {
+  if (!n && n !== 0) return '';
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(n >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
+  return `${Math.max(1, Math.round(n / 1024))} KB`;
+}
+
+module.exports = { latest, PLATFORMS, latestUrl, fmtSize, REPO, _reset: () => { cache = { at: 0, value: null }; } };
