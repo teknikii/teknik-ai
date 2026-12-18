@@ -11,7 +11,8 @@
     "build": "npm run prepare-app && tauri build",
     "android:init": "tauri android init --ci && node scripts/android-permissions.mjs && npm run icons",
     "android:build": "npm run prepare-app && tauri android build --debug --apk",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "android:release": "npm run prepare-app && tauri android build --apk --target aarch64"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1"
