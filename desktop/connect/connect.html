@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src http: https:">
+  <title>Teknik</title>
+  <link rel="icon" href="icons/favicon-32.png">
+  <style>
+    :root { --bg:#0b0e0f; --panel:#12171a; --border:#232b2f; --text:#e8eef0; --muted:#8b989d; --accent:#4fc3ad; --accent-2:#63d4be; --bad:#f07a6b; color-scheme: dark; }
+    @media (prefers-color-scheme: light) { :root { --bg:#f6f8f8; --panel:#ffffff; --border:#dde4e6; --text:#121819; --muted:#5d6a6e; --accent:#1f9c86; --accent-2:#2bb39b; --bad:#c2412f; color-scheme: light; } }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { min-height: 100%; display: grid; place-items: center; padding: max(24px, env(safe-area-inset-top)) 16px 24px; }
+    .card { width: 100%; max-width: 420px; background: var(--panel); border: 1px solid var(--border); border-radius: 24px; padding: 28px; }
+    .logo { width: 56px; height: 56px; border-radius: 16px; display: block; margin-bottom: 16px; }
+    h1 { font-size: 22px; margin: 0 0 6px; }
+    p { margin: 0 0 18px; color: var(--muted); }
+    label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+    input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
+    input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+    button { width: 100%; margin-top: 14px; padding: 12px; border: 0; border-radius: 12px; background: var(--accent); color: #062019; font: inherit; font-weight: 700; cursor: pointer; }
+    button:hover { background: var(--accent-2); }
+    button:disabled { opacity: .6; cursor: default; }
+    .msg { min-height: 22px; margin-top: 12px; font-size: 14px; color: var(--muted); }
+    .msg.bad { color: var(--bad); }
+    .hint { margin-top: 18px; font-size: 13px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main>
+    <form class="card" id="form" autocomplete="off">
+      <img class="logo" src="icons/icon-192.png" alt="">
+      <h1>Connect to your Teknik Core</h1>
+      <p>Enter the address of the Teknik Core you want to use. You can change it later from the Teknik menu.</p>
+      <label for="url">Core address</label>
+      <input id="url" type="url" inputmode="url" spellcheck="false" placeholder="https://ai.teknik.sh" required>
+      <button id="go" type="submit">Connect</button>
+      <div class="msg" id="msg" role="status"></div>
+      <div class="hint">Running your own? See the self-host guide on teknik.sh.</div>
+    </form>
+  </main>
+  <script src="connect.js"></script>
+</body>
+</html>
