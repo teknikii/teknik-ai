@@ -1,0 +1,18 @@
+# Keep the image small and free of secrets.
+.git
+.github
+node_modules
+.env
+.env.*
+secrets
+data
+dist
+test
+desktop
+site
+brand
+docs
+app/dev
+extension/dev
+**/*.test.js
+**/.DS_Store

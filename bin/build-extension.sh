@@ -10,5 +10,6 @@ mkdir -p "$ROOT/dist"
 rm -f "$OUT"
 node -e "JSON.parse(require('fs').readFileSync('$SRC/manifest.json','utf8'))"
 for f in "$SRC"/*.js "$SRC"/lib/*.js; do node --check "$f"; done
+"$ROOT/bin/sync-providers.sh" >/dev/null
 (cd "$SRC" && zip -q -r -X "$OUT" . -x 'dev/*' -x '*.map' -x '.*' -x '*/.*' -x '*.test.js')
 echo "built $OUT ($(du -h "$OUT" | cut -f1), $(unzip -Z1 "$OUT" | wc -l) files)"

@@ -1,0 +1,10 @@
+# SearXNG for Teknik's web_search tool. The secret comes from SEARXNG_SECRET (set in .env).
+use_default_settings: true
+server:
+  limiter: false
+  image_proxy: false
+search:
+  formats: [html, json]
+  safe_search: 0
+ui:
+  static_use_hash: true

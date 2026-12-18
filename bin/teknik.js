@@ -25,7 +25,7 @@ async function main() {
   const [a, b, c] = process.argv.slice(2);
   const userIdx = process.argv.indexOf('--user');
   const user = userIdx > 0 ? process.argv[userIdx + 1] : 'owner';
-  if (a === 'migrate') { console.log('applied:', (await db.migrate()).join(', ') || 'nothing new'); }
+  if (a === 'migrate') { if (require('../core/secrets').ensureSecretKey()) console.log('created TEKNIK_SECRET_KEY in .env'); console.log('applied:', (await db.migrate()).join(', ') || 'nothing new'); }
   else if (a === 'key' && b === 'create' && c) { await db.migrate(); console.log(await auth.createApiKey(user, c)); }
   else if (a === 'key' && b === 'list') {
     const r = await db.query(`SELECT k.id, u.name AS user, k.name, k.prefix, k.created_at, k.last_used_at, k.revoked_at FROM api_keys k JOIN users u ON u.id = k.user_id ORDER BY k.id`);

@@ -301,8 +301,79 @@ export class Settings {
       el('div', { class: 'panel-actions', style: 'margin-top:18px' }, out));
   }
 
+  /* ---------- providers: your own AI (both modes) ---------- */
+  async panel_providers() { return this.local ? this.providersLocal() : this.providersCore(); }
+
+  // Core mode: providers are saved on the Teknik Core (keys encrypted there) and used when no PC serves a model.
+  async providersCore() {
+    const wrap = el('div', { class: 'panel' });
+    const ALIASES = ['teknik', 'teknik-code', 'teknik-fast'];
+    const testModels = async (c) => {
+      const body = c.coreId ? { id: c.coreId, base_url: c.baseUrl, ...(c.apiKey ? { api_key: c.apiKey } : {}) } : { kind: c.kind, base_url: c.baseUrl, api_key: c.apiKey, name: c.name };
+      const r = await api.post('/api/providers/test', body);
+      if (!r.ok) throw new Error(r.error || 'Could not connect');
+      return r.models;
+    };
+    const render = async () => {
+      const [r, s] = await Promise.all([api.get('/api/providers'), this.loadSettings()]);
+      const aliases = s.aliases || {};
+      const list = el('div', { class: 'row-list' });
+      if (!r.data.length) list.append(el('div', { class: 'empty-row', text: 'No provider yet. Add one to use an API key or a model server when your PC is off.' }));
+      for (const p of r.data) {
+        const usedBy = ALIASES.filter((a) => aliases[a] && String(aliases[a].provider_id) === String(p.id));
+        const edit = el('button', { type: 'button', class: 'btn', text: 'Edit' });
+        const del = el('button', { type: 'button', class: 'icon-btn', 'aria-label': `Remove ${p.name}`, title: 'Remove', html: ICONS.trash });
+        const use = el('button', { type: 'button', class: 'btn', text: 'Use for Teknik', hidden: usedBy.length === ALIASES.length || !p.default_model });
+        edit.addEventListener('click', () => showForm(p));
+        del.addEventListener('click', async () => {
+          if (!confirm(`Remove ${p.name}? Its saved API key is deleted from your Core.`)) return;
+          try {
+            if (usedBy.length) await this.save({ aliases: Object.fromEntries(usedBy.map((a) => [a, null])) });
+            await api.del(`/api/providers/${p.id}`); this.onLocalChanged(); await render();
+          } catch (e) { this.toast(e.message, 'error'); }
+        });
+        use.addEventListener('click', async () => {
+          try {
+            await this.save({ aliases: Object.fromEntries(ALIASES.map((a) => [a, { provider_id: p.id, model: p.default_model }])) });
+            this.onLocalChanged(); await render(); this.toast(`Teknik uses ${p.name} when your PC is off`);
+          } catch (e) { this.toast(e.message, 'error'); }
+        });
+        const on = toggle(p.enabled, async (v, input) => {
+          try { await api.patch(`/api/providers/${p.id}`, { enabled: v }); this.onLocalChanged(); } catch (e) { input.checked = !v; this.toast(e.message, 'error'); }
+        }, `Enable ${p.name}`);
+        const key = p.has_key ? `key ending in ${p.key_last4}` : 'no key';
+        list.append(el('div', { class: 'row provider-row' },
+          el('div', { class: 'row-main' },
+            el('b', {}, p.name, ...(usedBy.length ? [el('span', { class: 'badge', text: 'Used for Teknik' })] : [])),
+            el('small', { text: `${p.default_model || 'no model'} at ${p.base_url}, ${key}. Model ids: ${p.slug}:<model>` })),
+          el('div', { class: 'row-actions' }, on, use, edit, del)));
+      }
+      const add = el('button', { type: 'button', class: 'btn btn-primary', text: 'Add provider' });
+      add.addEventListener('click', () => showForm(null));
+      wrap.replaceChildren(el('h3', { text: 'Providers' }),
+        el('p', { class: 'lead', text: 'Bring your own AI: an API key (OpenAI, Anthropic, OpenRouter and more) or any OpenAI-compatible server. Your home PC is used first when it is online; providers take over when it is not.' }),
+        list, el('div', { class: 'panel-actions', style: 'margin-top:14px' }, add));
+    };
+    const showForm = (p) => {
+      const initial = p ? { id: String(p.id), coreId: p.id, preset: p.preset || 'custom', kind: p.kind, name: p.name, baseUrl: p.base_url, apiKey: '', model: p.default_model || '', thinking: p.thinking, models: p.models || [] } : null;
+      wrap.replaceChildren(el('h3', { text: p ? `Edit ${p.name}` : 'Add a provider' }),
+        providerForm({ initial, mode: 'core', keyLast4: p && p.has_key ? p.key_last4 : null, testModels, toast: this.toast, onCancel: () => render(), onSave: async (np) => {
+          const body = { name: np.name, kind: np.kind, preset: np.preset, base_url: np.baseUrl, default_model: np.model, thinking: !!np.thinking, models: np.models || [] };
+          if (np.apiKey) body.api_key = np.apiKey;
+          const saved = p ? await api.patch(`/api/providers/${p.id}`, body) : await api.post('/api/providers', body);
+          const st = await this.loadSettings();
+          if (!p && !Object.keys(st.aliases || {}).length && saved.default_model) {
+            await this.save({ aliases: Object.fromEntries(ALIASES.map((a) => [a, { provider_id: saved.id, model: saved.default_model }])) });
+          }
+          this.onLocalChanged(); this.toast(`${np.name} saved`); await render();
+        } }));
+    };
+    await render();
+    return wrap;
+  }
+
   /* ---------- local mode (your own AI) ---------- */
-  async panel_providers() {
+  async providersLocal() {
     const wrap = el('div', { class: 'panel' });
     const render = () => {
       const cfg = localCfg.load();

@@ -91,7 +91,7 @@ async function run(name, args, ctx) {
         return { ok: true, result: r.rows.length ? r.rows.map((m) => `- ${m.text}`).join('\n') : 'No matching memories.' };
       }
       case 'generate_image': {
-        const up = await upstream.send('/v1/images/generations', { model: 'image', prompt: String(args.prompt || ''), size: args.size || '1024x1024', n: 1, response_format: 'b64_json' }, ctx.signal);
+        const up = await upstream.send('/v1/images/generations', { model: 'image', prompt: String(args.prompt || ''), size: args.size || '1024x1024', n: 1, response_format: 'b64_json' }, ctx.signal, { userId: ctx.userId });
         let text = ''; for await (const c of up.body) text += Buffer.from(c).toString('utf8');
         if (up.status >= 400) return { ok: false, result: `image server error: ${text.slice(0, 500)}` };
         const j = JSON.parse(text);

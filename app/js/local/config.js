@@ -2,22 +2,8 @@
 // ever sent to the provider they belong to.
 const KEY = 'teknik.local.v1';
 
-export const PRESETS = [
-  { id: 'ollama', name: 'Ollama', kind: 'openai', baseUrl: 'http://localhost:11434/v1', needsKey: false, local: true,
-    help: 'Ollama only answers web pages on localhost by default. Start it with OLLAMA_ORIGINS set to this site, for example: OLLAMA_ORIGINS="{ORIGIN}" ollama serve. For the Chrome extension add chrome-extension://* to the list.' },
-  { id: 'llamacpp', name: 'llama.cpp / llama-swap', kind: 'openai', baseUrl: 'http://localhost:8080/v1', needsKey: false, local: true,
-    help: 'llama-server and llama-swap allow any website by default. If you set --cors-origins (llama-server) or security.cors.allowedOrigins (llama-swap), add {ORIGIN} to it.' },
-  { id: 'lmstudio', name: 'LM Studio', kind: 'openai', baseUrl: 'http://localhost:1234/v1', needsKey: false, local: true,
-    help: 'Turn on Enable CORS in LM Studio\'s server settings, or start it with: lms server start --cors.' },
-  { id: 'openrouter', name: 'OpenRouter', kind: 'openai', baseUrl: 'https://openrouter.ai/api/v1', needsKey: true },
-  { id: 'openai', name: 'OpenAI', kind: 'openai', baseUrl: 'https://api.openai.com/v1', needsKey: true },
-  { id: 'anthropic', name: 'Anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', needsKey: true },
-  { id: 'groq', name: 'Groq', kind: 'openai', baseUrl: 'https://api.groq.com/openai/v1', needsKey: true },
-  { id: 'together', name: 'Together', kind: 'openai', baseUrl: 'https://api.together.xyz/v1', needsKey: true },
-  { id: 'deepseek', name: 'DeepSeek', kind: 'openai', baseUrl: 'https://api.deepseek.com/v1', needsKey: true },
-  { id: 'mistral', name: 'Mistral', kind: 'openai', baseUrl: 'https://api.mistral.ai/v1', needsKey: true },
-  { id: 'custom', name: 'Other (OpenAI-compatible)', kind: 'openai', baseUrl: '', needsKey: false },
-];
+// Presets come from the one shared provider layer.
+export { PRESETS } from '../providers/index.js';
 
 export const LOCAL_BROWSER_NOTE = 'Your browser may ask to let this site reach apps on your device or local network. Allow it so the page can talk to your local AI server.';
 

@@ -3,7 +3,7 @@
 // straight to the user's own provider. Nothing is sent to any Teknik server.
 import { store } from './local/store.js';
 import * as cfgs from './local/config.js';
-import { streamChat, listModels, ProviderError } from './local/providers.js';
+import { streamChat, listModels } from './providers/index.js';
 import { ApiError } from './backend-core.js';
 
 const MAX_ROUNDS = 6;
@@ -240,9 +240,6 @@ async function runTool(name, args) {
   return { ok: false, result: `Tool ${name} is not available here.` };
 }
 
-function looksLikeToolsUnsupported(e) {
-  return e instanceof ProviderError && e.status >= 400 && e.status < 500 && /tool|function/i.test(e.message);
-}
 
 export async function streamMessage(convId, body, { signal, onEvent }) {
   const conv = await store.getConversation(convId);
@@ -267,7 +264,7 @@ export async function streamMessage(convId, body, { signal, onEvent }) {
   let started = false; let last = null;
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    let text = ''; let reasoning = ''; let usage = null; const calls = [];
+    let text = ''; let reasoning = ''; let usage = null; const toolCalls = []; let streamError = null;
     let gen;
     try {
       gen = streamChat(provider, { model: modelName, system, messages: history, tools, signal });
@@ -277,32 +274,24 @@ export async function streamMessage(convId, body, { signal, onEvent }) {
         if (ev.type === 'text') { text += ev.text; onEvent('delta', { text: ev.text }); }
         else if (ev.type === 'reasoning') { reasoning += ev.text; onEvent('reasoning', { text: ev.text }); }
         else if (ev.type === 'usage') usage = ev.usage;
-        else if (ev.type === 'tool') {
-          const c = calls[ev.index] || (calls[ev.index] = { id: null, name: '', args: '' });
-          if (ev.id) c.id = ev.id;
-          if (ev.name) c.name += ev.name;
-          if (ev.args) c.args += ev.args;
-        }
+        else if (ev.type === 'tool_call') toolCalls.push(ev);
+        else if (ev.type === 'error') streamError = ev.message;
+        else if (ev.type === 'done' && ev.toolsDropped) tools = [];
       };
       if (!first.done) handle(first.value);
       for (let r = await gen.next(); !r.done; r = await gen.next()) handle(r.value);
+      if (streamError) throw Object.assign(new Error(streamError), { status: 502, type: 'provider_error' });
     } catch (e) {
       if (e.name === 'AbortError') {
         await store.addMessage({ conversation_id: convId, role: 'assistant', content: text, reasoning: reasoning || null, model: modelName, partial: true, created_at: nowIso() });
         throw e;
       }
-      if (round === 0 && !text && tools.length && looksLikeToolsUnsupported(e)) { tools = []; round--; continue; }
       if (!started) throw new ApiError(e.message, e.status || 502, e.type || 'provider_error');
       const saved = await store.addMessage({ conversation_id: convId, role: 'assistant', content: text, reasoning: reasoning || null, model: modelName, partial: true, created_at: nowIso() });
       onEvent('error', { message: e.message, message_id: saved.id });
       return;
     }
 
-    const toolCalls = calls.filter(Boolean).map((c, i) => {
-      let args = {}; let bad = null;
-      try { args = c.args ? JSON.parse(c.args) : {}; } catch { bad = c.args; }
-      return { id: c.id || `call_${Date.now()}_${i}`, name: c.name, arguments: args, bad };
-    });
     const stored = toolCalls.length ? toolCalls.map(({ id, name, arguments: a }) => ({ id, name, arguments: a })) : null;
     const saved = await store.addMessage({ conversation_id: convId, role: 'assistant', content: text, reasoning: reasoning || null, tool_calls: stored, model: modelName, usage, partial: false, created_at: nowIso() });
     history.push(saved);
@@ -311,8 +300,8 @@ export async function streamMessage(convId, body, { signal, onEvent }) {
 
     for (const call of toolCalls) {
       onEvent('tool_call', { call_id: call.id, name: call.name, arguments: call.arguments, needs_approval: false });
-      const result = call.bad !== null
-        ? { ok: false, result: `Your arguments were not valid JSON: ${String(call.bad).slice(0, 200)}` }
+      const result = call.bad
+        ? { ok: false, result: `Your arguments were not valid JSON: ${String(call.raw).slice(0, 200)}` }
         : await runTool(call.name, call.arguments);
       onEvent('tool_result', { call_id: call.id, name: call.name, ok: result.ok, result: result.result });
       const toolMsg = await store.addMessage({ conversation_id: convId, role: 'tool', content: result.result, tool_call_id: call.id, name: call.name, ok: result.ok, created_at: nowIso() });

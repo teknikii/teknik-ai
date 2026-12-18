@@ -268,7 +268,7 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
     assert.ok((await lastTurn(cp).innerText()).length > 20);
     await cp.click('#open-settings');
     assert.ok(await cp.isVisible('[role="tab"][data-tab="schedules"]'));
-    assert.equal(await cp.isVisible('[role="tab"][data-tab="providers"]'), false);
+    assert.ok(await cp.isVisible('[role="tab"][data-tab="providers"]'), 'Core mode has Providers too (v0.3)');
     await cp.click('[role="tab"][data-tab="account"]');
     await cp.click('#settings-panels button:has-text("Sign out")');
     await cp.waitForSelector('#login:not([hidden])');

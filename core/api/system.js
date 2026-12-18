@@ -5,6 +5,7 @@ const config = require('../config');
 const nodes = require('../nodes');
 const upstream = require('../upstream');
 const tools = require('../tools');
+const providers = require('../providers');
 const pkg = require('../../package.json');
 const { json, error } = require('../http');
 
@@ -22,12 +23,14 @@ function register(router) {
   }, { public: true });
 
   router.add('GET', '/api/status', async (req, res) => {
-    const models = upstream.listModels();
+    const models = await upstream.listModels(req.user.userId);
     const t = tools.availability();
+    const provs = await providers.list(req.user.userId);
     json(res, 200, {
       version: pkg.version,
       nodes: nodes.list(),
-      models: models.map((m) => ({ id: m.id, available: m.available, description: m.description })),
+      providers: provs.map((p) => ({ id: p.id, name: p.name, slug: p.slug, kind: p.kind, enabled: p.enabled, default_model: p.default_model })),
+      models: models.map((m) => ({ id: m.id, available: m.available, description: m.description, provider: m.provider, via: m.via, group: m.owned_by })),
       default_model: config.models.default,
       features: {
         voice_in: upstream.available('whisper'), voice_out: upstream.available('tts'), images: upstream.available('image'),

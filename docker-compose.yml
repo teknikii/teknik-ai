@@ -1,0 +1,90 @@
+# Teknik self-host stack: Core (API + web app), PostgreSQL, SearXNG, and optional Caddy for HTTPS.
+#
+#   docker compose up -d --build                  # Core on http://<server>:3420 (or 127.0.0.1, see TEKNIK_BIND)
+#   docker compose --profile https up -d --build  # plus Caddy with automatic HTTPS for TEKNIK_DOMAIN
+#
+# Settings live in .env next to this file (install/self-host.sh writes it). Keys used:
+#   POSTGRES_PASSWORD   random, URL-safe
+#   TEKNIK_SECRET_KEY   random; encrypts stored provider keys (used by Core 0.3+)
+#   SEARXNG_SECRET      random
+#   TEKNIK_PUBLIC_URL   the address people use, e.g. https://ai.example.com or http://203.0.113.5:3420
+#   TEKNIK_DOMAIN       only with the https profile, e.g. ai.example.com
+#   TEKNIK_BIND         host address Core is published on: 127.0.0.1 behind Caddy/nginx, 0.0.0.0 to expose it
+#   TEKNIK_HOST_PORT    host port for Core (default 3420)
+#   TEKNIK_DIRECT_BACKENDS  optional JSON list of OpenAI-compatible backends [{"name","url","apiKey"}]
+name: teknik
+
+services:
+  core:
+    build: .
+    image: teknik-core:local
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+      searxng: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://teknik:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/teknik
+      TEKNIK_PUBLIC_URL: ${TEKNIK_PUBLIC_URL:?set TEKNIK_PUBLIC_URL in .env}
+      TEKNIK_SECRET_KEY: ${TEKNIK_SECRET_KEY:-}
+      TEKNIK_SEARXNG_URL: http://searxng:8080
+      TEKNIK_DIRECT_BACKENDS: ${TEKNIK_DIRECT_BACKENDS:-[]}
+    volumes:
+      - core-files:/data
+    ports:
+      - "${TEKNIK_BIND:-127.0.0.1}:${TEKNIK_HOST_PORT:-3420}:3420"
+    networks: [front, back]
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: teknik
+      POSTGRES_DB: teknik
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U teknik -d teknik"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [back]
+
+  searxng:
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in .env}
+    volumes:
+      - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    mem_limit: 512m
+    networks: [back]
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    depends_on: [core]
+    command: caddy reverse-proxy --from ${TEKNIK_DOMAIN:-localhost} --to core:3420
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+    networks: [front]
+
+volumes:
+  db-data:
+  core-files:
+  caddy-data:
+
+networks:
+  front:
+  back:
+    internal: false

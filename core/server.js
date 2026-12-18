@@ -13,6 +13,7 @@ require('./api/conversations').register(router);
 require('./api/account').register(router);
 require('./api/schedules').register(router);
 require('./api/audio').register(router);
+require('./api/providers').register(router);
 const staticApp = require('./static');
 const schedules = require('./schedules');
 
@@ -59,6 +60,7 @@ function createServer() {
 }
 
 async function main() {
+  if (require('./secrets').ensureSecretKey()) console.log('[core] created TEKNIK_SECRET_KEY in .env');
   const applied = await db.migrate();
   if (applied.length) console.log('[core] applied migrations:', applied.join(', '));
   const server = createServer();

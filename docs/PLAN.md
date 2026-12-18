@@ -80,9 +80,12 @@ Ryzen 5800X3D, 64 GB RAM, Linux) has **not been connected yet**.
 | `extension/` | Teknik for Chrome: side panel, page context, screenshots, approvals, Core or own-AI mode | Built, zip at `/install/teknik-chrome.zip` |
 | `node/` | teknik-node: runs on the PC, dials out to Core, proxies models, runs PC tools in bubblewrap | Tested here, not yet on the real PC |
 | `home-pc/` | `install.sh` (llama.cpp Vulkan, llama-swap, models, voice, images, services), `code.sh` (Teknik Code CLI = OpenCode configured for Teknik), `teknik-tts.js` | Never run on x86_64 yet |
-| `desktop/` | Tauri 2 wrapper for Windows, macOS, Linux, Android + `.github/workflows/apps.yml` | First CI build running 2026-12-18 |
+| `desktop/` | Tauri 2 wrapper for Windows, macOS, Linux, Android + `.github/workflows/apps.yml` | First CI run 2026-12-18: macOS, Linux, Android built; Windows pending |
 | `site/` | teknik.sh site + code browser + nginx block + sync cron | Live |
 | `migrations/` | Postgres schema 001-003 | Applied |
+| `packages/providers/` | The one provider layer (OpenAI-compatible + Anthropic) used by app, extension and core | Live |
+| `Dockerfile`, `docker-compose.yml`, `install/self-host.sh` | One-command self-host | Live at teknik.sh/install/self-host.sh |
+| `ops/teknik-db-backup.sh` | Backups (db, files, .env, secrets) | Live |
 | `docs/contracts.md` | The API and node protocol contract | Source of truth |
 | `test/` | 8 test files, 60 tests, run with `npm test` (one file at a time) | All pass |
 
@@ -128,10 +131,10 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
 | G3 | Image generation never executed (no GPU here) | tool may fail | Test on the PC |
 | G4 | bwrap on Ubuntu 24.04 needs an AppArmor profile (installer adds it) | PC tools run unsandboxed if it fails; node reports `sandbox:'none'` | App should warn when sandbox is `none` |
 | G5 | Native apps never compiled before the first CI run | build fixes likely | Watch the run, fix, iterate |
-| G6 | Provider code duplicated (`app/js/local/providers.js`, `extension/lib/local.js`) | fragmentation, double bugs | Phase 1 |
-| G7 | Core cannot use cloud providers from Settings, no Anthropic upstream | self-hosters without a GPU are stuck | Phase 2 |
-| G8 | Self-hosting Core takes manual steps | blocks "anyone can host it" | Phase 3 |
-| G9 | Installers bake in `https://ai.teknik.sh` when served by the owner's Core | public visitors must use their own Core URL | Phase 3 (installers parameterized) |
+| G6 | ~~Provider code duplicated~~ DONE 2026-12-18: one `packages/providers`, synced into app/extension by `bin/sync-providers.sh` (test fails on drift) | | |
+| G7 | ~~Core cannot use cloud providers~~ DONE 2026-12-18: `/api/providers`, keys AES-256-GCM with `TEKNIK_SECRET_KEY` (in `.env`, backed up), Anthropic via the shared layer | losing `.env` = provider keys unreadable | backups include `.env` |
+| G8 | ~~Self-hosting takes manual steps~~ DONE 2026-12-18: `curl -fsSL https://teknik.sh/install/self-host.sh \| bash` (Docker Compose: core, postgres, searxng, optional caddy) + CI | Caddy/HTTPS profile untested | test on a real VPS |
+| G9 | ~~Installers bake in ai.teknik.sh~~ DONE: each Core serves installers with its own `TEKNIK_PUBLIC_URL` | | |
 | G10 | Owner web password is short | brute force risk (throttled 10/15 min/IP) | Phase 8: passkeys / 2FA |
 | G11 | Revoking a node token does not drop a live connection | stale access until reconnect | Phase 8 |
 | G12 | ~~No backups~~ DONE 2026-12-18: 6-hourly pg_dump + files, 7 days | offsite copy still paused with the rest | resume with the offsite backup |
@@ -151,7 +154,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Owner installs Teknik Code CLI: `curl -fsSL https://ai.teknik.sh/install/code.sh | bash`.
 - **Done when:** ai.teknik.sh shows "home-pc online", chat, vision, Cowork, voice and image all work end to end.
 
-### Phase 1: One shared provider layer (fixes G6)
+### Phase 1: One shared provider layer (fixes G6) [DONE 2026-12-18]
 - New `packages/providers/`: a dependency-free ES module that streams chat from OpenAI-compatible and Anthropic
   APIs, normalizes events (text, reasoning, tool calls, usage, errors), lists models, and handles the
   tools-unsupported fallback. Works in browsers, the extension and Node 18+.
@@ -159,7 +162,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Shared tests with the mock providers in `app/dev/mock-providers.js`.
 - **Done when:** one provider implementation, all 60+ tests pass, app and extension behave the same.
 
-### Phase 2: BYO providers in Core (fixes G7)
+### Phase 2: BYO providers in Core (fixes G7) [DONE 2026-12-18]
 - Core settings gain a Providers list (same presets as chat.teknik.sh), keys stored encrypted at rest
   (key from `.env`), never returned to clients after saving.
 - Router order: connected nodes, then configured providers; aliases (`teknik`, `teknik-code`, `teknik-fast`) can map to
@@ -167,7 +170,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - App Settings UI for providers in Core mode.
 - **Done when:** a Core with no PC and only an OpenRouter or Anthropic key runs chat, tools, schedules and Cowork-less flows.
 
-### Phase 3: One-command self-host (fixes G8, G9)
+### Phase 3: One-command self-host (fixes G8, G9) [DONE 2026-12-18]
 - `docker-compose.yml` at the repo root: core, postgres, searxng, optional caddy for TLS; volumes for data and files.
 - `install/self-host.sh`: asks domain + admin password, writes `.env`, starts compose, prints the node token and API key.
 - Installers take the Core URL from where they are downloaded (no baked-in ai.teknik.sh for other people).
@@ -181,13 +184,13 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Projects: group chats with shared instructions and files (the feature Claude/ChatGPT have).
 - **Done when:** a third-party MCP server and one example plugin work in App, Chrome and Code without app changes.
 
-### Phase 5: Teknik Code, terminal (fixes G14)
+### Phase 5: Teknik Code, terminal (fixes G14) [DESIGNED: docs/code-cli.md, OpenCode + our plugin; awaiting owner OK]
 - Decide: keep OpenCode (MIT) as a dependency with a Teknik provider + Core session sync, or fork it into
   `packages/code-cli/`. Study `opencode`, `aider`, `cline` in the refs.
 - Conversations created from the terminal appear in the app (source `cli`), same memory and tools.
 - **Done when:** start a task in the terminal, continue it in the app.
 
-### Phase 6: Teknik Code, desktop editor (from scratch, MIT)
+### Phase 6: Teknik Code, desktop editor (from scratch, MIT) [DESIGNED: docs/code-editor.md recommends Tauri 2 + CodeMirror 6; awaiting owner OK]
 - Design doc first (`docs/code-editor.md`): stack choice between (a) Rust + `gpui` (Apache-2.0, very fast, steep) and
   (b) Tauri + CodeMirror 6 / Monaco (reuses the app's web stack and providers, faster to ship). Reference: Zed's
   design only, never its code.

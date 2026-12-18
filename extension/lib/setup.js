@@ -20,8 +20,8 @@ function renderSetup(container, opts = {}) {
 }
 
 // Your own AI: an OpenAI-compatible server or Anthropic, called straight from the extension.
-function renderLocalSetup(container, { onSaved } = {}) {
-  const presets = TeknikLocal.PRESETS;
+async function renderLocalSetup(container, { onSaved } = {}) {
+  const presets = await TeknikLocal.presets();
   container.innerHTML = `
     <div class="setup">
       <h2>Use your own AI</h2>

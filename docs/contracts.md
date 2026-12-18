@@ -1,4 +1,4 @@
-# Teknik AI contracts (v0.2)
+# Teknik AI contracts (v0.3)
 
 The single source of truth that the core, the app, the Chrome extension and teknik-node all build against.
 Base URL in production: `https://ai.teknik.sh`. All JSON. Errors are `{error:{message,type,code}}`.
@@ -174,3 +174,38 @@ core -> node:
 Node tool rules: paths are relative to the workspace (default `~/TeknikWork`); any path resolving outside it is
 refused. `pc_shell` runs `bash -lc <command>` with cwd = workspace, inside bubblewrap when available
 (whole filesystem read-only, workspace read-write, /tmp private, network allowed), output capped at 100 KB.
+
+## 11. Providers: bring your own AI (v0.3)
+
+Any OpenAI-compatible endpoint or Anthropic, saved on the Core per user. API keys are encrypted at rest
+(AES-256-GCM, key `TEKNIK_SECRET_KEY` in `.env`) and are write-only: responses carry only `has_key` and `key_last4`.
+All provider code (streaming, tools, images, Anthropic translation) is the shared package `packages/providers`.
+
+Provider object:
+```json
+{ "id":"1","name":"OpenRouter","slug":"openrouter","kind":"openai"|"anthropic","preset":"openrouter",
+  "base_url":"https://openrouter.ai/api/v1","has_key":true,"key_last4":"a1b2","default_model":"qwen/qwen3-coder",
+  "thinking":false,"enabled":true,"models":["..."],"created_at":"..","updated_at":".." }
+```
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/api/providers` | | `{data:[provider], presets:[{id,name,kind,baseUrl,needsKey,local,help}]}` |
+| POST | `/api/providers` | `{name, kind, base_url, api_key?, default_model?, preset?, thinking?, enabled?, models?}` | provider (201) |
+| GET | `/api/providers/:id` | | provider |
+| PATCH | `/api/providers/:id` | any field; `api_key` replaces the key, `api_key:""` removes it, absent keeps it | provider |
+| DELETE | `/api/providers/:id` | | `{deleted:true}` |
+| POST | `/api/providers/test` | `{kind, base_url, api_key?}` or `{id, api_key?, base_url?}` (uses the saved key) | `{ok:true, models}` or `{ok:false, error, type, status}` |
+| POST | `/api/providers/:id/models` | | refreshes and stores the model list; `{ok, models}` |
+
+Settings gain `aliases`: `PATCH /api/settings {aliases:{teknik:{provider_id, model} | null, "teknik-code":..., "teknik-fast":...}}`.
+
+**Routing** (`/v1/*`, conversations, schedules, tools):
+1. A connected node that serves the model (aliases resolve to `main`, `coder`, `fast`) always wins: the home PC first.
+2. An alias with no node goes to its `settings.aliases` mapping, else to the first enabled provider that has a `default_model`.
+3. `"<provider-slug>:<model>"` goes straight to that provider (`/v1/models` lists these ids).
+4. Then config `TEKNIK_DIRECT_BACKENDS`. Nothing left: 503 `backend_offline` / `model_not_available`.
+
+OpenAI-compatible providers get the request as is (with their key). Anthropic providers only serve
+`/v1/chat/completions`; Core translates the request (system, tools, tool results, images) and the answer back to the
+OpenAI shape, streaming (`chat.completion.chunk`, `data: [DONE]`) or not (`chat.completion`). Other paths return 400.
+`/api/status` adds `providers:[{id,name,slug,kind,enabled,default_model}]`; each model gains `provider`, `via`, `group`.

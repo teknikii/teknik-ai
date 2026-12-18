@@ -115,7 +115,13 @@ function renderStatus() {
   const node = (s.nodes || [])[0];
   if (s.offlineCore) { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'Server unreachable'; }
   else if (node) { ui.pill.dataset.state = 'online'; ui.pill.querySelector('.label').textContent = `${node.name} online`; ui.pill.title = `Models: ${(node.models || []).join(', ')}`; }
-  else { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'Home PC offline'; ui.pill.title = 'Start your home PC to chat'; }
+  else if ((s.models || []).some((m) => m.available)) {
+    // No PC connected, but a cloud or self-hosted provider in Core can answer.
+    const provs = (s.providers || []).filter((p) => p.enabled !== false).map((p) => p.name).filter(Boolean);
+    ui.pill.dataset.state = 'online'; ui.pill.querySelector('.label').textContent = 'AI ready';
+    ui.pill.title = provs.length ? `Answering with: ${provs.join(', ')}` : 'A model is available';
+  }
+  else { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'Home PC offline'; ui.pill.title = 'Start your home PC, or add a provider in Settings'; }
   }
   const f = s.features || {};
   ui.mic.hidden = !f.voice_in || !Recorder.supported();

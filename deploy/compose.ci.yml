@@ -1,0 +1,21 @@
+# CI / local test override: adds a mock OpenAI-compatible provider so a chat gets a reply without a GPU or keys.
+#   docker compose -f docker-compose.yml -f deploy/compose.ci.yml up -d --build
+# Core gets TEKNIK_DIRECT_BACKENDS=[{"name":"mock","url":"http://mock:4466"}] from the env file.
+services:
+  mock:
+    image: node:20-bookworm-slim
+    environment:
+      PORT: "4466"
+    volumes:
+      - ./app/dev/mock-providers.js:/mock/mock-providers.js:ro
+    # The mock listens on 127.0.0.1; this shim makes it listen on all interfaces inside its container.
+    command: ["node", "-e", "const h=require('http');const l=h.Server.prototype.listen;h.Server.prototype.listen=function(p,_h,...r){return l.call(this,p,'0.0.0.0',...r)};require('/mock/mock-providers.js')"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4466/v1/models').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [back]
+  core:
+    depends_on:
+      mock: { condition: service_healthy }

@@ -25,7 +25,7 @@ function passthrough(path) {
     const body = await readJson(req);
     const signal = clientGone(req, res);
     let up;
-    try { up = await upstream.send(path, body, signal); } catch (e) {
+    try { up = await upstream.send(path, body, signal, { userId: req.user.userId }); } catch (e) {
       if (e.status === 499) return;
       return error(res, e.status || 502, e.message, e.type || 'upstream_error');
     }
@@ -34,7 +34,7 @@ function passthrough(path) {
 }
 
 function register(router) {
-  router.add('GET', '/v1/models', async (req, res) => json(res, 200, { object: 'list', data: upstream.listModels() }));
+  router.add('GET', '/v1/models', async (req, res) => json(res, 200, { object: 'list', data: await upstream.listModels(req.user.userId) }));
   router.add('POST', '/v1/chat/completions', passthrough('/v1/chat/completions'));
   router.add('POST', '/v1/completions', passthrough('/v1/completions'));
   router.add('POST', '/v1/embeddings', passthrough('/v1/embeddings'));

@@ -1,0 +1,109 @@
+name: Self-host
+
+# Proves the one-command self-host works: the Docker stack comes up, a chat gets a reply through a
+# mock OpenAI-compatible provider (no GPU, no keys), and install/self-host.sh installs and upgrades.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker-compose.yml
+      - deploy/compose.ci.yml
+      - deploy/searxng/**
+      - install/**
+      - core/**
+      - packages/**
+      - migrations/**
+      - bin/**
+      - package.json
+      - package-lock.json
+      - .github/workflows/selfhost.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selfhost-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose:
+    name: Docker stack + chat through a mock provider
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write .env
+        run: |
+          r() { head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 40; }
+          cat > .env <<EOF
+          TEKNIK_PUBLIC_URL=http://127.0.0.1:3420
+          TEKNIK_BIND=127.0.0.1
+          TEKNIK_HOST_PORT=3420
+          POSTGRES_PASSWORD=$(r)
+          TEKNIK_SECRET_KEY=$(r)
+          SEARXNG_SECRET=$(r)
+          TEKNIK_DIRECT_BACKENDS=[{"name":"mock","url":"http://mock:4466"}]
+          EOF
+
+      - name: Start the stack
+        run: docker compose -f docker-compose.yml -f deploy/compose.ci.yml up -d --build --wait --wait-timeout 300
+
+      - name: Health, accounts, login, chat
+        run: |
+          set -euo pipefail
+          DC="docker compose -f docker-compose.yml -f deploy/compose.ci.yml"
+          B=http://127.0.0.1:3420
+          curl -fsS $B/health | tee /dev/stderr | grep -q '"teknik-core"'
+          printf 'ci-password-123\n' | $DC exec -T core node bin/teknik.js password set
+          KEY=$($DC exec -T core node bin/teknik.js key create ci | tail -1)
+          $DC exec -T core node bin/teknik.js node-token create ci-pc | tail -1 | grep -q '^tn_'
+          curl -fsS -c jar $B/api/auth/login -H 'content-type: application/json' -d '{"password":"ci-password-123"}' | grep -q owner
+          for i in $(seq 1 40); do curl -fsS -H "authorization: Bearer $KEY" $B/v1/models | grep -q '"mock-llama"' && break; sleep 3; done
+          curl -fsS -H "authorization: Bearer $KEY" $B/v1/models | grep -q '"mock-llama"'
+          CID=$(curl -fsS -b jar -H 'x-teknik-app: 1' -H 'content-type: application/json' $B/api/conversations -d '{"model":"mock-llama"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+          curl -fsS -b jar -H 'x-teknik-app: 1' -H 'content-type: application/json' $B/api/conversations/$CID/messages \
+            -d '{"content":"Hello from CI","stream":false}' | tee reply.json
+          grep -q 'Hello from CI' reply.json
+          curl -fsS $B/install/node.sh | grep -q "^CORE_URL=\"$B\""
+          curl -fsS -o /dev/null $B/install/teknik-chrome.zip
+          curl -fsS -o /dev/null $B/
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.yml -f deploy/compose.ci.yml logs --tail 200
+
+      - name: Clean up
+        if: always()
+        run: docker compose -f docker-compose.yml -f deploy/compose.ci.yml down -v
+
+  installer:
+    name: install/self-host.sh, install then upgrade
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Commit the checkout to a local branch the installer can clone
+        run: git checkout -B ci-selfhost
+
+      - name: First install
+        run: |
+          bash install/self-host.sh --repo "file://$PWD" --branch ci-selfhost --dir /opt/teknik \
+            --no-domain --bind 127.0.0.1 --password ci-password-123 --yes | tee install.log
+          grep -q 'Teknik is running at' install.log
+          grep -q 'API key:     tk_' install.log
+          curl -fsS http://127.0.0.1:3420/api/auth/login -H 'content-type: application/json' -d '{"password":"ci-password-123"}' | grep -q owner
+          sudo stat -c '%a' /opt/teknik/.env | grep -qx 600
+
+      - name: Re-run upgrades in place and keeps the data
+        run: |
+          bash install/self-host.sh --repo "file://$PWD" --branch ci-selfhost --dir /opt/teknik --yes | tee upgrade.log
+          grep -q 'Upgraded' upgrade.log
+          curl -fsS http://127.0.0.1:3420/api/auth/login -H 'content-type: application/json' -d '{"password":"ci-password-123"}' | grep -q owner
+
+      - name: Logs on failure
+        if: failure()
+        run: cd /opt/teknik && sudo docker compose logs --tail 200

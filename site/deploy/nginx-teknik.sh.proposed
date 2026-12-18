@@ -1,7 +1,7 @@
 # teknik.sh: the new Teknik platform site. Replaces /etc/nginx/sites-enabled/teknik.sh.
 #
 #   Pages:    teknik-site.service on 127.0.0.1:3410 (site/server.js)
-#   Install:  /install/* from Teknik Core on 127.0.0.1:3400 (installers + Chrome zip)
+#   Install:  /install/* from Teknik Core on 127.0.0.1:3420 (installers + Chrome zip), except /install/self-host.sh (site)
 #   Backend:  paths that running things still depend on stay on teknik.service 127.0.0.1:3000, as today.
 #   Old pages: 301 to / (the old SPA is gone; none of it is linked from the new site).
 #
@@ -157,6 +157,13 @@ server {
     }
 
     # ---------------- installers and downloads (Teknik Core) ----------------
+    # The one-command server installer is served by the site (exact match beats the prefix below).
+    location = /install/self-host.sh {
+        proxy_pass http://teknik_site;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
     location ^~ /install/ {
         proxy_pass http://127.0.0.1:3420;
         proxy_http_version 1.1;

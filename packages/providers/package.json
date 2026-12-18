@@ -1,0 +1,8 @@
+{
+  "name": "@teknik/providers",
+  "version": "0.3.0",
+  "description": "One provider layer for every Teknik app: OpenAI-compatible and Anthropic, streaming, tools, images. No dependencies; browsers, MV3 extensions and Node 18+.",
+  "type": "module",
+  "main": "index.js",
+  "license": "MIT"
+}

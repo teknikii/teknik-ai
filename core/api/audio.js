@@ -23,7 +23,7 @@ function register(router) {
     const ext = type.includes('webm') ? 'webm' : type.includes('ogg') ? 'ogg' : type.includes('mpeg') ? 'mp3' : 'wav';
     const mp = multipart({ model: upstream.resolveModel('whisper').target, response_format: 'json' }, { name: `audio.${ext}`, type, data: audio });
     let up;
-    try { up = await upstream.sendRaw('/v1/audio/transcriptions', 'whisper', mp.body, mp.type, clientGone(req, res)); } catch (e) {
+    try { up = await upstream.sendRaw('/v1/audio/transcriptions', 'whisper', mp.body, mp.type, clientGone(req, res), { userId: req.user.userId }); } catch (e) {
       return error(res, e.status || 502, e.status === 503 ? 'Voice input needs the home PC with the whisper model installed.' : e.message, e.type || 'upstream_error');
     }
     const out = (await collect(up.body)).toString('utf8');
@@ -37,7 +37,7 @@ function register(router) {
     const text = String(b.text || '').trim().slice(0, 5000);
     if (!text) return error(res, 400, 'text required', 'invalid_request');
     let up;
-    try { up = await upstream.send('/v1/audio/speech', { model: 'tts', input: text, voice: b.voice || 'af_heart', response_format: 'mp3' }, clientGone(req, res)); } catch (e) {
+    try { up = await upstream.send('/v1/audio/speech', { model: 'tts', input: text, voice: b.voice || 'af_heart', response_format: 'mp3' }, clientGone(req, res), { userId: req.user.userId }); } catch (e) {
       return error(res, e.status || 502, e.status === 503 ? 'Voice output needs the home PC with the tts model installed.' : e.message, e.type || 'upstream_error');
     }
     const audio = await collect(up.body);

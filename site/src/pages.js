@@ -133,13 +133,9 @@ const INSTALL = {
 <ul class="checks"><li>OpenAI and OpenRouter API keys</li><li>Ollama (<code>OLLAMA_ORIGINS</code> must allow the page)</li><li>llama.cpp <code>llama-server</code>, LM Studio, vLLM and other OpenAI-compatible servers</li></ul>`,
   core: () => `
 <h2>Install the core on a server</h2>
-<p>Any small Linux server works (Node.js 18+ and PostgreSQL 14+). Put it behind HTTPS.</p>
-${codeBlock(`git clone ${GH}.git
-cd teknik-ai && npm install
-cp .env.example .env    # set DATABASE_URL and TEKNIK_PUBLIC_URL
-node bin/teknik.js password set
-node bin/teknik.js node-token create home-pc
-npm start`, 'Server')}
+<p>One command on a fresh Ubuntu or Debian server. It installs Docker if needed, asks for a domain (optional) and a password, and starts Teknik Core with PostgreSQL and private web search. Point your domain at the server first to get HTTPS automatically.</p>
+${codeBlock('curl -fsSL https://teknik.sh/install/self-host.sh | bash', 'Server')}
+<p>It prints your web address, an API key and a node token once. Run the same command again to upgrade. Prefer no Docker? See the <a href="/docs#server">docs</a>.</p>
 <h2>Connect your home PC</h2>
 <p>Your core serves its own installer. It sets up llama.cpp with your GPU, llama-swap, the models and a small connector that dials out to your core.</p>
 ${codeBlock('curl -fsSL https://YOUR-CORE/install/node.sh | bash -s -- --token tn_...', 'Home PC (Linux)')}
@@ -243,23 +239,21 @@ function docs() {
    teknik-node -> llama-swap -> llama.cpp  (home PC GPU)</pre>
 
 <h2 id="server">Install the core</h2>
-<p>Requirements: Linux, Node.js 18 or newer, PostgreSQL 14 or newer, a domain with HTTPS (nginx or Caddy in front).</p>
-${codeBlock(`git clone ${GH}.git && cd teknik-ai
-npm install
-createdb teknik_ai
-cat > .env <<'EOF'
-DATABASE_URL=postgres://USER:PASS@127.0.0.1:5432/teknik_ai
-TEKNIK_PUBLIC_URL=https://ai.example.com
-TEKNIK_PORT=3400
-EOF
-node bin/teknik.js password set        # web app login
-node bin/teknik.js key create laptop   # API key for other apps
-npm start`)}
-<p>Proxy your domain to <code>127.0.0.1:3400</code> with buffering off (streaming) and WebSocket upgrades on. Migrations run on start.</p>
+<p>One command on a fresh Ubuntu or Debian server (1 CPU and 1 GB of RAM is enough; the AI runs on your PC or at your provider):</p>
+${codeBlock('curl -fsSL https://teknik.sh/install/self-host.sh | bash', 'Server')}
+<p>It installs Docker if needed, puts Teknik in <code>/opt/teknik</code>, asks for a domain and a web app password, and starts four containers: Teknik Core (API and web app), PostgreSQL, SearXNG for private web search, and Caddy for automatic HTTPS when you give a domain. Without a domain it serves plain http on port 3420. At the end it prints your address, an API key and a node token, once.</p>
+${codeBlock(`curl -fsSL https://teknik.sh/install/self-host.sh | bash -s -- --domain ai.example.com --password 'a long password' --yes`, 'Unattended')}
+<ul>
+<li><strong>Upgrade:</strong> run the same command again. Your data stays in Docker volumes.</li>
+<li><strong>More keys:</strong> <code>cd /opt/teknik && docker compose exec core node bin/teknik.js key create laptop</code></li>
+<li><strong>Logs:</strong> <code>cd /opt/teknik && docker compose logs -f core</code></li>
+<li><strong>No GPU:</strong> add any OpenAI-compatible endpoint (OpenRouter, OpenAI, Groq, a vLLM box) to <code>TEKNIK_DIRECT_BACKENDS</code> in <code>/opt/teknik/.env</code> and rerun the command. A settings page for providers is coming.</li>
+<li><strong>Without Docker:</strong> Node.js 18+, PostgreSQL 14+, <code>npm install</code>, a <code>.env</code> with <code>DATABASE_URL</code> and <code>TEKNIK_PUBLIC_URL</code>, then <code>npm start</code> behind nginx or Caddy on port 3420. Full steps in <a href="/code/teknik-ai/blob/main/docs/self-host.md">docs/self-host.md</a>.</li>
+</ul>
 
 <h2 id="home-pc">Connect a home PC</h2>
-<p>Create a node token on the server, then run the installer on the PC. It installs the Vulkan driver, llama.cpp, llama-swap, the models and two systemd user services.</p>
-${codeBlock('node bin/teknik.js node-token create home-pc', 'Server')}
+<p>Use the node token the server installer printed, then run the installer on the PC. It installs the Vulkan driver, llama.cpp, llama-swap, the models and two systemd user services.</p>
+${codeBlock('cd /opt/teknik && docker compose exec core node bin/teknik.js node-token create home-pc', 'Server (if you need another token)')}
 ${codeBlock('curl -fsSL https://ai.example.com/install/node.sh | bash -s -- --token tn_...', 'Home PC')}
 <p>Options: <code>--models main,coder,fast</code>, <code>--voice</code>, <code>--images</code>, <code>--name</code>. Edit <code>~/.config/teknik/llama-swap.yaml</code> to tune VRAM: raise <code>--n-cpu-moe</code> if a model does not fit, lower it for speed.</p>
 

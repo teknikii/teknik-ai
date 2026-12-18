@@ -115,7 +115,7 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
     const body = { ...options, model, messages, stream: true, stream_options: { include_usage: true } };
     if (toolSchema.length) body.tools = toolSchema;
     let up;
-    try { up = await upstream.send('/v1/chat/completions', body, signal); } catch (e) {
+    try { up = await upstream.send('/v1/chat/completions', body, signal, { userId: user.userId }); } catch (e) {
       if (!started) throw e;
       emit('error', { message: e.message }); return { ...(last || {}), partial: true, error: e.message, tool_events: toolEvents };
     }

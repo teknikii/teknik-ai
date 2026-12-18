@@ -182,6 +182,11 @@ async function handle(req, res) {
     case '/sw.js': case '/registerSW.js': case '/sw-reload.js':
       return text(res, 200, p === '/sw.js' ? KILL_SW : "navigator.serviceWorker&&navigator.serviceWorker.getRegistrations().then(r=>r.forEach(x=>x.unregister()));", 'text/javascript; charset=utf-8', 'no-cache');
     case '/healthz': return text(res, 200, 'ok', 'text/plain', 'no-cache');
+    case '/install/self-host.sh': {
+      // The one-command server installer (lives at install/self-host.sh in the repo).
+      let sh; try { sh = fs.readFileSync(path.join(__dirname, '..', 'install', 'self-host.sh'), 'utf8'); } catch { return notFound(res); }
+      return text(res, 200, sh, 'text/x-shellscript; charset=utf-8', 'no-cache');
+    }
   }
   if (/^\/workbox-[\w-]+\.js$/.test(p)) return text(res, 200, '', 'text/javascript; charset=utf-8', 'no-cache');
   const tool = p.match(/^\/tools\/([a-z]+)$/);
