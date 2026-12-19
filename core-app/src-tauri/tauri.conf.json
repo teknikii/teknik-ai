@@ -10,14 +10,15 @@
     "windows": [],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:*"
-    }
+    },
+    "withGlobalTauri": true
   },
   "bundle": {
     "active": true,
     "targets": "all",
     "category": "Productivity",
     "shortDescription": "Run your own AI on your computer",
-    "longDescription": "Teknik Core runs your AI on your own computer: the models, your chats, your Crew and your tools. Use it alone, or run only its Engine for your Teknik Core on a server.",
+    "longDescription": "Teknik Core runs your AI on your own computer: the models, your chats, your Crew and your tools. Use it as your Teknik Core, or have this computer join another Teknik Core on a server and run its models.",
     "copyright": "MIT License",
     "icon": [
       "icons/32x32.png",
