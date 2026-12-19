@@ -257,8 +257,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 1. Read this file, then `docs/contracts.md`, then `README.md`.
 2. `cd /srv/apps/teknik-ai && npm test` (runs each test file on its own; all must pass before and after changes).
 3. Change code; keep the contract in sync; add tests; break the new check on purpose once to prove the test can fail.
-4. Deploy: `sudo systemctl restart teknik-ai` (Core + app) or `teknik-site` (site). chat.teknik.sh serves `app/` directly.
-   Extension zip: `bash bin/build-extension.sh`.
+4. Deploy: commit, then `ops/deploy.sh` (live runs from the worktree `/srv/apps/teknik-ai-live`, never from this folder; the script backs up, checks out the commit, restarts and prints a rollback command).
 5. Commit with the Teknik identity and push to `teknikii/teknik-ai` (public; no secrets, check `git status` for `.env`, `secrets/`, `data/`).
 6. Update this file: decisions log, section 3 state, section 4 gaps, roadmap checkboxes.
 
