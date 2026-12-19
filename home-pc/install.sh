@@ -114,13 +114,20 @@ npm_install() { (cd "$1" && PATH="$(dirname "$NODE_BIN"):$PATH" "$NPM_BIN" insta
 say "Installing the Teknik Engine"
 ENGINE_DIR="$TEKNIK_HOME/teknik-engine"
 mkdir -p "$ENGINE_DIR/engine" "$ENGINE_DIR/hf-models"
-for pair in teknik-engine.js:teknik-engine.js package.json:package.json \
-  engine-common.js:engine/common.js engine-admin.js:engine/admin.js engine-cli.js:engine/cli.js \
-  engine-models-cli.js:engine/models-cli.js engine-picker.js:engine/picker.js engine-tty.js:engine/tty.js \
-  hf-models-index.js:hf-models/index.js hf-models-curated.js:hf-models/curated.js \
-  hf-models-store.js:hf-models/store.js hf-models-download.js:hf-models/download.js; do
-  curl -fsSL "$CORE_URL/install/files/${pair%%:*}" -o "$ENGINE_DIR/${pair#*:}"
-done
+# Every Engine file listed in the Core's manifest, each checked against its sha256 (later updates use the same list).
+CORE_URL="$CORE_URL" ENGINE_DIR="$ENGINE_DIR" "$NODE_BIN" -e '
+  const fs = require("fs"); const path = require("path"); const crypto = require("crypto"); const e = process.env;
+  (async () => {
+    const m = await (await fetch(`${e.CORE_URL}/install/engine-manifest.json`)).json();
+    for (const f of m.files) {
+      if (!/^(teknik-engine\.js|package\.json|engine\/[\w-]+\.js|hf-models\/[\w-]+\.js)$/.test(f.dest)) throw new Error(`unexpected file ${f.dest}`);
+      const r = await fetch(`${e.CORE_URL}/install/files/${encodeURIComponent(f.name)}`); if (!r.ok) throw new Error(`${f.name}: HTTP ${r.status}`);
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (crypto.createHash("sha256").update(buf).digest("hex") !== f.sha256) throw new Error(`checksum mismatch for ${f.dest}`);
+      const out = path.join(e.ENGINE_DIR, f.dest); fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, buf);
+    }
+    console.log(`Teknik Engine ${m.version}: ${m.files.length} files checked`);
+  })().catch((err) => { console.error(`Could not download the Engine: ${err.message}`); process.exit(1); });'
 npm_install "$ENGINE_DIR"
 export TEKNIK_HOME TEKNIK_MODELS_DIR="$MODELS_DIR"
 TE() { "$NODE_BIN" "$ENGINE_DIR/teknik-engine.js" "$@"; }

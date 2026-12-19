@@ -574,3 +574,52 @@ allows `/v1/images/generations`: generation still works with prompt and size onl
 the unused settings are not recorded), edits fail with "update your Engine". The Engine op `image.info` reports
 which diffusion model the `image` entry runs (`family`: chroma, z_image, flux, flux_schnell, qwen_image, sd3, sdxl,
 unknown) so the app presets steps and guidance.
+
+## 22. Engine lifecycle: updates, health, logs, speed (Phase 13)
+
+Update manifest (public): `GET /install/engine-manifest.json` -> `{version, changelog, generated_at, files:[{name, dest,
+size, sha256}]}`; each file at `GET /install/files/<name>`. `dest` must match
+`teknik-engine.js | package.json | engine/<x>.js | hf-models/<x>.js` or the Engine refuses the whole update.
+install.sh downloads through the same manifest and checks every sha256.
+
+Self-update on the Engine (`teknik-engine update`, op `engine.update`): copy the install to `teknik-engine.staging`,
+download + verify every file, `npm install` only if dependencies changed, rename the live folder to
+`teknik-engine.prev` and staging to live, write `~/.config/teknik/update-state.json`
+`{phase:'swapped', kind, from, to, changelog, at}`, then start `finalize.js` (copied to `$TEKNIK_HOME/update-helper/`)
+as its own `systemd-run --user` unit (detached without systemd). The finalizer restarts `teknik-engine.service`
+and waits up to 60 s for phase `healthy`, which the new Engine writes when it connects to Core; otherwise it moves the
+new folder to `teknik-engine.failed`, puts `.prev` back, restarts, and writes `phase:'rolled_back'` with `error`.
+Phases: `swapped`, `healthy`, `rolled_back`, `failed`. The Engine sends the state on every hello as
+`capabilities.update {phase, from, to, error, at, kind}`. The Engine bundled in Teknik Core for your computer is not
+self-updatable (`updatable:false`, "updates with the app"). A second update within 3 minutes of a swap is `busy`.
+
+Components (`update --components`, op `components.update` as a job): llama.cpp (release asset by backend
+vulkan/rocm/cuda/cpu and CPU arch), llama-swap, whisper.cpp, stable-diffusion.cpp from GitHub releases. Each keeps
+`<dir>.prev` (or `bin/llama-swap.prev`), restarts the model server through the safe apply, and puts the previous
+version back if it is not healthy (`{rolledBack:true, error}`). Models and model entries are never touched.
+
+Engine ops (all owner only via Core, scope `engines`; destructive ones need `confirm:true` and are audit-logged):
+`engine.status`, `engine.update.check`, `engine.update`, `engine.update.rollback`, `components.update`,
+`components.rollback`, `swap.start|stop|restart`, `autostart.get|set`, `logs.get` (secrets redacted: tn_/tk_/tke_
+tokens, hf_ tokens, Bearer values, token/password/secret/key fields), `doctor.run`, `doctor.fix` (only services,
+server, config), `bench.run` (job), `bench.results`, `bugreport.create`.
+
+Core API:
+- `GET /api/engines` adds per Engine `latest_version`, `update_available`, `can_update` (has `engine.update`),
+  `last_update`; Engines restarting after an update stay listed as `{offline:true, last_update:{phase:'restarting'}}`.
+- `GET /api/engines/:name/status`; `GET /api/engines/:name/update` (check) and `POST` `{confirm, force?}` ->
+  `{phase:'restarting'|'up_to_date', from, to, changelog}`; 409 `too_old` when the Engine has no `engine.update`
+  (the app then shows "run this once on the PC" with `curl -fsSL <core>/install/engine.sh | bash`, which keeps the
+  existing token, models and settings). `POST .../update/rollback`.
+- `POST .../components/update {name?}` (job), `POST .../components/rollback {name}`.
+- `POST .../model-server {action: start|stop|restart}`, `GET|POST .../autostart {on}`.
+- `GET .../logs?unit=engine|swap&lines=`, `GET .../doctor` -> `{status, checks:[{id, title, status ok|warn|fail,
+  detail, fix, autofix}]}`, `POST .../doctor/fix {id}`.
+- `POST .../bench` (job) and `GET .../bench` -> `{at, results:[{role, model, tokensPerSecond,
+  promptTokensPerSecond, loadS, advice}]}`.
+- `POST .../bugreport` -> `application/gzip` attachment (413 if over 5 MB: it stays in `$TEKNIK_HOME/reports`).
+
+Local-only CLI (not remote): `backend <vulkan|rocm|cuda|cpu>`, `components add|remove <voice|images|sandbox|mcp>`,
+`pair <code> [--core URL]`, `settings [get] | set <name|workspace|hf-token|backend|core|tools|mcp|admin|models-dir>`
+(models-dir copies, checks size + sha256, switches, rolls back if the model server fails), `uninstall` (asks what
+to keep; `--yes [--delete-models] [--keep-config]`).

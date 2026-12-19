@@ -119,3 +119,7 @@ async function resolveChoice(a) {
 }
 
 module.exports = { registerOp, run, listOps, startJob, jobs, resolveChoice, defaultCtx, ops };
+
+// Lifecycle ops (status, updates, doctor, logs, bench, bug report) register themselves here.
+require('./lifecycle');
+

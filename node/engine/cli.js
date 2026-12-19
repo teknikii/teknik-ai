@@ -10,6 +10,9 @@ registerCommand('ops', 'list the admin operations this Engine supports (also use
   if (argv.includes('--json')) console.log(JSON.stringify(ops, null, 2)); else for (const o of ops) console.log(`  ${o.name.padEnd(18)}${o.destructive ? '(confirm) ' : ''}${o.describe}`);
 });
 
+// Lifecycle: update, status, doctor, logs, bench, bugreport, autostart, start/stop/restart, backend, components, pair, settings, uninstall
+require('./lifecycle-cli').register(registerCommand);
+
 function help() {
   const lines = ['teknik-engine: runs your models and connects this computer to Teknik Core', '', '  teknik-engine [run]            start the Engine (what the service runs)'];
   for (const [n, c] of commands) lines.push(`  teknik-engine ${n.padEnd(17)}${c.describe}`);

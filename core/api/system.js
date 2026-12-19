@@ -10,16 +10,44 @@ const pkg = require('../../package.json');
 const { json, error } = require('../http');
 
 // Files a Teknik Engine computer downloads during install. No secrets in any of them.
+function jsIn(dir) { try { return fs.readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => f.slice(0, -3)).sort(); } catch { return []; } }
+
 const INSTALL_FILES = {
   'teknik-engine.js': path.join(config.ROOT, 'node', 'teknik-engine.js'),
   'teknik-node.js': path.join(config.ROOT, 'node', 'teknik-node.js'), // old name: thin alias of teknik-engine.js
   'package.json': path.join(config.ROOT, 'node', 'package.json'),
-  // The Engine's commands (teknik-engine models ...) and the shared Hugging Face model layer.
-  ...Object.fromEntries(['common', 'admin', 'cli', 'models-cli', 'picker', 'tty'].map((n) => [`engine-${n}.js`, path.join(config.ROOT, 'node', 'engine', `${n}.js`)])),
-  ...Object.fromEntries(['index', 'curated', 'store', 'download'].map((n) => [`hf-models-${n}.js`, path.join(config.ROOT, 'packages', 'hf-models', `${n}.js`)])),
+  // The Engine's commands (every node/engine/*.js) and the shared Hugging Face model layer.
+  ...Object.fromEntries(jsIn(path.join(config.ROOT, 'node', 'engine')).map((n) => [`engine-${n}.js`, path.join(config.ROOT, 'node', 'engine', `${n}.js`)])),
+  ...Object.fromEntries(jsIn(path.join(config.ROOT, 'packages', 'hf-models')).map((n) => [`hf-models-${n}.js`, path.join(config.ROOT, 'packages', 'hf-models', `${n}.js`)])),
   'teknik-tts.js': path.join(config.ROOT, 'home-pc', 'teknik-tts.js'),
   'tts-package.json': path.join(config.ROOT, 'home-pc', 'tts-package.json'),
 };
+
+// name in INSTALL_FILES -> place inside the Engine's install folder (teknik-engine/)
+function engineDest(name) {
+  if (name === 'teknik-engine.js' || name === 'package.json') return name;
+  let m = name.match(/^engine-([\w-]+\.js)$/); if (m) return `engine/${m[1]}`;
+  m = name.match(/^hf-models-([\w-]+\.js)$/); if (m) return `hf-models/${m[1]}`;
+  return null;
+}
+let manifestCache = null;
+function engineManifest() {
+  const crypto = require('crypto');
+  const files = [];
+  for (const [name, file] of Object.entries(INSTALL_FILES)) {
+    const dest = engineDest(name); if (!dest) continue;
+    let buf; try { buf = fs.readFileSync(file); } catch { continue; }
+    files.push({ name, dest, size: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex') });
+  }
+  const key = files.map((f) => f.sha256).join('');
+  if (manifestCache && manifestCache.key === key) return manifestCache.value;
+  let version = 'dev'; try { version = JSON.parse(fs.readFileSync(path.join(config.ROOT, 'node', 'package.json'), 'utf8')).version; } catch { /* dev */ }
+  let changelog = '';
+  try { changelog = require('child_process').execFileSync('git', ['-C', config.ROOT, 'log', '-1', '--format=%s', '--', 'node', 'packages/hf-models'], { encoding: 'utf8', timeout: 3000 }).trim(); } catch { /* not a git checkout */ }
+  const value = { version, files, changelog, generated_at: new Date().toISOString() };
+  manifestCache = { key, value };
+  return value;
+}
 
 function register(router) {
   router.add('GET', '/health', async (req, res) => {
@@ -68,6 +96,9 @@ function register(router) {
     fs.createReadStream(file).pipe(res);
   }, { public: true });
 
+  // What a Teknik Engine needs to update itself: every file with its place in the install folder and its sha256.
+  router.add('GET', '/install/engine-manifest.json', async (req, res) => json(res, 200, engineManifest()), { public: true });
+
   router.add('GET', '/install/files/:name', async (req, res, { name }) => {
     const file = INSTALL_FILES[name];
     if (!file) return error(res, 404, 'no such file', 'not_found');
@@ -76,4 +107,4 @@ function register(router) {
   }, { public: true });
 }
 
-module.exports = { register };
+module.exports = { register, engineManifest, INSTALL_FILES };

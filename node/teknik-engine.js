@@ -309,6 +309,7 @@ function startNode(cfg, opts = {}) {
     admin_ops: cfg.admin !== false ? adminOps() : [],
   };
   log(`teknik-engine ${VERSION}: workspace ${wsReal}, tools ${cfg.tools ? 'on' : 'off'}, sandbox ${state.sandbox.kind}`);
+  try { require('./engine/lifecycle').setLink(() => ({ ...st })); } catch { /* lifecycle module missing in very old installs */ }
 
   let ws = null; let backoff = 1000; let modelTimer = null;
   const mcpHost = createMcpHost((m) => send(m), wsReal);
@@ -389,6 +390,9 @@ function startNode(cfg, opts = {}) {
       const models = await localModels();
       setSt({ connected: true, models, lastError: null, since: new Date().toISOString() });
       log(`connected to ${cfg.core} as "${cfg.name}", models: ${models.join(', ') || '(none yet: is llama-swap running?)'}`);
+      // An update that was just swapped in becomes "healthy" now that this version reached Core; report the outcome.
+      let upd = null; try { upd = require('./engine/update').markConnected(VERSION); } catch { /* no update module */ }
+      if (upd) { capabilities.update = { phase: upd.phase, from: upd.from, to: upd.to, error: upd.error || null, at: upd.finished_at || upd.at || null, kind: upd.kind || 'engine' }; if (upd.phase === 'healthy' || upd.phase === 'rolled_back') log(`update ${upd.from} -> ${upd.to}: ${upd.phase}${upd.error ? ` (${upd.error})` : ''}`); }
       send({ t: 'hello', name: cfg.name, version: VERSION, models, capabilities });
       clearInterval(modelTimer);
       modelTimer = setInterval(async () => send({ t: 'models', models: await localModels() }), 30000);

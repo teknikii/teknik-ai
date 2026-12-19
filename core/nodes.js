@@ -186,6 +186,11 @@ function sanitizeCaps(c) {
   // Model manager: the Engine accepts engine_admin frames for these ops (node/engine/admin.js).
   out.models_admin = c.models_admin === true;
   out.admin_ops = Array.isArray(c.admin_ops) ? c.admin_ops.filter((x) => typeof x === 'string' && /^[\w.]+$/.test(x)).slice(0, 100) : [];
+  // Outcome of the Engine's last self-update (reported on every hello; see node/engine/update.js).
+  if (c.update && typeof c.update === 'object') {
+    const u = c.update; const str = (v, n = 40) => (typeof v === 'string' ? v.slice(0, n) : null);
+    out.update = { phase: str(u.phase, 20), from: str(u.from), to: str(u.to), error: str(u.error, 400), at: str(u.at, 40), kind: str(u.kind, 20) };
+  }
   return out;
 }
 
