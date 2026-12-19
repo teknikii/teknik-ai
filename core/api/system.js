@@ -9,7 +9,7 @@ const providers = require('../providers');
 const pkg = require('../../package.json');
 const { json, error } = require('../http');
 
-// Files a Teknik Engine computer downloads during install. No secrets in any of them.
+// Files a computer downloads when it installs Teknik Core (headless). No secrets in any of them.
 function jsIn(dir) { try { return fs.readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => f.slice(0, -3)).sort(); } catch { return []; } }
 
 const INSTALL_FILES = {
@@ -72,13 +72,15 @@ function register(router) {
     });
   });
 
-  // Teknik Engine installer. /install/engine.sh is the name; /install/node.sh is the old one (same script).
+  // Teknik Core installer for a computer without a window. /install/core.sh is the name; /install/engine.sh and
+  // /install/node.sh are the old names (same script).
   const engineInstaller = async (req, res) => {
     const script = fs.readFileSync(path.join(config.ROOT, 'home-pc', 'install.sh'), 'utf8')
       .replace(/__TEKNIK_CORE_URL__/g, config.publicUrl);
     res.writeHead(200, { 'content-type': 'text/x-shellscript; charset=utf-8' });
     res.end(script);
   };
+  router.add('GET', '/install/core.sh', engineInstaller, { public: true });
   router.add('GET', '/install/engine.sh', engineInstaller, { public: true });
   router.add('GET', '/install/node.sh', engineInstaller, { public: true });
 
@@ -96,7 +98,7 @@ function register(router) {
     fs.createReadStream(file).pipe(res);
   }, { public: true });
 
-  // What a Teknik Engine needs to update itself: every file with its place in the install folder and its sha256.
+  // What a computer running Teknik Core needs to update itself: every file with its place in the install folder and its sha256.
   router.add('GET', '/install/engine-manifest.json', async (req, res) => json(res, 200, engineManifest()), { public: true });
 
   router.add('GET', '/install/files/:name', async (req, res, { name }) => {

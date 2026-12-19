@@ -117,12 +117,12 @@ export class Settings {
     const sandbox = node && node.capabilities ? node.capabilities.sandbox : null;
     return el('div', { class: 'panel' },
       el('h3', { text: 'Permissions' }),
-      el('p', { class: 'lead', text: 'In Hands-on mode Teknik can use your computer through your Teknik Engine. Reading files never asks. Running commands and writing files ask first unless you turn on auto-approve.' }),
+      el('p', { class: 'lead', text: 'In Hands-on mode Teknik can use your computer through Teknik Core on it. Reading files never asks. Running commands and writing files ask first unless you turn on auto-approve.' }),
       row('pc_shell', 'Run commands', 'Shell commands in your Teknik workspace folder.'),
       row('pc_write_file', 'Write files', 'Create or overwrite files in your Teknik workspace folder.'),
       el('div', { class: 'notice soft', text: sandbox === 'bwrap'
-        ? 'Your Teknik Engine runs commands in a sandbox: the rest of your system is read-only and only the workspace folder can change.'
-        : (node ? 'Your Teknik Engine has no sandbox installed, so commands run as your user. Keep auto-approve off.' : 'Your Teknik Engine is offline. These settings apply when it connects.') }));
+        ? 'Your computer runs commands in a sandbox: the rest of your system is read-only and only the workspace folder can change.'
+        : (node ? 'Your computer has no sandbox installed, so commands run as your user. Keep auto-approve off.' : 'Your computer is offline. These settings apply when it connects.') }));
   }
 
   async panel_memory() {
@@ -295,9 +295,9 @@ export class Settings {
       el('p', { class: 'lead', text: 'Every Teknik app shares the same chats, memory and settings.' }),
       this.pairStep(),
       el('div', { class: 'install-step' },
-        el('h4', { text: 'Teknik Engine (runs the models on your computer)' }),
-        el('p', { text: 'Easiest: install the Teknik Core app for your computer (teknik.sh/download) and pair it with the code above. On a Linux machine without a desktop, run this instead; the Engine token comes from the server: node bin/teknik.js engine-token create home-pc.' }),
-        cmdBox(`curl -fsSL ${ORIGIN}/install/engine.sh | bash -s -- --token <engine token>`)),
+        el('h4', { text: 'Teknik Core on another computer (runs the models)' }),
+        el('p', { text: 'Easiest: install the Teknik Core app on that computer (teknik.sh/download), choose "Join another Teknik Core" and pair it with the code above. On a Linux machine without a desktop, run this instead (the token comes from the server: node bin/teknik.js engine-token create home-pc).' }),
+        cmdBox(`curl -fsSL ${ORIGIN}/install/core.sh | bash -s -- --token <computer token>`)),
       el('div', { class: 'install-step' },
         el('h4', { text: 'Teknik Code CLI (terminal agent)' }),
         el('p', { text: 'Installs the coding agent in your terminal and connects it to your account. It asks for an API key from the API keys tab.' }),
@@ -336,7 +336,7 @@ export class Settings {
   /* ---------- providers: your own AI (both modes) ---------- */
   async panel_providers() { return this.local ? this.providersLocal() : this.providersCore(); }
 
-  // Core mode: providers are saved on the Teknik Core (keys encrypted there) and used when no Engine serves a model.
+  // Core mode: providers are saved on the Teknik Core (keys encrypted there) and used when no computer serves a model.
   async providersCore() {
     const wrap = el('div', { class: 'panel' });
     const ALIASES = ['main', 'coder', 'quick']; // model roles (old names teknik, teknik-code, teknik-fast are read as these)
@@ -350,7 +350,7 @@ export class Settings {
       const [r, s] = await Promise.all([api.get('/api/providers'), this.loadSettings()]);
       const aliases = s.aliases || {};
       const list = el('div', { class: 'row-list' });
-      if (!r.data.length) list.append(el('div', { class: 'empty-row', text: 'No provider yet. Add one to use an API key or a model server when your Teknik Engine is off.' }));
+      if (!r.data.length) list.append(el('div', { class: 'empty-row', text: 'No provider yet. Add one to use an API key or a model server when your computer is off.' }));
       for (const p of r.data) {
         const usedBy = ALIASES.filter((a) => aliases[a] && String(aliases[a].provider_id) === String(p.id));
         const edit = el('button', { type: 'button', class: 'btn', text: 'Edit' });
@@ -367,7 +367,7 @@ export class Settings {
         use.addEventListener('click', async () => {
           try {
             await this.save({ aliases: Object.fromEntries(ALIASES.map((a) => [a, { provider_id: p.id, model: p.default_model }])) });
-            this.onLocalChanged(); await render(); this.toast(`Teknik uses ${p.name} when your Engine is off`);
+            this.onLocalChanged(); await render(); this.toast(`Teknik uses ${p.name} when your computer is off`);
           } catch (e) { this.toast(e.message, 'error'); }
         });
         const on = toggle(p.enabled, async (v, input) => {
@@ -383,7 +383,7 @@ export class Settings {
       const add = el('button', { type: 'button', class: 'btn btn-primary', text: 'Add provider' });
       add.addEventListener('click', () => showForm(null));
       wrap.replaceChildren(el('h3', { text: 'Providers' }),
-        el('p', { class: 'lead', text: 'Bring your own AI: an API key (OpenAI, Anthropic, OpenRouter and more) or any OpenAI-compatible server. Your Teknik Engine is used first when it is online; providers take over when it is not.' }),
+        el('p', { class: 'lead', text: 'Bring your own AI: an API key (OpenAI, Anthropic, OpenRouter and more) or any OpenAI-compatible server. Your computer is used first when it is online; providers take over when it is not.' }),
         list, el('div', { class: 'panel-actions', style: 'margin-top:14px' }, add));
     };
     const showForm = (p) => {

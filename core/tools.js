@@ -24,7 +24,7 @@ const DEFS = {
     parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Full description of the edited image' }, image: { type: 'string', description: 'Optional /api/files/<id> url of the image to edit; default: the latest image in this chat' }, strength: { type: 'number', description: '0.1 to 0.95, default 0.6' } }, required: ['prompt'] } },
   generate_image: { description: 'Create an image from a text description. The image is shown to the owner automatically.',
     parameters: { type: 'object', properties: { prompt: { type: 'string' }, size: { type: 'string', description: 'e.g. 1024x1024' } }, required: ['prompt'] } },
-  pc_shell: { description: "Run a bash command on the owner's computer (through their Teknik Engine), in the Teknik workspace folder. The owner approves each command unless they turned on auto-approve.",
+  pc_shell: { description: "Run a bash command on the owner's computer (through Teknik Core on it), in the Teknik workspace folder. The owner approves each command unless they turned on auto-approve.",
     parameters: { type: 'object', properties: { command: { type: 'string' }, timeout_s: { type: 'number' } }, required: ['command'] } },
   pc_read_file: { description: "Read a text file from the workspace on the owner's computer (path relative to the workspace).",
     parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } },
@@ -115,7 +115,7 @@ async function run(name, args, ctx) {
         }, ctx.signal, { userId: ctx.userId });
         let text = ''; for await (const c of up.body) text += Buffer.from(c).toString('utf8');
         if (up.status >= 400) {
-          if (/path not allowed/.test(text)) return { ok: false, result: 'The Teknik Engine on the PC is too old for image editing. Update it by re-running the Engine installer.' };
+          if (/path not allowed/.test(text)) return { ok: false, result: 'Teknik Core on the computer is too old for image editing. Update it from Settings > Computers, or re-run its installer.' };
           return { ok: false, result: `image server error: ${text.slice(0, 500)}` };
         }
         const j = JSON.parse(text);
@@ -127,7 +127,7 @@ async function run(name, args, ctx) {
       default: {
         if (!PC_TOOLS.includes(name)) return { ok: false, result: `unknown tool ${name}` };
         const node = nodes.pickToolNode(name);
-        if (!node) return { ok: false, result: 'Your Teknik Engine is offline (or has computer tools turned off), so these tools are unavailable.' };
+        if (!node) return { ok: false, result: 'Your computer is offline (or has computer tools turned off), so these tools are unavailable.' };
         const r = await nodes.tool(node, name, args, args.timeout_s);
         return { ok: r.ok, result: r.ok ? r.result : `${r.error || 'failed'}${r.result ? `\n${r.result}` : ''}` };
       }

@@ -470,8 +470,8 @@ async function refreshStatus() {
     $('model').disabled = false; $('model').title = '';
     const online = (s.nodes || []).length > 0;
     dot.className = 'dot ' + (online ? 'online' : 'offline');
-    dot.title = online ? `Engine online (${s.nodes.map((n) => n.name).join(', ')})` : 'Engine offline';
-    label.textContent = online ? '' : 'Engine offline';
+    dot.title = online ? `${s.nodes.map((n) => n.name).join(', ')} online` : 'No computer online';
+    label.textContent = online ? '' : 'No computer online';
     const avail = Object.fromEntries((s.models || []).map((m) => [m.id, m.available]));
     const sel = $('model');
     const cur = state.model;

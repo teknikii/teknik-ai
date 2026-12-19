@@ -3,7 +3,7 @@
 Your own crew of AI members inside Teknik (web, desktop, phone). Each member has a name, a job, a personality, a face,
 the tools you allow, their own notes, their own thread, routines, and a share of the task board. The crew room is
 one chat where several members talk with you. Members run on the same agent loop as every chat, with any model you
-have (a model on your Teknik Engine, a provider like OpenRouter or Anthropic, or a local server).
+have (a model on your Teknik Core (headless), a provider like OpenRouter or Anthropic, or a local server).
 
 Concepts follow the Luna Crew the owner liked (named members, jobs, memory, routines, hand-offs, approvals, a room),
 rebuilt for Teknik: original geometric faces, the Teknik look, plain wording.

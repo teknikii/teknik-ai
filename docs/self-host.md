@@ -18,7 +18,7 @@ It will:
 3. Ask for a domain (optional) and a web app password.
 4. Write `/opt/teknik/.env` (mode 600) with random secrets.
 5. Start the stack: Teknik Core, PostgreSQL, SearXNG, and Caddy for automatic HTTPS if you gave a domain.
-6. Print your address, an API key and a Teknik Engine token. They are shown once.
+6. Print your address, an API key and a computer token. They are shown once.
 
 With a domain, point its DNS (an A record) at the server first; Caddy gets the certificate on its own and ports 80
 and 443 must be open. Without a domain, Teknik serves plain http on port 3420 of the server's IP.
@@ -57,19 +57,19 @@ volumes (`teknik_db-data` for PostgreSQL, `teknik_core-files` for uploads).
 
 **Backups:** `docker compose exec -T db pg_dump -U teknik teknik > teknik.sql` plus the `teknik_core-files` volume.
 
-## Add a Teknik Engine (optional)
+## Add a computer running Teknik Core (optional)
 
-The models can run on a computer with a GPU (the Teknik Engine) instead of a cloud provider. On Windows, macOS or a
-Linux desktop, install Teknik Core for your computer and choose "Only run the Engine for my Core", then pair it with a
-code from Settings, Install. On a Linux machine without a desktop, use the Engine token the installer printed:
+The models can run on a computer with a GPU (Teknik Core on the computer) instead of a cloud provider. On Windows, macOS or a
+Linux desktop, install Teknik Core for your computer and choose "Only run the computer for my Core", then pair it with a
+code from Settings, Install. On a Linux machine without a desktop, use the computer token the installer printed:
 
 ```bash
-curl -fsSL https://YOUR-CORE/install/engine.sh | bash -s -- --token tn_...
+curl -fsSL https://YOUR-CORE/install/core.sh | bash -s -- --token tn_...
 ```
 
-Your Core serves this installer with its own address filled in, so the Engine connects to your Core, not anyone else's
+Your Core serves this installer with its own address filled in, so the computer connects to your Core, not anyone else's
 (`/install/node.sh` is the old address of the same script).
-Options: `--models main,coder,fast`, `--voice`, `--images`, `--all`. The Engine dials out to your Core; nothing at
+Options: `--models main,coder,fast`, `--voice`, `--images`, `--all`. The computer dials out to your Core; nothing at
 home is opened to the internet.
 
 ## Use an API key instead of a GPU

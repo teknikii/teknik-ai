@@ -1,5 +1,5 @@
 'use strict';
-// Shared helpers for every `teknik-engine` command: paths, engine config, service control (systemd --user),
+// Shared helpers for every `teknik-core` command: paths, engine config, service control (systemd --user),
 // llama-swap health, writing the llama-swap config safely (restart + roll back if it does not come up),
 // hardware numbers for "does it fit", and the model store. Other commands import from here.
 const fs = require('fs');
@@ -11,7 +11,7 @@ const { execFileSync } = require('child_process');
 function requireHf(name = 'index') {
   const tries = [path.join(__dirname, '..', 'hf-models', name), path.join(__dirname, '..', '..', 'packages', 'hf-models', name)];
   for (const t of tries) { try { return require(t); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND' || !String(e.message).includes(t)) throw e; } }
-  throw new Error('hf-models is missing; reinstall the Teknik Engine');
+  throw new Error('hf-models is missing; reinstall Teknik Core');
 }
 
 const expandHome = (p) => (p && p.startsWith('~') ? path.join(os.homedir(), p.slice(1)) : p);
@@ -61,7 +61,18 @@ function findFile(dir, name) {
 }
 
 // ---------- services ----------
-const SERVICES = { swap: 'teknik-llama-swap.service', engine: 'teknik-engine.service' };
+// The headless Teknik Core runs as teknik-core.service. Computers installed before the rename still have
+// teknik-engine.service (or the even older teknik-node.service) until their next update switches them over.
+const CORE_UNIT = 'teknik-core.service';
+const LEGACY_UNITS = ['teknik-engine.service', 'teknik-node.service'];
+const unitDir = () => path.join(process.env.HOME || os.homedir(), '.config', 'systemd', 'user');
+function engineUnit() {
+  const d = unitDir();
+  if (fs.existsSync(path.join(d, CORE_UNIT))) return CORE_UNIT;
+  for (const u of LEGACY_UNITS) if (fs.existsSync(path.join(d, u))) return u;
+  return CORE_UNIT;
+}
+const SERVICES = { swap: 'teknik-llama-swap.service', get engine() { return engineUnit(); } };
 function service(action, which = 'swap') {
   const unit = SERVICES[which] || which;
   if (process.env.TEKNIK_FAKE_SERVICES) return fakeService(action, unit);
@@ -117,7 +128,7 @@ function readExtras(p = paths()) {
   return { yaml, gpu: meta.gpu || [], cpu: meta.cpu || [] };
 }
 function buildConfig(st = store(), p = paths()) {
-  if (!p.llamaServer) throw new Error('llama-server was not found; reinstall the Teknik Engine');
+  if (!p.llamaServer) throw new Error('llama-server was not found; reinstall Teknik Core');
   return st.configYaml({ server: p.llamaServer, extras: readExtras(p) });
 }
 // Writes the config and restarts llama-swap; puts the old config back if the new one does not come up.
@@ -133,4 +144,4 @@ async function applyConfig({ restart = true, st = store() } = {}) {
 const fmtGB = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 const roleLabel = (r) => ({ main: 'Main', coder: 'Coder', fast: 'Quick' })[r] || r;
 
-module.exports = { requireHf, paths, readConfig, writeConfig, configFile, findFile, service, swapHealthy, hardware, store, readExtras, buildConfig, applyConfig, expandHome, fmtGB, roleLabel, SERVICES };
+module.exports = { CORE_UNIT, LEGACY_UNITS, unitDir, engineUnit, requireHf, paths, readConfig, writeConfig, configFile, findFile, service, swapHealthy, hardware, store, readExtras, buildConfig, applyConfig, expandHome, fmtGB, roleLabel, SERVICES };

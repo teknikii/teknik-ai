@@ -1,4 +1,4 @@
-// Image Studio: make and edit images directly with the Engine's image model (core mode only).
+// Image Studio: make and edit images directly with your computer's image model (core mode only).
 // The prompt goes straight to the image model; no chat model rewrites or filters it.
 import { api } from './api.js';
 import { el } from './render.js';
@@ -135,14 +135,14 @@ export function createStudio(ctx) {
     const i = s.info;
     if (!i) return el('p', { class: 'studio-model muted', text: 'Checking your image model...' });
     if (!i.available || i.reason) {
-      const why = i.reason === 'engine_offline' ? 'Your Teknik Engine is offline, so images cannot be made right now.'
-        : i.reason === 'no_image_model' ? 'Your Teknik Engine has no image model. Re-run the Engine installer and choose Images.'
+      const why = i.reason === 'engine_offline' ? 'Your computer is offline, so images cannot be made right now.'
+        : i.reason === 'no_image_model' ? 'Your computer has no image model. Add one: re-run the Teknik Core installer and choose Images.'
           : (i.message || 'The image model is not available right now.');
       return el('p', { class: 'studio-model warn', text: why });
     }
     const name = (i.defaults && i.defaults.label) || (i.model ? i.model.replace(/\.(gguf|safetensors)$/i, '') : 'image model');
     const bits = [el('span', { class: 'studio-chip', text: `${name} on ${i.engine}` })];
-    if (!i.exact_settings) bits.push(el('span', { class: 'muted small', text: 'Older Engine: only prompt and size are used. Update it to use every setting.' }));
+    if (!i.exact_settings) bits.push(el('span', { class: 'muted small', text: 'Older Teknik Core on your computer: only prompt and size are used. Update it to use every setting.' }));
     return el('p', { class: 'studio-model' }, ...bits);
   }
 
@@ -296,7 +296,7 @@ export function createStudio(ctx) {
     const meta = [
       ['Prompt', img.prompt], ['Negative', img.negative_prompt], ['Size', img.width && img.height ? `${img.width}x${img.height}` : null],
       ['Steps', img.steps], ['Guidance', img.cfg_scale], ['Seed', img.seed], ['Strength', img.mode === 'edit' ? img.strength : null],
-      ['Made', new Date(img.created_at).toLocaleString()], ['Engine', img.engine],
+      ['Made', new Date(img.created_at).toLocaleString()], ['Computer', img.engine],
     ].filter(([, v]) => v != null && v !== '');
     const btn = (text, fn, cls = 'btn') => { const b = el('button', { type: 'button', class: cls, text }); b.addEventListener('click', fn); return b; };
     const dl = el('a', { class: 'btn', href: img.url, download: `teknik-${img.id.slice(0, 8)}.png`, text: 'Download' });

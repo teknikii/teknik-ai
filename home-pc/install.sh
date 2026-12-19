@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Teknik Engine installer (command-line way; the Teknik Core desktop app does the same with buttons).
-# Sets up: llama.cpp (Vulkan, for AMD GPUs), llama-swap, the models, and the Teknik Engine service,
+# Teknik Core installer for a computer without a window (headless). The Teknik Core desktop app does the same with buttons.
+# Sets up: llama.cpp (Vulkan, for AMD GPUs), llama-swap, the models, and the teknik-core service,
 # which connects this computer to your Teknik Core so every Teknik app can use its GPU and tools.
 #
 #   curl -fsSL __TEKNIK_CORE_URL__/install/engine.sh | bash -s -- --token tn_xxx
@@ -8,7 +8,7 @@
 #   (the old address /install/node.sh serves the same script)
 #
 # Options:
-#   --token TOKEN        Engine token from your Core (required on first install; later runs reuse the saved one)
+#   --token TOKEN        token from the Teknik Core this computer joins (required on first install; later runs reuse it)
 #   --models LIST        recommended models for these roles: main,coder,quick (fast = quick)
 #   --main X / --coder X / --quick X   a recommended id (qwen3-8b) or any Hugging Face GGUF repo:
 #                        owner/repo:Q4_K_M or owner/repo:path/file.gguf (for scripts; the picker can search)
@@ -16,7 +16,7 @@
 #   --images             image generation (stable-diffusion.cpp Vulkan)
 #   --image-model NAME   zimage (fast, default) or chroma (Chroma1-HD: uncensored, better people)
 #   --all                main,coder,fast + --voice + --images
-#   --name NAME          how this Engine shows up in your Core (default: hostname)
+#   --name NAME          how this computer shows up in your Teknik Core (default: hostname)
 #   --workspace DIR      the only folder AI tools may touch (default: ~/TeknikWork)
 #   --no-tools           do not let the AI run shell commands or touch files on this computer
 #   --models-dir DIR     where the model files go (default: ~/.local/share/teknik/models)
@@ -24,7 +24,7 @@
 #   --yes                no questions: use the defaults (Main + Quick) unless flags say otherwise
 #   With no model flags the installer shows your GPU, RAM and disk and asks what to install: a recommended
 #   model per role, or ANY GGUF model on Hugging Face (search, plus an "Uncensored" quick search).
-#   Manage models later with: teknik-engine models
+#   Manage models later with: teknik-core models
 #   --no-services        do not create/start systemd user services
 # Re-running is safe: finished downloads are kept, the config is rebuilt from what is installed.
 set -euo pipefail
@@ -63,7 +63,7 @@ warn() { printf '\033[1;31m!!\033[0m %s\n' "$*"; }
 for f in "$ENGINE_CFG" "$OLD_NODE_CFG"; do
   if [ -z "$TOKEN" ] && [ -f "$f" ]; then TOKEN="$(grep -o '"token": *"[^"]*"' "$f" | cut -d'"' -f4 || true)"; fi
 done
-[ -n "$TOKEN" ] || { echo "Missing --token (make one in Teknik: Settings > Install, or on the server: node bin/teknik.js engine-token create home-pc)"; exit 1; }
+[ -n "$TOKEN" ] || { echo "Missing --token (make one in Teknik: Settings > Install, or on the server: node bin/teknik.js engine-token create home-pc; or use the Teknik Core desktop app and a pairing code)"; exit 1; }
 [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || { echo "This installer is for x86_64 Linux."; exit 1; }
 mkdir -p "$TEKNIK_HOME" "$MODELS_DIR" "$HOME/.config/teknik" "$TEKNIK_HOME/bin"
 WORKSPACE="$(mkdir -p "$WORKSPACE" && cd "$WORKSPACE" && pwd)"
@@ -95,7 +95,7 @@ if command -v vulkaninfo >/dev/null; then
 fi
 
 
-# ---------- 2. Node.js (for the Teknik Engine and text to speech) ----------
+# ---------- 2. Node.js (for Teknik Core and text to speech) ----------
 NODE_BIN="$(command -v node || true)"
 if [ -z "$NODE_BIN" ] || [ "$("$NODE_BIN" -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
   if [ ! -x "$TEKNIK_HOME/node/bin/node" ]; then
@@ -110,11 +110,11 @@ NPM_BIN="$(dirname "$NODE_BIN")/npm"
 echo "node: $NODE_BIN ($("$NODE_BIN" -v))"
 npm_install() { (cd "$1" && PATH="$(dirname "$NODE_BIN"):$PATH" "$NPM_BIN" install --omit=dev --silent --no-audit --no-fund); }
 
-# ---------- 2b. the Teknik Engine program (also runs the model picker and manager) ----------
-say "Installing the Teknik Engine"
+# ---------- 2b. the Teknik Core program (also runs the model picker and manager) ----------
+say "Installing Teknik Core"
 ENGINE_DIR="$TEKNIK_HOME/teknik-engine"
 mkdir -p "$ENGINE_DIR/engine" "$ENGINE_DIR/hf-models"
-# Every Engine file listed in the Core's manifest, each checked against its sha256 (later updates use the same list).
+# Every Teknik Core file listed in the Core's manifest, each checked against its sha256 (later updates use the same list).
 CORE_URL="$CORE_URL" ENGINE_DIR="$ENGINE_DIR" "$NODE_BIN" -e '
   const fs = require("fs"); const path = require("path"); const crypto = require("crypto"); const e = process.env;
   (async () => {
@@ -126,8 +126,8 @@ CORE_URL="$CORE_URL" ENGINE_DIR="$ENGINE_DIR" "$NODE_BIN" -e '
       if (crypto.createHash("sha256").update(buf).digest("hex") !== f.sha256) throw new Error(`checksum mismatch for ${f.dest}`);
       const out = path.join(e.ENGINE_DIR, f.dest); fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, buf);
     }
-    console.log(`Teknik Engine ${m.version}: ${m.files.length} files checked`);
-  })().catch((err) => { console.error(`Could not download the Engine: ${err.message}`); process.exit(1); });'
+    console.log(`Teknik Core ${m.version}: ${m.files.length} files checked`);
+  })().catch((err) => { console.error(`Could not download Teknik Core: ${err.message}`); process.exit(1); });'
 npm_install "$ENGINE_DIR"
 export TEKNIK_HOME TEKNIK_MODELS_DIR="$MODELS_DIR"
 TE() { "$NODE_BIN" "$ENGINE_DIR/teknik-engine.js" "$@"; }
@@ -173,7 +173,7 @@ fetch() { # repo path-in-repo [local-name]
   curl -fL -C - --retry 5 --progress-bar -o "$out" "$HF/$1/resolve/main/$2?download=true"
   rm -f "$out.part"
 }
-# Language models: the picker (or the flags) decides, the Engine downloads them (resumable, sha256-checked)
+# Language models: the picker (or the flags) decides, Teknik Core downloads them (resumable, sha256-checked)
 # into its model store and points the roles (Main, Coder, Quick) at them.
 CHOICES="$HOME/.config/teknik/install-choices.json"
 if [ "$SKIP_MODELS" = 0 ]; then
@@ -274,7 +274,7 @@ if [ -n "$SD_SERVER" ]; then
   if printf '%s' "$SD_HELP" | grep -q -- '--model-args'; then SD_CHROMA_FLAG="--model-args chroma_use_dit_mask=false"
   elif printf '%s' "$SD_HELP" | grep -q -- '--chroma-disable-dit-mask'; then SD_CHROMA_FLAG="--chroma-disable-dit-mask"; fi
 fi
-# Voice and image servers (the language models come from the Engine's model store).
+# Voice and image servers (the language models come from Teknik Core's model store).
 {
   if [ -z "$IMAGE_MODEL" ]; then [ -f "$M/image/Chroma1-HD-Q4_K_M.gguf" ] && IMAGE_MODEL=chroma || IMAGE_MODEL=zimage; fi
   if [ -n "$SD_SERVER" ] && [ "$IMAGE_MODEL" = chroma ] && [ -f "$M/image/Chroma1-HD-Q4_K_M.gguf" ] && [ -f "$M/image/t5-v1_1-xxl-encoder-Q5_K_M.gguf" ] && [ -f "$M/image/ae.safetensors" ]; then GPU_MEMBERS+=(image); cat <<EOF
@@ -336,7 +336,7 @@ echo "$(TE models list | head -1)"
 if grep -q '^  "' "$CONF"; then
   "$TEKNIK_HOME/bin/llama-swap" -config "$CONF" -validate || warn "llama-swap says the config has a problem (see above)."
 else
-  warn "No models yet, so llama-swap has nothing to serve. Add one with: teknik-engine models"
+  warn "No models yet, so llama-swap has nothing to serve. Add one with: teknik-core models"
 fi
 
 # ---------- 10. services ----------
@@ -356,15 +356,18 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 EOF
-  # Before the rename the service was teknik-node.service: stop and remove it so only one Engine runs.
-  if [ -f "$UD/teknik-node.service" ]; then
-    systemctl --user disable --now teknik-node.service 2>/dev/null || true
-    rm -f "$UD/teknik-node.service"
-    echo "Replaced the old teknik-node service with teknik-engine."
-  fi
-  cat > "$UD/teknik-engine.service" <<EOF
+  # Older installs ran as teknik-node.service, then teknik-engine.service: stop and remove those so only
+  # one copy runs (config files keep their names and are still read).
+  for old in teknik-node.service teknik-engine.service; do
+    if [ -f "$UD/$old" ]; then
+      systemctl --user disable --now "$old" 2>/dev/null || true
+      rm -f "$UD/$old"
+      echo "Replaced the old $old with teknik-core.service."
+    fi
+  done
+  cat > "$UD/teknik-core.service" <<EOF
 [Unit]
-Description=Teknik Engine (runs your models for Teknik Core)
+Description=Teknik Core (headless: runs this computer's models and connects it to your Teknik Core)
 After=network-online.target teknik-llama-swap.service
 
 [Service]
@@ -376,32 +379,35 @@ RestartSec=5
 WantedBy=default.target
 EOF
   systemctl --user daemon-reload
-  systemctl --user enable teknik-llama-swap.service teknik-engine.service
-  systemctl --user restart teknik-llama-swap.service teknik-engine.service
+  systemctl --user enable teknik-llama-swap.service teknik-core.service
+  systemctl --user restart teknik-llama-swap.service teknik-core.service
   # Keep running after you log out / before you log in.
   if [ -n "$SUDO" ] || [ "$(id -u)" = 0 ]; then $SUDO loginctl enable-linger "$USER" || true; fi
   sleep 3
-  systemctl --user --no-pager --lines=5 status teknik-engine.service || true
+  systemctl --user --no-pager --lines=5 status teknik-core.service || true
 fi
 
-# `teknik-engine` on the PATH (models, ops, and the commands later releases add)
+# `teknik-core` on the PATH (models, update, health checks and more); `teknik-engine` stays as the old name.
 mkdir -p "$HOME/.local/bin"
-cat > "$HOME/.local/bin/teknik-engine" <<WRAP
+for cmd in teknik-core teknik-engine; do
+cat > "$HOME/.local/bin/$cmd" <<WRAP
 #!/usr/bin/env bash
 export TEKNIK_HOME="$TEKNIK_HOME"
 exec "$NODE_BIN" "$ENGINE_DIR/teknik-engine.js" "\$@"
 WRAP
-chmod 755 "$HOME/.local/bin/teknik-engine"
-case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) warn "Add ~/.local/bin to your PATH to use the teknik-engine command (or run $HOME/.local/bin/teknik-engine).";; esac
+chmod 755 "$HOME/.local/bin/$cmd"
+done
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) warn "Add ~/.local/bin to your PATH to use the teknik-core command (or run $HOME/.local/bin/teknik-core).";; esac
 
 say "Done"
 cat <<EOF
-This computer now runs a Teknik Engine for your Core. Check it:
-  journalctl --user -u teknik-engine -f        (connection + tool log)
+This computer now runs Teknik Core and has joined your Teknik Core. Check it:
+  teknik-core status                           (versions, services, GPU, connection)
+  journalctl --user -u teknik-core -f          (connection + tool log)
   journalctl --user -u teknik-llama-swap -f    (model loading)
   curl -s http://127.0.0.1:8080/v1/models      (local models)
 Config: $CONF and $ENGINE_CFG
 AI tools can only touch: $WORKSPACE
-Manage models (swap, edit, replace with any Hugging Face model, delete): teknik-engine models
+Manage models (swap, edit, replace with any Hugging Face model, delete): teknik-core models
 Add voice or images later: rerun this installer
 EOF

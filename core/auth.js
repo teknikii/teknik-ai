@@ -25,7 +25,7 @@ const SCOPES = {
   tools: 'Run tools directly, manage MCP servers and plugins',
   crew: 'Crew members, their chats, routines and tasks',
   connectors: 'Email and calendar accounts, push notifications',
-  engines: 'Manage the models on your Teknik Engines (owner only)',
+  engines: 'Manage the models on your computers (owner only)',
   admin: 'Settings, providers, API keys and anything not listed above',
 };
 const SCOPE_BY_PREFIX = [

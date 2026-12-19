@@ -113,7 +113,7 @@ async function create(user, mode, body) {
   const u = await files.usage(user.userId);
   if (u.used >= u.quota) throw err(413, 'Your storage is full. Delete some images or files, or ask the owner to raise your quota.', 'quota_exceeded');
   if (!imageEngine()) {
-    throw err(503, nodes.list().length ? 'Your Teknik Engine has no image model. Re-run the Engine installer and choose Images.' : 'Your Teknik Engine is offline. Start your PC (or the Engine) and try again.',
+    throw err(503, nodes.list().length ? 'Your computer has no image model. Re-run the Teknik Core installer and choose Images.' : 'Your computer is offline. Start it (and Teknik Core on it) and try again.',
       nodes.list().length ? 'model_not_available' : 'backend_offline');
   }
   const job = { id: crypto.randomUUID(), userId: user.userId, params, source, status: 'queued', queued_at: new Date().toISOString(), images: [], ac: new AbortController() };
@@ -160,9 +160,9 @@ async function pump() {
 
 function friendly(e) {
   const msg = String((e && e.message) || e || 'unknown error');
-  if (/path not allowed/i.test(msg)) return 'Your Teknik Engine is too old for this. Update it by re-running the Engine installer.';
-  if (e && e.type === 'backend_offline') return 'Your Teknik Engine is offline. Start your PC (or the Engine) and try again.';
-  if (e && e.type === 'model_not_available') return 'Your Teknik Engine has no image model. Re-run the Engine installer and choose Images.';
+  if (/path not allowed/i.test(msg)) return 'Teknik Core on your computer is too old for this. Update it from Settings > Computers, or re-run its installer.';
+  if (e && e.type === 'backend_offline') return 'Your computer is offline. Start it (and Teknik Core on it) and try again.';
+  if (e && e.type === 'model_not_available') return 'Your computer has no image model. Re-run the Teknik Core installer and choose Images.';
   if (e && e.type === 'quota_exceeded') return msg;
   if (/did not answer in time|timed out/i.test(msg)) return 'The image model took too long to answer. Try fewer steps or a smaller size.';
   return `The image model failed: ${msg.slice(0, 400)}`;
@@ -200,7 +200,7 @@ async function runJob(job) {
       if (!/path not allowed/i.test(String(e.message)) || job.cancelRequested) throw e;
       // Older Engine (before 0.4.2): only the OpenAI-style endpoint is allowed. Prompt and size still work.
       exact = false;
-      job.warning = 'Your Teknik Engine is older, so only the prompt and size were used (not the negative prompt, steps, guidance or seed). Update it by re-running the Engine installer.';
+      job.warning = 'Teknik Core on your computer is older, so only the prompt and size were used (not the negative prompt, steps, guidance or seed). Update it from Settings > Computers.';
       res = await post('/v1/images/generations', { model: 'image', prompt: p.prompt, size: `${p.width}x${p.height}`, n: p.n, response_format: 'b64_json' }, job);
     }
   }

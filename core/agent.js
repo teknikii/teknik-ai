@@ -49,8 +49,8 @@ async function buildSystem(user, conv) {
   if (conv.mode === 'cowork') {
     const n = nodes.pickToolNode('pc_shell');
     lines.push(n
-      ? `Hands-on mode: you can work on the owner's computer (through their Teknik Engine) inside the workspace folder ${n.capabilities.workspace || '~/TeknikWork'} with the pc_* tools. Say briefly what you will do, then do it step by step, and check your work.`
-      : 'Hands-on mode is on, but no Teknik Engine with computer tools is online, so those tools are unavailable right now. Say so if the task needs them.');
+      ? `Hands-on mode: you can work on the owner's computer (through Teknik Core on it) inside the workspace folder ${n.capabilities.workspace || '~/TeknikWork'} with the pc_* tools. Say briefly what you will do, then do it step by step, and check your work.`
+      : 'Hands-on mode is on, but no computer with computer tools is online, so those tools are unavailable right now. Say so if the task needs them.');
   }
   if (s.instructions) lines.push(`The owner's instructions:\n${s.instructions}`);
   if (mem.rows.length) lines.push(`Things you remember about the owner:\n${mem.rows.map((m) => `- ${m.text}`).reverse().join('\n')}`);

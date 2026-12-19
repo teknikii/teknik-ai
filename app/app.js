@@ -139,14 +139,14 @@ function renderStatus() {
   {
   const node = (s.nodes || [])[0];
   if (s.offlineCore) { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'Server unreachable'; }
-  else if (node) { ui.pill.dataset.state = 'online'; ui.pill.querySelector('.label').textContent = `Engine online: ${node.name}`; ui.pill.title = `Teknik Engine ${node.name}. Models: ${(node.models || []).join(', ')}`; }
+  else if (node) { ui.pill.dataset.state = 'online'; ui.pill.querySelector('.label').textContent = `${node.name} online`; ui.pill.title = `Teknik Core on ${node.name}. Models: ${(node.models || []).join(', ')}`; }
   else if ((s.models || []).some((m) => m.available)) {
-    // No Engine connected, but a cloud or self-hosted provider in Core can answer.
+    // No computer connected, but a cloud or self-hosted provider in Core can answer.
     const provs = (s.providers || []).filter((p) => p.enabled !== false).map((p) => p.name).filter(Boolean);
     ui.pill.dataset.state = 'online'; ui.pill.querySelector('.label').textContent = 'AI ready';
     ui.pill.title = provs.length ? `Answering with: ${provs.join(', ')}` : 'A model is available';
   }
-  else { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'Engine offline'; ui.pill.title = 'Start your Teknik Engine, or add a provider in Settings'; }
+  else { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'No computer online'; ui.pill.title = 'Start Teknik Core on your computer, or add a provider in Settings'; }
   }
   const f = s.features || {};
   ui.mic.hidden = !f.voice_in || !Recorder.supported();
@@ -191,10 +191,10 @@ function renderBanner() {
   const ws = node && node.capabilities && node.capabilities.workspace;
   ui.banner.classList.toggle('offline', !node);
   ui.bannerText.replaceChildren();
-  if (!node) ui.bannerText.append('Hands-on mode needs your Teknik Engine, and it is offline right now.');
+  if (!node) ui.bannerText.append('Hands-on mode needs your computer, and it is offline right now.');
   else if (ws) ui.bannerText.append('Hands-on mode can use your computer in ', el('code', { text: ws }));
   else ui.bannerText.append(`Hands-on mode can use ${node.name}.`);
-  // The Engine reports sandbox 'none' when bubblewrap is missing or blocked: commands then run with the user's full access.
+  // The computer reports sandbox 'none' when bubblewrap is missing or blocked: commands then run with the user's full access.
   const unsandboxed = !!node && node.capabilities && node.capabilities.sandbox === 'none';
   ui.banner.classList.toggle('offline', !node || unsandboxed);
   ui.banner.toggleAttribute('data-unsandboxed', unsandboxed);
@@ -576,7 +576,7 @@ async function sendMessage(retryContent) {
 
 function friendlyError(msg, type) {
   if (backendKind() === 'local') return msg || 'Something went wrong.';
-  if (type === 'backend_offline' || /offline/i.test(msg || '')) return 'No AI is available right now: your Teknik Engine is offline and no provider answered. Start the Engine or add a provider in Settings.';
+  if (type === 'backend_offline' || /offline/i.test(msg || '')) return 'No AI is available right now: your computer is offline and no provider answered. Start Teknik Core on it or add a provider in Settings.';
   return msg || 'Something went wrong.';
 }
 

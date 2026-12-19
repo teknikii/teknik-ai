@@ -77,7 +77,7 @@ function terms() {
 ${nav}
 <h1>Terms of use</h1>
 ${updated}
-<p>These terms cover teknik.sh and the Teknik software (Teknik on the web and the Teknik apps, Teknik Core, Teknik Engine, Teknik for Chrome and Firefox, Teknik Code and Teknik Code CLI). By using them you agree to these terms.</p>
+<p>These terms cover teknik.sh and the Teknik software (Teknik on the web and the Teknik apps, Teknik Core, Teknik for Chrome and Firefox, Teknik Code and Teknik Code CLI). By using them you agree to these terms.</p>
 
 <h2 id="license">Open-source license</h2>
 <p>The Teknik software is free and open source under the <a href="/code/docs/blob/main/LICENSE">MIT license</a>. You may use, copy, modify and distribute it, including commercially, as long as you keep the license notice. Where these terms and the MIT license differ about the software itself, the MIT license wins.</p>

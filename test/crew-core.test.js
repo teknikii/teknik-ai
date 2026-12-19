@@ -220,7 +220,7 @@ test('approvals: Allow once asks again next time, Always allow stops asking, Ref
   };
   let ev = await streamSend(t, '#shell ls', decideOn('once'));
   assert.ok(ev.some((e) => e.ev === 'approval_required'));
-  assert.match(ev.find((e) => e.ev === 'tool_result').data.result, /Teknik Engine is offline/, 'approved, so it ran (no Engine here)');
+  assert.match(ev.find((e) => e.ev === 'tool_result').data.result, /Your computer is offline/, 'approved, so it ran (no computer here)');
   ev = await streamSend(t, '#shell ls -la', decideOn('always'));
   assert.ok(ev.some((e) => e.ev === 'approval_required'), 'once did not stick');
   assert.deepEqual((await call('GET', `/api/crew/members/${ids.rio}`)).json.always_allow, ['pc_shell']);

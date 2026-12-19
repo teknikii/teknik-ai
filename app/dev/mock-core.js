@@ -160,7 +160,7 @@ async function api(req, res, url) {
     if (!mm[2] && m === 'PATCH') { Object.assign(c, await readJson(req)); return send(res, 200, c); }
     if (!mm[2] && m === 'DELETE') { db.conversations.delete(c.id); return send(res, 200, { deleted: true, id: c.id }); }
     if (mm[2] === '/approvals') { const b = await readJson(req); const r = db.approvals.get(b.call_id); if (!r) return err(res, 404, 'no pending approval'); r(!!b.approve); return send(res, 200, { ok: true }); }
-    if (mm[2] === '/messages') { if (process.env.OFFLINE) return err(res, 503, 'Your Teknik Engine is offline, so no model is available right now.', 'backend_offline'); return streamReply(req, res, c, await readJson(req)); }
+    if (mm[2] === '/messages') { if (process.env.OFFLINE) return err(res, 503, 'Your computer is offline, so no model is available right now.', 'backend_offline'); return streamReply(req, res, c, await readJson(req)); }
   }
 
   // Phase 4: projects, MCP servers, plugins (empty in the mock).

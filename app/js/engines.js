@@ -1,6 +1,6 @@
-// Engines: the computers that run your models (Teknik Engine). Pick an Engine, then swap models between
+// Computers: the machines running Teknik Core that run your models ("engines" in the API). Pick one, then swap models between
 // roles (Main, Coder, Quick), edit tuning, delete, restart, or add/replace a model from Hugging Face.
-// Core mode only; owner only. Every change asks the Engine and is audit-logged on the Core.
+// Core mode only; owner only. Every change asks that computer and is audit-logged on the Core.
 import { request } from './backend-core.js';
 import { el } from './render.js';
 
@@ -51,17 +51,17 @@ export async function enginesPanel(settings) {
   const say = (m) => toast(m);
   async function list() {
     const r = await request('GET', '/api/engines');
-    root.replaceChildren(el('h3', { text: 'Engines' }),
+    root.replaceChildren(el('h3', { text: 'Computers' }),
       el('p', { class: 'muted', text: 'The computers that run your models. Swap, edit, replace or delete models on each one from here.' }),
       ...(r.data.length ? r.data.map((e) => el('div', { class: 'eng-card' },
         el('h4', { text: e.name }),
-        el('div', { class: 'eng-muted', text: e.offline ? `Engine ${e.version || '?'}, offline` : `Online, Engine ${e.version || '?'}${e.models.length ? `, serving ${e.models.join(', ')}` : ''}${e.sandbox === 'none' ? ', no sandbox' : ''}` }),
+        el('div', { class: 'eng-muted', text: e.offline ? `Teknik Core ${e.version || '?'}, offline` : `Online, Teknik Core ${e.version || '?'}${e.models.length ? `, serving ${e.models.join(', ')}` : ''}${e.sandbox === 'none' ? ', no sandbox' : ''}` }),
         e.offline ? el('div', { class: 'eng-muted', text: updateLine(e.last_update) || 'Restarting...' }) : null,
         e.update_available ? el('div', { class: 'eng-row' }, el('span', { class: 'eng-badge warn', text: `Update available: ${e.latest_version}` })) : null,
         el('div', { class: 'eng-row' }, e.offline ? null : e.models_admin
           ? [el('button', { class: 'btn primary', onclick: () => overview(e.name) }, 'Open'), el('button', { class: 'btn', onclick: () => manage(e.name) }, 'Manage models')]
           : el('button', { class: 'btn', onclick: () => overview(e.name) }, 'Open'))))
-        : [el('p', { class: 'muted', text: 'No Engine is online. Install one from the Install tab, or start Teknik Core on your computer.' })]));
+        : [el('p', { class: 'muted', text: 'No computer is online. Start Teknik Core on your computer, or add one from the Install tab.' })]));
   }
 
   async function manage(name, note) {
@@ -93,7 +93,7 @@ export async function enginesPanel(settings) {
               el('label', {}, 'Extra llama.cpp flags (sampling and performance only)', extra),
               m.vision ? el('label', { class: 'eng-row' }, vis, 'Read images') : null,
               el('div', { class: 'eng-row' },
-                el('button', { class: 'btn primary', onclick: () => call('PATCH', `/models/${encodeURIComponent(m.id)}`, { confirm: true, tuning: { ctx: Number(ctx.value), nCpuMoe: Number(ncm.value), ngl: Number(ngl.value), extraArgs: extra.value.trim() ? extra.value.trim().split(/\s+/) : [], ...(m.vision ? { vision: vis.checked } : {}) } }, 'Saved; the Engine restarted') }, 'Save'),
+                el('button', { class: 'btn primary', onclick: () => call('PATCH', `/models/${encodeURIComponent(m.id)}`, { confirm: true, tuning: { ctx: Number(ctx.value), nCpuMoe: Number(ncm.value), ngl: Number(ngl.value), extraArgs: extra.value.trim() ? extra.value.trim().split(/\s+/) : [], ...(m.vision ? { vision: vis.checked } : {}) } }, 'Saved; the model server restarted') }, 'Save'),
                 el('button', { class: 'btn', onclick: () => call('PATCH', `/models/${encodeURIComponent(m.id)}`, { confirm: true, tuning: { auto: true } }, 'Tuned for that computer') }, 'Auto'))));
           } }, 'Edit'),
           el('button', { class: 'btn danger', onclick: () => {
@@ -147,30 +147,30 @@ export async function enginesPanel(settings) {
       note ? el('p', { class: 'eng-muted', text: note }) : null,
       el('p', { class: 'eng-muted', text: `Main: ${r.roles.main || 'none'}, Coder: ${r.roles.coder || 'none'}, Quick: ${r.roles.fast || 'none'}${r.freeDisk ? `. ${size(r.freeDisk)} free` : ''}` }),
       ...cards,
-      el('div', { class: 'eng-row' }, el('button', { class: 'btn', onclick: () => call('POST', '/restart', { confirm: true }, 'The Engine restarted') }, 'Restart the Engine')),
+      el('div', { class: 'eng-row' }, el('button', { class: 'btn', onclick: () => call('POST', '/restart', { confirm: true }, 'The model server restarted') }, 'Restart the model server')),
       el('h3', { text: 'Add or replace a model' }),
       el('div', { class: 'eng-search' }, q, el('button', { class: 'btn primary', onclick: () => search(false) }, 'Search'), el('button', { class: 'btn', onclick: () => search(true) }, 'Uncensored')),
       el('p', { class: 'eng-muted', text: 'Search results are never filtered; 18+ and Uncensored badges come from the model tags and names.' }),
       results].filter(Boolean)); // replaceChildren would print a null as text
   }
 
-  // ---------- one Engine: overview (status, update, model server, autostart), health, logs, speed ----------
+  // ---------- one computer: overview (status, update, model server, autostart), health, logs, speed ----------
   const enc = encodeURIComponent;
   let engines = [];
   async function info(name) { const r = await request('GET', '/api/engines'); engines = r.data; return { e: r.data.find((x) => x.name === name), latest: r.latest_version }; }
   function head(name, active) {
     const tab = (id, label, fn) => el('button', { type: 'button', 'aria-current': active === id ? 'page' : null, onclick: () => fn(name) }, label);
     return el('div', {},
-      el('div', { class: 'eng-row' }, el('button', { class: 'btn', onclick: list }, 'All Engines'), el('h3', { text: name })),
+      el('div', { class: 'eng-row' }, el('button', { class: 'btn', onclick: list }, 'All computers'), el('h3', { text: name })),
       el('div', { class: 'eng-tabs', role: 'tablist' }, tab('overview', 'Overview', overview), tab('models', 'Models', manage), tab('health', 'Health', health), tab('logs', 'Logs', logsView), tab('speed', 'Speed', speed)));
   }
   const hasOp = (e, op) => !!(e && (e.ops || []).includes(op));
   const copyBtn = (text) => el('button', { class: 'btn', type: 'button', onclick: async (ev) => { try { await navigator.clipboard.writeText(text); ev.target.textContent = 'Copied'; } catch { ev.target.textContent = 'Select and copy'; } } }, 'Copy');
   function tooOld(e) {
-    const cmd = `curl -fsSL ${location.origin}/install/engine.sh | bash`;
+    const cmd = `curl -fsSL ${location.origin}/install/core.sh | bash`;
     return el('div', { class: 'eng-banner' },
-      el('strong', { text: 'This Engine is too old to update from here: run this once on the PC' }),
-      el('div', { class: 'eng-muted', text: `It keeps your models, settings and Engine token (it reads them from that computer). After this one update, ${e ? e.name : 'it'} updates from Teknik.` }),
+      el('strong', { text: `Teknik Core on ${e ? e.name : 'this computer'} is too old to update from here: run this once on that computer` }),
+      el('div', { class: 'eng-muted', text: `It keeps your models, settings and token (it reads them from that computer). After this one update, ${e ? e.name : 'it'} updates from Teknik.` }),
       el('div', { class: 'eng-cmd' }, el('code', { text: cmd }), copyBtn(cmd)));
   }
   function updateLine(u) {
@@ -187,7 +187,7 @@ export async function enginesPanel(settings) {
       if (r.e && !r.e.offline && u && u.to === to && ['healthy', 'done', 'rolled_back', 'failed'].includes(u.phase)) { say(updateLine(u)); return overview(name); }
       if (r.e && !r.e.offline && r.e.version === to) { say(`Updated to ${to}.`); return overview(name); }
     }
-    say('The Engine has not come back yet. Check it on that computer: teknik-engine status');
+    say('Teknik Core on that computer has not come back yet. Check it there: teknik-core status');
     return overview(name);
   }
 
@@ -197,7 +197,7 @@ export async function enginesPanel(settings) {
     const body = [];
     if (!hasOp(e, 'engine.update')) body.push(tooOld(e));
     // Update card
-    const upd = el('div', { class: 'eng-card' }, el('h4', { text: 'Teknik Engine' }));
+    const upd = el('div', { class: 'eng-card' }, el('h4', { text: 'Teknik Core' }));
     const lastLine = updateLine(e.last_update);
     upd.append(el('div', { class: 'eng-muted', text: `Installed ${e.version || '?'}, newest ${r.latest || '?'}${e.update_available ? '' : ' (up to date)'}` }));
     if (lastLine) upd.append(el('div', { class: 'eng-muted', text: `Last update: ${lastLine}` }));
@@ -210,18 +210,18 @@ export async function enginesPanel(settings) {
         comps.replaceChildren(
           en.changelog && en.available ? el('div', { text: `What is new: ${en.changelog}` }) : null,
           ...((c.components || []).filter((x) => x.installed).map((x) => el('div', { text: `${x.name}: ${x.current || '?'}${x.available ? `, ${x.latest} available` : ' (up to date)'}` }))));
-        if (en.updatable === false) btnRow.append(el('span', { class: 'eng-muted', text: 'This Engine is part of Teknik Core for your computer and updates with the app.' }));
+        if (en.updatable === false) btnRow.append(el('span', { class: 'eng-muted', text: 'This is the Teknik Core desktop app; it updates itself.' }));
         if (en.available && en.updatable !== false) btnRow.append(el('button', { class: 'btn primary', onclick: async () => {
           if (!confirm(`Update ${name} from ${en.current} to ${en.latest}? It restarts; if it does not reconnect within a minute, the previous version comes back by itself.`)) return;
           try { const u = await request('POST', `/api/engines/${enc(name)}/update`, { confirm: true }); say(u.phase === 'up_to_date' ? 'Already up to date' : `Updating to ${u.to}...`); if (u.phase === 'restarting') { upd.append(el('div', { class: 'eng-muted', text: `Updating ${u.from} to ${u.to}: restarting...` })); pollUpdate(name, u.to); } } catch (err) { say(err.message); }
-        } }, `Update Engine to ${en.latest}`));
+        } }, `Update Teknik Core to ${en.latest}`));
         const avail = (c.components || []).filter((x) => x.available);
         if (avail.length && hasOp(e, 'components.update')) btnRow.append(el('button', { class: 'btn', onclick: async () => {
           if (!confirm(`Update ${avail.map((x) => x.name).join(', ')}? The model server restarts; anything that does not come back healthy is put back.`)) return;
           try { const j = await request('POST', `/api/engines/${enc(name)}/components/update`, { confirm: true }); await job(name, j.job.id, comps, 'Updating components'); } catch (err) { say(err.message); }
         } }, 'Update components'));
         if (e.last_update && hasOp(e, 'engine.update.rollback')) btnRow.append(el('button', { class: 'btn', onclick: async () => {
-          if (!confirm('Go back to the previous Engine version? It restarts.')) return;
+          if (!confirm('Go back to the previous Teknik Core version? It restarts.')) return;
           try { const u = await request('POST', `/api/engines/${enc(name)}/update/rollback`, { confirm: true }); say(`Going back to ${u.to}...`); pollUpdate(name, u.to); } catch (err) { say(err.message); }
         } }, 'Previous version'));
       }).catch((err) => comps.replaceChildren(el('span', { text: `Could not check: ${err.message}` })));
@@ -243,7 +243,7 @@ export async function enginesPanel(settings) {
           ['Starts with the computer', s.autostart],
         ]),
         el('div', { class: 'eng-row' },
-          ...['start', 'stop', 'restart'].map((a) => el('button', { class: 'btn', onclick: async () => { if (a === 'stop' && !confirm('Stop the model server? Chats using this Engine stop working until you start it again.')) return; try { await request('POST', `/api/engines/${enc(name)}/model-server`, { confirm: true, action: a }); say(`Model server: ${a} done`); overview(name); } catch (err) { say(err.message); } } }, `${a[0].toUpperCase()}${a.slice(1)} model server`)),
+          ...['start', 'stop', 'restart'].map((a) => el('button', { class: 'btn', onclick: async () => { if (a === 'stop' && !confirm('Stop the model server? Chats using this computer stop working until you start it again.')) return; try { await request('POST', `/api/engines/${enc(name)}/model-server`, { confirm: true, action: a }); say(`Model server: ${a} done`); overview(name); } catch (err) { say(err.message); } } }, `${a[0].toUpperCase()}${a.slice(1)} model server`)),
           el('button', { class: 'btn', onclick: async () => { const on = s.autostart !== 'enabled'; try { await request('POST', `/api/engines/${enc(name)}/autostart`, { confirm: true, on }); say(on ? 'It now starts with the computer' : 'It no longer starts with the computer'); overview(name); } catch (err) { say(err.message); } } }, s.autostart === 'enabled' ? 'Do not start with the computer' : 'Start with the computer'),
           hasOp(e, 'bugreport.create') ? el('button', { class: 'btn', onclick: () => bugReport(name) }, 'Bug report') : null));
       }).catch((err) => st.replaceChildren(el('h4', { text: 'Status' }), el('div', { class: 'eng-muted', text: err.message })));
@@ -292,7 +292,7 @@ export async function enginesPanel(settings) {
     if (!hasOp(e, 'logs.get')) { root.replaceChildren(head(name, 'logs'), tooOld(e)); return; }
     const pre = el('div', { class: 'eng-log', text: 'Loading...' });
     const pick = (u, label) => el('button', { class: 'eng-chip', 'aria-pressed': String(unit === u), onclick: () => logsView(name, u) }, label);
-    root.replaceChildren(head(name, 'logs'), el('div', { class: 'eng-row' }, pick('engine', 'Engine'), pick('swap', 'Model server'), el('button', { class: 'btn', onclick: () => logsView(name, unit) }, 'Refresh')),
+    root.replaceChildren(head(name, 'logs'), el('div', { class: 'eng-row' }, pick('engine', 'Teknik Core'), pick('swap', 'Model server'), el('button', { class: 'btn', onclick: () => logsView(name, unit) }, 'Refresh')),
       el('p', { class: 'eng-muted', text: 'Tokens and keys are removed before the log leaves that computer.' }), pre);
     try { const r = await request('GET', `/api/engines/${enc(name)}/logs?unit=${unit}&lines=300`); pre.textContent = r.lines.join('\n') || 'The log is empty.'; pre.scrollTop = pre.scrollHeight; } catch (err) { pre.textContent = err.message; }
   }

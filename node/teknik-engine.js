@@ -308,7 +308,7 @@ function startNode(cfg, opts = {}) {
     models_admin: cfg.admin !== false,
     admin_ops: cfg.admin !== false ? adminOps() : [],
   };
-  log(`teknik-engine ${VERSION}: workspace ${wsReal}, tools ${cfg.tools ? 'on' : 'off'}, sandbox ${state.sandbox.kind}`);
+  log(`teknik-core ${VERSION}: workspace ${wsReal}, tools ${cfg.tools ? 'on' : 'off'}, sandbox ${state.sandbox.kind}`);
   try { require('./engine/lifecycle').setLink(() => ({ ...st })); } catch { /* lifecycle module missing in very old installs */ }
 
   let ws = null; let backoff = 1000; let modelTimer = null;
@@ -370,7 +370,7 @@ function startNode(cfg, opts = {}) {
 
   // Engine admin over the node protocol: {t:'engine_admin', id, op, args} -> {t:'engine_admin_result', id, ok, result|error}
   async function handleAdmin(msg) {
-    if (cfg.admin === false) { send({ t: 'engine_admin_result', id: msg.id, ok: false, error: 'managing this Engine from Teknik is turned off' }); return; }
+    if (cfg.admin === false) { send({ t: 'engine_admin_result', id: msg.id, ok: false, error: 'managing this computer from Teknik is turned off' }); return; }
     try {
       const result = await require('./engine/admin').run(String(msg.op || ''), msg.args || {});
       log(`admin ${msg.op} ok`);
@@ -441,10 +441,10 @@ function startNode(cfg, opts = {}) {
 function adminOps() { try { return require('./engine/admin').listOps().map((o) => o.name); } catch { return []; } }
 
 function main(argv = process.argv.slice(2)) {
-  // `teknik-engine <command>` runs a command; no command (or `run`) starts the Engine.
+  // `teknik-core <command>` runs a command; no command (or `run`) starts the Engine.
   if (argv.length && argv[0] !== 'run') return require('./engine/cli').main(argv);
   const cfg = loadConfig();
-  if (!cfg.token) { console.error(`No Engine token. Put it in ${cfg.cfgFile} or TEKNIK_ENGINE_TOKEN.`); process.exit(1); }
+  if (!cfg.token) { console.error(`No token. Pair this computer (teknik-core pair <code>) or put the token in ${cfg.cfgFile} (or TEKNIK_ENGINE_TOKEN).`); process.exit(1); }
   const node = startNode(cfg);
   process.on('SIGTERM', () => { node.stop(); process.exit(0); });
 }

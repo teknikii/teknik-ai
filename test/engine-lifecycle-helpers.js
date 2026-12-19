@@ -21,14 +21,16 @@ function buildTree(dir, version, { old = false } = {}) {
   return dir;
 }
 
-// systemctl shim: records every call; start/stop/restart of teknik-engine.service run the Engine in TK_SHIM_DIR.
+// systemctl shim: records every call; start/stop/restart of teknik-core.service (or the old teknik-engine.service) run it in TK_SHIM_DIR.
 function writeShim(shimDir, { vulkan = null, bwrapError = null } = {}) {
   fs.mkdirSync(shimDir, { recursive: true });
   fs.writeFileSync(path.join(shimDir, 'systemctl'), `#!/bin/bash
 echo "$@" >> "$TK_SHIM_LOG"
 [ "$1" = --user ] && shift
-act="$1"; unit="$2"
-if [ "$unit" = teknik-engine.service ]; then
+act="$1"; shift; now=0; [ "$1" = --now ] && { now=1; shift; }; unit="$1"
+[ "$act" = disable ] && [ $now = 1 ] && act=stop
+[ "$act" = enable ] && [ $now = 1 ] && act=start
+if [ "$unit" = teknik-core.service ] || [ "$unit" = teknik-engine.service ]; then
   case "$act" in
     stop|restart)
       if [ -f "$TK_SHIM_PID" ]; then

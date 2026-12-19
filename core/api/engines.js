@@ -10,24 +10,24 @@ const OWNER = () => process.env.TEKNIK_OWNER || 'owner';
 const NAME_RE = /^[\w.@-]{1,80}$/;
 
 function engineOr404(req, res, name) {
-  if (!req.user || req.user.userName !== OWNER()) { error(res, 403, 'only the owner can manage Engines', 'forbidden'); return null; }
-  if (!NAME_RE.test(name)) { error(res, 400, 'bad Engine name', 'invalid_request'); return null; }
+  if (!req.user || req.user.userName !== OWNER()) { error(res, 403, 'only the owner can manage computers', 'forbidden'); return null; }
+  if (!NAME_RE.test(name)) { error(res, 400, 'bad computer name', 'invalid_request'); return null; }
   const n = nodes.byName(name);
-  if (!n) { error(res, 404, `the Engine "${name}" is not connected`, 'not_found'); return null; }
-  if (!n.capabilities.models_admin) { error(res, 409, 'this Engine does not allow remote model management (update it, or it was turned off with "admin": false)', 'not_supported'); return null; }
+  if (!n) { error(res, 404, `the computer "${name}" is not connected`, 'not_found'); return null; }
+  if (!n.capabilities.models_admin) { error(res, 409, 'Teknik Core on this computer does not allow remote model management (update it, or it was turned off with "admin": false)', 'not_supported'); return null; }
   return n;
 }
 
 async function call(req, res, name, op, args, { auditAction, timeoutS } = {}) {
   const n = engineOr404(req, res, name); if (!n) return;
-  if (!n.capabilities.admin_ops.includes(op)) return error(res, 409, `this Engine does not support ${op} yet; update it`, 'not_supported');
+  if (!n.capabilities.admin_ops.includes(op)) return error(res, 409, `Teknik Core on this computer does not support ${op} yet; update it`, 'not_supported');
   const r = await nodes.admin(n, op, args, timeoutS);
   if (auditAction) audit.event(req, auditAction, `engine:${name}`, { op, id: args.id || args.curated || args.repo || null, role: args.role || null, ok: r.ok });
-  if (!r.ok) return error(res, r.code === 'confirm' ? 400 : r.code === 'in_use' ? 409 : 502, r.error || 'the Engine refused', r.code || 'engine_error');
+  if (!r.ok) return error(res, r.code === 'confirm' ? 400 : r.code === 'in_use' ? 409 : 502, r.error || 'the computer refused', r.code || 'engine_error');
   json(res, 200, r.result);
 }
 
-const needConfirm = (b, res) => { if (b.confirm !== true) { error(res, 400, 'this changes the Engine: send confirm:true', 'confirm'); return false; } return true; };
+const needConfirm = (b, res) => { if (b.confirm !== true) { error(res, 400, 'this changes that computer: send confirm:true', 'confirm'); return false; } return true; };
 
 // Last update request per Engine name, so the app can show "restarting" while that Engine is offline.
 const pending = new Map(); // name -> {phase, to, at}
@@ -55,7 +55,7 @@ function engineView(n) {
 
 function register(router) {
   router.add('GET', '/api/engines', async (req, res) => {
-    if (req.user.userName !== OWNER()) return error(res, 403, 'only the owner can manage Engines', 'forbidden');
+    if (req.user.userName !== OWNER()) return error(res, 403, 'only the owner can manage computers', 'forbidden');
     const online = nodes.list().map(engineView);
     // Engines that are restarting after an update are briefly offline: keep them in the list.
     const away = [...pending.entries()].filter(([name, p]) => !online.some((e) => e.name === name) && Date.now() - p.t < 5 * 60 * 1000)
@@ -94,10 +94,10 @@ function register(router) {
   router.add('POST', '/api/engines/:name/update', async (req, res, { name }) => {
     const b = await readJson(req); if (!needConfirm(b, res)) return;
     const n = engineOr404(req, res, name); if (!n) return;
-    if (!(n.capabilities.admin_ops || []).includes('engine.update')) return error(res, 409, 'this Engine is too old to update from here: run its installer once on that computer', 'too_old');
+    if (!(n.capabilities.admin_ops || []).includes('engine.update')) return error(res, 409, 'Teknik Core on this computer is too old to update from here: run its installer once on that computer', 'too_old');
     const r = await nodes.admin(n, 'engine.update', { confirm: true, force: b.force === true }, 300);
     audit.event(req, 'engine.update', `engine:${name}`, { ok: r.ok, from: n.version, to: r.result && r.result.to, phase: r.result && r.result.phase });
-    if (!r.ok) return error(res, r.code === 'busy' ? 409 : r.code === 'not_supported' ? 409 : 502, r.error || 'the Engine refused', r.code || 'engine_error');
+    if (!r.ok) return error(res, r.code === 'busy' ? 409 : r.code === 'not_supported' ? 409 : 502, r.error || 'the computer refused', r.code || 'engine_error');
     if (r.result.phase === 'restarting') pending.set(name, { phase: 'restarting', from: r.result.from, to: r.result.to, at: new Date().toISOString(), t: Date.now() });
     json(res, 200, r.result);
   });
@@ -139,10 +139,10 @@ function register(router) {
   // The bug report comes back as a .tar.gz download (secrets are removed on the Engine before it leaves).
   router.add('POST', '/api/engines/:name/bugreport', async (req, res, { name }) => {
     const n = engineOr404(req, res, name); if (!n) return;
-    if (!(n.capabilities.admin_ops || []).includes('bugreport.create')) return error(res, 409, 'this Engine is too old for bug reports: run its installer once on that computer', 'too_old');
+    if (!(n.capabilities.admin_ops || []).includes('bugreport.create')) return error(res, 409, 'Teknik Core on this computer is too old for bug reports: run its installer once on that computer', 'too_old');
     const r = await nodes.admin(n, 'bugreport.create', {}, 120);
     audit.event(req, 'engine.bugreport', `engine:${name}`, { ok: r.ok });
-    if (!r.ok) return error(res, 502, r.error || 'the Engine refused', r.code || 'engine_error');
+    if (!r.ok) return error(res, 502, r.error || 'the computer refused', r.code || 'engine_error');
     if (!r.result.base64) return error(res, 413, `the report is too big to send (${r.result.size} bytes); it was saved on that computer at ${r.result.file}`, 'too_big');
     const buf = Buffer.from(r.result.base64, 'base64');
     res.writeHead(200, { 'content-type': 'application/gzip', 'content-length': buf.length, 'content-disposition': `attachment; filename="${String(r.result.name).replace(/[^\w.-]/g, '_')}"` });

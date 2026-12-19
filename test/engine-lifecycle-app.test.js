@@ -91,9 +91,9 @@ test('an Engine from before engine.update shows the run-once banner with the ins
   await card(p, 'home-pc').getByText(`Update available: ${LATEST}`).waitFor();
   await shot(p, 'engines-list');
   await card(p, 'old-pc').getByRole('button', { name: 'Open' }).click();
-  await p.getByText('This Engine is too old to update from here: run this once on the PC').waitFor();
+  await p.getByText('Teknik Core on old-pc is too old to update from here: run this once on that computer').waitFor();
   const cmd = await p.locator('.eng-banner code').innerText();
-  assert.equal(cmd, `curl -fsSL ${base}/install/engine.sh | bash`);
+  assert.equal(cmd, `curl -fsSL ${base}/install/core.sh | bash`);
   assert.ok(!cmd.includes(tokens['old-pc']), 'no token in the command');
   await p.locator('.eng-banner').getByRole('button', { name: 'Copy' }).click();
   await p.locator('.eng-banner').getByRole('button', { name: 'Copied' }).waitFor();
@@ -108,7 +108,7 @@ test('an Engine from before engine.update shows the run-once banner with the ins
 test('Overview, Health, Logs, Speed and the bug report on home-pc', { skip }, async () => {
   const { p, errors } = await open();
   await card(p, 'home-pc').getByRole('button', { name: 'Open' }).click();
-  await p.getByRole('button', { name: `Update Engine to ${LATEST}` }).waitFor();
+  await p.getByRole('button', { name: `Update Teknik Core to ${LATEST}` }).waitFor();
   await p.getByText('Starts with the computer').waitFor();
   await p.getByText('answering').waitFor();
   assert.doesNotMatch(await p.locator('.panel').first().innerText(), /\bnull\b|\bundefined\b|too old/);
@@ -141,7 +141,7 @@ test('Overview, Health, Logs, Speed and the bug report on home-pc', { skip }, as
 test('Update Engine from the app: restarting, then updated and healthy', { skip }, async () => {
   const { p, errors } = await open();
   await card(p, 'home-pc').getByRole('button', { name: 'Open' }).click();
-  await p.getByRole('button', { name: `Update Engine to ${LATEST}` }).click();
+  await p.getByRole('button', { name: `Update Teknik Core to ${LATEST}` }).click();
   await p.getByText(`Updating 0.0.1 to ${LATEST}: restarting...`).first().waitFor();
   await shot(p, 'update-restarting');
   await p.getByText(`Last update: Updated 0.0.1 to ${LATEST}.`).waitFor({ timeout: 60000 });

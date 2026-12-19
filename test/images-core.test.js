@@ -177,7 +177,7 @@ test('an older Engine still makes images from the prompt and size, with a clear 
   const src = (await call('GET', '/api/images?limit=1')).json.data[0];
   const e = await call('POST', '/api/images/edit', { image: src.file_id, prompt: 'x' });
   const je = await waitJob(e.json.job_id);
-  assert.equal(je.status, 'failed'); assert.match(je.error, /too old.*re-running the Engine installer/);
+  assert.equal(je.status, 'failed'); assert.match(je.error, /too old.*Settings > Computers/);
   engine.old = false;
 });
 

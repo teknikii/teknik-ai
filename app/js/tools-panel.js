@@ -62,7 +62,7 @@ export async function toolsPanel(ctx) {
       el('div', { class: 'tp-head' },
         el('div', { class: 'row-main' },
           el('b', { text: s.name }),
-          el('small', { text: `${s.transport === 'http' ? 'Remote (HTTP)' : 'On your Engine (stdio)'}: ${where}` })),
+          el('small', { text: `${s.transport === 'http' ? 'Remote (HTTP)' : 'On your computer (stdio)'}: ${where}` })),
         toggle(s.enabled, async (on, input) => { try { await api.patch(`/api/mcp/servers/${s.id}`, { enabled: on }); } catch (e) { input.checked = !on; toast(e.message, 'error'); } }, `Enable ${s.name}`),
         refresh, del),
       s.plugin_id ? el('p', { class: 'muted small', text: 'Added by a plugin.' }) : null,
@@ -84,7 +84,7 @@ export async function toolsPanel(ctx) {
     el('label', { class: 'field' }, el('span', { text: 'Command' }), command),
     el('label', { class: 'field' }, el('span', { text: 'Arguments (one per line)' }), args),
     el('label', { class: 'field' }, el('span', { text: 'Environment (NAME=value per line, stored encrypted)' }), env),
-    el('p', { class: 'hint', text: pcMcp ? 'Runs on your computer through its Teknik Engine, in your Teknik workspace folder.' : 'Runs on your computer through its Teknik Engine. The Engine is offline or has MCP turned off, so its tools appear when it connects.' }));
+    el('p', { class: 'hint', text: pcMcp ? 'Runs on your computer through Teknik Core, in your Teknik workspace folder.' : 'Runs on your computer through Teknik Core. That computer is offline or has MCP turned off, so its tools appear when it connects.' }));
   transport.addEventListener('change', () => { httpFields.hidden = transport.value !== 'http'; stdioFields.hidden = transport.value === 'http'; });
   const add = el('button', { type: 'button', class: 'btn btn-primary', text: 'Add server' });
   add.addEventListener('click', async () => {

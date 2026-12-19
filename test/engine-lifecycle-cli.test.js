@@ -63,7 +63,7 @@ test('pair by code: the Engine gets its token from the Core and restarts', async
   const r = await cli('pair', pc.code, '--core', base, '--json');
   assert.equal(r.code, 0, r.err); assert.equal(r.json.name, 'cli-pc'); assert.ok(!r.out.includes('tn_'), 'the token is not printed');
   const c = cfgFile(); assert.match(c.token, /^tn_/); assert.equal(c.core, base);
-  assert.match(fs.readFileSync(env.TEKNIK_FAKE_SERVICES, 'utf8'), /restart teknik-engine\.service/);
+  assert.match(fs.readFileSync(env.TEKNIK_FAKE_SERVICES, 'utf8'), /restart teknik-core\.service/);
   const again = await cli('pair', pc.code, '--core', base);
   assert.equal(again.code, 1); assert.match(again.err, /code/i, 'a code works once');
 });
@@ -95,7 +95,7 @@ test('backend, components list, status and autostart work without a Core link', 
   assert.equal((await cli('backend', '--json')).json.backend, 'vulkan');
   const comps = await cli('components', '--json'); assert.equal(comps.code, 0, comps.err); assert.equal(comps.json.voice, false);
   const s = await cli('status', '--json'); assert.equal(s.code, 0, s.err); assert.equal(s.json.components['llama.cpp'], 'b100'); assert.equal(s.json.services.modelServerHealthy, true);
-  assert.match((await cli('status')).out, /Teknik Engine/);
+  assert.match((await cli('status')).out, /Teknik Core/);
   assert.equal((await cli('autostart', 'off', '--json')).json.autostart, 'disabled');
   assert.equal((await cli('autostart', '--json')).json.autostart, 'disabled');
 });
@@ -116,7 +116,7 @@ test('update --check asks the paired Core for the newest Engine', async () => {
   assert.equal(r.code, 0, r.err);
   assert.equal(r.json.engine.latest, JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'node', 'package.json'), 'utf8')).version);
   assert.equal(r.json.engine.updatable, false, 'running from the repo, not an installed teknik-engine folder');
-  const u = await cli('update'); assert.equal(u.code, 1); assert.match(u.err, /updates with the app/);
+  const u = await cli('update'); assert.equal(u.code, 1); assert.match(u.err, /desktop app; it updates itself/);
 });
 
 test('uninstall --yes keeps the models and removes the rest', async () => {

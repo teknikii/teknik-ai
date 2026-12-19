@@ -1,11 +1,11 @@
 'use strict';
-// `teknik-engine <command> [sub] [flags]`. Commands register here; each takes --json and --help.
+// `teknik-core <command> [sub] [flags]`. Commands register here; each takes --json and --help.
 // No command (or `run`) starts the Engine connector itself (what the systemd service runs).
 const commands = new Map(); // name -> {describe, main(argv)}
 function registerCommand(name, describe, main) { commands.set(name, { describe, main }); }
 
 registerCommand('models', 'install, swap, edit, replace and delete models', (argv) => require('./models-cli').main(argv));
-registerCommand('ops', 'list the admin operations this Engine supports (also used by Teknik Core)', async (argv) => {
+registerCommand('ops', 'list the admin operations this computer supports (used by the Teknik Core it joined)', async (argv) => {
   const ops = require('./admin').listOps();
   if (argv.includes('--json')) console.log(JSON.stringify(ops, null, 2)); else for (const o of ops) console.log(`  ${o.name.padEnd(18)}${o.destructive ? '(confirm) ' : ''}${o.describe}`);
 });
@@ -14,9 +14,9 @@ registerCommand('ops', 'list the admin operations this Engine supports (also use
 require('./lifecycle-cli').register(registerCommand);
 
 function help() {
-  const lines = ['teknik-engine: runs your models and connects this computer to Teknik Core', '', '  teknik-engine [run]            start the Engine (what the service runs)'];
-  for (const [n, c] of commands) lines.push(`  teknik-engine ${n.padEnd(17)}${c.describe}`);
-  lines.push('  teknik-engine version', '', 'Add --help to a command for its options, --json for machine-readable output.');
+  const lines = ['teknik-core: Teknik Core for this computer, without a window (runs your models; can join another Teknik Core)', '', '  teknik-core [run]              start it (what the service runs)'];
+  for (const [n, c] of commands) lines.push(`  teknik-core ${n.padEnd(17)}${c.describe}`);
+  lines.push('  teknik-core version', '', 'Add --help to a command for its options, --json for machine-readable output.');
   return lines.join('\n');
 }
 

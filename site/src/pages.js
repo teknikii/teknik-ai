@@ -18,7 +18,7 @@ const TOOLS = [
   {
     slug: 'core', name: 'Teknik Core', kind: 'For your computer or a server',
     tagline: 'The brain: your chats, Crew, memory and tools, on your own computer or a server.',
-    blurb: 'Teknik Core for your computer is a tray app that also runs your models with its built-in Teknik Engine. Teknik Core for servers runs with Docker; your computer\'s Engine connects out to it, so you never open a port at home. Every Teknik app then shares one history, one memory and one set of tools.',
+    blurb: 'Teknik Core is what you install: on your computer it is a tray app that keeps your chats and runs your models. On a server it runs with Docker, and your computer joins it to run the models, connecting out so you never open a port at home. Every Teknik app then shares one history, one memory and one set of tools.',
     img: 'app-desktop-approval.webp', imgAlt: 'A command waiting for approval in Hands-on mode',
     status: 'Available',
     points: ['OpenAI-compatible API for any tool you already use', 'Hands-on mode: the AI works in a folder on your computer, you approve each command', 'Web search, memory, Crew, schedules, voice and image tools'],
@@ -77,7 +77,7 @@ function home() {
 
 <section class="strip" aria-label="Highlights">
   <div><strong>Your AI</strong><span>OpenAI, OpenRouter, Ollama, llama.cpp or anything OpenAI-compatible</span></div>
-  <div><strong>Your hardware</strong><span>The Teknik Engine runs models on your own GPU, no ports opened</span></div>
+  <div><strong>Your hardware</strong><span>Teknik Core runs models on your own GPU, no ports opened</span></div>
   <div><strong>Your data</strong><span>History lives in your browser or on your own server</span></div>
   <div><strong>Your code</strong><span>MIT licensed, fork it, ship it, sell it</span></div>
 </section>
@@ -90,14 +90,14 @@ function home() {
 
 <section class="section how">
   <div class="section-head"><h2>How it fits together</h2><p>Every app speaks the same API. Start in the browser, pick it up in the terminal.</p></div>
-  <div class="diagram" role="img" aria-label="Apps connect to Teknik Core or straight to your AI provider; Core connects to the Teknik Engine on your computer">
+  <div class="diagram" role="img" aria-label="Apps connect to Teknik Core or straight to your AI provider; Teknik Core runs the models on your computer">
     <div class="d-row">
       <div class="d-box">Teknik</div><div class="d-box">Teknik for Chrome</div><div class="d-box">Teknik Code</div><div class="d-box">Your own scripts</div>
     </div>
     <div class="d-line"></div>
     <div class="d-row"><div class="d-box core">Teknik Core <small>or any OpenAI-compatible endpoint</small></div></div>
     <div class="d-line"></div>
-    <div class="d-row"><div class="d-box">Your API key</div><div class="d-box">Teknik Engine <small>your GPU: llama.cpp, Vulkan, CUDA or Metal</small></div></div>
+    <div class="d-row"><div class="d-box">Your API key</div><div class="d-box">Your computer <small>your GPU: llama.cpp, Vulkan, CUDA or Metal</small></div></div>
   </div>
 </section>
 
@@ -135,14 +135,14 @@ const INSTALL = {
 <ul class="checks"><li>OpenAI and OpenRouter API keys</li><li>Ollama (<code>OLLAMA_ORIGINS</code> must allow the page)</li><li>llama.cpp <code>llama-server</code>, LM Studio, vLLM and other OpenAI-compatible servers</li></ul>`,
   core: () => `
 <h2>Teknik Core for your computer</h2>
-<p>A tray app for Windows, macOS and Linux, like Ollama: it keeps your chats, Crew and tools, and its built-in Teknik Engine downloads models that fit your GPU and runs them. Get it from <a href="/download#teknik-core">Download</a>.</p>
+<p>A tray app for Windows, macOS and Linux, like Ollama: it keeps your chats, Crew and tools, downloads models that fit your GPU and runs them. Get it from <a href="/download#teknik-core">Download</a>.</p>
 <h2>Teknik Core for servers</h2>
 <p>One command on a fresh Ubuntu or Debian server. It installs Docker if needed, asks for a domain (optional) and a password, and starts Teknik Core with PostgreSQL and private web search. Point your domain at the server first to get HTTPS automatically.</p>
 ${codeBlock('curl -fsSL https://teknik.sh/install/self-host.sh | bash', 'Server')}
-<p>It prints your web address, an API key and an Engine token once. Run the same command again to upgrade. Prefer no Docker? See the <a href="/docs#server">docs</a>.</p>
-<h2>Add a Teknik Engine</h2>
-<p>The Engine runs the models on a computer with a GPU and dials out to your Core. Easiest: install Teknik Core for your computer and choose "Only run the Engine for my Core", then pair it with a code from Settings. On a Linux machine without a desktop, your Core serves an installer:</p>
-${codeBlock('curl -fsSL https://YOUR-CORE/install/engine.sh | bash -s -- --token tn_...', 'Teknik Engine (Linux)')}
+<p>It prints your web address, an API key and a computer token once. Run the same command again to upgrade. Prefer no Docker? See the <a href="/docs#server">docs</a>.</p>
+<h2>Join your computer to it</h2>
+<p>A computer with a GPU runs the models for your server and dials out to it. Easiest: install Teknik Core on that computer, choose "Join another Teknik Core", then pair it with a code from Settings. On a Linux machine without a desktop, your Core serves an installer for Teknik Core without a window:</p>
+${codeBlock('curl -fsSL https://YOUR-CORE/install/core.sh | bash -s -- --token tn_...', 'Teknik Core without a window (Linux)')}
 <p>Add <code>--voice</code> or <code>--images</code> for speech and image generation. See the <a href="/docs#engine">docs</a> for VRAM tuning.</p>
 <h2>Use it from anything</h2>
 <p>The Core is OpenAI-compatible. Base URL <code>https://YOUR-CORE/v1</code>, an API key from your settings, model <code>main</code>, <code>coder</code> or <code>quick</code>.</p>`,
@@ -255,7 +255,7 @@ function download(rel) {
 
   // Teknik Core desktop app: same pattern as the editor section.
   const hasCore = R.CORE_PLATFORMS.some((p) => asset(p.file));
-  const coreIntro = 'Run your own AI on this computer, like Ollama: one app that keeps your chats, Crew and tools, and whose built-in Teknik Engine downloads models that fit your GPU and runs them from the tray. It can also run only the Engine for your Teknik Core on a server.';
+  const coreIntro = 'Use this computer as your Teknik Core: like Ollama, one app keeps your chats, Crew and tools and runs models that fit your GPU from the tray. Or join another Teknik Core: this computer runs the models for your Teknik Core on a server.';
   const coreSection = hasCore
     ? `<p class="dl-sub">${esc(coreIntro)} Same unsigned-build notes as the apps above.</p><div class="dl-grid">${R.CORE_PLATFORMS.map((p) => {
       const a = asset(p.file); const alt = p.alt && asset(p.alt.file);
@@ -311,32 +311,32 @@ ${editorSection}
 ${codeBlock('curl -fsSL https://teknik.sh/install/self-host.sh | bash', 'Self-host')}
 <p>Your core then serves its own installers, already set up with its address:</p>
 ${codeBlock('curl -fsSL https://YOUR-CORE/install/code.sh | bash', 'Teknik Code CLI (terminal agent)')}
-${codeBlock('curl -fsSL https://YOUR-CORE/install/engine.sh | bash -s -- --token tn_...', 'Teknik Engine on a Linux computer with a GPU')}
+${codeBlock('curl -fsSL https://YOUR-CORE/install/core.sh | bash -s -- --token tn_...', 'Teknik Core without a window, on a Linux computer with a GPU')}
 <p>More in the <a href="/docs">docs</a>. Source: <a href="/code/core">browse Core</a>, <a href="/code">every project</a>, or <a href="/code/all/archive/main.zip">download it all as a ZIP</a>.</p>
 </section>`;
   return page({ title: 'Download', body, path: '/download', active: '/download', description: 'Download Teknik for Windows, macOS, Linux, Android, Chrome and the web.' });
 }
 
 function docs() {
-  const toc = [['overview', 'Overview'], ['server', 'Install Teknik Core'], ['engine', 'Add a Teknik Engine'], ['models', 'Models'], ['apps', 'Connect apps'], ['api', 'API'], ['tools', 'Tools and approvals'], ['security', 'Security']];
+  const toc = [['overview', 'Overview'], ['server', 'Install Teknik Core'], ['engine', 'Join your computer'], ['models', 'Models'], ['apps', 'Connect apps'], ['api', 'API'], ['tools', 'Tools and approvals'], ['security', 'Security']];
   const body = `<div class="docs">
 <aside class="docs-toc"><nav aria-label="On this page">${toc.map(([id, l]) => `<a href="#${id}">${l}</a>`).join('')}</nav></aside>
 <article class="prose">
 <h1>Self-hosting guide</h1>
-<p class="lede">Run Teknik Core on your computer or a small server, and let a Teknik Engine on a computer with a GPU do the thinking.</p>
+<p class="lede">Run Teknik Core on your computer or a small server, and let a computer with a GPU (also running Teknik Core) do the thinking.</p>
 
 <h2 id="overview">Overview</h2>
-<p>Teknik Core is one Node.js service. It keeps conversations, memory and settings in PostgreSQL, routes model requests, and runs tools. A Teknik Engine (the part that runs models) connects out to it over a WebSocket, so nothing on your home network is exposed. Teknik Core for your computer is a tray app with its own built-in database and Engine; this page covers Teknik Core for servers.</p>
+<p>Teknik Core is one Node.js service. It keeps conversations, memory and settings in PostgreSQL, routes model requests, and runs tools. A computer that runs the models (Teknik Core on your PC, joined to the server) connects out to it over a WebSocket, so nothing on your home network is exposed. Teknik Core for your computer is a tray app with its own built-in database; this page covers Teknik Core for servers.</p>
 <pre class="ascii">apps (web, Chrome, terminal, scripts)
         |  HTTPS, OpenAI-compatible + /api
    Teknik Core  (server: Node.js + PostgreSQL)
-        |  WebSocket, opened BY the Engine
-   Teknik Engine -> llama-swap -> llama.cpp  (your GPU)</pre>
+        |  WebSocket, opened BY your computer
+   Teknik Core on your PC -> llama-swap -> llama.cpp  (your GPU)</pre>
 
 <h2 id="server">Install Teknik Core for servers</h2>
-<p>One command on a fresh Ubuntu or Debian server (1 CPU and 1 GB of RAM is enough; the AI runs on your Teknik Engine or at your provider):</p>
+<p>One command on a fresh Ubuntu or Debian server (1 CPU and 1 GB of RAM is enough; the AI runs on your computer or at your provider):</p>
 ${codeBlock('curl -fsSL https://teknik.sh/install/self-host.sh | bash', 'Server')}
-<p>It installs Docker if needed, puts Teknik in <code>/opt/teknik</code>, asks for a domain and a web app password, and starts four containers: Teknik Core (API and web app), PostgreSQL, SearXNG for private web search, and Caddy for automatic HTTPS when you give a domain. Without a domain it serves plain http on port 3420. At the end it prints your address, an API key and an Engine token, once.</p>
+<p>It installs Docker if needed, puts Teknik in <code>/opt/teknik</code>, asks for a domain and a web app password, and starts four containers: Teknik Core (API and web app), PostgreSQL, SearXNG for private web search, and Caddy for automatic HTTPS when you give a domain. Without a domain it serves plain http on port 3420. At the end it prints your address, an API key and a computer token, once.</p>
 ${codeBlock(`curl -fsSL https://teknik.sh/install/self-host.sh | bash -s -- --domain ai.example.com --password 'a long password' --yes`, 'Unattended')}
 <ul>
 <li><strong>Upgrade:</strong> run the same command again. Your data stays in Docker volumes.</li>
@@ -346,10 +346,10 @@ ${codeBlock(`curl -fsSL https://teknik.sh/install/self-host.sh | bash -s -- --do
 <li><strong>Without Docker:</strong> Node.js 18+, PostgreSQL 14+, <code>npm install</code>, a <code>.env</code> with <code>DATABASE_URL</code> and <code>TEKNIK_PUBLIC_URL</code>, then <code>npm start</code> behind nginx or Caddy on port 3420. Full steps in <a href="/code/docs/blob/main/docs/self-host.md">docs/self-host.md</a>.</li>
 </ul>
 
-<h2 id="engine">Add a Teknik Engine</h2>
-<p>The Teknik Engine runs the models on a computer with a GPU and connects out to your Core. On Windows, macOS or a Linux desktop, install Teknik Core for your computer and choose "Only run the Engine for my Core", then pair it with a code from Settings, Install. On a Linux machine without a desktop, use the Engine token the server installer printed and run the installer there. It installs the Vulkan driver, llama.cpp, llama-swap, the models and two systemd user services.</p>
+<h2 id="engine">Join your computer to it</h2>
+<p>A computer with a GPU runs the models and connects out to your server. On Windows, macOS or a Linux desktop, install Teknik Core there, choose "Join another Teknik Core", then pair it with a code from Settings, Install. On a Linux machine without a desktop, use the computer token the server installer printed and run the installer for Teknik Core without a window. It installs the Vulkan driver, llama.cpp, llama-swap, the models and two systemd user services.</p>
 ${codeBlock('cd /opt/teknik && docker compose exec core node bin/teknik.js engine-token create home-pc', 'Server (if you need another token)')}
-${codeBlock('curl -fsSL https://ai.example.com/install/engine.sh | bash -s -- --token tn_...', 'Teknik Engine (Linux)')}
+${codeBlock('curl -fsSL https://ai.example.com/install/core.sh | bash -s -- --token tn_...', 'Teknik Core without a window (Linux)')}
 <p>Options: <code>--models main,coder,fast</code>, <code>--voice</code>, <code>--images</code>, <code>--name</code>. Edit <code>~/.config/teknik/llama-swap.yaml</code> to tune VRAM: raise <code>--n-cpu-moe</code> if a model does not fit, lower it for speed.</p>
 
 <h2 id="models">Models</h2>
@@ -358,7 +358,7 @@ ${codeBlock('curl -fsSL https://ai.example.com/install/engine.sh | bash -s -- --
 <tr><td><code>coder</code></td><td>Qwen3-Coder-30B-A3B</td><td>Coder: coding agent</td></tr>
 <tr><td><code>quick</code></td><td>gpt-oss-20b</td><td>Quick: fast replies</td></tr>
 </tbody></table>
-<p>Roles are aliases in <code>models.json</code>; the old names <code>teknik</code>, <code>teknik-code</code> and <code>teknik-fast</code> still work. Any model your Engine advertises also works by its own name. A 16 GB GPU with 64 GB of RAM runs all three, one at a time.</p>
+<p>Roles are aliases in <code>models.json</code>; the old names <code>teknik</code>, <code>teknik-code</code> and <code>teknik-fast</code> still work. Any model your computer offers also works by its own name. A 16 GB GPU with 64 GB of RAM runs all three, one at a time.</p>
 
 <h2 id="apps">Connect apps</h2>
 <ul>
@@ -375,23 +375,23 @@ ${codeBlock('curl -fsSL https://ai.example.com/install/engine.sh | bash -s -- --
 <tr><td><code>/api/files</code></td><td>Uploads for images and attachments</td></tr>
 <tr><td><code>/api/memories</code>, <code>/api/settings</code></td><td>Long-term memory and custom instructions</td></tr>
 <tr><td><code>/api/schedules</code></td><td>Prompts that run on a cron schedule</td></tr>
-<tr><td><code>/api/audio/transcribe</code>, <code>/api/audio/speech</code></td><td>Voice in and out (needs the voice models on a Teknik Engine)</td></tr>
-<tr><td><code>GET /api/status</code></td><td>Connected Engines, models and available features</td></tr>
+<tr><td><code>/api/audio/transcribe</code>, <code>/api/audio/speech</code></td><td>Voice in and out (needs the voice models on your computer)</td></tr>
+<tr><td><code>GET /api/status</code></td><td>Connected computers, models and available features</td></tr>
 </tbody></table>
 <p>The full contract is in <a href="/code/docs/blob/main/docs/contracts.md">docs/contracts.md</a>.</p>
 
 <h2 id="tools">Tools and approvals</h2>
-<p>Chat mode can search the web (your own SearXNG), read public pages, remember things and make images. Hands-on mode adds four computer tools that work only inside one workspace folder on your Engine's computer: run a command, read, write and list files. Commands and file writes wait for your Allow unless you turn on auto-approve for them. Scheduled runs never get approval tools.</p>
+<p>Chat mode can search the web (your own SearXNG), read public pages, remember things and make images. Hands-on mode adds four computer tools that work only inside one workspace folder on your computer: run a command, read, write and list files. Commands and file writes wait for your Allow unless you turn on auto-approve for them. Scheduled runs never get approval tools.</p>
 
 <h2 id="security">Security</h2>
 <ul>
-<li>Only hashes of API keys, Engine tokens and session cookies are stored.</li>
+<li>Only hashes of API keys, computer tokens and session cookies are stored.</li>
 <li>The page reader blocks private and loopback addresses at connect time, so the AI cannot reach services on your server.</li>
 <li>Commands on your computer run in bubblewrap when it is installed: the system is read-only, the workspace is writable.</li>
 <li>Web sessions use HttpOnly, SameSite cookies and a header check against cross-site requests.</li>
 </ul>
 </article></div>`;
-  return page({ title: 'Docs', body, path: '/docs', active: '/docs', wide: true, description: 'Run Teknik Core on your computer or a server, and add a Teknik Engine.' });
+  return page({ title: 'Docs', body, path: '/docs', active: '/docs', wide: true, description: 'Run Teknik Core on your computer or a server, and join your computers to it.' });
 }
 
 function notFound() {

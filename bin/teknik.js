@@ -6,7 +6,7 @@
 //   node bin/teknik.js scopes                  (lists the API key scopes)
 //   node bin/teknik.js key list
 //   node bin/teknik.js key revoke <id>
-//   node bin/teknik.js engine-token create <name>   (token for a Teknik Engine; old name: node-token)
+//   node bin/teknik.js engine-token create <name>   (token for a computer that joins this Teknik Core; old name: node-token)
 //   node bin/teknik.js engine-token list
 //   node bin/teknik.js engine-token revoke <id>
 //   node bin/teknik.js password set            (reads the new password from stdin or prompts)

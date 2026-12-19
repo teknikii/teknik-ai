@@ -159,7 +159,7 @@ test('Update Engine end to end: restarting, reconnect with the new version, heal
   assert.equal(JSON.parse(fs.readFileSync(path.join(tree, 'package.json'), 'utf8')).version, LATEST);
   assert.equal(JSON.parse(fs.readFileSync(`${tree}.prev/package.json`, 'utf8')).version, '0.0.1');
   assert.equal(fs.readFileSync(path.join(tree, 'engine', 'update.js'), 'utf8'), fs.readFileSync(path.join(repo, 'node', 'engine', 'update.js'), 'utf8'));
-  assert.match(fs.readFileSync(path.join(tmp, 'systemctl.log'), 'utf8'), /--user restart teknik-engine\.service/);
+  assert.match(fs.readFileSync(path.join(tmp, 'systemctl.log'), 'utf8'), /--user restart teknik-core\.service/);
   const rows = (await db.query("SELECT action FROM audit_log WHERE action = 'engine.update'")).rows;
   assert.equal(rows.length, 1);
   // The finalizer must not undo a healthy update after its timeout window.

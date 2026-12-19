@@ -133,7 +133,7 @@ async function doctor() {
   else if (be === 'cuda' || be === 'rocm') {
     const r = be === 'cuda' ? run('nvidia-smi', ['-L']) : run('rocminfo', []);
     add('gpu', 'Graphics card', r.ok ? 'ok' : 'fail', r.ok ? `${be.toUpperCase()} sees: ${(r.out.match(/GPU \d+: ([^(\n]+)/) || r.out.match(/Marketing Name:\s*(.+)/) || [])[1] || 'a GPU'}`.trim() : `${be === 'cuda' ? 'nvidia-smi' : 'rocminfo'} did not find a GPU`,
-      be === 'cuda' ? 'Install the NVIDIA driver, then reboot.' : 'Install ROCm for your distribution, or switch back with: teknik-engine backend vulkan');
+      be === 'cuda' ? 'Install the NVIDIA driver, then reboot.' : 'Install ROCm for your distribution, or switch back with: teknik-core backend vulkan');
   } else {
     const r = run('vulkaninfo', ['--summary'], { timeout: 20000 });
     const names = r.ok ? [...r.out.matchAll(/deviceName\s*=\s*(.+)/g)].map((m) => m[1].trim()) : [];
@@ -150,15 +150,15 @@ async function doctor() {
     const bw = run('bwrap', ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', 'true'], { timeout: 10000 });
     const userns = readNum('/proc/sys/kernel/apparmor_restrict_unprivileged_userns');
     if (bw.ok) add('sandbox', 'Sandbox for Hands-on mode', 'ok', 'bubblewrap works: commands run sandboxed in your workspace.');
-    else if (bw.missing) add('sandbox', 'Sandbox for Hands-on mode', 'fail', 'bubblewrap is not installed, so Hands-on commands run without a sandbox.', 'Install it: teknik-engine components add sandbox (or your package manager: bubblewrap).');
+    else if (bw.missing) add('sandbox', 'Sandbox for Hands-on mode', 'fail', 'bubblewrap is not installed, so Hands-on commands run without a sandbox.', 'Install it: teknik-core components add sandbox (or your package manager: bubblewrap).');
     else add('sandbox', 'Sandbox for Hands-on mode', 'fail', `bubblewrap is installed but cannot start${userns === 1 ? ' (AppArmor blocks user namespaces)' : ''}.`,
-      userns === 1 ? 'Allow it with an AppArmor profile: teknik-engine components add sandbox' : `bubblewrap said: ${(bw.out || '').trim().slice(0, 200)}`);
+      userns === 1 ? 'Allow it with an AppArmor profile: teknik-core components add sandbox' : `bubblewrap said: ${(bw.out || '').trim().slice(0, 200)}`);
   }
 
   // Services
   const sw = serviceState('swap'); const en = serviceState('engine');
-  if (sw === 'no-systemd') add('services', 'Background services', 'warn', 'systemd user services are not available here.', 'Start the model server and the Engine yourself, or use Teknik Core for your computer.');
-  else add('services', 'Background services', sw === 'active' && (en === 'active' || link()) ? 'ok' : 'fail', `model server: ${sw}, Engine: ${link() ? 'running' : en}`, 'Restart them (autofix), or check the logs.', true);
+  if (sw === 'no-systemd') add('services', 'Background services', 'warn', 'systemd user services are not available here.', 'Start the model server and Teknik Core yourself, or use Teknik Core for your computer.');
+  else add('services', 'Background services', sw === 'active' && (en === 'active' || link()) ? 'ok' : 'fail', `model server: ${sw}, Teknik Core: ${link() ? 'running' : en}`, 'Restart them (autofix), or check the logs.', true);
 
   // Model server answers
   const healthy = await serverHealthy();
@@ -166,7 +166,7 @@ async function doctor() {
   else {
     const u = new URL(backendUrl()); const busy = await portOpen(u.hostname, Number(u.port) || 80);
     add('server', 'Model server', 'fail', busy ? `Something is listening on port ${u.port}, but it is not the Teknik model server.` : `Nothing answers on ${backendUrl()}.`,
-      busy ? `Another program uses port ${u.port}: stop it, or change the port with: teknik-engine settings set backend http://127.0.0.1:<port>` : 'Restart the model server (autofix).', !busy);
+      busy ? `Another program uses port ${u.port}: stop it, or change the port with: teknik-core settings set backend http://127.0.0.1:<port>` : 'Restart the model server (autofix).', !busy);
   }
 
   // llama-swap config
@@ -182,19 +182,19 @@ async function doctor() {
     const st = common.store(); const list = st.list(); const roles = st.roles();
     const missing = list.filter((e) => e.present === false);
     const emptyRoles = ['main'].filter((r) => !roles[r]);
-    if (!list.length) add('models', 'Models', 'warn', 'No models are installed.', 'Add one: teknik-engine models, or from Teknik: Settings > Engines.');
-    else if (missing.length) add('models', 'Models', 'fail', `Files are missing for: ${missing.map((e) => e.name).join(', ')}`, 'Download them again from Teknik (Settings > Engines > Replace) or delete them.');
-    else add('models', 'Models', emptyRoles.length ? 'warn' : 'ok', `${list.length} installed${emptyRoles.length ? ', but no Main model is chosen' : ''}.`, emptyRoles.length ? 'Pick a Main model: teknik-engine models' : '');
+    if (!list.length) add('models', 'Models', 'warn', 'No models are installed.', 'Add one: teknik-core models, or from Teknik: Settings > Computers.');
+    else if (missing.length) add('models', 'Models', 'fail', `Files are missing for: ${missing.map((e) => e.name).join(', ')}`, 'Download them again from Teknik (Settings > Computers > Replace) or delete them.');
+    else add('models', 'Models', emptyRoles.length ? 'warn' : 'ok', `${list.length} installed${emptyRoles.length ? ', but no Main model is chosen' : ''}.`, emptyRoles.length ? 'Pick a Main model: teknik-core models' : '');
   } catch (e) { add('models', 'Models', 'warn', `Could not read the model list: ${e.message}`); }
 
   // Disk
   try {
     const s = fs.statfsSync(p.models); const free = s.bavail * s.bsize;
-    add('disk', 'Disk space', free < 5e9 ? 'fail' : free < 20e9 ? 'warn' : 'ok', `${common.fmtGB(free)} free where the models live (${p.models}).`, free < 20e9 ? 'Delete unused models, or move them: teknik-engine settings set models-dir /path/on/a/bigger/disk' : '');
+    add('disk', 'Disk space', free < 5e9 ? 'fail' : free < 20e9 ? 'warn' : 'ok', `${common.fmtGB(free)} free where the models live (${p.models}).`, free < 20e9 ? 'Delete unused models, or move them: teknik-core settings set models-dir /path/on/a/bigger/disk' : '');
   } catch { add('disk', 'Disk space', 'warn', 'Could not read free disk space.'); }
 
   // Core
-  if (!cfg.token) add('core', 'Teknik Core connection', 'fail', 'This Engine has no token.', 'Pair it: teknik-engine pair <code> (make a code in Teknik: Settings > Install).');
+  if (!cfg.token) add('core', 'Teknik Core connection', 'fail', 'This computer has no token.', 'Pair it: teknik-core pair <code> (make a code in Teknik: Settings > Install).');
   else {
     const l = link();
     let ok = l ? !!l.connected : false; let detail = l && l.connected ? `Connected to ${l.core}.` : '';
@@ -289,8 +289,8 @@ R('engine.status', async () => status(), { describe: 'versions, services, GPU, m
 R('swap.start', async () => swapControl('start'), { destructive: true, describe: 'start the model server' });
 R('swap.stop', async () => swapControl('stop'), { destructive: true, describe: 'stop the model server (frees GPU memory)' });
 R('swap.restart', async () => swapControl('restart'), { destructive: true, describe: 'restart the model server' });
-R('autostart.get', async () => ({ autostart: autostartState() }), { describe: 'does the Engine start when the computer starts' });
-R('autostart.set', async (a) => setAutostart(a.on !== false), { destructive: true, describe: 'start the Engine with the computer, or not' });
+R('autostart.get', async () => ({ autostart: autostartState() }), { describe: 'does Teknik Core start when the computer starts' });
+R('autostart.set', async (a) => setAutostart(a.on !== false), { destructive: true, describe: 'start Teknik Core with the computer, or not' });
 R('logs.get', async (a) => logs(a), { describe: 'recent log lines (secrets removed)' });
 R('doctor.run', async () => doctor(), { describe: 'check the GPU, sandbox, services, settings, models, disk and Core link' });
 R('doctor.fix', async (a) => doctorFix(String(a.id || '')), { destructive: true, describe: 'apply a safe automatic fix for a doctor check' });
@@ -299,9 +299,9 @@ R('bench.run', async (a) => { const job = admin.startJob('bench.run', (progress)
 R('bench.results', async () => benchResults() || { results: [] }, { describe: 'the last speed test' });
 R('bugreport.create', async () => bugReport(), { describe: 'a .tar.gz with logs, settings and versions (secrets removed)' });
 R('engine.update.check', async (a) => ({ engine: await update.checkEngine({ source: a.source }).catch((e) => ({ error: e.message, current: update.installedVersion(), updatable: update.selfUpdatable(), last: update.readState() })),
-  components: a.components === false ? [] : await update.checkComponents() }), { describe: 'is a newer Engine or component available' });
-R('engine.update', async (a) => update.updateEngine({ source: a.source, force: !!a.force }), { destructive: true, describe: 'update the Engine from its Core (rolls back if it does not reconnect)' });
-R('engine.update.rollback', async () => update.rollbackEngine(), { destructive: true, describe: 'go back to the previous Engine version' });
+  components: a.components === false ? [] : await update.checkComponents() }), { describe: 'is a newer Teknik Core or component available' });
+R('engine.update', async (a) => update.updateEngine({ source: a.source, force: !!a.force }), { destructive: true, describe: 'update Teknik Core from the Core it joined (rolls back if it does not reconnect)' });
+R('engine.update.rollback', async () => update.rollbackEngine(), { destructive: true, describe: 'go back to the previous Teknik Core version' });
 R('components.update', async (a) => {
   const names = a.name && a.name !== 'all' ? [String(a.name)] : Object.keys(update.COMPONENTS).filter((n) => update.COMPONENTS[n].installed());
   const job = admin.startJob('components.update', async (progress) => {

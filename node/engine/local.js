@@ -172,7 +172,7 @@ function apparmorProfile() {
   sudoRun('install', ['-m', '644', tmp, '/etc/apparmor.d/teknik-bwrap']); fs.rmSync(tmp, { force: true });
   sudoRun('apparmor_parser', ['-r', '/etc/apparmor.d/teknik-bwrap']);
 }
-function restartEngine() { try { common.service('restart', 'engine'); } catch { say('Restart the Engine to apply this: systemctl --user restart teknik-engine'); } }
+function restartEngine() { try { common.service('restart', 'engine'); } catch { say(`Restart Teknik Core to apply this: systemctl --user restart ${common.SERVICES.engine}`); } }
 
 // ---------- GPU backend ----------
 async function switchBackend(name) {
@@ -261,9 +261,9 @@ function uninstall({ keepModels = true, keepConfig = false } = {}) {
   const p = common.paths(); const removed = [];
   for (const w of ['engine', 'swap']) { try { common.service('stop', w); } catch { /* not running */ } try { common.service('disable', w); } catch { /* not enabled */ } }
   const ud = path.join(os.homedir(), '.config', 'systemd', 'user');
-  for (const u of ['teknik-engine.service', 'teknik-llama-swap.service', 'teknik-node.service']) { const f = path.join(ud, u); if (fs.existsSync(f)) { fs.rmSync(f); removed.push(f); } }
+  for (const u of ['teknik-core.service', 'teknik-engine.service', 'teknik-llama-swap.service', 'teknik-node.service']) { const f = path.join(ud, u); if (fs.existsSync(f)) { fs.rmSync(f); removed.push(f); } }
   if (!process.env.TEKNIK_FAKE_SERVICES) { try { execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' }); } catch { /* no systemd */ } }
-  const wrap = path.join(os.homedir(), '.local', 'bin', 'teknik-engine'); if (fs.existsSync(wrap)) { fs.rmSync(wrap); removed.push(wrap); }
+  for (const w of ['teknik-core', 'teknik-engine']) { const wrap = path.join(os.homedir(), '.local', 'bin', w); if (fs.existsSync(wrap)) { fs.rmSync(wrap); removed.push(wrap); } }
   const models = path.resolve(p.models);
   // Everything in the Engine's home except the models folder (when kept).
   if (fs.existsSync(p.home)) {

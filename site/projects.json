@@ -44,8 +44,8 @@
     },
     {
       "slug": "home-pc",
-      "name": "Teknik Engine",
-      "description": "The Teknik Engine (node/teknik-engine.js) and the Linux installers that turn a computer with a GPU into the Engine for your Core: models, voice, images, sandboxed tools.",
+      "name": "Teknik Core (headless installer)",
+      "description": "Teknik Core without a window (node/teknik-engine.js, the teknik-core command) and the Linux installer: turns a computer with a GPU into one that runs models for your Teknik Core, with voice, images and sandboxed tools.",
       "roots": [
         "node",
         "home-pc"
@@ -57,7 +57,7 @@
     {
       "slug": "core-app",
       "name": "Teknik Core for your computer",
-      "description": "Teknik Core for your computer: the tray app that runs Teknik Core and its Teknik Engine on your own computer. Start, stop, model catalog, pairing.",
+      "description": "Teknik Core for your computer: the tray app. Use it as your Teknik Core, or join another one and run its models. Start, stop, model catalog, pairing.",
       "roots": [
         "core-app"
       ],
@@ -116,7 +116,7 @@
     {
       "slug": "models",
       "name": "Models",
-      "description": "The model layer: search any GGUF model on Hugging Face, read its header, work out how it runs on your computer, and the Engine's model registry (roles, swap, edit, delete).",
+      "description": "The model layer: search any GGUF model on Hugging Face, read its header, work out how it runs on your computer, and the model registry each computer keeps (roles, swap, edit, delete).",
       "roots": [
         "packages/hf-models"
       ]

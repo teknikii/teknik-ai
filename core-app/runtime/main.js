@@ -4,8 +4,8 @@
 //   node core-app/runtime/main.js --data <user data dir> [--resources <folder with core/ app/ node/ ...>]
 // It runs:
 //   - the engine (llama.cpp + llama-swap) and the local AI endpoint
-//   - in "local" mode: Teknik Core itself (embedded PGlite database), with this computer's Teknik Engine linked to it
-//   - in "attach" mode: only the Teknik Engine, linked to a Core on a server (paired by code)
+//   - in "local" mode: Teknik Core itself (embedded PGlite database), with this computer's model runtime linked to it
+//   - in "attach" mode: this computer joins another Teknik Core on a server (paired by code) and runs its models
 //   - a control API for the dashboard and tray (127.0.0.1, per-run token)
 // Shell protocol: JSON lines. stdout: {"event":"ready",...} {"event":"status","text":...} {"event":"open","url":...}
 //                 stdin:  {"cmd":"start"|"stop"|"restart"|"open"|"quit"}

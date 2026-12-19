@@ -101,8 +101,8 @@ async function listModels(userId) {
 function offlineError(requested, target) {
   const anyNode = nodes.list().length > 0;
   const err = new Error(anyNode
-    ? `No connected Engine or provider serves the model "${target}" (asked for "${requested}").`
-    : 'No model is available: no Teknik Engine is online and no AI provider is set up (Settings, Providers).');
+    ? `No connected computer or provider serves the model "${target}" (asked for "${requested}").`
+    : 'No model is available: no computer with models is online and no AI provider is set up (Settings, Providers).');
   err.status = 503;
   err.type = anyNode ? 'model_not_available' : 'backend_offline';
   return err;

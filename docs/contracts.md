@@ -1,14 +1,14 @@
 # Teknik AI contracts (v0.3)
 
-The single source of truth that Teknik Core, Teknik (the app), the Chrome extension and the Teknik Engine all build against.
+The single source of truth that Teknik Core, Teknik (the app), the Chrome extension and Teknik Core on the computer all build against.
 
 **Names (2026-12-19).** User-facing names changed; wire identifiers did not:
-- *Teknik Engine* = what this contract calls a **node** (`/node/connect`, `tn_` tokens, `nodes` in `/api/status`;
+- *Teknik Core (headless)* = what this contract calls a **node** (`/node/connect`, `tn_` tokens, `nodes` in `/api/status`;
   `engines` is the same list). `node/teknik-engine.js` is the entry (`teknik-node.js` remains as an alias).
 - *Hands-on mode* = conversation `mode: "cowork"`. Clients may also send `"hands-on"` on create/patch; it is stored and
   returned as `"cowork"`, so old clients and data keep working.
 - Model roles `main`, `coder`, `quick`; the old ids `teknik`, `teknik-code`, `teknik-fast` remain accepted aliases
-  (marked `deprecated: true` in `/v1/models`, with `role` pointing at the new id). `quick` resolves to the Engine's `fast`.
+  (marked `deprecated: true` in `/v1/models`, with `role` pointing at the new id). `quick` resolves to the computer's `fast`.
 Base URL in production: `https://ai.teknik.sh`. All JSON. Errors are `{error:{message,type,code}}`.
 
 ## 1. Auth
@@ -156,12 +156,12 @@ Each schedule posts into its own conversation (`source:'schedule'`). Tools needi
 
 ## 9. Install endpoints (public)
 
-- `GET /install/engine.sh` Teknik Engine installer for Linux (models, voice, images, tools); `GET /install/node.sh` is the old address, same script
+- `GET /install/core.sh` Teknik Core (headless) installer for Linux (models, voice, images, tools); `GET /install/node.sh` is the old address, same script
 - `GET /install/code.sh` Teknik Code CLI (terminal agent) installer
 - `GET /install/files/:name` files the installers fetch (`teknik-engine.js`, `teknik-node.js` (alias), `package.json`)
 - `GET /install/teknik-chrome.zip` the Chrome extension (load unpacked)
 
-## 10. Node protocol (Core <-> Teknik Engine, WebSocket `/node/connect`, `Authorization: Bearer tn_...`)
+## 10. Node protocol (Core <-> Teknik Core (headless), WebSocket `/node/connect`, `Authorization: Bearer tn_...`)
 
 JSON text frames.
 
@@ -208,7 +208,7 @@ Provider object:
 Settings gain `aliases`: `PATCH /api/settings {aliases:{main:{provider_id, model} | null, coder:..., quick:...}}`. Old names (`teknik`, `teknik-code`, `teknik-fast`) are accepted and saved under the role id; `GET /api/settings` returns role ids, and `default_model` reads old ids as roles.
 
 **Routing** (`/v1/*`, conversations, schedules, tools):
-1. A connected node (Teknik Engine) that serves the model (roles resolve to the Engine models `main`, `coder`, `fast`) always wins.
+1. A connected node (Teknik Core (headless)) that serves the model (roles resolve to the computer models `main`, `coder`, `fast`) always wins.
 2. An alias with no node goes to its `settings.aliases` mapping, else to the first enabled provider that has a `default_model`.
 3. `"<provider-slug>:<model>"` goes straight to that provider (`/v1/models` lists these ids).
 4. Then config `TEKNIK_DIRECT_BACKENDS`. Nothing left: 503 `backend_offline` / `model_not_available`.
@@ -245,7 +245,7 @@ its `POST /api/projects/:id/files` takes `{file_id, file}` where `file` is the o
 The owner connects Model Context Protocol servers; their tools join the tool loop as `mcp__<slug>__<tool>`
 (sanitized to `[a-zA-Z0-9_-]`, max 64 chars). Transports:
 - `http`: Streamable HTTP (JSON-RPC POSTs, replies as JSON or SSE, `Mcp-Session-Id` kept). Runs from the Core.
-- `stdio`: a command started **on the owner's computer** by its Teknik Engine (in the workspace folder, no shell). Never on the
+- `stdio`: a command started **on the owner's computer** by its Teknik Core (headless) (in the workspace folder, no shell). Never on the
   Core server. Offered only while a node with `capabilities.mcp: true` is connected.
 
 Header values (`http`) and env values (`stdio`) are encrypted at rest with `TEKNIK_SECRET_KEY`; responses only carry
@@ -257,7 +257,7 @@ image saved as a file (`file` on the tool event), capped at 100 KB. Tool calls t
 | GET | `/api/mcp/servers` | | `{data:[server]}` |
 | POST | `/api/mcp/servers` | `{name, transport:'http', url, headers?}` or `{name, transport:'stdio', command, args?, env?}` | server (it connects once and lists tools; `last_error` says why if it could not) |
 | PATCH | `/api/mcp/servers/:id` | any of the above, `enabled`, `tools:{<tool>:{enabled?, auto?}}` | server |
-| DELETE | `/api/mcp/servers/:id` | | `{deleted:true}` (stops a stdio process on the Engine) |
+| DELETE | `/api/mcp/servers/:id` | | `{deleted:true}` (stops a stdio process on the computer) |
 | POST | `/api/mcp/servers/:id/refresh` | | server, reconnected, tools re-listed |
 
 Server object: `{id, name, slug, transport, url, header_names, command, args, env_names, enabled, plugin_id,
@@ -507,19 +507,19 @@ Database: `TEKNIK_DB=pglite` runs Core on embedded PGlite in `TEKNIK_PGLITE_DIR`
 
 OpenAI-compatible, served by the Teknik Core app on `127.0.0.1:47322/v1` by default (optionally the LAN, then a `tke_...` key is required): `GET /v1/models`, `POST /v1/chat/completions`, `/v1/completions`, `/v1/embeddings`. Model names `teknik`/`main`, `teknik-code`/`coder`, `teknik-fast`/`fast` map to the installed models; catalog ids (e.g. `qwen3-vl-30b`) also work. 503 `backend_offline` when the AI is stopped.
 
-## 20. Models: Hugging Face picker and the Engine model manager
+## 20. Models: Hugging Face picker and the computer model manager
 
-One model layer (`packages/hf-models`) serves the Engine installer, `teknik-engine models`, the Engine's remote
+One model layer (`packages/hf-models`) serves the computer installer, `teknik-core models`, the computer's remote
 admin ops and Teknik Core for your computer. Search results are never filtered: repos tagged
 `not-for-all-audiences` get an **18+** badge, abliterated/uncensored/heretic/dolphin names get **Uncensored**,
 gated repos need a Hugging Face token (sent only to huggingface.co, never to the download CDN).
 
 Roles: `main`, `coder`, `fast` (shown as Main, Coder, Quick; `quick` is accepted as an alias of `fast`).
-Each role points at one installed model in the Engine's manifest (`<models dir>/teknik-models.json`).
+Each role points at one installed model in the computer's manifest (`<models dir>/teknik-models.json`).
 
-### Node protocol additions (Core <-> Engine)
+### Node protocol additions (Core <-> computer)
 
-- Engine `hello.capabilities` adds `models_admin: true` and `admin_ops: [names]` (from `node/engine/admin.js`).
+- computer `hello.capabilities` adds `models_admin: true` and `admin_ops: [names]` (from `node/engine/admin.js`).
 - core -> engine `{t:'engine_admin', id, op, args}`; engine -> core `{t:'engine_admin_result', id, ok, result|error, code}`.
 - Ops (registry, extensible): `ops.list`, `models.list`, `models.rescan`, `models.assign` {id|null, role},
   `models.swap` {a, b}, `models.edit` {id, name?, tuning:{auto|ctx|nCpuMoe|ngl|kvQ8|vision|extraArgs}},
@@ -528,7 +528,7 @@ Each role points at one installed model in the Engine's manifest (`<models dir>/
   Ops that change things need `confirm:true` (code `confirm` otherwise). Delete refuses a model that holds a role or
   is loaded (code `in_use`) unless `force`. Config changes restart llama-swap and roll back if it does not come back.
 - `extraArgs` only allows sampling/performance flags (`--temp`, `--top-p`, `--threads`, `-fa`, ...), plain values.
-- An Engine owner can turn remote management off with `"admin": false` in `engine.json`.
+- A computer owner can turn remote management off with `"admin": false` in `engine.json`.
 
 ### Core API (owner only, API-key scope `engines`; every change audit-logged as `engine.*`)
 
@@ -546,12 +546,12 @@ Each role points at one installed model in the Engine's manifest (`<models dir>/
 | DELETE | `/api/engines/:name/models/:id` | `{confirm:true, force?}` | `{deleted, freed, unassigned}` |
 | POST | `/api/engines/:name/restart` | `{confirm:true}` | `{ok}` |
 
-Errors: 403 not owner / missing scope, 404 Engine not connected, 409 Engine too old or remote management off,
-409 `in_use`, 400 `confirm`, 502 the Engine refused (message explains).
+Errors: 403 not owner / missing scope, 404 computer not connected, 409 computer too old or remote management off,
+409 `in_use`, 400 `confirm`, 502 the computer refused (message explains).
 
 ## 21. Image Studio (make and edit images directly)
 
-The prompt goes **straight to the Engine's image model**. No chat model is involved, so nothing rewrites,
+The prompt goes **straight to the computer's image model**. No chat model is involved, so nothing rewrites,
 softens or filters it. Scope: `files` (images are files). Images count toward the storage quota.
 
 | Method | Path | Body / query | Result |
@@ -560,7 +560,7 @@ softens or filters it. Scope: `files` (images are files). Images count toward th
 | POST | `/api/images/generate` | `{prompt, negative_prompt?, width?, height?, steps?, cfg_scale?, seed?, n?}` | 202 job (below). Sizes snap to multiples of 64 (256..2048); n 1..4; seed -1 or missing = random (Teknik picks it, so it can be reused) |
 | POST | `/api/images/edit` | `{image (file id or /api/files/<id>), prompt, negative_prompt?, strength (0.05..0.95, default 0.6), steps?, cfg_scale?, seed?, n?, width?, height?}` | 202 job. Size defaults to the source image's shape at about one megapixel |
 | GET | `/api/images/jobs/:id` | | `{id, status: queued|running|done|failed|cancelled, position, elapsed_ms, images:[image], error, warning}` (kept 1 hour) |
-| DELETE | `/api/images/jobs/:id` | | cancels: a queued job never reaches the Engine; a running one is stopped on the Engine |
+| DELETE | `/api/images/jobs/:id` | | cancels: a queued job never reaches the computer; a running one is stopped on the computer |
 | GET | `/api/images` | `?before=<created_at>&limit=` | `{data:[image], next_before}` newest first |
 | GET / DELETE | `/api/images/:id` | | one image / delete it and its file |
 | POST | `/api/images/:id/to-chat` | `{conversation_id?}` | `{conversation_id}`: the image is posted as the owner's message (new chat when no id) |
@@ -568,29 +568,29 @@ softens or filters it. Scope: `files` (images are files). Images count toward th
 Image object: `{id, url, file_id, mode: generate|edit, prompt, negative_prompt, width, height, steps, cfg_scale,
 seed, strength, source_file_id, source_url, model, engine, created_at}`. For a batch, image *i* has seed `seed+i`.
 
-Engine side: `POST /sdapi/v1/txt2img` and `/sdapi/v1/img2img` (stable-diffusion.cpp's WebUI API, routed by llama-swap
-on `"model": "image"`). Jobs run one at a time per Core (one GPU), the rest queue. An Engine older than 0.4.2 only
+computer side: `POST /sdapi/v1/txt2img` and `/sdapi/v1/img2img` (stable-diffusion.cpp's WebUI API, routed by llama-swap
+on `"model": "image"`). Jobs run one at a time per Core (one GPU), the rest queue. A computer older than 0.4.2 only
 allows `/v1/images/generations`: generation still works with prompt and size only (the job carries a `warning`, and
-the unused settings are not recorded), edits fail with "update your Engine". The Engine op `image.info` reports
+the unused settings are not recorded), edits fail with "update your computer". The computer op `image.info` reports
 which diffusion model the `image` entry runs (`family`: chroma, z_image, flux, flux_schnell, qwen_image, sd3, sdxl,
 unknown) so the app presets steps and guidance.
 
-## 22. Engine lifecycle: updates, health, logs, speed (Phase 13)
+## 22. computer lifecycle: updates, health, logs, speed (Phase 13)
 
 Update manifest (public): `GET /install/engine-manifest.json` -> `{version, changelog, generated_at, files:[{name, dest,
 size, sha256}]}`; each file at `GET /install/files/<name>`. `dest` must match
-`teknik-engine.js | package.json | engine/<x>.js | hf-models/<x>.js` or the Engine refuses the whole update.
+`teknik-engine.js | package.json | engine/<x>.js | hf-models/<x>.js` or the computer refuses the whole update.
 install.sh downloads through the same manifest and checks every sha256.
 
-Self-update on the Engine (`teknik-engine update`, op `engine.update`): copy the install to `teknik-engine.staging`,
+Self-update on the computer (`teknik-core update`, op `engine.update`): copy the install to `teknik-engine.staging`,
 download + verify every file, `npm install` only if dependencies changed, rename the live folder to
 `teknik-engine.prev` and staging to live, write `~/.config/teknik/update-state.json`
 `{phase:'swapped', kind, from, to, changelog, at}`, then start `finalize.js` (copied to `$TEKNIK_HOME/update-helper/`)
-as its own `systemd-run --user` unit (detached without systemd). The finalizer restarts `teknik-engine.service`
-and waits up to 60 s for phase `healthy`, which the new Engine writes when it connects to Core; otherwise it moves the
+as its own `systemd-run --user` unit (detached without systemd). The finalizer restarts `teknik-core.service`
+and waits up to 60 s for phase `healthy`, which the new computer writes when it connects to Core; otherwise it moves the
 new folder to `teknik-engine.failed`, puts `.prev` back, restarts, and writes `phase:'rolled_back'` with `error`.
-Phases: `swapped`, `healthy`, `rolled_back`, `failed`. The Engine sends the state on every hello as
-`capabilities.update {phase, from, to, error, at, kind}`. The Engine bundled in Teknik Core for your computer is not
+Phases: `swapped`, `healthy`, `rolled_back`, `failed`. The computer sends the state on every hello as
+`capabilities.update {phase, from, to, error, at, kind}`. The computer bundled in Teknik Core for your computer is not
 self-updatable (`updatable:false`, "updates with the app"). A second update within 3 minutes of a swap is `busy`.
 
 Components (`update --components`, op `components.update` as a job): llama.cpp (release asset by backend
@@ -598,18 +598,18 @@ vulkan/rocm/cuda/cpu and CPU arch), llama-swap, whisper.cpp, stable-diffusion.cp
 `<dir>.prev` (or `bin/llama-swap.prev`), restarts the model server through the safe apply, and puts the previous
 version back if it is not healthy (`{rolledBack:true, error}`). Models and model entries are never touched.
 
-Engine ops (all owner only via Core, scope `engines`; destructive ones need `confirm:true` and are audit-logged):
+computer ops (all owner only via Core, scope `engines`; destructive ones need `confirm:true` and are audit-logged):
 `engine.status`, `engine.update.check`, `engine.update`, `engine.update.rollback`, `components.update`,
 `components.rollback`, `swap.start|stop|restart`, `autostart.get|set`, `logs.get` (secrets redacted: tn_/tk_/tke_
 tokens, hf_ tokens, Bearer values, token/password/secret/key fields), `doctor.run`, `doctor.fix` (only services,
 server, config), `bench.run` (job), `bench.results`, `bugreport.create`.
 
 Core API:
-- `GET /api/engines` adds per Engine `latest_version`, `update_available`, `can_update` (has `engine.update`),
-  `last_update`; Engines restarting after an update stay listed as `{offline:true, last_update:{phase:'restarting'}}`.
+- `GET /api/engines` adds per computer `latest_version`, `update_available`, `can_update` (has `engine.update`),
+  `last_update`; computers restarting after an update stay listed as `{offline:true, last_update:{phase:'restarting'}}`.
 - `GET /api/engines/:name/status`; `GET /api/engines/:name/update` (check) and `POST` `{confirm, force?}` ->
-  `{phase:'restarting'|'up_to_date', from, to, changelog}`; 409 `too_old` when the Engine has no `engine.update`
-  (the app then shows "run this once on the PC" with `curl -fsSL <core>/install/engine.sh | bash`, which keeps the
+  `{phase:'restarting'|'up_to_date', from, to, changelog}`; 409 `too_old` when the computer has no `engine.update`
+  (the app then shows "run this once on the PC" with `curl -fsSL <core>/install/core.sh | bash`, which keeps the
   existing token, models and settings). `POST .../update/rollback`.
 - `POST .../components/update {name?}` (job), `POST .../components/rollback {name}`.
 - `POST .../model-server {action: start|stop|restart}`, `GET|POST .../autostart {on}`.

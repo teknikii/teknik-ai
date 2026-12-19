@@ -71,7 +71,7 @@ async function checkEngine({ source } = {}) {
 // right away with phase "restarting"; the result arrives through update-state.json.
 async function updateEngine({ source, force = false, restart = true, onProgress } = {}) {
   const dir = engineDir();
-  if (!selfUpdatable(dir)) throw Object.assign(new Error('This Engine is part of Teknik Core for your computer and updates with the app.'), { code: 'not_supported' });
+  if (!selfUpdatable(dir)) throw Object.assign(new Error('This is the Teknik Core desktop app; it updates itself.'), { code: 'not_supported' });
   const base = manifestUrl(source).replace(/\/install\/engine-manifest\.json$/, '');
   const m = await getJson(`${base}/install/engine-manifest.json`);
   const from = installedVersion(dir);
@@ -114,12 +114,28 @@ function npmInstall(dir) {
 
 // systemd kills every process in the Engine service's cgroup on restart, so the finalizer runs as its own
 // transient user unit. Without systemd (tests, other inits) it runs detached.
+// A computer still running under the old unit name (teknik-engine.service) is switched to teknik-core.service
+// here: the new unit file is written next to the old one (same ExecStart), and the finalizer stops the old
+// unit, starts the new one, and on rollback goes back to the old unit.
+function prepareUnitRename() {
+  const cur = common.engineUnit();
+  if (cur === common.CORE_UNIT || process.env.TEKNIK_FAKE_SERVICES && !process.env.TEKNIK_TEST_UNIT_RENAME) return null;
+  const oldFile = path.join(common.unitDir(), cur);
+  if (!fs.existsSync(oldFile)) return null;
+  const text = fs.readFileSync(oldFile, 'utf8')
+    .replace(/^Description=.*$/m, 'Description=Teknik Core (headless: runs this computer\'s models and connects it to your Teknik Core)');
+  fs.writeFileSync(path.join(common.unitDir(), common.CORE_UNIT), text);
+  return cur;
+}
+
 function startFinalizer({ dir, prev, helper }) {
-  const args = [helper, '--dir', dir, '--prev', prev, '--state', stateFile(), '--unit', common.SERVICES.engine,
+  const oldUnit = prepareUnitRename();
+  const args = [helper, '--dir', dir, '--prev', prev, '--state', stateFile(), '--unit', oldUnit ? common.CORE_UNIT : common.SERVICES.engine,
+    ...(oldUnit ? ['--old-unit', oldUnit] : []),
     '--timeout', String(Number(process.env.TEKNIK_UPDATE_TIMEOUT_S) || 60), '--delay', String(Number(process.env.TEKNIK_UPDATE_DELAY_MS) || 1500)];
   if (!process.env.TEKNIK_UPDATE_DETACHED) {
     try {
-      execFileSync('systemd-run', ['--user', '--collect', '--quiet', `--unit=teknik-engine-update-${Date.now()}`, process.execPath, ...args], { stdio: 'ignore', timeout: 15000 });
+      execFileSync('systemd-run', ['--user', '--collect', '--quiet', `--unit=teknik-core-update-${Date.now()}`, process.execPath, ...args], { stdio: 'ignore', timeout: 15000 });
       return 'systemd-run';
     } catch { /* no systemd-run: fall back */ }
   }
@@ -138,7 +154,7 @@ function markConnected(version) {
 
 function rollbackEngine({ restart = true } = {}) {
   const dir = engineDir(); const prev = `${dir}.prev`;
-  if (!fs.existsSync(prev)) throw new Error('there is no previous Engine version to go back to');
+  if (!fs.existsSync(prev)) throw new Error('there is no previous Teknik Core version to go back to');
   const failed = `${dir}.failed`; const from = installedVersion(dir); const to = installedVersion(prev);
   fs.rmSync(failed, { recursive: true, force: true });
   fs.renameSync(dir, failed); fs.renameSync(prev, dir);

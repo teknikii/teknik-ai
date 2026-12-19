@@ -1,5 +1,5 @@
 'use strict';
-// `teknik-engine models ...`: list, swap, edit, replace, delete, rescan, search, add, setup, install.
+// `teknik-core models ...`: list, swap, edit, replace, delete, rescan, search, add, setup, install.
 // With no subcommand in a terminal it opens an interactive menu. Every command takes --json.
 const fs = require('fs');
 const common = require('./common');
@@ -7,21 +7,21 @@ const admin = require('./admin');
 const picker = require('./picker');
 const tty = require('./tty');
 
-const HELP = `teknik-engine models: manage the models this Engine runs
+const HELP = `teknik-core models: manage the models this computer runs
 
-  teknik-engine models                       interactive menu (list, swap, edit, replace, delete, restart)
-  teknik-engine models list [--json]         installed models and their roles (Main, Coder, Quick)
-  teknik-engine models assign <id|none> <main|coder|quick>
-  teknik-engine models swap <role> <role>    swap the models of two roles
-  teknik-engine models edit <id> [--name N] [--ctx N] [--n-cpu-moe N] [--ngl N] [--vision on|off]
+  teknik-core models                       interactive menu (list, swap, edit, replace, delete, restart)
+  teknik-core models list [--json]         installed models and their roles (Main, Coder, Quick)
+  teknik-core models assign <id|none> <main|coder|quick>
+  teknik-core models swap <role> <role>    swap the models of two roles
+  teknik-core models edit <id> [--name N] [--ctx N] [--n-cpu-moe N] [--ngl N] [--vision on|off]
                              [--extra "--temp 0.7 --top-p 0.9"] [--auto]
-  teknik-engine models delete <id> [--force]
-  teknik-engine models rescan                adopt GGUF files already in the models folder
-  teknik-engine models search <words> [--uncensored]
-  teknik-engine models add (--curated <id> | --repo <owner/name> [--quant Q4_K_M | --file path]) [--role main|coder|quick]
-  teknik-engine models apply                 rewrite the llama-swap config and restart (rolls back if it fails)
-  teknik-engine models setup [--out f]       the installer's picker (asks; writes the choices as JSON)
-  teknik-engine models install --choices f   download and assign what setup chose
+  teknik-core models delete <id> [--force]
+  teknik-core models rescan                adopt GGUF files already in the models folder
+  teknik-core models search <words> [--uncensored]
+  teknik-core models add (--curated <id> | --repo <owner/name> [--quant Q4_K_M | --file path]) [--role main|coder|quick]
+  teknik-core models apply                 rewrite the llama-swap config and restart (rolls back if it fails)
+  teknik-core models setup [--out f]       the installer's picker (asks; writes the choices as JSON)
+  teknik-core models install --choices f   download and assign what setup chose
 
   Changes restart the model server unless --no-restart. Search results are never filtered.`;
 
@@ -40,7 +40,7 @@ function listText(r) {
   const lines = [];
   const roles = r.roles;
   lines.push(`Roles: Main = ${roles.main || 'none'}, Coder = ${roles.coder || 'none'}, Quick = ${roles.fast || 'none'}`);
-  if (!r.models.length) lines.push('No models installed. Add one with: teknik-engine models add, or run teknik-engine models');
+  if (!r.models.length) lines.push('No models installed. Add one with: teknik-core models add, or run teknik-core models');
   for (const m of r.models) {
     lines.push(`  ${tty.pad(m.id, 34)}${tty.pad(common.fmtGB(m.size), 10)}${tty.pad(m.roles.map(common.roleLabel).join(', ') || '-', 16)}${tty.pad(m.fitLabel || '', 30)}${m.present ? '' : 'missing files'}`);
   }
@@ -131,7 +131,7 @@ async function interactive() {
   const st = () => common.store();
   for (;;) {
     const r = await admin.run('models.list');
-    console.log(`\n${tty.B('Teknik Engine models')}\n${listText(r)}`);
+    console.log(`\n${tty.B('Teknik Core models')}\n${listText(r)}`);
     console.log('\n  s  swap or change a role   e  edit a model   r  replace a role (pick or search a new model)');
     console.log('  d  delete a model          c  rescan the folder   x  restart the model server   q  quit');
     const a = await tty.ask('  Choice: ');
@@ -245,7 +245,7 @@ async function main(argv) {
     }
   } catch (e) {
     if (flags.json) console.log(JSON.stringify({ error: e.message, code: e.code || null }));
-    else console.error(`teknik-engine models: ${e.message}`);
+    else console.error(`teknik-core models: ${e.message}`);
     process.exitCode = 1;
   }
 }

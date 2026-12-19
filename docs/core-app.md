@@ -19,7 +19,7 @@ instead **attach** to a server Core and lend it this computer's GPU.
 
 ## Modes
 
-- **local**: Core runs in-process on **PGlite** (`TEKNIK_DB=pglite`, data in the app data folder). This computer's Teknik Engine is linked to it (`startNode` from `node/teknik-engine.js`, used as a library). The tray's "Open Teknik" opens the web app signed in via a one-time loopback link (`/api/auth/desktop`). Phone access: turn on "Allow devices on my network" and set a password.
+- **local**: Core runs in-process on **PGlite** (`TEKNIK_DB=pglite`, data in the app data folder). This computer's Teknik Core (headless) is linked to it (`startNode` from `node/teknik-engine.js`, used as a library). The tray's "Open Teknik" opens the web app signed in via a one-time loopback link (`/api/auth/desktop`). Phone access: turn on "Allow devices on my network" and set a password.
 - **attach**: no local Core. The app pairs with a server Core by code (`POST /api/nodes/pair`) and runs only the engine + node link.
 
 ## Database decision: PGlite

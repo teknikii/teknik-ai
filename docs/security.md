@@ -1,6 +1,6 @@
 # Teknik security: threat model and controls
 
-Last reviewed: 2026-12-18 (Phase 8). Scope: Teknik Core, Teknik (the web/desktop/phone app), the Teknik Engine on the owner's computer,
+Last reviewed: 2026-12-18 (Phase 8). Scope: Teknik Core, Teknik (the web/desktop/phone app), Teknik Core on the computer on the owner's computer,
 the Chrome extension, the public site (teknik.sh, chat.teknik.sh) and the self-host stack.
 
 ## 1. What we protect (assets)
@@ -12,7 +12,7 @@ the Chrome extension, the public site (teknik.sh, chat.teknik.sh) and the self-h
 | `TEKNIK_SECRET_KEY`, DB password, VAPID keys | `.env` (mode 600) |
 | Owner login (password hash, sessions, passkeys, recovery codes) | Postgres (scrypt / SHA-256 hashes) |
 | API keys (`tk_`), node tokens (`tn_`) | Postgres, SHA-256 hash only; shown once |
-| The owner's computer (files, shell) | Reached only through the Teknik Engine, inside `~/TeknikWork` |
+| The owner's computer (files, shell) | Reached only through Teknik Core on the computer, inside `~/TeknikWork` |
 | Email and calendar accounts | Via connector tokens (Phase 11) |
 
 ## 2. Who might attack (actors)
@@ -30,11 +30,11 @@ the Chrome extension, the public site (teknik.sh, chat.teknik.sh) and the self-h
  browser / app / extension --HTTPS--> nginx --> Core (127.0.0.1:3420) --> Postgres, data/files
                                                  |  \--> providers (OpenAI-compatible, Anthropic)   [untrusted output]
                                                  |  \--> MCP HTTP servers, plugins, connectors     [owner-installed, semi-trusted]
-                                                 \--WebSocket (Engine dials out)--> Teknik Engine --> llama-swap, workspace, stdio MCP
+                                                 \--WebSocket (computer dials out)--> Teknik Core (headless) --> llama-swap, workspace, stdio MCP
 ```
 
 - **Browser to Core:** session cookie (HttpOnly, SameSite=Lax, Secure behind TLS) or Bearer key.
-- **Core to Engine:** the Engine trusts Core. Whoever controls Core can ask the Engine to run tools; approvals are enforced in Core, the sandbox on the Engine's computer.
+- **Core to computer:** the computer trusts Core. Whoever controls Core can ask the computer to run tools; approvals are enforced in Core, the sandbox on the computer's computer.
 - **Model output is untrusted.** Every tool call is checked against the conversation's enabled tools and the approval policy before running.
 
 ## 4. Controls, and where they live
@@ -64,10 +64,10 @@ the Chrome extension, the public site (teknik.sh, chat.teknik.sh) and the self-h
 
 <a id="pc-sandbox"></a>
 `pc_shell` runs inside bubblewrap when available: the whole filesystem read-only, only `~/TeknikWork` writable,
-a private `/tmp`, its own PID namespace. If bubblewrap is missing or blocked, the Teknik Engine reports `sandbox: 'none'`
+a private `/tmp`, its own PID namespace. If bubblewrap is missing or blocked, Teknik Core on the computer reports `sandbox: 'none'`
 and the app shows a warning on the Hands-on mode banner: commands then run with the computer user's full access.
 
-To turn the sandbox on, the simplest fix is to rerun the Engine installer: it installs bubblewrap and, on Ubuntu 24.04+,
+To turn the sandbox on, the simplest fix is to rerun the computer installer: it installs bubblewrap and, on Ubuntu 24.04+,
 adds the AppArmor profile `teknik-bwrap`. By hand on Ubuntu/Debian:
 ```bash
 sudo apt install bubblewrap

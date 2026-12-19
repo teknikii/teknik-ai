@@ -91,7 +91,7 @@ class NodeStdioTransport {
 
   async start() {
     const node = nodes.pickMcpNode();
-    if (!node) throw new McpError('This MCP server runs on your computer through its Teknik Engine, and the Engine is offline.');
+    if (!node) throw new McpError('This MCP server runs on your computer through Teknik Core, and that computer is offline.');
     this.node = node;
     const sid = crypto.randomUUID();
     this.handle = nodes.mcpStart(node, sid, this.spec, (frame) => {

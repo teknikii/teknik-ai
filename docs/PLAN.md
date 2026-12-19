@@ -85,7 +85,7 @@ Ryzen 5800X3D, 64 GB RAM, Linux) has **not been connected yet**.
 | `core/` | Teknik Core: auth (keys, sessions), model router, node hub, conversations, tool loop with approvals, files, memory, settings, schedules, voice, static app | Live, tested |
 | `app/` | Teknik (the app): web/PWA, Core mode + local "own AI" mode | Live (ai.teknik.sh, chat.teknik.sh) |
 | `extension/` | Teknik for Chrome: side panel, page context, screenshots, approvals, Core or own-AI mode | Built, zip at `/install/teknik-chrome.zip` |
-| `node/` | Teknik Engine (`teknik-engine.js`; `teknik-node.js` alias): runs on a computer with a GPU, dials out to Core, proxies models, runs computer tools in bubblewrap | Tested here, not yet on the real PC |
+| `node/` | Teknik Core (headless) (`teknik-engine.js`; `teknik-node.js` alias): runs on a computer with a GPU, dials out to Core, proxies models, runs computer tools in bubblewrap | Tested here, not yet on the real PC |
 | `home-pc/` | `install.sh` (llama.cpp Vulkan, llama-swap, models, voice, images, services), `code.sh` (Teknik Code CLI = OpenCode configured for Teknik), `teknik-tts.js` | Never run on x86_64 yet |
 | `desktop/` | Tauri 2 wrapper for Windows, macOS, Linux, Android + `.github/workflows/apps.yml` | First CI run 2026-12-18: all 4 built (Windows needed one re-run after a GitHub download blip while bundling NSIS) |
 | `site/` | teknik.sh site + code browser + nginx block + sync cron | Live |
@@ -97,7 +97,7 @@ Ryzen 5800X3D, 64 GB RAM, Linux) has **not been connected yet**.
 | `docs/contracts.md` | The API and node protocol contract | Source of truth |
 | `test/` | 8 test files, 60 tests, run with `npm test` (one file at a time) | All pass |
 
-### 3.3 Models (Teknik Engine, via llama-swap)
+### 3.3 Models (Teknik Core (headless), via llama-swap)
 
 | Role (old alias) | llama-swap name | Model | Notes |
 |---|---|---|---|
@@ -113,7 +113,7 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
 ### 3.4 Infrastructure facts
 
 - **Database:** Postgres 16 db `teknik_ai` (role `teknik_ai`); tests use `teknik_ai_test` (wiped every run).
-- **Secrets:** `.env` (DB URL, port) and `secrets/keys.env` (Engine token `NODE_TOKEN_HOME_PC`, API key, web password), both gitignored, mode 600.
+- **Secrets:** `.env` (DB URL, port) and `secrets/keys.env` (computer token `NODE_TOKEN_HOME_PC`, API key, web password), both gitignored, mode 600.
   Never print or commit them. Create keys with `node bin/teknik.js key create <name>`.
 - **nginx:** `/etc/nginx/sites-available/{ai.teknik.sh,chat.teknik.sh,teknik.sh}`; copies in `deploy/` and `site/deploy/`.
   TLS by certbot (ai, chat) and `/srv/teknik/server/ssl` (teknik.sh, behind Cloudflare).
@@ -157,10 +157,10 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
 Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one ecosystem" foundation and come first.
 
 ### Phase 0: Bring up the owner's home PC (owner + Claude)
-- Owner installs Teknik Core for your computer (Engine-only mode, paired with a code) or runs `curl -fsSL https://ai.teknik.sh/install/engine.sh | bash -s -- --all --token <engine token>`.
+- Owner installs Teknik Core for your computer (join-only mode, paired with a code) or runs `curl -fsSL https://ai.teknik.sh/install/core.sh | bash -s -- --all --token <engine token>`.
 - Fix installer issues found on the real machine; record measured VRAM and tokens/sec per model in this file.
 - Owner installs Teknik Code CLI: `curl -fsSL https://ai.teknik.sh/install/code.sh | bash`.
-- **Done when:** ai.teknik.sh shows "Engine online: home-pc", chat, vision, Hands-on mode, voice and image all work end to end.
+- **Done when:** ai.teknik.sh shows "computer online: home-pc", chat, vision, Hands-on mode, voice and image all work end to end.
 
 ### Phase 1: One shared provider layer (fixes G6) [DONE 2026-12-18]
 - New `packages/providers/`: a dependency-free ES module that streams chat from OpenAI-compatible and Anthropic
@@ -233,14 +233,19 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - M2: voice + image models in the engine, remote access without a server, any-GGUF downloads, measured VRAM per model, signing.
 - **Done when:** a new user installs one app on Windows, macOS or Linux, picks a model, and chats, with no terminal.
 
-### Phase 13: Teknik Engine as a full installer + manager (owner 2026-12-19)
-- Models: Hugging Face search for any GGUF as Main/Coder/Quick (uncensored searchable, 18+ badges, never filtered), fit + auto-tuning from the GGUF header, manager to swap/edit/replace/delete/rescan with safe restart + rollback. DONE 2026-12-19 (packages/hf-models, node/engine/*, /api/engines, Settings > Engines, desktop Models page).
-- Lifecycle: BUILT 2026-12-19, not deployed (contracts section 22; tests engine-lifecycle-{update,remote,cli,app}). `teknik-engine update` (engine + llama.cpp/llama-swap/whisper/sd) with rollback, start/stop/restart/status, autostart, `doctor` (diagnose + offer fixes), logs + redacted bug-report bundle, `bench` (measure tok/s, tune), backend switch (Vulkan/ROCm/CUDA/CPU), add/remove components (voice, images, sandbox, MCP), pair/re-pair by code, settings (workspace, ports, local endpoint, HF token, move models dir), clean uninstall (ask what to keep).
-- Everywhere: same ops in the terminal (`teknik-engine ...`), Teknik Core for your computer, and the Teknik app (Settings > Engines) via Core; destructive ops confirm and are audit-logged.
-- **Done when:** a new user installs, picks models from HF, updates, diagnoses and uninstalls the Engine without touching config files.
+### Phase 13: Teknik Core (headless) as a full installer + manager (owner 2026-12-19)
+- Models: Hugging Face search for any GGUF as Main/Coder/Quick (uncensored searchable, 18+ badges, never filtered), fit + auto-tuning from the GGUF header, manager to swap/edit/replace/delete/rescan with safe restart + rollback. DONE 2026-12-19 (packages/hf-models, node/engine/*, /api/engines, Settings > Computers, desktop Models page).
+- Lifecycle: BUILT 2026-12-19, not deployed (contracts section 22; tests engine-lifecycle-{update,remote,cli,app}). `teknik-core update` (engine + llama.cpp/llama-swap/whisper/sd) with rollback, start/stop/restart/status, autostart, `doctor` (diagnose + offer fixes), logs + redacted bug-report bundle, `bench` (measure tok/s, tune), backend switch (Vulkan/ROCm/CUDA/CPU), add/remove components (voice, images, sandbox, MCP), pair/re-pair by code, settings (workspace, ports, local endpoint, HF token, move models dir), clean uninstall (ask what to keep).
+- Everywhere: same ops in the terminal (`teknik-engine ...`), Teknik Core for your computer, and the Teknik app (Settings > Computers) via Core; destructive ops confirm and are audit-logged.
+- **Done when:** a new user installs, picks models from HF, updates, diagnoses and uninstalls the computer without touching config files.
 
 ### Phase 14: Image Studio (owner 2026-12-19) [DONE 2026-12-19]
-- Images page in the app (sidebar next to Crew): Create and Edit with the Engine's image model directly, prompt never rewritten or filtered; negative prompt, sizes, steps, guidance, seed, batch of 1-4, strength for edits; queue + cancel; gallery with viewer (download, reuse settings, edit this, send to chat, delete). API in docs/contracts.md section 21; Engine op `image.info`; Engine allows /sdapi/v1/txt2img + img2img.
+- Images page in the app (sidebar next to Crew): Create and Edit with the computer's image model directly, prompt never rewritten or filtered; negative prompt, sizes, steps, guidance, seed, batch of 1-4, strength for edits; queue + cancel; gallery with viewer (download, reuse settings, edit this, send to chat, delete). API in docs/contracts.md section 21; computer op `image.info`; computer allows /sdapi/v1/txt2img + img2img.
+
+### Phase 15: Teknik Core manages everything; CLI and app are one (owner 2026-12-19)
+- One shared operations layer for everything a Teknik Core does: models (search/download/assign/tune/delete), memory (view/search/add/edit/forget; project + crew memory), context (per-model context length, KV-cache type, history trimming/summarizing policy), runtime (start/stop, GPU/VRAM, speed, logs, health, update, backup), connections (join another Core, pairing, phone access, providers, tools). New features land here once and appear in both front ends.
+- CLI = a real full-screen TUI (dependency-free): arrow keys, Space to toggle, Enter, Esc, / to search with live filtering, progress bars, live status; `teknik-core` with no arguments opens the dashboard with the same sections as the app; the installer uses the same screens; every action also scriptable (`--json`).
+- **Done when:** anything doable in the desktop app is doable in the TUI and vice versa, tested side by side.
 
 ### Phase 9: Teknik Cloud (later, owner's call)
 - Hosted storage and sync for Teknik tools (the old Cloud backend and data are preserved on `:3000`).
@@ -265,7 +270,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 ## 7. Owner checklist (full list: docs/OWNER-TODO.md)
 
 - [ ] Run the PC installer (phase 0 command above). Paste any error to Claude.
-- [ ] Open https://ai.teknik.sh and confirm "Engine online: home-pc".
+- [ ] Open https://ai.teknik.sh and confirm "computer online: home-pc".
 - [ ] Install Teknik Code CLI and try `teknik-code`.
 - [ ] Load the Chrome extension from `/install/teknik-chrome.zip` (Developer mode, Load unpacked).
 - [ ] Install the web app on the phone (Share, Add to Home Screen).
@@ -275,10 +280,10 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 
 - **Teknik Core:** the brain every Teknik app talks to (history, Crew, tools, routing), wherever it runs: Teknik Core for your computer (tray app) or Teknik Core for servers (Docker/script).
 - **Teknik:** the app you open (web at chat.teknik.sh or a Core's address, desktop, Android).
-- **Teknik Engine:** a computer with models connected to a Core (`node/teknik-engine.js`; "node" in the protocol, old name teknik-node). Built into Teknik Core for your computer.
+- **Teknik Core (headless):** a computer with models connected to a Core (`node/teknik-engine.js`; "node" in the protocol, old name teknik-node). Built into Teknik Core for your computer.
 - **Model roles:** Main, Coder, Quick (ids `main`, `coder`, `quick`; old ids `teknik`, `teknik-code`, `teknik-fast` still work).
 - **Local mode / own AI:** an app talking straight to a provider with no Core (chat.teknik.sh).
-- **Hands-on mode** (API value `cowork`): the AI can use computer tools inside `~/TeknikWork` on the Engine's computer, with approval. Compact UI says just "Hands-on".
+- **Hands-on mode** (API value `cowork`): the AI can use computer tools inside `~/TeknikWork` on the computer's computer, with approval. Compact UI says just "Hands-on".
 
 ## 9. Reference projects (in `/srv/apps/teknik-ai-refs/`)
 

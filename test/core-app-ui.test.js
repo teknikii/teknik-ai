@@ -74,9 +74,9 @@ const shot = async (p, name) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: 
 
 test('first run: wizard sets up this computer, downloads the recommended model, asks about autostart, starts the AI', { skip }, async () => {
   const { p, errors } = await page();
-  await p.getByText('Use this computer as my Teknik Core').waitFor();
+  await p.getByText('Use this computer as your Teknik Core').waitFor();
   await shot(p, '01-welcome');
-  await p.getByText('Use this computer as my Teknik Core').click();
+  await p.getByText('Use this computer as your Teknik Core').click();
   await p.getByText('Recommended: Qwen3 VL 30B').waitFor();
   assert.match(await p.locator('main').innerText(), /Radeon RX 6900 XT/);
   await shot(p, '02-pick-model');
@@ -145,7 +145,7 @@ test('start: the runtime is not ready for about 2 s, the window waits and then l
   } });
   await p.getByText('Starting Teknik Core...').waitFor({ timeout: 1500 });
   await p.locator('#nav').waitFor();
-  await p.getByText(/Your AI is (running|stopped)|Use this computer as my Teknik Core/).first().waitFor({ timeout: 15000 });
+  await p.getByText(/Your AI is (running|stopped)|Use this computer as your Teknik Core/).first().waitFor({ timeout: 15000 });
   assert.ok(asked >= 3, `kept asking (${asked})`);
   assert.equal(await p.getByText('could not start').count(), 0);
   assert.deepEqual(errors, []);

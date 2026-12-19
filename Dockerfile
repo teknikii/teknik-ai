@@ -1,4 +1,4 @@
-# Teknik Core for servers: the API, Teknik (the web app, app/), and the files the Teknik Engine installers download.
+# Teknik Core for servers: the API, Teknik (the web app, app/), and the files Teknik Core on the computer installers download.
 # Multi-arch (amd64, arm64). Runs as the unprivileged "node" user.
 
 # 1) Build the Chrome extension zip so /install/teknik-chrome.zip works out of the box.

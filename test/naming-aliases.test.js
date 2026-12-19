@@ -29,14 +29,17 @@ test('Teknik Engine: teknik-engine.js is the entry, teknik-node.js is the same m
   assert.equal(typeof a.main, 'function'); assert.equal(a.startEngine, a.startNode);
 });
 
-test('installers: /install/engine.sh and the old /install/node.sh serve the same script; both engine files are downloadable', async () => {
+test('installers: /install/core.sh, and the old /install/engine.sh and /install/node.sh, serve the same script; both program files are downloadable', async () => {
   const { createServer } = require('../core/server');
   const srv = createServer(); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${srv.address().port}`;
   try {
+    const c = await (await fetch(base + '/install/core.sh')).text();
     const e = await (await fetch(base + '/install/engine.sh')).text();
     const n = await (await fetch(base + '/install/node.sh')).text();
-    assert.equal(e, n); assert.match(e, /teknik-engine\.service/); assert.match(e, /teknik-node\.service/, 'migrates the old service');
+    assert.equal(c, e); assert.equal(e, n);
+    assert.match(c, /teknik-core\.service/); assert.match(c, /for old in teknik-node\.service teknik-engine\.service/, 'migrates both old service names');
+    assert.match(c, /for cmd in teknik-core teknik-engine/, 'installs teknik-core and keeps teknik-engine as an alias');
     for (const f of ['teknik-engine.js', 'teknik-node.js']) assert.equal((await fetch(`${base}/install/files/${f}`)).status, 200, f);
   } finally { srv.closeAllConnections?.(); srv.close(); await db.pool.end(); }
 });

@@ -157,5 +157,5 @@ cat <<EOF
 Start it in any project folder:   teknik-code
 Continue an app conversation:     teknik-code --continue <conversation id>
 Models: teknik/coder (default), teknik/main, teknik/quick  (switch with /models)
-The models run on your Teknik Engine (or a provider set up in your Core), so that must be online.
+The models run on a computer running Teknik Core (or a provider set up in your Core), so that must be online.
 EOF

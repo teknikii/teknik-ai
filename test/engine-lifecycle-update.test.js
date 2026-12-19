@@ -17,14 +17,15 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-upd-'));
 const home = path.join(tmp, 'home'); const cfg = path.join(tmp, 'cfg'); const tree = path.join(home, 'teknik-engine');
 const shimDir = path.join(tmp, 'shim'); const sysLog = path.join(tmp, 'systemctl.log');
-for (const d of [home, cfg, shimDir, path.join(tree, 'engine')]) fs.mkdirSync(d, { recursive: true });
+const userHome = path.join(tmp, 'userhome'); const unitDir = path.join(userHome, '.config', 'systemd', 'user');
+for (const d of [home, cfg, shimDir, path.join(tree, 'engine'), unitDir]) fs.mkdirSync(d, { recursive: true });
 fs.writeFileSync(path.join(shimDir, 'systemctl'), `#!/bin/sh\necho "$@" >> "${sysLog}"\nexit 0\n`, { mode: 0o755 });
 fs.writeFileSync(sysLog, '');
 
 Object.assign(process.env, {
   TEKNIK_HOME: home, TEKNIK_CONFIG_DIR: cfg, TEKNIK_ENGINE_CONFIG: path.join(cfg, 'engine.json'), TEKNIK_ENGINE_DIR: tree,
   TEKNIK_UPDATE_DETACHED: '1', TEKNIK_FAKE_ARCH: 'x64', TEKNIK_UPDATE_TIMEOUT_S: '3', TEKNIK_UPDATE_DELAY_MS: '100', TEKNIK_FAKE_SERVICES: path.join(tmp, 'svc.log'),
-  PATH: `${shimDir}:${process.env.PATH}`,
+  PATH: `${shimDir}:${process.env.PATH}`, HOME: userHome,
 });
 const update = require('../node/engine/update');
 const { redact } = require('../node/engine/lifecycle');
@@ -94,8 +95,8 @@ test('update: stage, verify, swap, restart; the new Engine reconnects and it sta
   assert.equal(update.readState().phase, 'swapped');
   assert.ok(fs.existsSync(path.join(home, 'update-helper', 'finalize.js')), 'the finalizer runs from outside the install folder');
   // The finalizer restarts the service ...
-  await waitFor(() => /restart teknik-engine\.service/.test(fs.readFileSync(sysLog, 'utf8')));
-  assert.match(fs.readFileSync(sysLog, 'utf8'), /--user restart teknik-engine\.service/);
+  await waitFor(() => /restart teknik-core\.service/.test(fs.readFileSync(sysLog, 'utf8')));
+  assert.match(fs.readFileSync(sysLog, 'utf8'), /--user restart teknik-core\.service/);
   // ... and the new Engine marks itself healthy once it is connected to Core.
   assert.equal(update.markConnected('2.0.0').phase, 'healthy');
   await sleep(3800); // past the finalizer's timeout: it must not roll back a healthy update
@@ -108,7 +109,7 @@ test('rollback by hand puts the previous version back', () => {
   assert.deepEqual([r.phase, r.from, r.to], ['rolled_back', '2.0.0', '1.0.0']);
   assert.equal(version(), '1.0.0'); assert.equal(version(`${tree}.failed`), '2.0.0');
   assert.equal(update.readState().manual, true);
-  assert.throws(() => update.rollbackEngine({ restart: false }), /no previous Engine version/);
+  assert.throws(() => update.rollbackEngine({ restart: false }), /no previous Teknik Core version/);
 });
 
 test('a broken update that never reconnects is rolled back automatically', async () => {
@@ -205,4 +206,37 @@ test('redact removes Engine tokens, Hugging Face tokens, Bearer values and secre
   const s = redact('token tn_abcdefgh12345678 key=supersecret Authorization: Bearer abc.def hf_ABCDEFGHIJKLMNOP {"hfToken":"hf_x","password":"p4ss"} tke_ZZZZZZZZZZZZ');
   for (const bad of ['abcdefgh12345678', 'supersecret', 'abc.def', 'ABCDEFGHIJKLMNOP', 'p4ss', 'ZZZZZZZZZZZZ']) assert.ok(!s.includes(bad), `${bad} leaked: ${s}`);
   assert.match(s, /tn_\[redacted\]/); assert.match(s, /Bearer \[redacted\]/);
+});
+
+// Computers installed before the rename run as teknik-engine.service: an update switches them to teknik-core.service.
+test('update from the old unit name switches the service to teknik-core.service', async () => {
+  process.env.TEKNIK_TEST_UNIT_RENAME = '1';
+  try {
+    fs.writeFileSync(path.join(unitDir, 'teknik-engine.service'), '[Unit]\nDescription=Teknik Engine (old)\n\n[Service]\nExecStart=/usr/bin/node /x/teknik-engine.js run\n');
+    installOld('1.0.0'); publish('4.0.0'); fs.writeFileSync(sysLog, '');
+    const r = await update.updateEngine({ source: base });
+    assert.equal(r.phase, 'restarting');
+    const unit = fs.readFileSync(path.join(unitDir, 'teknik-core.service'), 'utf8');
+    assert.match(unit, /^Description=Teknik Core \(headless/m); assert.match(unit, /ExecStart=\/usr\/bin\/node \/x\/teknik-engine\.js run/);
+    await waitFor(() => /restart teknik-core\.service/.test(fs.readFileSync(sysLog, 'utf8')));
+    const log = fs.readFileSync(sysLog, 'utf8');
+    assert.match(log, /--user disable --now teknik-engine\.service/); assert.match(log, /--user enable teknik-core\.service/);
+    assert.equal(update.markConnected('4.0.0').phase, 'healthy');
+  } finally { delete process.env.TEKNIK_TEST_UNIT_RENAME; }
+});
+
+test('a renamed update that never reconnects goes back to the old unit', async () => {
+  process.env.TEKNIK_TEST_UNIT_RENAME = '1';
+  try {
+    fs.rmSync(path.join(unitDir, 'teknik-core.service'), { force: true });
+    fs.writeFileSync(path.join(unitDir, 'teknik-engine.service'), '[Unit]\nDescription=Teknik Engine (old)\n\n[Service]\nExecStart=/usr/bin/node /x/teknik-engine.js run\n');
+    installOld('1.0.0'); publish('5.0.0'); fs.writeFileSync(sysLog, '');
+    await update.updateEngine({ source: base });
+    const st = await waitFor(() => { const x = update.readState(); return x && x.phase === 'rolled_back' ? x : null; }, 9000);
+    assert.ok(st, 'rolled back');
+    await waitFor(() => /restart teknik-engine\.service/.test(fs.readFileSync(sysLog, 'utf8')));
+    const log = fs.readFileSync(sysLog, 'utf8');
+    assert.match(log, /--user disable --now teknik-core\.service/); assert.match(log, /--user enable teknik-engine\.service/);
+    assert.equal(version(), '1.0.0');
+  } finally { delete process.env.TEKNIK_TEST_UNIT_RENAME; fs.rmSync(path.join(unitDir, 'teknik-engine.service'), { force: true }); fs.rmSync(path.join(unitDir, 'teknik-core.service'), { force: true }); }
 });
