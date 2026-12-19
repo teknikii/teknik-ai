@@ -1,4 +1,4 @@
-// Teknik App: entry point.
+// Teknik (the app): entry point.
 import { api, streamMessage, setUnauthorizedHandler, setBackend, backendKind, savedMode, saveMode, detect } from './js/api.js';
 import { providerForm } from './js/local/provider-form.js';
 import * as localCfg from './js/local/config.js';
@@ -137,14 +137,14 @@ function renderStatus() {
   {
   const node = (s.nodes || [])[0];
   if (s.offlineCore) { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'Server unreachable'; }
-  else if (node) { ui.pill.dataset.state = 'online'; ui.pill.querySelector('.label').textContent = `${node.name} online`; ui.pill.title = `Models: ${(node.models || []).join(', ')}`; }
+  else if (node) { ui.pill.dataset.state = 'online'; ui.pill.querySelector('.label').textContent = `Engine online: ${node.name}`; ui.pill.title = `Teknik Engine ${node.name}. Models: ${(node.models || []).join(', ')}`; }
   else if ((s.models || []).some((m) => m.available)) {
-    // No PC connected, but a cloud or self-hosted provider in Core can answer.
+    // No Engine connected, but a cloud or self-hosted provider in Core can answer.
     const provs = (s.providers || []).filter((p) => p.enabled !== false).map((p) => p.name).filter(Boolean);
     ui.pill.dataset.state = 'online'; ui.pill.querySelector('.label').textContent = 'AI ready';
     ui.pill.title = provs.length ? `Answering with: ${provs.join(', ')}` : 'A model is available';
   }
-  else { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'Home PC offline'; ui.pill.title = 'Start your home PC, or add a provider in Settings'; }
+  else { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'Engine offline'; ui.pill.title = 'Start your Teknik Engine, or add a provider in Settings'; }
   }
   const f = s.features || {};
   ui.mic.hidden = !f.voice_in || !Recorder.supported();
@@ -154,8 +154,10 @@ function renderStatus() {
   renderBanner();
 }
 
-function currentModel() { return (state.conv && state.conv.model) || state.draftModel || (state.settings && state.settings.default_model) || (state.status && state.status.default_model) || 'teknik'; }
+function currentModel() { return (state.conv && state.conv.model) || state.draftModel || (state.settings && state.settings.default_model) || (state.status && state.status.default_model) || 'main'; }
 function currentMode() { return (state.conv && state.conv.mode) || state.draftMode || 'chat'; }
+
+const ROLE_LABEL = { main: 'Main', coder: 'Coder', quick: 'Quick' };
 
 function renderModelSelect() {
   const models = (state.status && state.status.models && state.status.models.length) ? state.status.models : [{ id: currentModel(), available: true }];
@@ -163,9 +165,12 @@ function renderModelSelect() {
   ui.modelSelect.replaceChildren();
   const ids = new Set(); const groups = new Map();
   for (const m of models) {
+    // Old role ids (teknik, teknik-code, teknik-fast) are hidden unless a chat still uses one; they show as their role.
+    if (m.deprecated && m.id !== want) continue;
     ids.add(m.id);
-    const opt = el('option', { value: m.id, text: (m.label || m.id) + (m.available ? '' : ' (offline)'), disabled: !m.available && m.id !== want });
-    if (m.group) {
+    const label = m.label || (m.deprecated && ROLE_LABEL[m.role]) || m.id;
+    const opt = el('option', { value: m.id, text: label + (m.available ? '' : ' (offline)'), disabled: !m.available && m.id !== want });
+    if (m.group && m.group !== 'teknik') {
       if (!groups.has(m.group)) { const g = el('optgroup', { label: m.group }); groups.set(m.group, g); ui.modelSelect.append(g); }
       groups.get(m.group).append(opt);
     } else ui.modelSelect.append(opt);
@@ -184,10 +189,10 @@ function renderBanner() {
   const ws = node && node.capabilities && node.capabilities.workspace;
   ui.banner.classList.toggle('offline', !node);
   ui.bannerText.replaceChildren();
-  if (!node) ui.bannerText.append('Cowork needs your home PC, and it is offline right now.');
-  else if (ws) ui.bannerText.append('Cowork can use your PC in ', el('code', { text: ws }));
-  else ui.bannerText.append(`Cowork can use ${node.name}.`);
-  // The PC reports sandbox 'none' when bubblewrap is missing or blocked: commands then run with the user's full access.
+  if (!node) ui.bannerText.append('Hands-on mode needs your Teknik Engine, and it is offline right now.');
+  else if (ws) ui.bannerText.append('Hands-on mode can use your computer in ', el('code', { text: ws }));
+  else ui.bannerText.append(`Hands-on mode can use ${node.name}.`);
+  // The Engine reports sandbox 'none' when bubblewrap is missing or blocked: commands then run with the user's full access.
   const unsandboxed = !!node && node.capabilities && node.capabilities.sandbox === 'none';
   ui.banner.classList.toggle('offline', !node || unsandboxed);
   ui.banner.toggleAttribute('data-unsandboxed', unsandboxed);
@@ -215,7 +220,7 @@ ui.modeButtons.forEach((b) => b.addEventListener('click', async () => {
     catch (e) { toast(e.message, 'error'); return; }
   } else state.draftMode = mode;
   renderBanner();
-  toast(mode === 'cowork' ? 'Cowork on: Teknik can use your PC, with your approval' : 'Chat mode');
+  toast(mode === 'cowork' ? 'Hands-on mode: Teknik can use your computer, with your approval' : 'Chat mode');
 }));
 
 /* ---------- conversation list ---------- */
@@ -338,14 +343,14 @@ function setChatTitle(title, projectId) {
   const pn = projectName(projectId);
   setTitle(pn ? `${pn} / ${title || 'New chat'}` : title);
   // Chats that started in Teknik Code (the terminal agent) carry a small Terminal badge in the header.
-  if (state.conv && state.conv.source === 'cli') ui.title.append(' ', el('span', { class: 'src-badge', title: 'Started in Teknik Code (terminal)', text: 'Terminal' }));
+  if (state.conv && state.conv.source === 'cli') ui.title.append(' ', el('span', { class: 'src-badge', title: 'Started in Teknik Code CLI', text: 'Terminal' }));
 }
 
 const SUGGESTIONS = [
   { title: 'Explain something', text: 'How is Vulkan different from ROCm for running AI models on an AMD GPU?' },
   { title: 'Write code', text: 'Write a bash script that backs up my home folder to an external drive every night.' },
   { title: 'Search the web', text: 'What changed in the latest llama.cpp release?' },
-  { title: 'Use my PC', text: 'List the ten biggest files in my workspace and tell me what they are.', mode: 'cowork' },
+  { title: 'Use my computer', text: 'List the ten biggest files in my workspace and tell me what they are.', mode: 'cowork' },
 ];
 
 function renderEmpty() {
@@ -566,7 +571,7 @@ async function sendMessage(retryContent) {
 
 function friendlyError(msg, type) {
   if (backendKind() === 'local') return msg || 'Something went wrong.';
-  if (type === 'backend_offline' || /offline/i.test(msg || '')) return 'Your home PC is offline, so Teknik cannot answer right now. Start the PC and try again.';
+  if (type === 'backend_offline' || /offline/i.test(msg || '')) return 'No AI is available right now: your Teknik Engine is offline and no provider answered. Start the Engine or add a provider in Settings.';
   return msg || 'Something went wrong.';
 }
 

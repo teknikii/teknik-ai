@@ -9,9 +9,10 @@ const providers = require('../providers');
 const pkg = require('../../package.json');
 const { json, error } = require('../http');
 
-// Files a home PC downloads during install. No secrets in any of them.
+// Files a Teknik Engine computer downloads during install. No secrets in any of them.
 const INSTALL_FILES = {
-  'teknik-node.js': path.join(config.ROOT, 'node', 'teknik-node.js'),
+  'teknik-engine.js': path.join(config.ROOT, 'node', 'teknik-engine.js'),
+  'teknik-node.js': path.join(config.ROOT, 'node', 'teknik-node.js'), // old name: thin alias of teknik-engine.js
   'package.json': path.join(config.ROOT, 'node', 'package.json'),
   'teknik-tts.js': path.join(config.ROOT, 'home-pc', 'teknik-tts.js'),
   'tts-package.json': path.join(config.ROOT, 'home-pc', 'tts-package.json'),
@@ -29,8 +30,9 @@ function register(router) {
     json(res, 200, {
       version: pkg.version,
       nodes: nodes.list(),
+      engines: nodes.list(), // same list: Teknik Engines are "nodes" in the protocol
       providers: provs.map((p) => ({ id: p.id, name: p.name, slug: p.slug, kind: p.kind, enabled: p.enabled, default_model: p.default_model })),
-      models: models.map((m) => ({ id: m.id, available: m.available, description: m.description, provider: m.provider, via: m.via, group: m.owned_by })),
+      models: models.map((m) => ({ id: m.id, label: m.label, role: m.role, deprecated: m.deprecated, available: m.available, description: m.description, provider: m.provider, via: m.via, group: m.owned_by })),
       default_model: config.models.default,
       features: {
         voice_in: upstream.available('whisper'), voice_out: upstream.available('tts'), images: upstream.available('image'),
@@ -39,12 +41,15 @@ function register(router) {
     });
   });
 
-  router.add('GET', '/install/node.sh', async (req, res) => {
+  // Teknik Engine installer. /install/engine.sh is the name; /install/node.sh is the old one (same script).
+  const engineInstaller = async (req, res) => {
     const script = fs.readFileSync(path.join(config.ROOT, 'home-pc', 'install.sh'), 'utf8')
       .replace(/__TEKNIK_CORE_URL__/g, config.publicUrl);
     res.writeHead(200, { 'content-type': 'text/x-shellscript; charset=utf-8' });
     res.end(script);
-  }, { public: true });
+  };
+  router.add('GET', '/install/engine.sh', engineInstaller, { public: true });
+  router.add('GET', '/install/node.sh', engineInstaller, { public: true });
 
   router.add('GET', '/install/code.sh', async (req, res) => {
     const file = path.join(config.ROOT, 'home-pc', 'code.sh');

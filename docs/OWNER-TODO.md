@@ -3,11 +3,11 @@
 Claude keeps building; this list collects every step only the owner can do. Do them in any order.
 Each item says where and what. Secrets go into `/srv/apps/teknik-ai/.env` on the server (or hand them to Claude).
 
-## At home (the PC)
-- [ ] **Home PC models.** Until the Teknik Core desktop app is ready, use the installer:
-  `curl -fsSL https://ai.teknik.sh/install/node.sh | bash -s -- --all --token <node token from secrets/keys.env>`
-  Paste any error to Claude. Then check https://ai.teknik.sh shows the PC online.
-- [ ] **Teknik Code (terminal):** `curl -fsSL https://ai.teknik.sh/install/code.sh | bash`, then `teknik-code`.
+## At home (your computer)
+- [ ] **Teknik Engine on your computer.** Easiest: install Teknik Core for your computer from https://teknik.sh/download, choose "Only run the Engine for my Core" and pair it with a code from ai.teknik.sh > Settings > Install. Or on Linux, the command-line installer:
+  `curl -fsSL https://ai.teknik.sh/install/engine.sh | bash -s -- --all --token <engine token from secrets/keys.env (NODE_TOKEN_HOME_PC)>`
+  Paste any error to Claude. Then check https://ai.teknik.sh shows "Engine online".
+- [ ] **Teknik Code CLI:** `curl -fsSL https://ai.teknik.sh/install/code.sh | bash`, then `teknik-code`.
 - [ ] **Try the apps on real devices:** Windows/Mac/Linux from https://teknik.sh/download, Android APK, the Teknik Code editor build, the Chrome and Firefox extensions. Note anything that looks off.
 
 ## Accounts and keys
@@ -36,4 +36,4 @@ Each item says where and what. Secrets go into `/srv/apps/teknik-ai/.env` on the
 - [ ] **Offsite backups:** the server's offsite backup is paused (disk space); Teknik backups are local only until it resumes.
 
 ## Done (for reference)
-- Web password set (Waddles2017), API key and node token in `secrets/keys.env`.
+- Web password set (Waddles2017), API key and Engine token (NODE_TOKEN_HOME_PC) in `secrets/keys.env`.

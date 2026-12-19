@@ -85,7 +85,7 @@ test('single-folder project: its folder is the root, README, Uses chips, ZIP, sm
   assert.match(m, /href="\/code\/app\/tree\/main\/js"/);
   assert.doesNotMatch(m, /href="\/code\/app\/tree\/main\/app"/, 'no app/ level inside the App project');
   assert.match(m, /Web app readme/);
-  assert.match(m, /<span>Uses<\/span><a class="chip" href="\/code\/providers">Providers<\/a><a class="chip" href="\/code\/core">Core<\/a>/);
+  assert.match(m, /<span>Uses<\/span><a class="chip" href="\/code\/providers">Providers<\/a><a class="chip" href="\/code\/core">Teknik Core<\/a>/);
   assert.match(m, /href="\/code\/app\/archive\/main\.zip"/);
   assert.match(m, /<p class="gh-foot"><a href="https:\/\/github\.com\/teknikii\/teknik-ai\/tree\/main\/app"/);
   assert.doesNotMatch(m, /class="btn[^"]*" href="https:\/\/github/, 'GitHub is never a button');
@@ -105,7 +105,7 @@ test('shared copies are one linked entry, never a normal folder or file', async 
   const raw = await get('/code/app/raw/main/icons/logo.svg');
   assert.equal(raw.status, 301); assert.equal(raw.location, '/code/brand/raw/main/teknik-logo.svg');
   const prov = await get('/code/providers');
-  assert.match(prov.text, /<span>Used by<\/span>(<a class="chip"[^>]*>[^<]*<\/a>)*<a class="chip" href="\/code\/app">App<\/a>/);
+  assert.match(prov.text, /<span>Used by<\/span>(<a class="chip"[^>]*>[^<]*<\/a>)*<a class="chip" href="\/code\/app">Teknik \(the app\)<\/a>/);
 });
 
 test('multi-root project: each root is a top-level entry; README from docs, linked to its project', async () => {
@@ -127,10 +127,10 @@ test('history is filtered to the project; commit pages show only its files and p
   assert.match(a.text, /App only change/); assert.doesNotMatch(a.text, /Core only change/);
   const page = await get(`/code/app/commit/${sha.mixed}`);
   const m = main(page.text);
-  assert.match(m, /1 file changed in App/);
+  assert.match(m, /1 file changed in Teknik \(the app\)/);
   assert.match(m, /<span class="fname mono">js\/app\.js<\/span>/, 'paths are project-relative');
   assert.doesNotMatch(m, /core\/agent\.js|providers\/index\.js/);
-  assert.match(m, /Also changed 3 files in other projects: <a href="\/code\/core\/commit\/[0-9a-f]{40}">Core \(1\)<\/a>, <a href="\/code\/providers\/commit\/[0-9a-f]{40}">Providers \(2\)<\/a>/);
+  assert.match(m, /Also changed 3 files in other projects: <a href="\/code\/core\/commit\/[0-9a-f]{40}">Teknik Core \(1\)<\/a>, <a href="\/code\/providers\/commit\/[0-9a-f]{40}">Providers \(2\)<\/a>/);
   assert.match(m, new RegExp(`href="/code/app/blob/${sha.mixed}/js/app.js"`));
 });
 

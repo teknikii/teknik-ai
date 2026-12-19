@@ -18,8 +18,8 @@ const db = {
   conversations: new Map(), messages: new Map(), files: new Map(),
   memories: [{ id: 1, text: 'Owner runs Linux on a PC with an RX 6900 XT.', created_at: new Date().toISOString() }],
   keys: [{ id: 1, name: 'owner-main', prefix: 'tk_ExAmPlE', created_at: new Date(Date.now() - 86400000).toISOString(), last_used_at: new Date().toISOString() }],
-  schedules: [{ id: 1, name: 'Morning news', cron: '0 8 * * 1-5', prompt: 'Give me five tech headlines.', model: 'teknik', enabled: true, conversation_id: null, last_run_at: null, last_status: null, next_run_at: new Date(Date.now() + 3600e3).toISOString() }],
-  settings: { instructions: '', auto_approve: [], default_model: 'teknik' },
+  schedules: [{ id: 1, name: 'Morning news', cron: '0 8 * * 1-5', prompt: 'Give me five tech headlines.', model: 'main', enabled: true, conversation_id: null, last_run_at: null, last_status: null, next_run_at: new Date(Date.now() + 3600e3).toISOString() }],
+  settings: { instructions: '', auto_approve: [], default_model: 'main' },
   approvals: new Map(),
 };
 let msgId = 1; let keyId = 2; let memId = 2; let schedId = 2;
@@ -29,7 +29,7 @@ const now = () => new Date().toISOString();
 function seed(title, ago, source = 'app') {
   const id = crypto.randomUUID();
   const t = new Date(Date.now() - ago).toISOString();
-  db.conversations.set(id, { id, title, model: 'teknik', system_prompt: null, source, mode: 'chat', tools: [], created_at: t, updated_at: t });
+  db.conversations.set(id, { id, title, model: 'main', system_prompt: null, source, mode: 'chat', tools: [], created_at: t, updated_at: t });
   db.messages.set(id, [
     { id: msgId++, role: 'user', content: title, created_at: t },
     { id: msgId++, role: 'assistant', content: `Here is a short answer about **${title}**.\n\n\`\`\`bash\necho "hello from ${title.split(' ')[0]}"\n\`\`\``, reasoning: 'Thinking about it briefly.', model: 'main', created_at: t },
@@ -40,12 +40,13 @@ seed('Bash backup script', 30 * 3600e3, 'cli');
 seed('Summarize this article', 4 * 86400e3, 'chrome');
 
 const status = (online = true) => ({
-  version: '0.2.0-mock', default_model: 'teknik',
+  version: '0.4.0-mock', default_model: 'main',
   nodes: online ? [{ name: 'home-pc', version: '0.2.0', models: ['main', 'fast', 'whisper', 'tts', 'image'], capabilities: { tools: ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir'], workspace: '/home/teknik/TeknikWork', sandbox: 'bwrap' }, connected_at: now(), busy: 0 }] : [],
   models: [
-    { id: 'teknik', available: online, description: 'Main brain' },
-    { id: 'teknik-code', available: false, description: 'Coding' },
-    { id: 'teknik-fast', available: online, description: 'Fast' },
+    { id: 'main', label: 'Main', role: 'main', available: online, description: 'Main: the everyday brain' },
+    { id: 'coder', label: 'Coder', role: 'coder', available: false, description: 'Coder: coding' },
+    { id: 'quick', label: 'Quick', role: 'quick', available: online, description: 'Quick: fast replies' },
+    { id: 'teknik', role: 'main', deprecated: true, available: online, description: 'Old name for main.' },
   ],
   features: { voice_in: online, voice_out: online, images: online, pc_tools: online, web_search: true },
 });
@@ -148,7 +149,7 @@ async function api(req, res, url) {
   }
   if (p === '/api/conversations' && m === 'POST') {
     const b = await readJson(req); const id = crypto.randomUUID();
-    const c = { id, title: b.title || null, model: b.model || 'teknik', system_prompt: null, source: b.source || 'api', mode: b.mode || 'chat', tools: [], created_at: now(), updated_at: now() };
+    const c = { id, title: b.title || null, model: b.model || 'main', system_prompt: null, source: b.source || 'api', mode: (b.mode === 'hands-on' ? 'cowork' : b.mode) || 'chat', tools: [], created_at: now(), updated_at: now() };
     db.conversations.set(id, c); db.messages.set(id, []);
     return send(res, 201, c);
   }
@@ -159,7 +160,7 @@ async function api(req, res, url) {
     if (!mm[2] && m === 'PATCH') { Object.assign(c, await readJson(req)); return send(res, 200, c); }
     if (!mm[2] && m === 'DELETE') { db.conversations.delete(c.id); return send(res, 200, { deleted: true, id: c.id }); }
     if (mm[2] === '/approvals') { const b = await readJson(req); const r = db.approvals.get(b.call_id); if (!r) return err(res, 404, 'no pending approval'); r(!!b.approve); return send(res, 200, { ok: true }); }
-    if (mm[2] === '/messages') { if (process.env.OFFLINE) return err(res, 503, 'Your home PC is offline, so no model is available right now.', 'backend_offline'); return streamReply(req, res, c, await readJson(req)); }
+    if (mm[2] === '/messages') { if (process.env.OFFLINE) return err(res, 503, 'Your Teknik Engine is offline, so no model is available right now.', 'backend_offline'); return streamReply(req, res, c, await readJson(req)); }
   }
 
   // Phase 4: projects, MCP servers, plugins (empty in the mock).
@@ -176,7 +177,7 @@ async function api(req, res, url) {
   if ((mm = p.match(/^\/api\/keys\/(\d+)$/)) && m === 'DELETE') { db.keys = db.keys.filter((x) => x.id !== Number(mm[1])); return send(res, 200, { revoked: true }); }
 
   if (p === '/api/schedules' && m === 'GET') return send(res, 200, { data: db.schedules });
-  if (p === '/api/schedules' && m === 'POST') { const b = await readJson(req); const s = { id: schedId++, enabled: true, model: 'teknik', ...b, conversation_id: null, last_run_at: null, last_status: null, next_run_at: new Date(Date.now() + 7200e3).toISOString() }; db.schedules.push(s); return send(res, 201, s); }
+  if (p === '/api/schedules' && m === 'POST') { const b = await readJson(req); const s = { id: schedId++, enabled: true, model: 'main', ...b, conversation_id: null, last_run_at: null, last_status: null, next_run_at: new Date(Date.now() + 7200e3).toISOString() }; db.schedules.push(s); return send(res, 201, s); }
   if ((mm = p.match(/^\/api\/schedules\/(\d+)(\/run)?$/))) {
     const s = db.schedules.find((x) => x.id === Number(mm[1])); if (!s) return err(res, 404, 'no schedule');
     if (mm[2]) { s.last_run_at = now(); s.last_status = 'ok'; return send(res, 200, { ok: true }); }

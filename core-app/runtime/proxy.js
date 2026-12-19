@@ -1,13 +1,13 @@
 'use strict';
 // The local AI endpoint: an OpenAI-compatible front door to the engine (llama-swap).
-//  - maps role names (main, coder, fast, teknik, teknik-code, teknik-fast) to the installed models
+//  - maps role names (main, coder, quick; old names fast, teknik, teknik-code, teknik-fast) to the installed models
 //  - records speed (tokens per second from llama-server's "timings") for the dashboard
 //  - two listeners: an internal one (127.0.0.1, random port) for this app's own Core link, and the public
 //    endpoint (127.0.0.1, or the LAN with a key) for chat.teknik.sh, the editor and other apps.
 const http = require('http');
 const crypto = require('crypto');
 
-const ROLE_ALIASES = { main: 'main', teknik: 'main', coder: 'coder', 'teknik-code': 'coder', fast: 'fast', 'teknik-fast': 'fast' };
+const ROLE_ALIASES = { main: 'main', teknik: 'main', coder: 'coder', 'teknik-code': 'coder', quick: 'fast', fast: 'fast', 'teknik-fast': 'fast' };
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
 function createProxy({ engine, settings, stats }) {

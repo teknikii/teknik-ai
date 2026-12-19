@@ -28,9 +28,9 @@ export const TOOL_INFO = {
   remember: { label: 'Save to memory', icon: 'brain', arg: 'text' },
   recall: { label: 'Search memory', icon: 'brain', arg: 'query' },
   generate_image: { label: 'Create image', icon: 'image', arg: 'prompt' },
-  pc_shell: { label: 'Run command on PC', icon: 'terminal', arg: 'command', ask: 'run this command on your PC' },
+  pc_shell: { label: 'Run command on your computer', icon: 'terminal', arg: 'command', ask: 'run this command on your computer' },
   pc_read_file: { label: 'Read file', icon: 'file', arg: 'path' },
-  pc_write_file: { label: 'Write file', icon: 'pen', arg: 'path', ask: 'write this file on your PC' },
+  pc_write_file: { label: 'Write file', icon: 'pen', arg: 'path', ask: 'write this file on your computer' },
   pc_list_dir: { label: 'List folder', icon: 'folder', arg: 'path' },
 };
 

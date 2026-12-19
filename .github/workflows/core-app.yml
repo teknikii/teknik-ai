@@ -2,7 +2,7 @@
 # Runs when started by hand (Actions tab > "Teknik Core app" > Run workflow) and on v* tags.
 # On a tag, the builds are added to the SAME GitHub release the "Teknik apps" workflow publishes, with stable
 # names (releases/latest/download/TeknikCore-...), plus latest-core.json for the app's auto-update.
-name: Teknik Core app
+name: Teknik Core for your computer
 
 on:
   push:

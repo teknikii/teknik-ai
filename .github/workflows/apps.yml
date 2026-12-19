@@ -1,7 +1,7 @@
 # Builds the Teknik native apps (Tauri 2) for Linux, Windows, macOS and Android.
 # Runs only when started by hand (Actions tab > "Teknik apps" > Run workflow) or when a v* tag is pushed.
 # A v* tag also publishes a GitHub Release with every build attached, plus latest.json for desktop auto-update.
-name: Teknik apps
+name: Teknik (desktop and Android apps)
 
 on:
   workflow_dispatch:

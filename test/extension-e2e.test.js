@@ -105,7 +105,8 @@ test('Chrome extension end to end against the mock core', { skip: !canRun && 'no
     await panel.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
     await panel.waitForFunction(() => document.querySelector('#status-dot').classList.contains('online'), { timeout: 10000 });
     const modelOpts = await panel.$$eval('#model option', (o) => o.map((x) => x.textContent));
-    assert.deepEqual(modelOpts, ['Teknik', 'Fast', 'Code (offline)']);
+    // The mock is a Core from before the rename (old ids only): the roles still show as Main, Quick, Coder.
+    assert.deepEqual(modelOpts, ['Main', 'Quick', 'Coder (offline)']);
 
     // 3. Send a message that needs a tool approval; approve it.
     await panel.type('#input', 'Please run something on my PC');

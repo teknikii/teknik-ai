@@ -7,15 +7,18 @@ const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls)
 
 const PAGE_OPEN = '[Page context]\n';
 const PAGE_CLOSE = '\n[/Page context]\n\n';
+// Model roles. Each role uses the first id the Core knows: new ids (main, quick, coder) on current Cores,
+// the old ones (teknik, teknik-fast, teknik-code) on Cores from before the rename.
 const MODELS = [
-  { id: 'teknik', label: 'Teknik' },
-  { id: 'teknik-fast', label: 'Fast' },
-  { id: 'teknik-code', label: 'Code' },
+  { id: 'main', ids: ['main', 'teknik'], label: 'Main' },
+  { id: 'quick', ids: ['quick', 'teknik-fast'], label: 'Quick' },
+  { id: 'coder', ids: ['coder', 'teknik-code'], label: 'Coder' },
 ];
+const OLD_MODEL = { teknik: 'main', 'teknik-fast': 'quick', 'teknik-code': 'coder' };
 const TOOL_LABELS = {
   web_search: 'Web search', fetch_url: 'Read web page', remember: 'Remember', recall: 'Recall',
-  generate_image: 'Make image', pc_shell: 'Run command on PC', pc_read_file: 'Read file on PC',
-  pc_write_file: 'Write file on PC', pc_list_dir: 'List folder on PC',
+  generate_image: 'Make image', pc_shell: 'Run command on your computer', pc_read_file: 'Read file on your computer',
+  pc_write_file: 'Write file on your computer', pc_list_dir: 'List folder on your computer',
 };
 
 const state = {
@@ -24,7 +27,7 @@ const state = {
   abort: null,
   usePage: false,
   attachments: [], // {id, url, preview, name}
-  model: 'teknik',
+  model: 'main',
 };
 
 // The tab Teknik should read. In the real side panel that is the active tab of this window.
@@ -467,18 +470,22 @@ async function refreshStatus() {
     $('model').disabled = false; $('model').title = '';
     const online = (s.nodes || []).length > 0;
     dot.className = 'dot ' + (online ? 'online' : 'offline');
-    dot.title = online ? `Home PC online (${s.nodes.map((n) => n.name).join(', ')})` : 'Home PC offline';
-    label.textContent = online ? '' : 'PC offline';
+    dot.title = online ? `Engine online (${s.nodes.map((n) => n.name).join(', ')})` : 'Engine offline';
+    label.textContent = online ? '' : 'Engine offline';
     const avail = Object.fromEntries((s.models || []).map((m) => [m.id, m.available]));
     const sel = $('model');
     const cur = state.model;
     sel.innerHTML = '';
     for (const m of MODELS) {
-      const o = el('option', '', m.label + (avail[m.id] ? '' : ' (offline)'));
-      o.value = m.id;
+      const id = m.ids.find((x) => x in avail) || m.id;
+      const o = el('option', '', m.label + (avail[id] ? '' : ' (offline)'));
+      o.value = id;
       sel.appendChild(o);
     }
-    sel.value = cur;
+    // Keep the chosen role even if this Core uses the other id for it.
+    const role = MODELS.find((m) => m.ids.includes(cur));
+    sel.value = role ? (role.ids.find((x) => x in avail) || role.id) : cur;
+    state.model = sel.value || cur;
   } catch (e) {
     dot.className = 'dot offline';
     dot.title = e.status === 401 ? 'API key not accepted' : 'Cannot reach Teknik';
@@ -533,7 +540,7 @@ async function showSetup(show) {
 
 async function init() {
   const saved = await chrome.storage.local.get('model');
-  if (saved.model) state.model = saved.model;
+  if (saved.model) state.model = OLD_MODEL[saved.model] || saved.model;
   fillModelsOffline();
 
   $('btn-send').addEventListener('click', () => send());

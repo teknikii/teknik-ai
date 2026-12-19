@@ -96,7 +96,7 @@ function roadmap(phases, links) {
 function helpLocalAi() {
   const body = `<article class="prose">
 <h1>Use a model on your own computer</h1>
-<p>Teknik Chat (<a href="https://chat.teknik.sh/">chat.teknik.sh</a>), Teknik for Chrome and Teknik Code can talk straight to an AI server running on your machine: Ollama, llama.cpp (llama-server or llama-swap) or LM Studio. Nothing goes through teknik.sh. Two things decide whether the browser is allowed to reach it: Chrome's local network prompt and the server's CORS setting.</p>
+<p>Teknik on the web (<a href="https://chat.teknik.sh/">chat.teknik.sh</a>), Teknik for Chrome and Teknik Code can talk straight to an AI server running on your machine: Ollama, llama.cpp (llama-server or llama-swap) or LM Studio. Nothing goes through teknik.sh. Two things decide whether the browser is allowed to reach it: Chrome's local network prompt and the server's CORS setting.</p>
 
 <h2 id="prompt">"Allow access to local network?"</h2>
 <p>When a website (like chat.teknik.sh) asks for something on <code>localhost</code> or your home network, Chrome asks first: <em>chat.teknik.sh wants to look for and connect to any device on your local network</em> (wording varies by version).</p>
@@ -132,7 +132,7 @@ ${codeBlock('lms server start --cors', 'LM Studio CLI')}
 <li>Open the address with <code>/models</code> at the end in a new tab (for example <code>http://localhost:11434/v1/models</code>). If that fails too, the server is not running or is on another port.</li>
 <li>Use the same host name the server listens on: <code>localhost</code> and <code>127.0.0.1</code> are different origins to some servers.</li>
 <li>A server on another computer needs to listen on the network (Ollama: <code>OLLAMA_HOST=0.0.0.0</code>) and the browser will show the local network prompt for it.</li>
-<li>No local server? Pick a cloud provider (OpenAI, Anthropic, OpenRouter, Groq and others) with your own API key, or <a href="/tools/core">run a Teknik Core</a> that connects to your PC for you.</li>
+<li>No local server? Pick a cloud provider (OpenAI, Anthropic, OpenRouter, Groq and others) with your own API key, or <a href="/tools/core">run Teknik Core for your computer</a>, which runs the models for you.</li>
 </ul>
 </article>`;
   return page({ title: 'Use a local model', body, path: '/help/local-ai', active: '/docs', description: 'Connect Teknik to Ollama, llama.cpp, llama-swap or LM Studio on your own computer: Chrome local network access and CORS setup.' });

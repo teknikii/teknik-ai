@@ -1,5 +1,5 @@
 'use strict';
-// Serves the Teknik App (app/) with an SPA fallback to index.html.
+// Serves Teknik, the web app (app/), with an SPA fallback to index.html.
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
@@ -20,7 +20,7 @@ function serve(req, res, pathname) {
     if (path.extname(rel) && rel !== 'index.html') { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('not found'); }
     file = path.join(DIR, 'index.html'); isFallback = true;
   }
-  if (!fs.existsSync(file)) { res.writeHead(503, { 'content-type': 'text/plain' }); return res.end('Teknik App is not installed yet.'); }
+  if (!fs.existsSync(file)) { res.writeHead(503, { 'content-type': 'text/plain' }); return res.end('Teknik (the web app) is not installed yet.'); }
   const ext = path.extname(file);
   const noCache = isFallback || ext === '.html' || path.basename(file) === 'sw.js' || ext === '.webmanifest';
   res.writeHead(200, {

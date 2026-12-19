@@ -1,8 +1,11 @@
 {
-  "default": "teknik",
+  "default": "main",
   "aliases": {
-    "teknik":       { "target": "main",  "description": "Main brain. Reads text and images." },
-    "teknik-code":  { "target": "coder", "description": "Coding agent model." },
-    "teknik-fast":  { "target": "fast",  "description": "Fast helper for quick replies." }
+    "main":         { "target": "main",  "role": "main",  "label": "Main",  "description": "Main: the everyday brain. Reads text and images." },
+    "coder":        { "target": "coder", "role": "coder", "label": "Coder", "description": "Coder: the coding model for Teknik Code." },
+    "quick":        { "target": "fast",  "role": "quick", "label": "Quick", "description": "Quick: fast helper for short replies." },
+    "teknik":       { "target": "main",  "role": "main",  "deprecated": true, "description": "Old name for main." },
+    "teknik-code":  { "target": "coder", "role": "coder", "deprecated": true, "description": "Old name for coder." },
+    "teknik-fast":  { "target": "fast",  "role": "quick", "deprecated": true, "description": "Old name for quick." }
   }
 }

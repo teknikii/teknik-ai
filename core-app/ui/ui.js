@@ -59,9 +59,9 @@
         el('div', { class: 'stat' }, el('div', { class: 'muted small', text: 'Memory' }), el('div', { class: 'meter' }, el('span', { style: `width:${pct(live.ramUsed, live.ramTotal)}%` })), el('div', { class: 'small', text: `${fmtBytes(live.ramUsed || 0)} of ${fmtBytes(live.ramTotal || 0)}` })),
         el('div', { class: 'stat' }, el('div', { class: 'muted small', text: 'Runs on' }), el('div', { class: 'v', text: ({ vulkan: 'GPU (Vulkan)', cuda: 'GPU (CUDA)', metal: 'GPU (Metal)', cpu: 'CPU' })[s.engine.backend || s.hardware.backend] || s.hardware.backend }), el('div', { class: 'muted small', text: `${s.hardware.cpuCores} CPU cores` }))));
     const where = s.mode === 'local'
-      ? el('div', { class: 'card' }, el('h3', { text: 'This computer is your Teknik Core' }), el('p', { class: 'muted', text: 'Your chats, Crew and tools live here. Open Teknik to chat; your phone can use it too (Connections).' }))
-      : el('div', { class: 'card' }, el('h3', { text: `Connected to ${s.attach ? s.attach.core : 'your server'}` }),
-        el('p', { class: 'muted', text: s.node && s.node.connected ? `Your server uses this computer's GPU as "${s.attach.name}".` : `Not connected right now${s.node && s.node.lastError ? `: ${s.node.lastError}` : ''}. It retries on its own.` }));
+      ? el('div', { class: 'card' }, el('h3', { text: 'This computer is your Teknik Core' }), el('p', { class: 'muted', text: 'Your chats, Crew and tools live here, and the Teknik Engine on this computer runs the models. Open Teknik to chat; your phone can use it too (Connections).' }))
+      : el('div', { class: 'card' }, el('h3', { text: `Engine for ${s.attach ? s.attach.core : 'your Core'}` }),
+        el('p', { class: 'muted', text: s.node && s.node.connected ? `This computer runs the Teknik Engine "${s.attach.name}" for your Core.` : `Not connected right now${s.node && s.node.lastError ? `: ${s.node.lastError}` : ''}. It retries on its own.` }));
     return [...header('Home'), card, el('div', { style: 'height:14px' }), where];
   }
 
@@ -97,14 +97,14 @@
         s.core.lanUrl ? el('div', { class: 'code', text: s.core.lanUrl }) : null,
         el('div', { class: 'field' }, el('span', { class: 'small muted', text: 'Password for signing in from other devices' }), pw),
         el('button', { class: 'btn', onclick: act(() => api('POST', '/core/password', { password: pw.value }), 'Password set') }, 'Set password'),
-        el('p', { class: 'muted small', text: 'Away from home? Run a Teknik server (teknik.sh/docs) and pair this computer with it instead.' })));
+        el('p', { class: 'muted small', text: 'Away from home? Run Teknik Core for servers (teknik.sh/docs) and pair this computer as its Engine instead.' })));
     } else if (s.mode === 'attach') {
-      out.push(el('div', { class: 'card' }, el('h3', { text: 'Your Teknik server' }), el('div', { class: 'code', text: s.attach.core }),
-        el('p', { class: 'muted', text: s.node && s.node.connected ? 'Connected. The server sends model work to this computer.' : 'Not connected right now. It retries on its own.' }),
+      out.push(el('div', { class: 'card' }, el('h3', { text: 'Your Teknik Core' }), el('div', { class: 'code', text: s.attach.core }),
+        el('p', { class: 'muted', text: s.node && s.node.connected ? 'Connected. Your Core sends model work to the Engine on this computer.' : 'Not connected right now. It retries on its own.' }),
         el('button', { class: 'btn danger', onclick: act(async () => { if (confirm('Disconnect from this server?')) await api('POST', '/attach/disconnect'); }) }, 'Disconnect')));
     }
     out.push(el('div', { style: 'height:14px' }), el('div', { class: 'card' }, el('h3', { text: 'Local AI endpoint' }),
-      el('p', { class: 'muted', text: 'An OpenAI-compatible address for apps on this computer: chat.teknik.sh, the Teknik Code editor, scripts. Use the model names teknik, teknik-code or teknik-fast.' }),
+      el('p', { class: 'muted', text: 'An OpenAI-compatible address for apps on this computer: chat.teknik.sh, the Teknik Code editor, scripts. Use the model names main, coder or quick.' }),
       el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: ep.enabled, onchange: act(() => api('POST', '/settings', { endpoint: { enabled: !ep.enabled } })) }), 'Turn on the local endpoint'),
       ep.url ? el('div', { class: 'row' }, el('div', { class: 'code', text: ep.url }), el('button', { class: 'btn', onclick: () => copy(ep.url) }, 'Copy')) : null,
       el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: ep.lan, disabled: !ep.enabled, onchange: act(() => api('POST', '/settings', { endpoint: { lan: !ep.lan } })) }), 'Also on my network (needs the key)'),
@@ -152,10 +152,10 @@
   function wizard() {
     const steps = el('div', { class: 'steps' }, [0, 1, 2].map((i) => el('span', { class: i <= wiz.step ? 'on' : '' })));
     if (wiz.step === 0) {
-      return [el('h1', { text: 'Welcome to Teknik Core' }), el('p', { class: 'muted', text: 'Run your own AI on this computer. Nothing goes through anyone else.' }), steps,
+      return [el('h1', { text: 'Welcome to Teknik Core' }), el('p', { class: 'muted', text: 'Teknik Core for your computer: run your own AI here. Nothing goes through anyone else.' }), steps,
         el('div', { class: 'grid' },
-          el('button', { class: 'choice', onclick: act(async () => { await api('POST', '/setup/local'); wiz.step = 1; }) }, el('h3', { text: 'Use this computer as my Teknik Core' }), el('p', { class: 'muted', text: 'Your chats, Crew and tools live here, and this computer runs the models. Best for most people.' })),
-          el('button', { class: 'choice', onclick: () => { wiz.choice = 'attach'; render(); } }, el('h3', { text: 'Connect to my Teknik server' }), el('p', { class: 'muted', text: 'You already run Teknik on a server. This computer lends it its GPU.' }))),
+          el('button', { class: 'choice', onclick: act(async () => { await api('POST', '/setup/local'); wiz.step = 1; }) }, el('h3', { text: 'Use this computer as my Teknik Core' }), el('p', { class: 'muted', text: 'Your chats, Crew and tools live here, and this computer runs the models (the Engine). Best for most people.' })),
+          el('button', { class: 'choice', onclick: () => { wiz.choice = 'attach'; render(); } }, el('h3', { text: 'Only run the Engine for my Core' }), el('p', { class: 'muted', text: 'You already run Teknik Core on a server. This computer runs its Teknik Engine and lends it the GPU.' }))),
         wiz.choice === 'attach' ? attachForm() : null];
     }
     if (wiz.step === 1) {
@@ -183,9 +183,9 @@
   function attachForm() {
     const core = el('input', { placeholder: 'https://ai.example.com', autocomplete: 'url' });
     const code = el('input', { placeholder: 'ABCD-EFGH', autocomplete: 'one-time-code' });
-    return el('div', { class: 'card', style: 'margin-top:14px' }, el('h3', { text: 'Pair with your server' }),
-      el('p', { class: 'muted small', text: 'In Teknik on your server: Settings, Install, Make a pairing code.' }),
-      el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Server address' }), core),
+    return el('div', { class: 'card', style: 'margin-top:14px' }, el('h3', { text: 'Pair this Engine with your Core' }),
+      el('p', { class: 'muted small', text: 'In Teknik (connected to your Core): Settings, Install, Make a pairing code.' }),
+      el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Core address' }), core),
       el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Pairing code' }), code),
       el('button', { class: 'btn primary', onclick: act(async () => { await api('POST', '/setup/attach', { core: core.value, code: code.value }); wiz.step = 1; }, 'Paired') }, 'Pair'));
   }

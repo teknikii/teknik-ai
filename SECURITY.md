@@ -17,7 +17,7 @@ in the release notes unless you prefer otherwise.
 ## Scope
 
 Everything in this repository: Teknik Core, the app, the browser extension, the desktop and Android apps,
-Teknik Code, teknik-node and the installers, plus the official sites teknik.sh and chat.teknik.sh.
+Teknik Code and Teknik Code CLI, the Teknik Engine (teknik-engine, formerly teknik-node) and the installers, plus the official sites teknik.sh and chat.teknik.sh.
 Self-hosted instances are run by their owners; report problems in the software here, and problems with
 someone's own server to that server's owner.
 

@@ -95,7 +95,7 @@ function renderCoreSetup(container, { onSaved, intro } = {}) {
   container.innerHTML = `
     <div class="setup">
       <h2>Connect to Teknik</h2>
-      <p class="muted small">${intro || 'Paste an API key from the Teknik App (Settings, then API keys). It stays in this browser only.'}</p>
+      <p class="muted small">${intro || 'Paste an API key from Teknik (Settings, then API keys). It stays in this browser only.'}</p>
       <label for="setup-url">Core URL</label>
       <input id="setup-url" type="url" spellcheck="false" autocomplete="off" placeholder="https://your-core.example.com">
       <label for="setup-key">API key</label>

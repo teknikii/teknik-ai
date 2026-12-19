@@ -110,7 +110,9 @@ test('alias mapping sends teknik to Anthropic, tool loop works there too', async
   assert.equal((await call('PATCH', '/api/settings', { aliases: { teknik: { provider_id: antId, model: 'claude-mock' } } }, other)).status, 400, 'cannot map to someone else\'s provider');
   assert.equal((await call('GET', `/api/providers/${antId}`, undefined, other)).status, 404);
   const s = await call('PATCH', '/api/settings', { aliases: { teknik: { provider_id: antId, model: 'claude-mock' } } });
-  assert.deepEqual(s.json.aliases.teknik, { provider_id: antId, model: 'claude-mock' });
+  // the old alias name is accepted and saved under its role id (main)
+  assert.deepEqual(s.json.aliases.main, { provider_id: antId, model: 'claude-mock' });
+  assert.equal(s.json.aliases.teknik, undefined);
   const conv = await call('POST', '/api/conversations', {});
   const ev = events((await call('POST', `/api/conversations/${conv.json.id}/messages`, { content: 'hi claude' })).text);
   assert.equal(ev[0].data.via, 'Claude');

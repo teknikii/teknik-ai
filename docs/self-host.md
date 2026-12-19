@@ -18,7 +18,7 @@ It will:
 3. Ask for a domain (optional) and a web app password.
 4. Write `/opt/teknik/.env` (mode 600) with random secrets.
 5. Start the stack: Teknik Core, PostgreSQL, SearXNG, and Caddy for automatic HTTPS if you gave a domain.
-6. Print your address, an API key and a node token. They are shown once.
+6. Print your address, an API key and a Teknik Engine token. They are shown once.
 
 With a domain, point its DNS (an A record) at the server first; Caddy gets the certificate on its own and ports 80
 and 443 must be open. Without a domain, Teknik serves plain http on port 3420 of the server's IP.
@@ -48,7 +48,7 @@ cd /opt/teknik
 docker compose ps                                              # what is running
 docker compose logs -f core                                    # Core logs
 docker compose exec core node bin/teknik.js key create laptop  # another API key
-docker compose exec core node bin/teknik.js node-token create pc2
+docker compose exec core node bin/teknik.js engine-token create pc2
 echo 'new password here' | docker compose exec -T core node bin/teknik.js password set
 ```
 
@@ -57,16 +57,19 @@ volumes (`teknik_db-data` for PostgreSQL, `teknik_core-files` for uploads).
 
 **Backups:** `docker compose exec -T db pg_dump -U teknik teknik > teknik.sql` plus the `teknik_core-files` volume.
 
-## Connect a PC with a GPU
+## Add a Teknik Engine (optional)
 
-Use the node token the installer printed:
+The models can run on a computer with a GPU (the Teknik Engine) instead of a cloud provider. On Windows, macOS or a
+Linux desktop, install Teknik Core for your computer and choose "Only run the Engine for my Core", then pair it with a
+code from Settings, Install. On a Linux machine without a desktop, use the Engine token the installer printed:
 
 ```bash
-curl -fsSL https://YOUR-CORE/install/node.sh | bash -s -- --token tn_...
+curl -fsSL https://YOUR-CORE/install/engine.sh | bash -s -- --token tn_...
 ```
 
-Your Core serves this installer with its own address filled in, so the PC connects to your Core, not anyone else's.
-Options: `--models main,coder,fast`, `--voice`, `--images`, `--all`. The PC dials out to your Core; nothing at
+Your Core serves this installer with its own address filled in, so the Engine connects to your Core, not anyone else's
+(`/install/node.sh` is the old address of the same script).
+Options: `--models main,coder,fast`, `--voice`, `--images`, `--all`. The Engine dials out to your Core; nothing at
 home is opened to the internet.
 
 ## Use an API key instead of a GPU
@@ -103,7 +106,7 @@ Models the endpoint lists become available by name; to make the `teknik` alias u
    TEKNIK_PUBLIC_URL=https://ai.example.com
    TEKNIK_PORT=3420
    ```
-4. `node bin/teknik.js password set`, `node bin/teknik.js key create laptop`, `node bin/teknik.js node-token create home-pc`
+4. `node bin/teknik.js password set`, `node bin/teknik.js key create laptop`, `node bin/teknik.js engine-token create home-pc`
 5. Run `npm start` as a service (see `deploy/teknik-ai.service`) behind nginx or Caddy with response buffering off and
    WebSocket upgrades on (see `deploy/nginx-ai.teknik.sh`). Migrations run on start.
 6. Optional web search: run SearXNG with JSON output on and set `TEKNIK_SEARXNG_URL`.

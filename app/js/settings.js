@@ -75,13 +75,13 @@ export class Settings {
     const ta = el('textarea', { id: 'set-instructions', placeholder: 'For example: I use Arch Linux. Keep answers short. Explain code changes step by step.' });
     ta.value = s.instructions || '';
     const sel = el('select', { id: 'set-default-model' });
-    for (const m of (status && status.models) || [{ id: 'teknik', available: true }]) {
+    for (const m of ((status && status.models) || [{ id: 'main', label: 'Main', available: true }]).filter((x) => !x.deprecated)) {
       const label = m.group ? `${m.group}: ${m.label || m.id}` : (m.label || m.id);
       const o = el('option', { value: m.id, text: label + (m.available ? '' : ' (offline)') });
       sel.append(o);
     }
     if (s.default_model && ![...sel.options].some((o) => o.value === s.default_model)) sel.append(el('option', { value: s.default_model, text: s.default_model }));
-    sel.value = s.default_model || 'teknik';
+    sel.value = s.default_model || 'main';
     const note = el('span', { class: 'saved-note', hidden: true, text: 'Saved' });
     const saveBtn = el('button', { type: 'button', class: 'btn btn-primary', text: 'Save' });
     saveBtn.addEventListener('click', async () => {
@@ -116,12 +116,12 @@ export class Settings {
     const sandbox = node && node.capabilities ? node.capabilities.sandbox : null;
     return el('div', { class: 'panel' },
       el('h3', { text: 'Permissions' }),
-      el('p', { class: 'lead', text: 'In Cowork mode Teknik can use your PC. Reading files never asks. Running commands and writing files ask first unless you turn on auto-approve.' }),
+      el('p', { class: 'lead', text: 'In Hands-on mode Teknik can use your computer through your Teknik Engine. Reading files never asks. Running commands and writing files ask first unless you turn on auto-approve.' }),
       row('pc_shell', 'Run commands', 'Shell commands in your Teknik workspace folder.'),
       row('pc_write_file', 'Write files', 'Create or overwrite files in your Teknik workspace folder.'),
       el('div', { class: 'notice soft', text: sandbox === 'bwrap'
-        ? 'Your PC runs commands in a sandbox: the rest of your system is read-only and only the workspace folder can change.'
-        : (node ? 'Your PC has no sandbox installed, so commands run as your user. Keep auto-approve off.' : 'Your home PC is offline. These settings apply when it connects.') }));
+        ? 'Your Teknik Engine runs commands in a sandbox: the rest of your system is read-only and only the workspace folder can change.'
+        : (node ? 'Your Teknik Engine has no sandbox installed, so commands run as your user. Keep auto-approve off.' : 'Your Teknik Engine is offline. These settings apply when it connects.') }));
   }
 
   async panel_memory() {
@@ -192,7 +192,7 @@ export class Settings {
 
   async panel_schedules() {
     const status = this.getStatus();
-    const models = ((status && status.models) || [{ id: 'teknik' }]).map((m) => m.id);
+    const models = ((status && status.models) || [{ id: 'main' }]).filter((m) => !m.deprecated).map((m) => m.id);
     const wrap = el('div', { class: 'panel' });
     const list = el('div', { class: 'row-list' });
     const formSlot = el('div');
@@ -236,7 +236,7 @@ export class Settings {
       const cron = el('input', { required: true, value: s ? s.cron : '0 8 * * 1-5', placeholder: '0 8 * * 1-5', spellcheck: 'false' });
       const model = el('select');
       for (const id of models) model.append(el('option', { value: id, text: id }));
-      model.value = (s && s.model) || models[0] || 'teknik';
+      model.value = (s && s.model) || models[0] || 'main';
       const prompt = el('textarea', { required: true, placeholder: 'Search the web for news about AMD GPUs and Linux, then give me five bullet points.' });
       prompt.value = s ? s.prompt : '';
       const enabled = el('input', { type: 'checkbox' }); enabled.checked = s ? !!s.enabled : true;
@@ -294,11 +294,11 @@ export class Settings {
       el('p', { class: 'lead', text: 'Every Teknik app shares the same chats, memory and settings.' }),
       this.pairStep(),
       el('div', { class: 'install-step' },
-        el('h4', { text: 'Home PC (runs the models)' }),
-        el('p', { text: 'Run this on your Linux PC. The node token comes from the server: run node bin/teknik.js node-token create home-pc in /srv/apps/teknik-ai.' }),
-        cmdBox(`curl -fsSL ${ORIGIN}/install/node.sh | bash -s -- --token <node token>`)),
+        el('h4', { text: 'Teknik Engine (runs the models on your computer)' }),
+        el('p', { text: 'Easiest: install the Teknik Core app for your computer (teknik.sh/download) and pair it with the code above. On a Linux machine without a desktop, run this instead; the Engine token comes from the server: node bin/teknik.js engine-token create home-pc.' }),
+        cmdBox(`curl -fsSL ${ORIGIN}/install/engine.sh | bash -s -- --token <engine token>`)),
       el('div', { class: 'install-step' },
-        el('h4', { text: 'Teknik Code (terminal agent)' }),
+        el('h4', { text: 'Teknik Code CLI (terminal agent)' }),
         el('p', { text: 'Installs the coding agent in your terminal and connects it to your account. It asks for an API key from the API keys tab.' }),
         cmdBox(`curl -fsSL ${ORIGIN}/install/code.sh | bash`)),
       el('div', { class: 'install-step' },
@@ -335,10 +335,10 @@ export class Settings {
   /* ---------- providers: your own AI (both modes) ---------- */
   async panel_providers() { return this.local ? this.providersLocal() : this.providersCore(); }
 
-  // Core mode: providers are saved on the Teknik Core (keys encrypted there) and used when no PC serves a model.
+  // Core mode: providers are saved on the Teknik Core (keys encrypted there) and used when no Engine serves a model.
   async providersCore() {
     const wrap = el('div', { class: 'panel' });
-    const ALIASES = ['teknik', 'teknik-code', 'teknik-fast'];
+    const ALIASES = ['main', 'coder', 'quick']; // model roles (old names teknik, teknik-code, teknik-fast are read as these)
     const testModels = async (c) => {
       const body = c.coreId ? { id: c.coreId, base_url: c.baseUrl, ...(c.apiKey ? { api_key: c.apiKey } : {}) } : { kind: c.kind, base_url: c.baseUrl, api_key: c.apiKey, name: c.name };
       const r = await api.post('/api/providers/test', body);
@@ -349,7 +349,7 @@ export class Settings {
       const [r, s] = await Promise.all([api.get('/api/providers'), this.loadSettings()]);
       const aliases = s.aliases || {};
       const list = el('div', { class: 'row-list' });
-      if (!r.data.length) list.append(el('div', { class: 'empty-row', text: 'No provider yet. Add one to use an API key or a model server when your PC is off.' }));
+      if (!r.data.length) list.append(el('div', { class: 'empty-row', text: 'No provider yet. Add one to use an API key or a model server when your Teknik Engine is off.' }));
       for (const p of r.data) {
         const usedBy = ALIASES.filter((a) => aliases[a] && String(aliases[a].provider_id) === String(p.id));
         const edit = el('button', { type: 'button', class: 'btn', text: 'Edit' });
@@ -366,7 +366,7 @@ export class Settings {
         use.addEventListener('click', async () => {
           try {
             await this.save({ aliases: Object.fromEntries(ALIASES.map((a) => [a, { provider_id: p.id, model: p.default_model }])) });
-            this.onLocalChanged(); await render(); this.toast(`Teknik uses ${p.name} when your PC is off`);
+            this.onLocalChanged(); await render(); this.toast(`Teknik uses ${p.name} when your Engine is off`);
           } catch (e) { this.toast(e.message, 'error'); }
         });
         const on = toggle(p.enabled, async (v, input) => {
@@ -382,7 +382,7 @@ export class Settings {
       const add = el('button', { type: 'button', class: 'btn btn-primary', text: 'Add provider' });
       add.addEventListener('click', () => showForm(null));
       wrap.replaceChildren(el('h3', { text: 'Providers' }),
-        el('p', { class: 'lead', text: 'Bring your own AI: an API key (OpenAI, Anthropic, OpenRouter and more) or any OpenAI-compatible server. Your home PC is used first when it is online; providers take over when it is not.' }),
+        el('p', { class: 'lead', text: 'Bring your own AI: an API key (OpenAI, Anthropic, OpenRouter and more) or any OpenAI-compatible server. Your Teknik Engine is used first when it is online; providers take over when it is not.' }),
         list, el('div', { class: 'panel-actions', style: 'margin-top:14px' }, add));
     };
     const showForm = (p) => {

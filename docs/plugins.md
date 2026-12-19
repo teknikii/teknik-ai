@@ -85,7 +85,7 @@ pretty-printed, or text) is the tool result.
 "mcp": { "transport": "http", "url": "https://mcp.example.com/mcp", "headers": { "Authorization": "Bearer {{settings.token}}" } }
 ```
 
-or, to run a command on the owner's home PC through teknik-node:
+or, to run a command on the owner's computer through its Teknik Engine:
 
 ```json
 "mcp": { "transport": "stdio", "command": "npx", "args": ["-y", "some-mcp-server"], "env": { "TOKEN": "{{settings.token}}" } }

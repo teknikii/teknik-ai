@@ -1,6 +1,14 @@
 # Teknik AI contracts (v0.3)
 
-The single source of truth that the core, the app, the Chrome extension and teknik-node all build against.
+The single source of truth that Teknik Core, Teknik (the app), the Chrome extension and the Teknik Engine all build against.
+
+**Names (2026-12-19).** User-facing names changed; wire identifiers did not:
+- *Teknik Engine* = what this contract calls a **node** (`/node/connect`, `tn_` tokens, `nodes` in `/api/status`;
+  `engines` is the same list). `node/teknik-engine.js` is the entry (`teknik-node.js` remains as an alias).
+- *Hands-on mode* = conversation `mode: "cowork"`. Clients may also send `"hands-on"` on create/patch; it is stored and
+  returned as `"cowork"`, so old clients and data keep working.
+- Model roles `main`, `coder`, `quick`; the old ids `teknik`, `teknik-code`, `teknik-fast` remain accepted aliases
+  (marked `deprecated: true` in `/v1/models`, with `role` pointing at the new id). `quick` resolves to the Engine's `fast`.
 Base URL in production: `https://ai.teknik.sh`. All JSON. Errors are `{error:{message,type,code}}`.
 
 ## 1. Auth
@@ -69,7 +77,7 @@ Conversation object:
 | POST | `/api/conversations/:id/approvals` | `{call_id, approve:bool}` |
 
 Defaults: `mode:'chat'` gets tools `web_search, fetch_url, remember, recall, generate_image`;
-`mode:'cowork'` adds `pc_shell, pc_read_file, pc_write_file, pc_list_dir`.
+`mode:'cowork'` (Hands-on mode; `'hands-on'` accepted on input) adds `pc_shell, pc_read_file, pc_write_file, pc_list_dir`.
 Tools whose backend is missing (no node, no image model, no search) are silently left out of the request.
 
 Message object (as returned in `messages[]`):
@@ -148,12 +156,12 @@ Each schedule posts into its own conversation (`source:'schedule'`). Tools needi
 
 ## 9. Install endpoints (public)
 
-- `GET /install/node.sh` home PC installer (models, voice, images, tools)
-- `GET /install/code.sh` Teknik Code (terminal agent) installer
-- `GET /install/files/:name` files the installers fetch (`teknik-node.js`, `package.json`)
+- `GET /install/engine.sh` Teknik Engine installer for Linux (models, voice, images, tools); `GET /install/node.sh` is the old address, same script
+- `GET /install/code.sh` Teknik Code CLI (terminal agent) installer
+- `GET /install/files/:name` files the installers fetch (`teknik-engine.js`, `teknik-node.js` (alias), `package.json`)
 - `GET /install/teknik-chrome.zip` the Chrome extension (load unpacked)
 
-## 10. Node protocol (core <-> teknik-node, WebSocket `/node/connect`, `Authorization: Bearer tn_...`)
+## 10. Node protocol (Core <-> Teknik Engine, WebSocket `/node/connect`, `Authorization: Bearer tn_...`)
 
 JSON text frames.
 
@@ -197,10 +205,10 @@ Provider object:
 | POST | `/api/providers/test` | `{kind, base_url, api_key?}` or `{id, api_key?, base_url?}` (uses the saved key) | `{ok:true, models}` or `{ok:false, error, type, status}` |
 | POST | `/api/providers/:id/models` | | refreshes and stores the model list; `{ok, models}` |
 
-Settings gain `aliases`: `PATCH /api/settings {aliases:{teknik:{provider_id, model} | null, "teknik-code":..., "teknik-fast":...}}`.
+Settings gain `aliases`: `PATCH /api/settings {aliases:{main:{provider_id, model} | null, coder:..., quick:...}}`. Old names (`teknik`, `teknik-code`, `teknik-fast`) are accepted and saved under the role id; `GET /api/settings` returns role ids, and `default_model` reads old ids as roles.
 
 **Routing** (`/v1/*`, conversations, schedules, tools):
-1. A connected node that serves the model (aliases resolve to `main`, `coder`, `fast`) always wins: the home PC first.
+1. A connected node (Teknik Engine) that serves the model (roles resolve to the Engine models `main`, `coder`, `fast`) always wins.
 2. An alias with no node goes to its `settings.aliases` mapping, else to the first enabled provider that has a `default_model`.
 3. `"<provider-slug>:<model>"` goes straight to that provider (`/v1/models` lists these ids).
 4. Then config `TEKNIK_DIRECT_BACKENDS`. Nothing left: 503 `backend_offline` / `model_not_available`.
@@ -237,7 +245,7 @@ its `POST /api/projects/:id/files` takes `{file_id, file}` where `file` is the o
 The owner connects Model Context Protocol servers; their tools join the tool loop as `mcp__<slug>__<tool>`
 (sanitized to `[a-zA-Z0-9_-]`, max 64 chars). Transports:
 - `http`: Streamable HTTP (JSON-RPC POSTs, replies as JSON or SSE, `Mcp-Session-Id` kept). Runs from the Core.
-- `stdio`: a command started **on the home PC** by teknik-node (in the workspace folder, no shell). Never on the
+- `stdio`: a command started **on the owner's computer** by its Teknik Engine (in the workspace folder, no shell). Never on the
   Core server. Offered only while a node with `capabilities.mcp: true` is connected.
 
 Header values (`http`) and env values (`stdio`) are encrypted at rest with `TEKNIK_SECRET_KEY`; responses only carry
@@ -249,7 +257,7 @@ image saved as a file (`file` on the tool event), capped at 100 KB. Tool calls t
 | GET | `/api/mcp/servers` | | `{data:[server]}` |
 | POST | `/api/mcp/servers` | `{name, transport:'http', url, headers?}` or `{name, transport:'stdio', command, args?, env?}` | server (it connects once and lists tools; `last_error` says why if it could not) |
 | PATCH | `/api/mcp/servers/:id` | any of the above, `enabled`, `tools:{<tool>:{enabled?, auto?}}` | server |
-| DELETE | `/api/mcp/servers/:id` | | `{deleted:true}` (stops a stdio process on the PC) |
+| DELETE | `/api/mcp/servers/:id` | | `{deleted:true}` (stops a stdio process on the Engine) |
 | POST | `/api/mcp/servers/:id/refresh` | | server, reconnected, tools re-listed |
 
 Server object: `{id, name, slug, transport, url, header_names, command, args, env_names, enabled, plugin_id,
@@ -320,7 +328,7 @@ account for the rest of that window (429). Errors carry `type`: `ticket_expired`
 Removing the last factor turns 2FA off and deletes the recovery codes. Locked out? On the server:
 `node bin/teknik.js 2fa status` and `node bin/teknik.js 2fa disable [--user owner]`.
 
-## 14. Teknik Code (terminal): OpenCode sessions in Core
+## 14. Teknik Code CLI: OpenCode sessions in Core
 
 Used by the Teknik plugin for OpenCode (`packages/opencode-plugin`). Conversations and messages gain a nullable
 `external_id` (unique per user, and per conversation for messages). Terminal conversations have `source: "cli"`.

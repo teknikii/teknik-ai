@@ -15,7 +15,7 @@ async function runOne(s) {
     const user = { userId: u.rows[0].id, userName: u.rows[0].name };
     let convId = s.conversation_id;
     if (!convId) {
-      const c = await db.query(`INSERT INTO conversations (user_id, title, model, source) VALUES ($1, $2, $3, 'schedule') RETURNING id`, [s.user_id, `Scheduled: ${s.name}`, s.model || 'teknik']);
+      const c = await db.query(`INSERT INTO conversations (user_id, title, model, source) VALUES ($1, $2, $3, 'schedule') RETURNING id`, [s.user_id, `Scheduled: ${s.name}`, s.model || 'main']);
       convId = c.rows[0].id;
       await db.query('UPDATE schedules SET conversation_id = $2 WHERE id = $1', [s.id, convId]);
     }

@@ -24,6 +24,10 @@ function titleFrom(content) {
   return t.length > 60 ? t.slice(0, 57).trimEnd() + '...' : t;
 }
 
+// Modes: 'chat' and 'cowork'. Hands-on mode is the user-facing name of 'cowork'; 'hands-on' is accepted
+// on input as an alias and stored as 'cowork', so existing conversations and clients keep working.
+function modeOf(m) { return m === 'chat' ? 'chat' : (m === 'cowork' || m === 'hands-on' || m === 'hands_on') ? 'cowork' : null; }
+
 function cleanTools(t) {
   if (!Array.isArray(t)) return null;
   return JSON.stringify(t.filter((x) => tools.DEFS[x]));
@@ -68,8 +72,8 @@ async function create(req, res) {
   const r = await db.query(
     `INSERT INTO conversations (user_id, title, model, system_prompt, source, mode, tools, project_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-    [req.user.userId, b.title || null, b.model || s.default_model || 'teknik', b.system_prompt || null, String(b.source || 'api').slice(0, 32),
-      b.mode === 'cowork' ? 'cowork' : 'chat', cleanTools(b.tools), projectId]);
+    [req.user.userId, b.title || null, b.model || s.default_model || 'main', b.system_prompt || null, String(b.source || 'api').slice(0, 32),
+      modeOf(b.mode) || 'chat', cleanTools(b.tools), projectId]);
   if (projectId) await db.query('UPDATE projects SET updated_at = now() WHERE id = $1', [projectId]);
   json(res, 201, withTools(r.rows[0]));
 }
@@ -95,7 +99,7 @@ async function update(req, res, { id }) {
        mode = COALESCE($6, mode), tools = CASE WHEN $7::boolean THEN $8::jsonb ELSE tools END, updated_at = now()
      WHERE id = $1 RETURNING *`,
     [id, b.title ?? null, b.model ?? null, 'system_prompt' in b, b.system_prompt ?? null,
-      ['chat', 'cowork'].includes(b.mode) ? b.mode : null, 'tools' in b, cleanTools(b.tools), moveProject, projectId]);
+      modeOf(b.mode), 'tools' in b, cleanTools(b.tools), moveProject, projectId]);
   json(res, 200, withTools(r.rows[0]));
 }
 

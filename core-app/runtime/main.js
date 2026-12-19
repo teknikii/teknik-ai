@@ -4,8 +4,8 @@
 //   node core-app/runtime/main.js --data <user data dir> [--resources <folder with core/ app/ node/ ...>]
 // It runs:
 //   - the engine (llama.cpp + llama-swap) and the local AI endpoint
-//   - in "local" mode: Teknik Core itself (embedded PGlite database), with this computer linked as its node
-//   - in "attach" mode: only the engine plus a node link to a server Core (paired by code)
+//   - in "local" mode: Teknik Core itself (embedded PGlite database), with this computer's Teknik Engine linked to it
+//   - in "attach" mode: only the Teknik Engine, linked to a Core on a server (paired by code)
 //   - a control API for the dashboard and tray (127.0.0.1, per-run token)
 // Shell protocol: JSON lines. stdout: {"event":"ready",...} {"event":"status","text":...} {"event":"open","url":...}
 //                 stdin:  {"cmd":"start"|"stop"|"restart"|"open"|"quit"}
@@ -108,7 +108,7 @@ class App extends EventEmitter {
   // ---------- node link (local Core or a server Core) ----------
   startNodeLink(core, token) {
     if (this.node) this.node.stop();
-    const { startNode } = require(path.join(this.res, 'node', 'teknik-node.js'));
+    const { startNode } = require(path.join(this.res, 'node', 'teknik-engine.js'));
     const s = this.settings.get();
     this.node = startNode({ core: core.replace(/\/$/, ''), token, backend: `http://127.0.0.1:${this.internalPort}`, name: s.mode === 'attach' ? s.attach.name : `${os.hostname()} (this computer)`,
       workspace: this.workspace, tools: true, sandbox: 'auto', mcp: true }, { onStatus: () => this.pushStatus() });

@@ -4,7 +4,7 @@ import { el, toast } from './ui.js';
 
 const KEY = 'teknik.code.settings';
 const DEFAULTS = {
-  ai: { mode: 'own', preset: 'ollama', kind: 'openai', baseUrl: 'http://localhost:11434/v1', apiKey: '', model: '', coreUrl: 'https://ai.teknik.sh', coreKey: '', coreModel: 'teknik-code' },
+  ai: { mode: 'own', preset: 'ollama', kind: 'openai', baseUrl: 'http://localhost:11434/v1', apiKey: '', model: '', coreUrl: 'https://ai.teknik.sh', coreKey: '', coreModel: 'coder' },
   editor: { fontSize: 14, wrap: false, theme: 'system', tabSize: 2, insertSpaces: true, fontFamily: '', autosave: 'off' },
   lsp: true, servers: {}, recent: [],
 };
@@ -16,7 +16,7 @@ export function saveSettings(s) { try { localStorage.setItem(KEY, JSON.stringify
 
 // The provider object packages/providers expects, from the AI settings.
 export function providerFrom(ai) {
-  if (ai.mode === 'core') return { provider: { kind: 'openai', baseUrl: ai.coreUrl.replace(/\/+$/, '') + '/v1', apiKey: ai.coreKey, name: 'Teknik Core' }, model: ai.coreModel || 'teknik-code', label: `Teknik Core, ${ai.coreModel || 'teknik-code'}` };
+  if (ai.mode === 'core') return { provider: { kind: 'openai', baseUrl: ai.coreUrl.replace(/\/+$/, '') + '/v1', apiKey: ai.coreKey, name: 'Teknik Core' }, model: ai.coreModel || 'coder', label: `Teknik Core, ${ai.coreModel || 'coder'}` };
   const preset = PRESETS.find((p) => p.id === ai.preset) || PRESETS[PRESETS.length - 1];
   return { provider: { kind: ai.kind || preset.kind, baseUrl: (ai.baseUrl || preset.baseUrl).replace(/\/+$/, ''), apiKey: ai.apiKey, name: preset.name }, model: ai.model, label: `${preset.name}${ai.model ? `, ${ai.model}` : ''}` };
 }
@@ -38,7 +38,7 @@ export function openSettings({ settings, onSave }) {
   const coreKey = el('input', { name: 'coreKey', type: 'password', value: s.ai.coreKey, placeholder: 'tk_...', autocomplete: 'off' });
   const coreModel = el('input', { name: 'coreModel', type: 'text', value: s.ai.coreModel, spellcheck: 'false' });
   const ownBox = el('div', { class: 'stack' }, field('Provider', preset), field('Address (base URL)', baseUrl), field('API key', apiKey, 'Stored on this computer only and sent only to this provider.'), field('Model', el('div', { class: 'row' }, model, loadBtn)), modelList, help);
-  const coreBox = el('div', { class: 'stack' }, field('Core address', coreUrl), field('API key', coreKey, 'Create one in the Teknik app: Settings, API keys.'), field('Model', coreModel, 'teknik-code, teknik or any model your Core lists.'));
+  const coreBox = el('div', { class: 'stack' }, field('Core address', coreUrl), field('API key', coreKey, 'Create one in the Teknik app: Settings, API keys.'), field('Model', coreModel, 'coder, main, quick or any model your Core lists.'));
   const syncMode = () => { const core = s.ai.mode === 'core'; modeOwn.setAttribute('aria-pressed', String(!core)); modeCore.setAttribute('aria-pressed', String(core)); ownBox.hidden = core; coreBox.hidden = !core; };
   const syncPreset = () => { const p = PRESETS.find((x) => x.id === preset.value); if (p && p.baseUrl) baseUrl.value = p.baseUrl; s.ai.kind = p ? p.kind : 'openai'; help.textContent = p && p.help ? p.help.replace(/\{ORIGIN\}/g, location.origin) : ''; };
   modeOwn.onclick = () => { s.ai.mode = 'own'; syncMode(); };
@@ -67,7 +67,7 @@ export function openSettings({ settings, onSave }) {
   const close = () => overlay.remove();
   const save = el('button', { class: 'btn primary', text: 'Save', onclick: () => {
     s.ai.preset = preset.value; s.ai.baseUrl = baseUrl.value.trim(); s.ai.apiKey = apiKey.value.trim(); s.ai.model = model.value.trim();
-    s.ai.coreUrl = coreUrl.value.trim(); s.ai.coreKey = coreKey.value.trim(); s.ai.coreModel = coreModel.value.trim() || 'teknik-code';
+    s.ai.coreUrl = coreUrl.value.trim(); s.ai.coreKey = coreKey.value.trim(); s.ai.coreModel = coreModel.value.trim() || 'coder';
     s.editor.fontSize = Math.min(28, Math.max(10, Number(fontSize.value) || 14)); s.editor.wrap = wrap.checked; s.editor.theme = theme.value; s.lsp = lsp.checked;
     s.editor.tabSize = Number(tabSize.value) || 2; s.editor.insertSpaces = insertSpaces.value === 'spaces'; s.editor.fontFamily = fontFamily.value.trim().replace(/[;{}<>]/g, '').slice(0, 80); s.editor.autosave = autosave.value;
     saveSettings(s); onSave(s); close();

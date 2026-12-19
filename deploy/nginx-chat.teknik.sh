@@ -1,4 +1,4 @@
-# Teknik Chat, public: the Teknik App as static files, no backend. Runs in "your own AI" mode.
+# Teknik on the web, public: the Teknik app as static files, no backend. Runs in "your own AI" mode.
 server {
     server_name chat.teknik.sh;
     root /srv/apps/teknik-ai/app;

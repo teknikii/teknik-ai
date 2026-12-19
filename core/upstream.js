@@ -1,7 +1,7 @@
 'use strict';
 // Turns a model name into "where to send this" and sends it.
-// Order: connected nodes (the home PC) first, then the user's own providers (BYO AI), then direct backends.
-//   - Aliases (teknik, teknik-code, teknik-fast) go to the node model they name when a node serves it;
+// Order: connected Engines (nodes) first, then the user's own providers (BYO AI), then direct backends.
+//   - Role aliases (main, coder, quick; old names teknik, teknik-code, teknik-fast) go to the Engine model they name when one serves it;
 //     otherwise to the provider:model mapped in settings.aliases; otherwise to the first enabled provider.
 //   - "<provider-slug>:<model>" goes to that provider.
 // Anthropic providers are translated to and from the OpenAI wire format by the shared provider layer.
@@ -27,7 +27,13 @@ function resolveModel(name) {
   const m = config.models;
   const wanted = name || m.default;
   const alias = m.aliases[wanted];
-  return { requested: wanted, target: alias ? alias.target : wanted, isAlias: !!alias };
+  return { requested: wanted, target: alias ? alias.target : wanted, isAlias: !!alias, role: alias ? (alias.role || wanted) : null };
+}
+
+// Every alias id that means the same role (e.g. main + teknik), canonical first.
+function roleKeys(role) {
+  const a = config.models.aliases;
+  return [role, ...Object.keys(a).filter((k) => k !== role && (a[k].role || k) === role)];
 }
 
 // Is a node or direct backend able to serve this (already resolved) target model? (no providers)
@@ -37,13 +43,15 @@ function available(target) {
 
 // Where would `model` go for this user? Returns {kind:'node'|'direct'|'provider', ...} or null.
 async function route(model, userId) {
-  const { requested, target, isAlias } = resolveModel(model);
+  const { requested, target, isAlias, role } = resolveModel(model);
   const node = nodes.pickNode(target);
   if (node) return { kind: 'node', node, requested, target };
   if (userId) {
     if (isAlias) {
       const s = await settings.get(userId);
-      const map = s.aliases && s.aliases[requested];
+      // A mapping saved under either the role id or an old alias name counts (e.g. main and teknik).
+      const keys = [requested, ...roleKeys(role).filter((k) => k !== requested)];
+      const map = s.aliases && keys.map((k) => s.aliases[k]).find((v) => v && v.provider_id && v.model);
       if (map && map.provider_id && map.model) {
         const p = await providers.runtime(userId, map.provider_id);
         if (p && p.enabled) return { kind: 'provider', provider: p, requested, target: map.model };
@@ -68,12 +76,12 @@ async function listModels(userId) {
   const out = [];
   for (const [id, a] of Object.entries(config.models.aliases)) {
     const r = await route(id, userId);
-    out.push({ id, object: 'model', created, owned_by: 'teknik', description: a.description, available: !!r.kind, via: r.kind === 'provider' ? r.provider.name : r.kind === 'node' ? r.node.name : undefined });
+    out.push({ id, object: 'model', created, owned_by: 'teknik', description: a.description, label: a.label, role: a.role || id, deprecated: !!a.deprecated || undefined, available: !!r.kind, via: r.kind === 'provider' ? r.provider.name : r.kind === 'node' ? r.node.name : undefined });
   }
   const raw = new Set();
   for (const n of nodes.list()) n.models.forEach((x) => raw.add(x));
   for (const b of direct) b.models.forEach((x) => raw.add(x));
-  for (const id of raw) if (!config.models.aliases[id]) out.push({ id, object: 'model', created, owned_by: 'teknik-node', available: true });
+  for (const id of raw) if (!config.models.aliases[id]) out.push({ id, object: 'model', created, owned_by: 'teknik-engine', available: true });
   if (userId) {
     for (const p of await providers.list(userId)) {
       if (!p.enabled) continue;
@@ -88,8 +96,8 @@ async function listModels(userId) {
 function offlineError(requested, target) {
   const anyNode = nodes.list().length > 0;
   const err = new Error(anyNode
-    ? `No connected computer or provider serves the model "${target}" (asked for "${requested}").`
-    : 'No model is available: your home PC is offline and no AI provider is set up (Settings, Providers).');
+    ? `No connected Engine or provider serves the model "${target}" (asked for "${requested}").`
+    : 'No model is available: no Teknik Engine is online and no AI provider is set up (Settings, Providers).');
   err.status = 503;
   err.type = anyNode ? 'model_not_available' : 'backend_offline';
   return err;

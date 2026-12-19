@@ -1,4 +1,4 @@
-// Copies the Teknik App (../app) plus the native start page into dist/, which Tauri bundles.
+// Copies Teknik (the app, ../app) plus the native start page into dist/, which Tauri bundles.
 import { cpSync, rmSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

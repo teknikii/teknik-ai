@@ -1,5 +1,5 @@
 'use strict';
-// Voice: speech to text (model "whisper") and text to speech (model "tts"), served by the home PC.
+// Voice: speech to text (model "whisper") and text to speech (model "tts"), served by a Teknik Engine.
 const crypto = require('crypto');
 const upstream = require('../upstream');
 const { json, error, readBody, readJson, clientGone } = require('../http');
@@ -24,7 +24,7 @@ function register(router) {
     const mp = multipart({ model: upstream.resolveModel('whisper').target, response_format: 'json' }, { name: `audio.${ext}`, type, data: audio });
     let up;
     try { up = await upstream.sendRaw('/v1/audio/transcriptions', 'whisper', mp.body, mp.type, clientGone(req, res), { userId: req.user.userId }); } catch (e) {
-      return error(res, e.status || 502, e.status === 503 ? 'Voice input needs the home PC with the whisper model installed.' : e.message, e.type || 'upstream_error');
+      return error(res, e.status || 502, e.status === 503 ? 'Voice input needs a Teknik Engine with the whisper model installed.' : e.message, e.type || 'upstream_error');
     }
     const out = (await collect(up.body)).toString('utf8');
     if (up.status >= 400) return error(res, 502, `speech server error: ${out.slice(0, 300)}`, 'upstream_error');
@@ -38,7 +38,7 @@ function register(router) {
     if (!text) return error(res, 400, 'text required', 'invalid_request');
     let up;
     try { up = await upstream.send('/v1/audio/speech', { model: 'tts', input: text, voice: b.voice || 'af_heart', response_format: 'mp3' }, clientGone(req, res), { userId: req.user.userId }); } catch (e) {
-      return error(res, e.status || 502, e.status === 503 ? 'Voice output needs the home PC with the tts model installed.' : e.message, e.type || 'upstream_error');
+      return error(res, e.status || 502, e.status === 503 ? 'Voice output needs a Teknik Engine with the tts model installed.' : e.message, e.type || 'upstream_error');
     }
     const audio = await collect(up.body);
     if (up.status >= 400) return error(res, 502, `speech server error: ${audio.toString('utf8').slice(0, 300)}`, 'upstream_error');

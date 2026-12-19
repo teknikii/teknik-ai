@@ -269,6 +269,8 @@ async function handle(req, res) {
     return res.end();
   }
   if (/^\/workbox-[\w-]+\.js$/.test(p)) return text(res, 200, '', 'text/javascript; charset=utf-8', 'no-cache');
+  // /tools/chat was the old name of the Teknik app's page (before "Teknik Chat" became just "Teknik").
+  if (p === '/tools/chat') { res.writeHead(301, { location: '/tools/teknik' }); return res.end(); }
   const tool = p.match(/^\/tools\/([a-z]+)$/);
   if (tool) { const html = pages.toolPage(tool[1]); return html ? send(res, 200, html) : notFound(res); }
   if (p === '/code' || p.startsWith('/code/')) {

@@ -18,7 +18,7 @@ From `docs/PLAN.md` (phase 6, principles 1 to 6):
 | R1 | From scratch, MIT | Permissive dependencies only |
 | R2 | Windows, macOS, Linux; built in our CI | Same pipeline as `.github/workflows/apps.yml` |
 | R3 | AI panel on the **shared provider layer** (`packages/providers`, phase 1) | Works with a Teknik Core *or* the user's own AI (any OpenAI-compatible endpoint, Anthropic, local models) |
-| R4 | Uses Core tools, memory and history when connected | Conversations with `source: "editor"` show in the Teknik App |
+| R4 | Uses Core tools, memory and history when connected | Conversations with `source: "editor"` show in Teknik (the app) |
 | R5 | AI edits shown as **inline diffs** the user accepts or rejects per change | Never write silently |
 | R6 | Language intelligence via **LSP**: completion, hover, diagnostics, go to definition, rename, format | Any language server the user has installed |
 | R7 | Integrated **terminal** (real PTY) | Shell, test runs |

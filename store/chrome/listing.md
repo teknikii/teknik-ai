@@ -54,7 +54,7 @@ Teknik for Chrome lets the user chat with an AI model of their choice in the sid
 - `contextMenus`: adds two right-click items, "Ask Teknik about selection" and "Summarize this page", that open the side panel with that request.
 - `activeTab`: reads the current tab's title, address, selected text and visible text, or captures a screenshot, only when the user clicks "Use this page", "Screenshot" or a right-click item.
 - `scripting`: runs a small function in the current tab, at the user's request, to collect its title, URL, selection and visible text for the question.
-- Host permission `https://ai.teknik.sh/*`: the default Teknik Core address the side panel talks to. (See the note at the end.)
+- No fixed host permissions. When the user saves a Teknik Core address or an AI provider address in settings, the extension asks for access to that one site (`optional_host_permissions`) and talks only to it.
 - Optional host permission `<all_urls>`: requested at runtime, the first time the user turns on page reading or screenshots, or saves a Core or AI provider at another address, so the extension can read pages on any site the user chooses and reach the address they configured. Never used in the background.
 
 **Remote code**: No, I am not using remote code. All JavaScript is packaged in the extension (including vendored marked and DOMPurify).
@@ -70,6 +70,3 @@ Teknik for Chrome lets the user chat with an AI model of their choice in the sid
 
 ## Distribution tab
 Visibility: Public. Regions: all.
-
-## Note before publishing
-The manifest's fixed host permission `https://ai.teknik.sh/*` points at the maintainer's private Core, which the public cannot use. Consider replacing it with only the optional `<all_urls>` permission (requested when the user saves their Core address) before the first public upload, so reviewers see no host access to a private service.

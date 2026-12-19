@@ -1,5 +1,5 @@
 'use strict';
-// Teknik Code (terminal) support: OpenCode sessions mirrored into Core conversations.
+// Teknik Code CLI support: OpenCode sessions mirrored into Core conversations.
 //   PUT  /api/conversations/external/:external_id   find, link (conversation_id) or create the conversation for a terminal session
 //   GET  /api/conversations/external/:external_id   look it up (?messages=1 adds user/assistant messages with their external_id)
 //   POST /api/conversations/:id/import              save finished messages without calling the model (idempotent)
@@ -73,7 +73,7 @@ async function putExternal(req, res, { external_id: ext }) {
   try {
     const r = await db.query(
       `INSERT INTO conversations (user_id, title, model, source, external_id) VALUES ($1, $2, $3, 'cli', $4) RETURNING ${COLS}`,
-      [req.user.userId, b.title ? String(b.title).slice(0, 200) : null, String(b.model || 'teknik-code').slice(0, 100), ext]);
+      [req.user.userId, b.title ? String(b.title).slice(0, 200) : null, String(b.model || 'coder').slice(0, 100), ext]);
     return json(res, 201, r.rows[0]);
   } catch (e) {
     if (e.code === '23505') return json(res, 200, await byExternal(req.user, ext)); // created by a parallel call

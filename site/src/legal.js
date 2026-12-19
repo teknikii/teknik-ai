@@ -15,7 +15,7 @@ function index() {
   const body = `<article class="prose">
 ${nav}
 <h1>Legal</h1>
-<p>Teknik is a set of open-source tools under the MIT license. These pages cover Teknik's own products: teknik.sh, Teknik Chat at chat.teknik.sh, Teknik for Chrome and Firefox, and the Teknik apps for Windows, macOS, Linux and Android.</p>
+<p>Teknik is a set of open-source tools under the MIT license. These pages cover Teknik's own products: teknik.sh, Teknik on the web at chat.teknik.sh, Teknik for Chrome and Firefox, and the Teknik apps for Windows, macOS, Linux and Android.</p>
 <ul>
 <li><a href="/legal/privacy">Privacy policy</a>: what data each part of Teknik handles, and where it goes.</li>
 <li><a href="/legal/terms">Terms of use</a>: the rules for using teknik.sh and the Teknik software.</li>
@@ -37,7 +37,7 @@ ${updated}
 <ul>
 <li>We do not sell data, show ads, or use analytics or tracking scripts in any Teknik product.</li>
 <li>teknik.sh has no accounts and does not store anything about you beyond standard web server logs.</li>
-<li>Teknik Chat and the browser extension keep your chats and keys on your own device.</li>
+<li>Teknik on the web and the browser extension keep your chats and keys on your own device.</li>
 <li>When you use an AI provider (OpenAI, Anthropic, OpenRouter and others) or a Teknik Core, your messages go to that service under its own privacy policy.</li>
 </ul>
 
@@ -45,8 +45,8 @@ ${updated}
 <p>The website, including the code browser and download pages, has no sign-up and sets no tracking cookies. Like almost every website, our web server keeps a log of requests: the IP address, time, page requested, referring page and browser name. These logs are used only to keep the site running and secure, are kept for about 14 days, and are then deleted. teknik.sh is served through Cloudflare, which processes requests under <a href="https://www.cloudflare.com/privacypolicy/">its own privacy policy</a>.</p>
 <p>Download links on teknik.sh/download redirect to the files on GitHub, so GitHub sees the download request under <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">its privacy statement</a>.</p>
 
-<h2 id="chat">Teknik Chat (chat.teknik.sh)</h2>
-<p>Teknik Chat runs entirely in your browser. Your provider settings and API keys are stored in your browser's local storage, and your chats, memories and attached images are stored in your browser's IndexedDB. They never reach teknik.sh.</p>
+<h2 id="chat">Teknik on the web (chat.teknik.sh)</h2>
+<p>Teknik on the web runs entirely in your browser. Your provider settings and API keys are stored in your browser's local storage, and your chats, memories and attached images are stored in your browser's IndexedDB. They never reach teknik.sh.</p>
 <p>When you send a message, your browser sends it directly to the provider or local AI server you configured (for example OpenAI, Anthropic, or Ollama on your own computer). That provider's privacy policy applies to what you send. You can export or delete all your chat data from Settings at any time; clearing your browser's site data for chat.teknik.sh deletes it too. The web server that delivers the app's files keeps the same short request logs as teknik.sh.</p>
 
 <h2 id="extension">Teknik for Chrome and Firefox</h2>
@@ -77,7 +77,7 @@ function terms() {
 ${nav}
 <h1>Terms of use</h1>
 ${updated}
-<p>These terms cover teknik.sh and the Teknik software (Teknik Chat, Teknik Core, Teknik for Chrome and Firefox, the Teknik apps and Teknik Code). By using them you agree to these terms.</p>
+<p>These terms cover teknik.sh and the Teknik software (Teknik on the web and the Teknik apps, Teknik Core, Teknik Engine, Teknik for Chrome and Firefox, Teknik Code and Teknik Code CLI). By using them you agree to these terms.</p>
 
 <h2 id="license">Open-source license</h2>
 <p>The Teknik software is free and open source under the <a href="/code/docs/blob/main/LICENSE">MIT license</a>. You may use, copy, modify and distribute it, including commercially, as long as you keep the license notice. Where these terms and the MIT license differ about the software itself, the MIT license wins.</p>

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Teknik Code installer: the terminal coding agent (OpenCode) wired to Teknik Core.
+# Teknik Code CLI installer: the terminal coding agent (OpenCode) wired to Teknik Core.
 #
 #   curl -fsSL __TEKNIK_CORE_URL__/install/code.sh | bash
 #   curl -fsSL __TEKNIK_CORE_URL__/install/code.sh | bash -s -- --key tk_xxx
@@ -66,7 +66,7 @@ OPENCODE="$HOME/.opencode/bin/opencode"
 # ---------- 3. Teknik plugin (OpenCode's own plugin installer) ----------
 say "Installing the Teknik plugin for OpenCode"
 PLUGIN_OK=1
-"$OPENCODE" plugin add "$PLUGIN_SPEC" || { PLUGIN_OK=0; warn "Could not install the Teknik plugin; Teknik Code still works, without shared history and Teknik tools. Rerun this later."; }
+"$OPENCODE" plugin add "$PLUGIN_SPEC" || { PLUGIN_OK=0; warn "Could not install the Teknik plugin; Teknik Code CLI still works, without shared history and Teknik tools. Rerun this later."; }
 
 # ---------- 4. provider + plugin config ----------
 say "Adding the Teknik provider to $OC_CFG"
@@ -77,13 +77,13 @@ PROVIDER_JSON=$(cat <<EOF
   "package": "@opencode/ai/providers/openai-compatible",
   "settings": { "baseURL": "$CORE_URL/v1", "apiKey": "{file:~/.config/teknik/code.key}", "headerTimeout": 600000 },
   "models": {
-    "teknik-code": { "name": "Teknik Code (Qwen3 Coder 30B, home PC)",
+    "coder": { "name": "Coder (coding model)",
       "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
       "limit": { "context": 65536, "output": 16384 } },
-    "teknik": { "name": "Teknik (Qwen3 VL 30B, sees images)",
+    "main": { "name": "Main (everyday model, sees images)",
       "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] },
       "limit": { "context": 32768, "output": 8192 } },
-    "teknik-fast": { "name": "Teknik Fast (gpt-oss 20B)",
+    "quick": { "name": "Quick (fast replies)",
       "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
       "limit": { "context": 32768, "output": 8192 } }
   }
@@ -112,7 +112,7 @@ if (fs.existsSync(file)) {
 cfg.$schema = cfg.$schema || 'https://opencode.ai/config.json';
 cfg.providers = cfg.providers || {};
 cfg.providers.teknik = JSON.parse(providerJson);
-if (!cfg.model || String(cfg.model).startsWith('teknik/')) cfg.model = 'teknik/teknik-code';
+if (!cfg.model || String(cfg.model).startsWith('teknik/')) cfg.model = 'teknik/coder'; // old ids (teknik-code, ...) still work in Core
 // One Teknik plugin entry with this core's address (replaces the bare entry `plugin add` writes).
 const isTeknik = (p) => { const spec = typeof p === 'string' ? p : p && p.package; return spec === pluginSpec || /opencode-plugin/.test(String(spec)) && /teknik/.test(String(spec)); };
 cfg.plugins = (Array.isArray(cfg.plugins) ? cfg.plugins : []).filter((p) => !isTeknik(p));
@@ -128,14 +128,14 @@ else
   if [ -f "$OC_CFG" ]; then cp "$OC_CFG" "$OC_CFG.bak-teknik"; warn "Node.js not found: replaced $OC_CFG (old one saved as $OC_CFG.bak-teknik)."; fi
   PLUGINS_JSON=""
   [ "$PLUGIN_OK" = 1 ] && PLUGINS_JSON=$(printf ',\n  "plugins": [ { "package": "%s", "options": { "core": "%s", "keyEnv": "TEKNIK_API_KEY" } } ]' "$PLUGIN_SPEC" "$CORE_URL")
-  printf '{\n  "$schema": "https://opencode.ai/config.json",\n  "model": "teknik/teknik-code",\n  "providers": { "teknik": %s }%s\n}\n' "$PROVIDER_JSON" "$PLUGINS_JSON" > "$OC_CFG"
+  printf '{\n  "$schema": "https://opencode.ai/config.json",\n  "model": "teknik/coder",\n  "providers": { "teknik": %s }%s\n}\n' "$PROVIDER_JSON" "$PLUGINS_JSON" > "$OC_CFG"
 fi
 
 # ---------- 5. teknik-code command ----------
 say "Adding the teknik-code command"
 cat > "$BIN_DIR/teknik-code" <<EOF
 #!/usr/bin/env bash
-# Teknik Code: OpenCode using Teknik Core ($CORE_URL). Key lives in $ENV_FILE.
+# Teknik Code CLI: OpenCode using Teknik Core ($CORE_URL). Key lives in $ENV_FILE.
 #   teknik-code                              start in the current folder
 #   teknik-code --continue <conversation id> pick up a conversation from the Teknik app (id from its address bar)
 # Every other option is passed to OpenCode as is.
@@ -156,6 +156,6 @@ case ":$PATH:" in *":$BIN_DIR:"*) ;; *) warn "$BIN_DIR is not on your PATH. Add 
 cat <<EOF
 Start it in any project folder:   teknik-code
 Continue an app conversation:     teknik-code --continue <conversation id>
-Models: teknik/teknik-code (default), teknik/teknik, teknik/teknik-fast  (switch with /models)
-The model runs on your home PC, so that PC must be on and connected.
+Models: teknik/coder (default), teknik/main, teknik/quick  (switch with /models)
+The models run on your Teknik Engine (or a provider set up in your Core), so that must be online.
 EOF

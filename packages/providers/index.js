@@ -1,4 +1,4 @@
-// @teknik/providers: the ONE provider layer shared by the Teknik App, Teknik for Chrome and Teknik Core.
+// @teknik/providers: the ONE provider layer shared by Teknik (the app), Teknik for Chrome and Teknik Core.
 // No dependencies. Runs in browsers, MV3 extension pages and Node 18+ (global fetch, TextDecoder).
 //
 // Message format used everywhere in Teknik (OpenAI-like, with parsed tool arguments):

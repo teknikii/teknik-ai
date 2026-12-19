@@ -1,5 +1,5 @@
 'use strict';
-// Node hub: compute nodes (the home PC) dial OUT to the core over a WebSocket,
+// Node hub: Teknik Engines (computers that run models; "nodes" in the protocol) dial OUT to the core over a WebSocket,
 // so the PC never needs an open port. The core sends HTTP-like requests down the
 // socket and the node streams the answer from its local llama-swap back up.
 //
@@ -88,9 +88,9 @@ function dropNode(node, why) {
     if (f.headPending) f.reject(err); else f.queue.fail(err);
     node.inflight.delete(id);
   }
-  for (const sid of node.mcp) { const fn = mcpListeners.get(sid); if (fn) fn({ t: 'mcp_exit', id: sid, code: null, error: `the PC ${why}` }); }
+  for (const sid of node.mcp) { const fn = mcpListeners.get(sid); if (fn) fn({ t: 'mcp_exit', id: sid, code: null, error: `the Engine ${why}` }); }
   node.mcp.clear();
-  for (const [id, t] of node.tools) { clearTimeout(t.timer); t.resolve({ ok: false, result: '', error: `the PC ${why} before the tool finished` }); node.tools.delete(id); }
+  for (const [id, t] of node.tools) { clearTimeout(t.timer); t.resolve({ ok: false, result: '', error: `the Engine ${why} before the tool finished` }); node.tools.delete(id); }
   console.log(`[nodes] ${node.name} ${why}`);
 }
 
@@ -183,7 +183,7 @@ function tool(node, name, args, timeoutS = 120) {
   const id = crypto.randomUUID();
   const limit = (Math.min(Math.max(Number(timeoutS) || 120, 1), 600) + 10) * 1000;
   return new Promise((resolve) => {
-    const timer = setTimeout(() => { node.tools.delete(id); resolve({ ok: false, result: '', error: `the PC did not finish ${name} in time` }); }, limit);
+    const timer = setTimeout(() => { node.tools.delete(id); resolve({ ok: false, result: '', error: `the Engine did not finish ${name} in time` }); }, limit);
     node.tools.set(id, { resolve, timer });
     send(node, { t: 'tool', id, name, args });
   });

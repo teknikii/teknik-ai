@@ -139,7 +139,7 @@ async function memberThread(userId, member) {
   const r = await db.query('SELECT * FROM conversations WHERE crew_id = $1 AND user_id = $2 ORDER BY created_at LIMIT 1', [member.id, userId]);
   if (r.rowCount) return r.rows[0];
   const c = await db.query(`INSERT INTO conversations (user_id, title, model, source, crew_id) VALUES ($1, $2, $3, 'crew', $4) RETURNING *`,
-    [userId, member.name, member.model || 'teknik', member.id]);
+    [userId, member.name, member.model || 'main', member.id]);
   return c.rows[0];
 }
 
@@ -316,7 +316,7 @@ async function runMember({ user, member, conv, emit = () => {}, signal, allowApp
   await setStatus(member.id, 'working');
   try {
     return await agent.runTurn({
-      user, conv: convObj, model: model || member.model || s.default_model || conv.model || 'teknik', emit, signal, allowApprovals, onStart,
+      user, conv: convObj, model: model || member.model || s.default_model || conv.model || 'main', emit, signal, allowApprovals, onStart,
       extraTools: crewTools({ user, member, hops, chain: [...chain, String(member.id)], crewmates }),
       toolFilter: ok, approvalPolicy, onApprovalResult, speakerId: member.id,
     });
@@ -355,7 +355,7 @@ async function route(user, members, text) {
   const list = enabled.map((x) => `- ${x.name}: ${x.role || 'crew member'}`).join('\n');
   try {
     const up = await upstream.send('/v1/chat/completions', {
-      model: s.default_model || 'teknik', stream: false, max_tokens: 20, temperature: 0,
+      model: s.default_model || 'main', stream: false, max_tokens: 20, temperature: 0,
       messages: [
         { role: 'system', content: `Pick who on the crew should answer the owner's message. Crew:\n${list}\nReply with only the name of the one best member (or two names separated by a comma if it truly needs both). No other words.` },
         { role: 'user', content: String(text).slice(0, 2000) },

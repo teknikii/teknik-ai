@@ -3,8 +3,8 @@
   "projects": [
     {
       "slug": "core",
-      "name": "Core",
-      "description": "The server every Teknik app talks to: accounts, history, model routing, tools with approvals, providers, MCP, plugins, schedules.",
+      "name": "Teknik Core",
+      "description": "The brain every Teknik app talks to, on your computer or a server: accounts, history, model routing, tools with approvals, providers, MCP, plugins, Crew, schedules.",
       "roots": [
         "core",
         "migrations",
@@ -18,8 +18,8 @@
     },
     {
       "slug": "app",
-      "name": "App",
-      "description": "Teknik Chat: the web app and installable PWA. Connects to a Core or runs in the browser with your own AI.",
+      "name": "Teknik (the app)",
+      "description": "Teknik, the app you open: web app and installable PWA. Connects to a Teknik Core or runs in the browser with your own AI (chat.teknik.sh).",
       "roots": [
         "app"
       ],
@@ -44,8 +44,8 @@
     },
     {
       "slug": "home-pc",
-      "name": "Home PC",
-      "description": "teknik-node and the installers that turn a home PC with a GPU into a node for your Core: models, voice, images, sandboxed tools.",
+      "name": "Teknik Engine",
+      "description": "The Teknik Engine (node/teknik-engine.js) and the Linux installers that turn a computer with a GPU into the Engine for your Core: models, voice, images, sandboxed tools.",
       "roots": [
         "node",
         "home-pc"
@@ -56,8 +56,8 @@
     },
     {
       "slug": "core-app",
-      "name": "Teknik Core desktop",
-      "description": "The tray app that runs Teknik Core and your local models on your own computer: start, stop, model catalog, pairing.",
+      "name": "Teknik Core for your computer",
+      "description": "Teknik Core for your computer: the tray app that runs Teknik Core and its Teknik Engine on your own computer. Start, stop, model catalog, pairing.",
       "roots": [
         "core-app"
       ],
@@ -71,7 +71,7 @@
     {
       "slug": "desktop",
       "name": "Desktop and Android apps",
-      "description": "Tauri 2 shell that ships the App for Windows, macOS, Linux and Android.",
+      "description": "Tauri 2 shell that ships Teknik (the app) for Windows, macOS, Linux and Android.",
       "roots": [
         "desktop"
       ],
@@ -96,8 +96,8 @@
     },
     {
       "slug": "code-cli",
-      "name": "Teknik Code terminal",
-      "description": "OpenCode plugin that mirrors terminal sessions into your Core and brings its memory and tools to the terminal.",
+      "name": "Teknik Code CLI",
+      "description": "Teknik Code CLI: an OpenCode plugin that mirrors terminal sessions into your Core and brings its memory and tools to the terminal.",
       "roots": [
         "packages/opencode-plugin"
       ],
@@ -128,7 +128,7 @@
     {
       "slug": "self-host",
       "name": "Self-host",
-      "description": "One command to run your own Teknik Core with Docker: compose file, image, installer and deploy configs.",
+      "description": "Teknik Core for servers: one command to run it with Docker. Compose file, image, installer and deploy configs.",
       "roots": [
         "Dockerfile",
         "docker-compose.yml",

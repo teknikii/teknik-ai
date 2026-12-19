@@ -48,7 +48,7 @@ function createMockCore() {
       return json(res, 200, {
         version: '0.2.0', default_model: 'teknik',
         nodes: [{ name: 'home-pc', version: '0.2.0', models: ['main', 'fast'], capabilities: { tools: ['pc_shell'], workspace: '/home/u/TeknikWork', sandbox: 'bwrap' }, connected_at: new Date().toISOString(), busy: 0 }],
-        models: [{ id: 'teknik', available: true }, { id: 'teknik-code', available: false }, { id: 'teknik-fast', available: true }],
+        models: [{ id: 'main', label: 'Main', available: true }, { id: 'coder', label: 'Coder', available: false }, { id: 'quick', label: 'Quick', available: true }],
         features: { voice_in: false, voice_out: false, images: false, pc_tools: true, web_search: true },
       });
     }

@@ -70,7 +70,7 @@ opposite: one repo, one API, one install, one set of apps that share history, me
 |---|---|---|
 | https://teknik.sh | Public site: home, tools, docs, download, cloud teaser, code browser | `teknik-site.service`, `127.0.0.1:3410`, code in `site/` |
 | https://teknik.sh/code | GitHub-style browser of our repos (tree, blob, raw, commits, diffs, ZIP) | same, reads bare mirrors in `site/data/repos/` |
-| https://chat.teknik.sh | Public Teknik Chat, browser-only "your own AI" mode | nginx static from `app/`, no backend |
+| https://chat.teknik.sh | Teknik on the web (public), browser-only "your own AI" mode | nginx static from `app/`, no backend |
 | https://ai.teknik.sh | Owner's private Teknik Core + web app (login) | `teknik-ai.service`, `127.0.0.1:3420`, code in `core/` + `app/` |
 | (internal) | SearXNG for the web_search tool | Docker `teknik-searxng`, `127.0.0.1:8888` |
 
@@ -82,9 +82,9 @@ Ryzen 5800X3D, 64 GB RAM, Linux) has **not been connected yet**.
 | Path | Component | State |
 |---|---|---|
 | `core/` | Teknik Core: auth (keys, sessions), model router, node hub, conversations, tool loop with approvals, files, memory, settings, schedules, voice, static app | Live, tested |
-| `app/` | Teknik App: web/PWA chat, Core mode + local "own AI" mode | Live (ai.teknik.sh, chat.teknik.sh) |
+| `app/` | Teknik (the app): web/PWA, Core mode + local "own AI" mode | Live (ai.teknik.sh, chat.teknik.sh) |
 | `extension/` | Teknik for Chrome: side panel, page context, screenshots, approvals, Core or own-AI mode | Built, zip at `/install/teknik-chrome.zip` |
-| `node/` | teknik-node: runs on the PC, dials out to Core, proxies models, runs PC tools in bubblewrap | Tested here, not yet on the real PC |
+| `node/` | Teknik Engine (`teknik-engine.js`; `teknik-node.js` alias): runs on a computer with a GPU, dials out to Core, proxies models, runs computer tools in bubblewrap | Tested here, not yet on the real PC |
 | `home-pc/` | `install.sh` (llama.cpp Vulkan, llama-swap, models, voice, images, services), `code.sh` (Teknik Code CLI = OpenCode configured for Teknik), `teknik-tts.js` | Never run on x86_64 yet |
 | `desktop/` | Tauri 2 wrapper for Windows, macOS, Linux, Android + `.github/workflows/apps.yml` | First CI run 2026-12-18: all 4 built (Windows needed one re-run after a GitHub download blip while bundling NSIS) |
 | `site/` | teknik.sh site + code browser + nginx block + sync cron | Live |
@@ -96,13 +96,13 @@ Ryzen 5800X3D, 64 GB RAM, Linux) has **not been connected yet**.
 | `docs/contracts.md` | The API and node protocol contract | Source of truth |
 | `test/` | 8 test files, 60 tests, run with `npm test` (one file at a time) | All pass |
 
-### 3.3 Models (home PC, via llama-swap)
+### 3.3 Models (Teknik Engine, via llama-swap)
 
-| Alias | llama-swap name | Model | Notes |
+| Role (old alias) | llama-swap name | Model | Notes |
 |---|---|---|---|
-| `teknik` | `main` | Qwen3-VL-30B-A3B-Instruct Q4_K_M + mmproj F16 | vision, `--n-cpu-moe 18`, 32k ctx, q8 KV |
-| `teknik-code` | `coder` | Qwen3-Coder-30B-A3B-Instruct Q4_K_M | `--n-cpu-moe 20`, 64k ctx |
-| `teknik-fast` | `fast` | gpt-oss-20b MXFP4 | fully on GPU |
+| `main` (`teknik`) | `main` | Qwen3-VL-30B-A3B-Instruct Q4_K_M + mmproj F16 | vision, `--n-cpu-moe 18`, 32k ctx, q8 KV |
+| `coder` (`teknik-code`) | `coder` | Qwen3-Coder-30B-A3B-Instruct Q4_K_M | `--n-cpu-moe 20`, 64k ctx |
+| `quick` (`teknik-fast`) | `fast` | gpt-oss-20b MXFP4 | fully on GPU |
 | (service) | `whisper` | whisper.cpp large-v3-turbo q5_0, CPU | speech to text |
 | (service) | `tts` | Kokoro-82M via `teknik-tts.js`, CPU | text to speech |
 | (service) | `image` | stable-diffusion.cpp, Z-Image Turbo Q4_K, Vulkan | image generation |
@@ -112,7 +112,7 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
 ### 3.4 Infrastructure facts
 
 - **Database:** Postgres 16 db `teknik_ai` (role `teknik_ai`); tests use `teknik_ai_test` (wiped every run).
-- **Secrets:** `.env` (DB URL, port) and `secrets/keys.env` (node token, API key, web password), both gitignored, mode 600.
+- **Secrets:** `.env` (DB URL, port) and `secrets/keys.env` (Engine token `NODE_TOKEN_HOME_PC`, API key, web password), both gitignored, mode 600.
   Never print or commit them. Create keys with `node bin/teknik.js key create <name>`.
 - **nginx:** `/etc/nginx/sites-available/{ai.teknik.sh,chat.teknik.sh,teknik.sh}`; copies in `deploy/` and `site/deploy/`.
   TLS by certbot (ai, chat) and `/srv/teknik/server/ssl` (teknik.sh, behind Cloudflare).
@@ -156,10 +156,10 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
 Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one ecosystem" foundation and come first.
 
 ### Phase 0: Bring up the owner's home PC (owner + Claude)
-- Owner runs `curl -fsSL https://ai.teknik.sh/install/node.sh | bash -s -- --all --token <node token>`.
+- Owner installs Teknik Core for your computer (Engine-only mode, paired with a code) or runs `curl -fsSL https://ai.teknik.sh/install/engine.sh | bash -s -- --all --token <engine token>`.
 - Fix installer issues found on the real machine; record measured VRAM and tokens/sec per model in this file.
 - Owner installs Teknik Code CLI: `curl -fsSL https://ai.teknik.sh/install/code.sh | bash`.
-- **Done when:** ai.teknik.sh shows "home-pc online", chat, vision, Cowork, voice and image all work end to end.
+- **Done when:** ai.teknik.sh shows "Engine online: home-pc", chat, vision, Hands-on mode, voice and image all work end to end.
 
 ### Phase 1: One shared provider layer (fixes G6) [DONE 2026-12-18]
 - New `packages/providers/`: a dependency-free ES module that streams chat from OpenAI-compatible and Anthropic
@@ -175,7 +175,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Router order: connected nodes, then configured providers; aliases (`teknik`, `teknik-code`, `teknik-fast`) can map to
   any provider's model. Anthropic supported through the shared layer (tool calls translated both ways).
 - App Settings UI for providers in Core mode.
-- **Done when:** a Core with no PC and only an OpenRouter or Anthropic key runs chat, tools, schedules and Cowork-less flows.
+- **Done when:** a Core with no PC and only an OpenRouter or Anthropic key runs chat, tools, schedules and flows without Hands-on mode.
 
 ### Phase 3: One-command self-host (fixes G8, G9) [DONE 2026-12-18]
 - `docker-compose.yml` at the repo root: core, postgres, searxng, optional caddy for TLS; volumes for data and files.
@@ -256,7 +256,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 ## 7. Owner checklist (full list: docs/OWNER-TODO.md)
 
 - [ ] Run the PC installer (phase 0 command above). Paste any error to Claude.
-- [ ] Open https://ai.teknik.sh and confirm "home-pc online".
+- [ ] Open https://ai.teknik.sh and confirm "Engine online: home-pc".
 - [ ] Install Teknik Code CLI and try `teknik-code`.
 - [ ] Load the Chrome extension from `/install/teknik-chrome.zip` (Developer mode, Load unpacked).
 - [ ] Install the web app on the phone (Share, Add to Home Screen).
@@ -264,10 +264,12 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 
 ## 8. Glossary
 
-- **Core:** the server every Teknik app talks to (history, tools, routing). Self-hostable.
-- **Node:** a computer with models (the home PC) connected to a Core by `teknik-node`.
+- **Teknik Core:** the brain every Teknik app talks to (history, Crew, tools, routing), wherever it runs: Teknik Core for your computer (tray app) or Teknik Core for servers (Docker/script).
+- **Teknik:** the app you open (web at chat.teknik.sh or a Core's address, desktop, Android).
+- **Teknik Engine:** a computer with models connected to a Core (`node/teknik-engine.js`; "node" in the protocol, old name teknik-node). Built into Teknik Core for your computer.
+- **Model roles:** Main, Coder, Quick (ids `main`, `coder`, `quick`; old ids `teknik`, `teknik-code`, `teknik-fast` still work).
 - **Local mode / own AI:** an app talking straight to a provider with no Core (chat.teknik.sh).
-- **Cowork:** chat mode where the AI can use PC tools inside `~/TeknikWork`, with approval.
+- **Hands-on mode** (API value `cowork`): the AI can use computer tools inside `~/TeknikWork` on the Engine's computer, with approval. Compact UI says just "Hands-on".
 
 ## 9. Reference projects (in `/srv/apps/teknik-ai-refs/`)
 

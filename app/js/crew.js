@@ -9,7 +9,7 @@ const STATUS = { idle: 'Ready', working: 'Working', waiting: 'Waiting on you' };
 const KNOWN_TOOLS = [
   ['web_search', 'Web search'], ['fetch_url', 'Read web pages'], ['remember', 'Save to shared memory'], ['recall', 'Search shared memory'],
   ['generate_image', 'Create images'], ['mail_*', 'Email (when connected)'], ['cal_*', 'Calendar (when connected)'],
-  ['pc_shell', 'Run commands on your PC'], ['pc_read_file', 'Read PC files'], ['pc_write_file', 'Write PC files'], ['pc_list_dir', 'List PC folders'],
+  ['pc_shell', 'Run commands on your computer'], ['pc_read_file', 'Read files on your computer'], ['pc_write_file', 'Write files on your computer'], ['pc_list_dir', 'List folders on your computer'],
 ];
 const coarse = matchMedia('(pointer: coarse)').matches;
 const fmtWhen = (s) => { const d = new Date(s); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };

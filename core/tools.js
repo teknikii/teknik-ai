@@ -1,5 +1,5 @@
 'use strict';
-// Tools the model can call. Some run in the core, some on the home PC (via teknik-node).
+// Tools the model can call. Some run in the core, some on the owner's computer (via its Teknik Engine).
 const db = require('./db');
 const nodes = require('./nodes');
 const files = require('./files');
@@ -22,13 +22,13 @@ const DEFS = {
     parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } },
   generate_image: { description: 'Create an image from a text description. The image is shown to the owner automatically.',
     parameters: { type: 'object', properties: { prompt: { type: 'string' }, size: { type: 'string', description: 'e.g. 1024x1024' } }, required: ['prompt'] } },
-  pc_shell: { description: "Run a bash command on the owner's home PC, in the Teknik workspace folder. The owner approves each command unless they turned on auto-approve.",
+  pc_shell: { description: "Run a bash command on the owner's computer (through their Teknik Engine), in the Teknik workspace folder. The owner approves each command unless they turned on auto-approve.",
     parameters: { type: 'object', properties: { command: { type: 'string' }, timeout_s: { type: 'number' } }, required: ['command'] } },
-  pc_read_file: { description: 'Read a text file from the workspace on the home PC (path relative to the workspace).',
+  pc_read_file: { description: "Read a text file from the workspace on the owner's computer (path relative to the workspace).",
     parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } },
-  pc_write_file: { description: 'Write a text file in the workspace on the home PC (creates folders). Overwrites existing files.',
+  pc_write_file: { description: "Write a text file in the workspace on the owner's computer (creates folders). Overwrites existing files.",
     parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } },
-  pc_list_dir: { description: 'List a folder in the workspace on the home PC.',
+  pc_list_dir: { description: "List a folder in the workspace on the owner's computer.",
     parameters: { type: 'object', properties: { path: { type: 'string' } } } },
 };
 
@@ -46,7 +46,7 @@ function availability() {
   };
 }
 
-function defaultTools(mode) { return mode === 'cowork' ? [...CHAT_TOOLS, ...PC_TOOLS] : [...CHAT_TOOLS]; }
+function defaultTools(mode) { return (mode === 'cowork' || mode === 'hands-on') ? [...CHAT_TOOLS, ...PC_TOOLS] : [...CHAT_TOOLS]; }
 
 // OpenAI `tools` array for the enabled + currently available tools.
 function schemaFor(enabled) {
@@ -103,7 +103,7 @@ async function run(name, args, ctx) {
       default: {
         if (!PC_TOOLS.includes(name)) return { ok: false, result: `unknown tool ${name}` };
         const node = nodes.pickToolNode(name);
-        if (!node) return { ok: false, result: 'The home PC is offline, so PC tools are unavailable.' };
+        if (!node) return { ok: false, result: 'Your Teknik Engine is offline (or has computer tools turned off), so these tools are unavailable.' };
         const r = await nodes.tool(node, name, args, args.timeout_s);
         return { ok: r.ok, result: r.ok ? r.result : `${r.error || 'failed'}${r.result ? `\n${r.result}` : ''}` };
       }

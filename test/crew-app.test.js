@@ -117,7 +117,7 @@ test('hire, chat, approve from the card and the board, crew room, routines, phon
   await page.fill('.crew-input', '#shell ls -la');
   await page.keyboard.press('Enter');
   await page.waitForSelector('.tool-approve button:has-text("Always allow")');
-  assert.match(await page.locator('.tool-approve p').innerText(), /^Rio wants to run this command on your PC\./);
+  assert.match(await page.locator('.tool-approve p').innerText(), /^Rio wants to run this command on your computer\./);
   await shot(page, 'desktop-approval-card');
   await page.click('.tool-approve button:has-text("Allow")');
   await page.waitForSelector('.msg-assistant .turn:has-text("Done. The command finished")');
@@ -128,7 +128,7 @@ test('hire, chat, approve from the card and the board, crew room, routines, phon
   const b = await ctx.newPage();
   await b.goto(base + '/crew/tasks');
   await b.waitForSelector('.crew-task.approval');
-  assert.match(await b.locator('.crew-task.approval').first().innerText(), /Rio wants to run this command on your PC/);
+  assert.match(await b.locator('.crew-task.approval').first().innerText(), /Rio wants to run this command on your computer/);
   await b.screenshot(SHOTS ? { path: path.join(SHOTS, 'desktop-task-board.png') } : undefined);
   await b.click('.crew-task.approval button:has-text("Always allow")');
   await page.waitForSelector('.msg-assistant .turn:has-text("Done. The command finished") >> nth=1');

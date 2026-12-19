@@ -62,7 +62,7 @@ export async function toolsPanel(ctx) {
       el('div', { class: 'tp-head' },
         el('div', { class: 'row-main' },
           el('b', { text: s.name }),
-          el('small', { text: `${s.transport === 'http' ? 'Remote (HTTP)' : 'On your PC (stdio)'}: ${where}` })),
+          el('small', { text: `${s.transport === 'http' ? 'Remote (HTTP)' : 'On your Engine (stdio)'}: ${where}` })),
         toggle(s.enabled, async (on, input) => { try { await api.patch(`/api/mcp/servers/${s.id}`, { enabled: on }); } catch (e) { input.checked = !on; toast(e.message, 'error'); } }, `Enable ${s.name}`),
         refresh, del),
       s.plugin_id ? el('p', { class: 'muted small', text: 'Added by a plugin.' }) : null,
@@ -72,7 +72,7 @@ export async function toolsPanel(ctx) {
 
   // add form
   const name = el('input', { placeholder: 'GitHub', 'aria-label': 'Server name' });
-  const transport = el('select', { 'aria-label': 'Where it runs' }, el('option', { value: 'http', text: 'Remote server (HTTP URL)' }), el('option', { value: 'stdio', text: 'Command on my PC (stdio)' }));
+  const transport = el('select', { 'aria-label': 'Where it runs' }, el('option', { value: 'http', text: 'Remote server (HTTP URL)' }), el('option', { value: 'stdio', text: 'Command on my computer (stdio)' }));
   const url = el('input', { placeholder: 'https://example.com/mcp', 'aria-label': 'Server URL' });
   const headers = el('textarea', { rows: 2, placeholder: 'Authorization: Bearer ...', 'aria-label': 'Headers' });
   const command = el('input', { placeholder: 'npx', 'aria-label': 'Command' });
@@ -84,7 +84,7 @@ export async function toolsPanel(ctx) {
     el('label', { class: 'field' }, el('span', { text: 'Command' }), command),
     el('label', { class: 'field' }, el('span', { text: 'Arguments (one per line)' }), args),
     el('label', { class: 'field' }, el('span', { text: 'Environment (NAME=value per line, stored encrypted)' }), env),
-    el('p', { class: 'hint', text: pcMcp ? 'Runs on your home PC through teknik-node, in your Teknik workspace folder.' : 'Runs on your home PC through teknik-node. Your PC is offline or has MCP turned off, so its tools appear when it connects.' }));
+    el('p', { class: 'hint', text: pcMcp ? 'Runs on your computer through its Teknik Engine, in your Teknik workspace folder.' : 'Runs on your computer through its Teknik Engine. The Engine is offline or has MCP turned off, so its tools appear when it connects.' }));
   transport.addEventListener('change', () => { httpFields.hidden = transport.value !== 'http'; stdioFields.hidden = transport.value === 'http'; });
   const add = el('button', { type: 'button', class: 'btn btn-primary', text: 'Add server' });
   add.addEventListener('click', async () => {

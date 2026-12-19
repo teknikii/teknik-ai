@@ -1,7 +1,7 @@
 # Contributing to Teknik
 
 Thanks for helping. Teknik is one open-source AI ecosystem that anyone can use with their own AI: a
-self-hostable Core, a web/desktop/phone app, a browser extension, Teknik Code (terminal and editor),
+self-hostable Core, a web/desktop/phone app, a browser extension, Teknik Code (editor) and Teknik Code CLI (terminal),
 plugins and MCP. Everything lives in this one repository and is MIT licensed.
 
 Read [docs/PLAN.md](docs/PLAN.md) first (vision, decisions, current state, roadmap), then
@@ -25,14 +25,14 @@ Read [docs/PLAN.md](docs/PLAN.md) first (vision, decisions, current state, roadm
 | Path | What |
 |---|---|
 | `core/` | Teknik Core: auth, model routing, conversations, tool loop with approvals, files, memory, schedules, providers, MCP, plugins, projects |
-| `app/` | Teknik App: web/PWA chat (Core mode and browser-only "own AI" mode) |
+| `app/` | Teknik, the app: web/PWA (Core mode and browser-only "own AI" mode) |
 | `extension/` | Teknik for Chrome and Firefox (one source, `bin/build-extension.sh` builds both zips) |
 | `packages/providers/` | The one OpenAI-compatible + Anthropic client, shared by app, extension and core |
 | `packages/opencode-plugin/` | Teknik Code terminal: plugin for OpenCode |
 | `editor/` | Teknik Code desktop editor (Tauri 2 + CodeMirror 6) |
 | `desktop/` | Native Teknik app for Windows, macOS, Linux and Android (Tauri 2) |
-| `node/` | teknik-node: connects a computer with models (home PC) to a Core |
-| `home-pc/` | Installers for a home PC and for Teknik Code |
+| `node/` | Teknik Engine (`teknik-engine.js`; `teknik-node.js` is the old name): connects a computer with models to a Core |
+| `home-pc/` | Installers for a headless Teknik Engine and for Teknik Code CLI |
 | `site/` | teknik.sh: public site, docs, downloads, code browser |
 | `plugins/examples/` | Example plugins |
 | `migrations/` | Postgres schema, applied in order on start |

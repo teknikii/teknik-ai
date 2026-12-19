@@ -417,7 +417,7 @@ test('settings dialog saves the theme and AI connection', { skip }, async () => 
   assert.equal(await page.getAttribute('html', 'data-theme'), 'light');
   const s = await page.evaluate(() => JSON.parse(localStorage.getItem('teknik.code.settings')));
   assert.equal(s.ai.mode, 'core'); assert.equal(s.ai.coreKey, 'tk_test');
-  assert.match(await page.textContent('#st-ai'), /Teknik Core, teknik-code/);
+  assert.match(await page.textContent('#st-ai'), /Teknik Core, coder/);
   await shot('05-light');
 });
 

@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Teknik AI home PC installer.
-# Sets up: llama.cpp (Vulkan, for AMD GPUs), llama-swap, the models, and teknik-node,
-# which connects this PC to Teknik Core so every Teknik app can use its GPU and tools.
+# Teknik Engine installer (command-line way; the Teknik Core desktop app does the same with buttons).
+# Sets up: llama.cpp (Vulkan, for AMD GPUs), llama-swap, the models, and the Teknik Engine service,
+# which connects this computer to your Teknik Core so every Teknik app can use its GPU and tools.
 #
-#   curl -fsSL __TEKNIK_CORE_URL__/install/node.sh | bash -s -- --token tn_xxx [--all]
+#   curl -fsSL __TEKNIK_CORE_URL__/install/engine.sh | bash -s -- --token tn_xxx [--all]
+#   (the old address /install/node.sh serves the same script)
 #
 # Options:
-#   --token TOKEN        node token from the core (required on first install; later runs reuse the saved one)
+#   --token TOKEN        Engine token from your Core (required on first install; later runs reuse the saved one)
 #   --models LIST        comma list of: main,coder,fast   (default: main,fast)
 #   --voice              speech to text (whisper.cpp, CPU) + text to speech (Kokoro, CPU)
 #   --images             image generation (stable-diffusion.cpp Vulkan + Z-Image Turbo)
 #   --all                main,coder,fast + --voice + --images
-#   --name NAME          how this PC shows up in the core (default: hostname)
+#   --name NAME          how this Engine shows up in your Core (default: hostname)
 #   --workspace DIR      the only folder AI tools may touch (default: ~/TeknikWork)
-#   --no-tools           do not let the AI run shell commands or touch files on this PC
+#   --no-tools           do not let the AI run shell commands or touch files on this computer
 #   --models-dir DIR     where the model files go (default: ~/.local/share/teknik/models)
 #   --skip-models        install everything but download no models
 #   --no-services        do not create/start systemd user services
@@ -26,7 +27,8 @@ VOICE=0; IMAGES=0; TOOLS=true
 TEKNIK_HOME="${TEKNIK_HOME:-$HOME/.local/share/teknik}"
 MODELS_DIR="$TEKNIK_HOME/models"
 WORKSPACE="$HOME/TeknikWork"
-NODE_CFG="$HOME/.config/teknik/node.json"
+ENGINE_CFG="$HOME/.config/teknik/engine.json"
+OLD_NODE_CFG="$HOME/.config/teknik/node.json"   # before the Teknik Engine rename
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -47,10 +49,10 @@ done
 
 say()  { printf '\n\033[1;33m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;31m!!\033[0m %s\n' "$*"; }
-if [ -z "$TOKEN" ] && [ -f "$NODE_CFG" ]; then
-  TOKEN="$(grep -o '"token": *"[^"]*"' "$NODE_CFG" | cut -d'"' -f4 || true)"
-fi
-[ -n "$TOKEN" ] || { echo "Missing --token (create one on the server: node bin/teknik.js node-token create home-pc)"; exit 1; }
+for f in "$ENGINE_CFG" "$OLD_NODE_CFG"; do
+  if [ -z "$TOKEN" ] && [ -f "$f" ]; then TOKEN="$(grep -o '"token": *"[^"]*"' "$f" | cut -d'"' -f4 || true)"; fi
+done
+[ -n "$TOKEN" ] || { echo "Missing --token (make one in Teknik: Settings > Install, or on the server: node bin/teknik.js engine-token create home-pc)"; exit 1; }
 [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || { echo "This installer is for x86_64 Linux."; exit 1; }
 mkdir -p "$TEKNIK_HOME" "$MODELS_DIR" "$HOME/.config/teknik" "$TEKNIK_HOME/bin"
 WORKSPACE="$(mkdir -p "$WORKSPACE" && cd "$WORKSPACE" && pwd)"
@@ -104,7 +106,7 @@ if [ "$TOOLS" = true ]; then
   else warn "bubblewrap is not usable here: AI shell commands will run WITHOUT a sandbox (still limited to approved commands)."; fi
 fi
 
-# ---------- 2. Node.js (for teknik-node and text to speech) ----------
+# ---------- 2. Node.js (for the Teknik Engine and text to speech) ----------
 NODE_BIN="$(command -v node || true)"
 if [ -z "$NODE_BIN" ] || [ "$("$NODE_BIN" -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
   if [ ! -x "$TEKNIK_HOME/node/bin/node" ]; then
@@ -317,14 +319,14 @@ else
   "$TEKNIK_HOME/bin/llama-swap" -config "$CONF" -validate || warn "llama-swap says the config has a problem (see above)."
 fi
 
-# ---------- 9. teknik-node ----------
-say "Installing teknik-node"
-mkdir -p "$TEKNIK_HOME/teknik-node"
-curl -fsSL "$CORE_URL/install/files/teknik-node.js" -o "$TEKNIK_HOME/teknik-node/teknik-node.js"
-curl -fsSL "$CORE_URL/install/files/package.json"   -o "$TEKNIK_HOME/teknik-node/package.json"
-npm_install "$TEKNIK_HOME/teknik-node"
+# ---------- 9. Teknik Engine ----------
+say "Installing the Teknik Engine"
+mkdir -p "$TEKNIK_HOME/teknik-engine"
+curl -fsSL "$CORE_URL/install/files/teknik-engine.js" -o "$TEKNIK_HOME/teknik-engine/teknik-engine.js"
+curl -fsSL "$CORE_URL/install/files/package.json"     -o "$TEKNIK_HOME/teknik-engine/package.json"
+npm_install "$TEKNIK_HOME/teknik-engine"
 ( umask 077
-  cat > "$NODE_CFG" <<EOF
+  cat > "$ENGINE_CFG" <<EOF
 { "core": "$CORE_URL", "token": "$TOKEN", "backend": "http://127.0.0.1:8080", "name": "$NAME",
   "workspace": "$WORKSPACE", "tools": $TOOLS }
 EOF
@@ -347,13 +349,19 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 EOF
-  cat > "$UD/teknik-node.service" <<EOF
+  # Before the rename the service was teknik-node.service: stop and remove it so only one Engine runs.
+  if [ -f "$UD/teknik-node.service" ]; then
+    systemctl --user disable --now teknik-node.service 2>/dev/null || true
+    rm -f "$UD/teknik-node.service"
+    echo "Replaced the old teknik-node service with teknik-engine."
+  fi
+  cat > "$UD/teknik-engine.service" <<EOF
 [Unit]
-Description=Teknik AI node (connects this PC to Teknik Core)
+Description=Teknik Engine (runs your models for Teknik Core)
 After=network-online.target teknik-llama-swap.service
 
 [Service]
-ExecStart=$NODE_BIN $TEKNIK_HOME/teknik-node/teknik-node.js
+ExecStart=$NODE_BIN $TEKNIK_HOME/teknik-engine/teknik-engine.js
 Restart=always
 RestartSec=5
 
@@ -361,21 +369,21 @@ RestartSec=5
 WantedBy=default.target
 EOF
   systemctl --user daemon-reload
-  systemctl --user enable teknik-llama-swap.service teknik-node.service
-  systemctl --user restart teknik-llama-swap.service teknik-node.service
+  systemctl --user enable teknik-llama-swap.service teknik-engine.service
+  systemctl --user restart teknik-llama-swap.service teknik-engine.service
   # Keep running after you log out / before you log in.
   if [ -n "$SUDO" ] || [ "$(id -u)" = 0 ]; then $SUDO loginctl enable-linger "$USER" || true; fi
   sleep 3
-  systemctl --user --no-pager --lines=5 status teknik-node.service || true
+  systemctl --user --no-pager --lines=5 status teknik-engine.service || true
 fi
 
 say "Done"
 cat <<EOF
-This PC now serves Teknik AI. Check it:
-  journalctl --user -u teknik-node -f          (connection + tool log)
+This computer now runs a Teknik Engine for your Core. Check it:
+  journalctl --user -u teknik-engine -f        (connection + tool log)
   journalctl --user -u teknik-llama-swap -f    (model loading)
   curl -s http://127.0.0.1:8080/v1/models      (local models)
-Config: $CONF and $NODE_CFG
+Config: $CONF and $ENGINE_CFG
 AI tools can only touch: $WORKSPACE
 Add more later: rerun with --models main,coder,fast, --voice, --images or --all
 EOF

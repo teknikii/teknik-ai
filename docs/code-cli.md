@@ -1,7 +1,7 @@
 # Teknik Code, terminal (Phase 5)
 
 Design for making the terminal half of Teknik Code part of the one Teknik ecosystem: a session started in the
-terminal shows up in the Teknik App with the same history, memory and tools, and can be continued there.
+terminal shows up in Teknik (the app) with the same history, memory and tools, and can be continued there.
 
 Status: **built 2026-12-18** (option (a)): `packages/opencode-plugin`, Core endpoints in `core/api/cli.js` (contracts
 section 14), `home-pc/code.sh` pins OpenCode **2.6.4** and installs the plugin. Verified with the real OpenCode 2.6.4
@@ -78,7 +78,7 @@ refuses it.
 | Conversation `external_id` | New nullable unique column per user. `POST /api/conversations` accepts `external_id`; if one exists it returns it (200) instead of creating (201). `GET /api/conversations?external_id=` finds it. |
 | Import messages without running the model | `POST /api/conversations/:id/import` with `{ messages: [{ external_id, role, content, reasoning?, tool_calls?, tool_call_id?, name?, ok?, model?, usage? }] }`. Idempotent per `external_id` (new nullable unique column on `messages`). Does not call the model. |
 | Run a Core tool directly | `POST /api/tools/:name/run` `{ args }` -> `{ ok, result, file? }` for `web_search`, `fetch_url`, `remember`, `recall`, `generate_image` only (never PC tools; those belong to the terminal itself). Same SSRF guard and limits as the tool loop. |
-| App badge | Conversations with `source: "cli"` show a "Terminal" badge. Continuing one in the app runs normal Core turns on the imported history (PC tools act in the Teknik workspace, not the CLI's repo; the app says so). |
+| App badge | Conversations with `source: "cli"` show a "Terminal" badge. Continuing one in the app runs normal Core turns on the imported history (computer tools act in the Teknik workspace, not the CLI's repo; the app says so). |
 
 ## 4. Effort
 
@@ -103,7 +103,7 @@ refuses it.
 
 ## 6. Done when
 
-Start a task with `teknik-code` in a repo, see it appear live in the Teknik App with its tool calls, ask the app a
+Start a task with `teknik-code` in a repo, see it appear live in Teknik (the app) with its tool calls, ask the app a
 follow-up, and run `teknik-code --continue <id>` to pick it back up in the terminal, with the same memories in both.
 
 ## 7. As built (2026-12-18)

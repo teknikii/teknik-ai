@@ -6,7 +6,7 @@ body:
     id: part
     attributes:
       label: Which part of Teknik?
-      options: [Core (server), App (web or phone), Desktop app, Android app, Browser extension, Teknik Code (terminal), Teknik Code (editor), Home PC installer or teknik-node, Self-host installer, teknik.sh website, Other]
+      options: [Teknik Core (server), Teknik Core for your computer, Teknik (web or phone), Teknik desktop app, Teknik Android app, Browser extension, Teknik Code (editor), Teknik Code CLI, Teknik Engine or its Linux installer, Self-host installer, teknik.sh website, Other]
     validations: { required: true }
   - type: input
     id: version

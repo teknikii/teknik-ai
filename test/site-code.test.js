@@ -63,7 +63,7 @@ test('/chat sends visitors to the browser app', async () => {
 });
 
 test('pages render and have no em dashes or Luna leftovers', async () => {
-  for (const p of ['/', '/tools', '/tools/chat', '/tools/core', '/tools/chrome', '/tools/code', '/docs', '/download', '/cloud', '/code']) {
+  for (const p of ['/', '/tools', '/tools/teknik', '/tools/core', '/tools/chrome', '/tools/code', '/docs', '/download', '/cloud', '/code']) {
     const r = await html(p);
     assert.equal(r.status, 200, p);
     assert.match(r.headers['content-security-policy'], /script-src 'self'/);

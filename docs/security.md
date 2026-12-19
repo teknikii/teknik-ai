@@ -1,6 +1,6 @@
 # Teknik security: threat model and controls
 
-Last reviewed: 2026-12-18 (Phase 8). Scope: Teknik Core, the web/desktop/phone app, teknik-node on the PC,
+Last reviewed: 2026-12-18 (Phase 8). Scope: Teknik Core, Teknik (the web/desktop/phone app), the Teknik Engine on the owner's computer,
 the Chrome extension, the public site (teknik.sh, chat.teknik.sh) and the self-host stack.
 
 ## 1. What we protect (assets)
@@ -12,7 +12,7 @@ the Chrome extension, the public site (teknik.sh, chat.teknik.sh) and the self-h
 | `TEKNIK_SECRET_KEY`, DB password, VAPID keys | `.env` (mode 600) |
 | Owner login (password hash, sessions, passkeys, recovery codes) | Postgres (scrypt / SHA-256 hashes) |
 | API keys (`tk_`), node tokens (`tn_`) | Postgres, SHA-256 hash only; shown once |
-| The owner's PC (files, shell) | Reached only through teknik-node, inside `~/TeknikWork` |
+| The owner's computer (files, shell) | Reached only through the Teknik Engine, inside `~/TeknikWork` |
 | Email and calendar accounts | Via connector tokens (Phase 11) |
 
 ## 2. Who might attack (actors)
@@ -30,11 +30,11 @@ the Chrome extension, the public site (teknik.sh, chat.teknik.sh) and the self-h
  browser / app / extension --HTTPS--> nginx --> Core (127.0.0.1:3420) --> Postgres, data/files
                                                  |  \--> providers (OpenAI-compatible, Anthropic)   [untrusted output]
                                                  |  \--> MCP HTTP servers, plugins, connectors     [owner-installed, semi-trusted]
-                                                 \--WebSocket (PC dials out)--> teknik-node --> llama-swap, workspace, stdio MCP
+                                                 \--WebSocket (Engine dials out)--> Teknik Engine --> llama-swap, workspace, stdio MCP
 ```
 
 - **Browser to Core:** session cookie (HttpOnly, SameSite=Lax, Secure behind TLS) or Bearer key.
-- **Core to PC:** the PC trusts Core. Whoever controls Core can ask the PC to run tools; approvals are enforced in Core, the sandbox on the PC.
+- **Core to Engine:** the Engine trusts Core. Whoever controls Core can ask the Engine to run tools; approvals are enforced in Core, the sandbox on the Engine's computer.
 - **Model output is untrusted.** Every tool call is checked against the conversation's enabled tools and the approval policy before running.
 
 ## 4. Controls, and where they live
@@ -52,8 +52,8 @@ the Chrome extension, the public site (teknik.sh, chat.teknik.sh) and the self-h
 | `fetch_url` SSRF guard: blocks every IANA special-purpose IPv4/IPv6 range, IPv4 hidden in IPv6, and non-IP answers; checked at connect time (DNS rebinding) and on every redirect | `core/safe-fetch.js` |
 | Audit log: append-only (database trigger), 180 days, no secrets | `core/audit.js`, migration 012 |
 | Per-user file quota + cleanup of unreferenced files | `core/files.js`, `core/api/audit.js` |
-| PC workspace containment (realpath, no symlink escape) and bubblewrap sandbox for `pc_shell` | `node/teknik-node.js` |
-| Node path allowlist (only model/audio/image endpoints proxied) | `node/teknik-node.js` `ALLOWED` |
+| PC workspace containment (realpath, no symlink escape) and bubblewrap sandbox for `pc_shell` | `node/teknik-engine.js` |
+| Node path allowlist (only model/audio/image endpoints proxied) | `node/teknik-engine.js` `ALLOWED` |
 | Files served with CSP `sandbox`, `nosniff`, owner-only | `core/api/account.js` (`/api/files/:id`) |
 | App CSP: `script-src 'self'`, `frame-ancestors 'none'` | `core/static.js`, `deploy/nginx-chat.teknik.sh` |
 | Code browser: refs resolved to SHAs, `--` separators, no option injection, no path escape, size caps | `site/src/git.js` (tests: `test/site-code.test.js`) |
@@ -64,10 +64,10 @@ the Chrome extension, the public site (teknik.sh, chat.teknik.sh) and the self-h
 
 <a id="pc-sandbox"></a>
 `pc_shell` runs inside bubblewrap when available: the whole filesystem read-only, only `~/TeknikWork` writable,
-a private `/tmp`, its own PID namespace. If bubblewrap is missing or blocked, teknik-node reports `sandbox: 'none'`
-and the app shows a warning on the Cowork banner: commands then run with the PC user's full access.
+a private `/tmp`, its own PID namespace. If bubblewrap is missing or blocked, the Teknik Engine reports `sandbox: 'none'`
+and the app shows a warning on the Hands-on mode banner: commands then run with the computer user's full access.
 
-To turn the sandbox on, the simplest fix is to rerun the PC installer: it installs bubblewrap and, on Ubuntu 24.04+,
+To turn the sandbox on, the simplest fix is to rerun the Engine installer: it installs bubblewrap and, on Ubuntu 24.04+,
 adds the AppArmor profile `teknik-bwrap`. By hand on Ubuntu/Debian:
 ```bash
 sudo apt install bubblewrap
@@ -81,7 +81,7 @@ profile teknik-bwrap /usr/bin/bwrap flags=(unconfined) {
 }
 EOF
 sudo apparmor_parser -r /etc/apparmor.d/teknik-bwrap
-systemctl --user restart teknik-node
+systemctl --user restart teknik-engine   # teknik-node on installs from before the rename
 ```
 Fedora: `sudo dnf install bubblewrap`. Arch: `sudo pacman -S bubblewrap`. To refuse shell commands entirely when
 the sandbox is unavailable, set `"sandbox": "bwrap"` in `~/.config/teknik/node.json`.
@@ -101,7 +101,7 @@ Install: `sudo install -m 755 ops/teknik-health.sh /usr/local/sbin/teknik-health
 |---|---|---|---|
 | S1 | Prompt injection: a web page, email or file can tell the model to call tools | AI tries an action the owner did not mean | Approvals stay on for every outward/PC tool; never auto-approve `mail_send`/`pc_shell` on crew members that read untrusted mail; show the tool input in full on approval cards (done) |
 | S2 | stdio MCP servers on the PC start without bubblewrap (plain spawn in the workspace) | an MCP server runs with full user access | Run them through the same bwrap wrapper as `pc_shell` (node/teknik-node.js) |
-| S3 | Core compromise = PC tool access (approvals are enforced in Core) | full Cowork power to whoever owns Core | Optional node-side confirmation/allowlist; keep 2FA on; keep Core patched |
+| S3 | Core compromise = PC tool access (approvals are enforced in Core) | full Hands-on mode power to whoever owns Core | Optional node-side confirmation/allowlist; keep 2FA on; keep Core patched |
 | S4 | API keys skip 2FA by design | a leaked full-access key is as strong as a session (except security settings) | Use scoped keys (chat-only for tools that only chat); revoke unused keys |
 | S5 | Login throttle uses `X-Forwarded-For` | spoofable if Core were exposed without nginx | Core binds 127.0.0.1; self-host compose keeps Core behind Caddy; trust XFF only from the proxy |
 | S6 | Backups hold the DB dump and `.env` (with `TEKNIK_SECRET_KEY`) side by side | stealing one backup decrypts stored secrets | Encrypt the backup set (age/gpg) before any offsite copy; offsite is paused today |
