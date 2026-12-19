@@ -106,7 +106,11 @@ test('Chrome extension end to end against the mock core', { skip: !canRun && 'no
     await panel.waitForFunction(() => document.querySelector('#status-dot').classList.contains('online'), { timeout: 10000 });
     const modelOpts = await panel.$$eval('#model option', (o) => o.map((x) => x.textContent));
     // The mock is a Core from before the rename (old ids only): the roles still show as Main, Quick, Coder.
-    assert.deepEqual(modelOpts, ['Main', 'Quick', 'Coder (offline)']);
+    assert.deepEqual(modelOpts, ['Main', 'Quick', 'Coder']);
+    // Availability lives in a tooltip, never in the label.
+    assert.deepEqual(await panel.$$eval('#model option', (o) => o.map((x) => !!x.dataset.offline)), [false, false, true]);
+    assert.equal(await panel.$eval('#offline-notice', (n) => n.classList.contains('hidden')), true, 'no offline notice while a computer is online');
+    assert.match(await panel.$eval('#status', (n) => n.getAttribute('aria-label')), /online/);
 
     // 3. Send a message that needs a tool approval; approve it.
     await panel.type('#input', 'Please run something on my PC');
@@ -179,7 +183,47 @@ test('Chrome extension end to end against the mock core', { skip: !canRun && 'no
     await panel.waitForFunction(() => /I read the page/.test((document.querySelector('.msg.assistant:last-child') || {}).textContent || ''), { timeout: 10000 });
     assert.match(log.sends.at(-1).body.content, /Page text:\nBody text\n\[\/Page context\]\n\nSummarize this page\.$/);
 
-    // 9. Light mode looks right too.
+    // 9. Narrow panels (Firefox sidebar 300-360 px, Chrome side panel 360-500): no sideways scroll,
+    //    a one-line header and one row of composer controls at every width.
+    const NARROW = process.env.EXT_NARROW_SHOTS || '';
+    await panel.click('#btn-new');
+    await panel.waitForSelector('#welcome');
+    for (const [width, scheme] of [[300, 'dark'], [340, 'dark'], [420, 'dark'], [340, 'light']]) {
+      await panel.setViewport({ width, height: 640, deviceScaleFactor: 2 });
+      await panel.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: scheme }]);
+      await sleep(150);
+      const m = await panel.evaluate(() => {
+        const vis = (n) => n.offsetParent !== null && getComputedStyle(n).display !== 'none';
+        const tools = [...document.querySelectorAll('.tools-row > *')].filter((n) => vis(n) && !n.classList.contains('spacer'));
+        const head = [...document.querySelectorAll('header.top > *')].filter((n) => vis(n) && !n.classList.contains('spacer'));
+        const mid = (n) => { const r = n.getBoundingClientRect(); return Math.round(r.top + r.height / 2); };
+        const last = (arr) => arr[arr.length - 1].getBoundingClientRect();
+        return {
+          scroll: document.documentElement.scrollWidth, inner: window.innerWidth,
+          headH: document.querySelector('header.top').getBoundingClientRect().height,
+          headRows: new Set(head.map(mid)).size, headRight: last(head).right,
+          toolRows: new Set(tools.map(mid)).size, toolsRight: last(tools).right,
+          labelLines: Math.round(document.querySelector('#status').getBoundingClientRect().height / 16),
+        };
+      });
+      assert.ok(m.scroll <= m.inner, `${width}px: no sideways scroll (${m.scroll} > ${m.inner})`);
+      assert.ok(m.headH <= 52 && m.headRows === 1, `${width}px: header is one line (h=${m.headH}, rows=${m.headRows})`);
+      assert.ok(m.headRight <= width, `${width}px: header buttons fit (${m.headRight})`);
+      assert.equal(m.toolRows, 1, `${width}px: composer controls on one row`);
+      assert.ok(m.toolsRight <= width - 8, `${width}px: send button fits (${m.toolsRight})`);
+      assert.ok(m.labelLines <= 2, `${width}px: status never wraps`);
+      if (NARROW) { fs.mkdirSync(NARROW, { recursive: true }); await panel.screenshot({ path: path.join(NARROW, `panel-${width}-${scheme}.png`) }); }
+    }
+    // The offline notice replaces "(offline)" labels when nothing can answer.
+    await panel.setViewport({ width: 340, height: 640, deviceScaleFactor: 2 });
+    await panel.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
+    await panel.evaluate(() => { setStatus('offline', 'No computer online', 'Offline'); setNotice('Your computer is offline. Teknik can still answer if you add a provider in the app.'); });
+    assert.equal(await panel.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    if (NARROW) await panel.screenshot({ path: path.join(NARROW, 'panel-340-offline.png') });
+    await panel.evaluate(() => setNotice(''));
+    await panel.setViewport({ width: 400, height: 760, deviceScaleFactor: 2 });
+
+    // 10. Light mode looks right too.
     await panel.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
     await openRecent(panel);
     await panel.waitForFunction(() => document.querySelectorAll('.msg.user').length >= 1);

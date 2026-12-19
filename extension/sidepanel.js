@@ -274,7 +274,7 @@ function showWelcome() {
   $('messages').innerHTML = `
     <div class="welcome" id="welcome">
       <h2>Ask about anything</h2>
-      <div>Turn on <b>Use this page</b> to ask about the tab you are on, or add a <b>Screenshot</b> so Teknik can see it.</div>
+      <p>Ask about the tab you are on with <span class="ico-inline" title="Use this page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg></span> or attach a screenshot with <span class="ico-inline" title="Screenshot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg></span> so Teknik can see it.</p>
     </div>`;
 }
 
@@ -305,6 +305,7 @@ function renderAttachments() {
 function setUsePage(on) {
   state.usePage = on;
   $('btn-page').classList.toggle('on', on);
+  $('btn-page').setAttribute('aria-pressed', on ? 'true' : 'false');
   renderAttachments();
 }
 
@@ -452,44 +453,60 @@ function newChat() {
 }
 
 // ---------- status + models ----------
+// One-line status: a dot plus a short word; the full sentence lives in the tooltip and aria-label.
+function setStatus(kind, long, short) {
+  $('status-dot').className = 'dot ' + kind;
+  $('status-label').textContent = short;
+  $('status').title = long;
+  $('status').setAttribute('aria-label', long);
+}
+function setNotice(text) {
+  const n = $('offline-notice');
+  n.textContent = text || '';
+  n.classList.toggle('hidden', !text);
+}
+
 async function refreshStatus() {
-  const dot = $('status-dot'); const label = $('status-label');
   try {
     const s = await TeknikApi.json('GET', '/api/status');
     if (s.local) {
       const pr = s.provider;
-      dot.className = 'dot ' + (pr && pr.ok ? 'online' : 'offline');
-      dot.title = pr ? (pr.ok ? `Using ${pr.name}` : (pr.error || `${pr.name} not reachable`)) : 'No AI set up';
-      label.textContent = pr && pr.ok ? '' : 'AI offline';
+      const ok = !!(pr && pr.ok);
+      setStatus(ok ? 'online' : 'offline', pr ? (ok ? `Using ${pr.name}` : (pr.error || `${pr.name} is not reachable`)) : 'No AI set up', ok ? 'Online' : 'Offline');
+      setNotice(ok ? '' : (pr ? `${pr.name} is not answering right now. Check it in Settings.` : 'Set up your AI in Settings to start.'));
       const sel = $('model');
       sel.innerHTML = '';
       for (const m of s.models || []) { const o = el('option', '', m.label); o.value = m.id; sel.appendChild(o); }
       sel.disabled = true; sel.title = 'Change the model in Settings';
       return;
     }
-    $('model').disabled = false; $('model').title = '';
-    const online = (s.nodes || []).length > 0;
-    dot.className = 'dot ' + (online ? 'online' : 'offline');
-    dot.title = online ? `${s.nodes.map((n) => n.name).join(', ')} online` : 'No computer online';
-    label.textContent = online ? '' : 'No computer online';
+    $('model').disabled = false;
+    const names = (s.nodes || []).map((n) => n.name);
     const avail = Object.fromEntries((s.models || []).map((m) => [m.id, m.available]));
+    const anyAvail = Object.values(avail).some(Boolean);
+    if (names.length) setStatus('online', `${names.join(', ')} online`, 'Online');
+    else if (anyAvail) setStatus('online', 'No computer online; answering with your providers', 'Online');
+    else setStatus('offline', 'No computer online', 'Offline');
+    setNotice(names.length || anyAvail ? '' : 'Your computer is offline. Teknik can still answer if you add a provider in the app.');
     const sel = $('model');
     const cur = state.model;
     sel.innerHTML = '';
     for (const m of MODELS) {
       const id = m.ids.find((x) => x in avail) || m.id;
-      const o = el('option', '', m.label + (avail[id] ? '' : ' (offline)'));
+      const o = el('option', '', m.label); // role name only; availability is in the title, not the label
       o.value = id;
+      if (!avail[id]) { o.dataset.offline = '1'; o.title = `${m.label} is not available right now`; }
       sel.appendChild(o);
     }
     // Keep the chosen role even if this Core uses the other id for it.
     const role = MODELS.find((m) => m.ids.includes(cur));
     sel.value = role ? (role.ids.find((x) => x in avail) || role.id) : cur;
     state.model = sel.value || cur;
+    const picked = sel.selectedOptions[0];
+    sel.title = picked && picked.dataset.offline ? picked.title : 'Model';
   } catch (e) {
-    dot.className = 'dot offline';
-    dot.title = e.status === 401 ? 'API key not accepted' : 'Cannot reach Teknik';
-    label.textContent = e.status === 401 ? 'Key rejected' : 'No connection';
+    setStatus('offline', e.status === 401 ? 'API key not accepted' : 'Cannot reach your Teknik Core', e.status === 401 ? 'Key' : 'Offline');
+    setNotice(e.status === 401 ? 'Your API key was not accepted. Open Settings to update it.' : 'Cannot reach your Teknik Core. Check its address in Settings.');
   }
 }
 
@@ -537,6 +554,9 @@ async function showSetup(show) {
     });
   }
 }
+
+// Firefox already titles its sidebar "Teknik": drop our duplicate name there (Chrome keeps the brand).
+if (!(chrome.sidePanel && chrome.sidePanel.open) && typeof browser !== 'undefined' && browser.sidebarAction) document.documentElement.classList.add('in-sidebar');
 
 async function init() {
   const saved = await chrome.storage.local.get('model');

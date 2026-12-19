@@ -9,15 +9,20 @@
 <body>
   <div class="app">
     <header class="top">
-      <div class="title">
-        <span class="mark" aria-hidden="true"></span>
-        <span>Teknik</span>
-        <span class="dot" id="status-dot" title="Checking your Teknik Core"></span>
-        <span class="status-label" id="status-label"></span>
-      </div>
-      <button class="ghost" id="btn-history" title="Recent chats">Chats</button>
-      <button class="ghost" id="btn-new" title="New chat">New</button>
-      <button class="ghost" id="btn-settings" title="Settings">Settings</button>
+      <div class="brand" id="brand"><span class="mark" aria-hidden="true"></span><span class="brand-name">Teknik</span></div>
+      <span class="status" id="status" role="status" title="Checking your Teknik Core" aria-label="Checking your Teknik Core">
+        <span class="dot" id="status-dot" aria-hidden="true"></span><span class="status-label" id="status-label"></span>
+      </span>
+      <span class="spacer"></span>
+      <button class="icon" id="btn-new" title="New chat" aria-label="New chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="icon" id="btn-history" title="Recent chats" aria-label="Recent chats">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 7v5l3 2"/></svg>
+      </button>
+      <button class="icon" id="btn-settings" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
     </header>
 
     <div id="setup" class="hidden"></div>
@@ -27,20 +32,29 @@
     <main class="messages" id="messages">
       <div class="welcome" id="welcome">
         <h2>Ask about anything</h2>
-        <div>Turn on <b>Use this page</b> to ask about the tab you are on, or add a <b>Screenshot</b> so Teknik can see it.</div>
+        <p>Ask about the tab you are on with <span class="ico-inline" title="Use this page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg></span> or attach a screenshot with <span class="ico-inline" title="Screenshot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg></span> so Teknik can see it.</p>
       </div>
     </main>
 
     <footer class="composer" id="composer">
+      <div class="notice hidden" id="offline-notice" role="status"></div>
       <div class="attach-row" id="attach-row"></div>
-      <textarea id="input" rows="2" placeholder="Message Teknik"></textarea>
+      <textarea id="input" rows="2" placeholder="Message Teknik" aria-label="Message"></textarea>
       <div class="tools-row">
-        <button id="btn-page" title="Send this page's text with your message">Use this page</button>
-        <button id="btn-shot" title="Attach a screenshot of the visible tab">Screenshot</button>
+        <button class="icon toggle" id="btn-page" aria-pressed="false" title="Use this page: send this tab's text with your message" aria-label="Use this page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>
+        </button>
+        <button class="icon" id="btn-shot" title="Attach a screenshot of the visible tab" aria-label="Screenshot">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        </button>
         <span class="spacer"></span>
-        <select id="model" title="Model"></select>
-        <button class="primary" id="btn-send">Send</button>
-        <button class="hidden" id="btn-stop">Stop</button>
+        <select id="model" title="Model" aria-label="Model"></select>
+        <button class="icon primary" id="btn-send" title="Send" aria-label="Send">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+        </button>
+        <button class="icon hidden" id="btn-stop" title="Stop" aria-label="Stop">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>
+        </button>
       </div>
     </footer>
   </div>
