@@ -87,7 +87,7 @@ async function pickForRole(role, hw, st, current) {
 }
 
 // The installer's first screen: one model per role plus voice/images. -> {roles:{main,coder,fast}, voice, images}
-async function setup({ hw, st, defaults = { main: 'qwen3-vl-30b', fast: 'gpt-oss-20b' }, voice = false, images = false }) {
+async function setup({ hw, st, defaults = { main: 'qwen3-vl-30b', fast: 'gpt-oss-20b' }, voice = false, images = false, imageModel = 'zimage' }) {
   const H = hf(); const cur = H.curated;
   const pick = {};
   const installedRoles = st.roles();
@@ -97,6 +97,14 @@ async function setup({ hw, st, defaults = { main: 'qwen3-vl-30b', fast: 'gpt-oss
     else if (defaults[r]) { const c = cur.byId(defaults[r]); const p = H.planFor(cur.descOf(c), hw, { ctx: c.ctx }); pick[r] = { kind: 'curated', id: c.id, name: c.name, size: cur.totalBytes(c), fitLabel: p.label }; }
   }
   const extras = { voice: { on: voice, size: 0.9e9, label: 'Voice  (Whisper + Kokoro)', what: 'talk and listen; runs on the CPU' }, images: { on: images, size: 6.7e9, label: 'Images (Z-Image Turbo)', what: 'make pictures; about 8 GB of GPU memory' } };
+  // Image model: Z-Image Turbo (fast) or Chroma1-HD (uncensored, better at people; slower).
+  const IMAGE_MODELS = {
+    zimage: { label: 'Images (Z-Image Turbo)', size: 6.7e9, what: 'fast pictures; about 8 GB of GPU memory' },
+    chroma: { label: 'Images (Chroma1-HD)', size: 9.3e9, what: 'uncensored, better people; slower; about 10 GB' },
+  };
+  let imgModel = IMAGE_MODELS[imageModel] ? imageModel : 'zimage';
+  const applyImg = () => Object.assign(extras.images, IMAGE_MODELS[imgModel]);
+  applyImg();
   for (;;) {
     console.log(`\n${B('Your computer:')} ${hw.gpu || 'no GPU found (models run on the CPU, slowly)'}, ${Math.round(hw.vramBytes / 1073741824)} GB GPU memory, ${Math.round(hw.ramBytes / 1073741824)} GB RAM, ${hw.freeDisk !== null ? `${Math.round(hw.freeDisk / 1e9)} GB free disk` : 'free disk unknown'}`);
     console.log(`\n  ${B('Models')} (one per role; pick from the list, search Hugging Face, or none)`);
@@ -111,6 +119,7 @@ async function setup({ hw, st, defaults = { main: 'qwen3-vl-30b', fast: 'gpt-oss
       const x = extras[key]; if (x.on) total += x.size;
       console.log(`  ${pad(k++, 4)}[${x.on ? 'x' : ' '}] ${pad(x.label, 28)}${pad(common.fmtGB(x.size), 10)}${x.what}`);
     }
+    console.log(`  ${pad(k++, 4)}    Switch image model (now ${imgModel === 'chroma' ? 'Chroma1-HD' : 'Z-Image Turbo'})`);
     const over = hw.freeDisk !== null && total > hw.freeDisk;
     console.log(`\n  Download: ${B(common.fmtGB(total))}${over ? '  (more than your free disk)' : ''}`);
     const a = await ask('  Type a number to change it, Enter to continue, q to quit: ');
@@ -122,8 +131,9 @@ async function setup({ hw, st, defaults = { main: 'qwen3-vl-30b', fast: 'gpt-oss
     if (n >= 1 && n <= 3) { const role = ['main', 'coder', 'fast'][n - 1]; const p = await pickForRole(role, hw, st, pick[role] && pick[role].kind !== 'none' ? pick[role] : null); if (p !== undefined) pick[role] = p; }
     else if (n === 4) extras.voice.on = !extras.voice.on;
     else if (n === 5) extras.images.on = !extras.images.on;
+    else if (n === 6) { imgModel = imgModel === 'chroma' ? 'zimage' : 'chroma'; applyImg(); extras.images.on = true; }
   }
-  return { roles: pick, voice: extras.voice.on, images: extras.images.on };
+  return { roles: pick, voice: extras.voice.on, images: extras.images.on, imageModel: imgModel };
 }
 
 module.exports = { setup, pickForRole, pickRepo, pickQuant, roleOptions };

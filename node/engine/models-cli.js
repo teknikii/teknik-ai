@@ -80,13 +80,13 @@ async function setupChoices(flags) {
   const scripted = flags.defaults || flags.models || flags.main || flags.coder || flags.quick || flags.fast || !tty.canAsk();
   let result;
   if (scripted) {
-    result = { roles: {}, voice: !!flags.voice, images: !!flags.images };
+    result = { roles: {}, voice: !!flags.voice, images: !!flags.images, imageModel: flags['image-model'] || 'zimage' };
     for (const r of ['main', 'coder', 'fast']) {
       const f = flagPick(flags[r === 'fast' ? (flags.quick ? 'quick' : 'fast') : r]);
       if (f) result.roles[r] = f; else if (defaults[r]) result.roles[r] = { kind: 'curated', id: defaults[r] };
     }
   } else {
-    result = await picker.setup({ hw, st, voice: !!flags.voice, images: !!flags.images });
+    result = await picker.setup({ hw, st, voice: !!flags.voice, images: !!flags.images, imageModel: flags['image-model'] || 'zimage' });
     tty.close();
     if (!result) return null;
   }
@@ -99,7 +99,7 @@ async function setupChoices(flags) {
     else if (p.kind === 'hf') roles[r] = { kind: 'hf', choice: p.choice };
     else if (p.kind === 'hf-ref') roles[r] = { kind: 'hf', choice: await admin.resolveChoice({ repo: p.repo, file: p.file, quant: p.quant, role: r }) };
   }
-  return { roles, voice: result.voice, images: result.images };
+  return { roles, voice: result.voice, images: result.images, imageModel: result.imageModel || 'zimage' };
 }
 
 async function install(choices, flags) {

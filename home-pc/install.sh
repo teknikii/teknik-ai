@@ -13,7 +13,8 @@
 #   --main X / --coder X / --quick X   a recommended id (qwen3-8b) or any Hugging Face GGUF repo:
 #                        owner/repo:Q4_K_M or owner/repo:path/file.gguf (for scripts; the picker can search)
 #   --voice              speech to text (whisper.cpp, CPU) + text to speech (Kokoro, CPU)
-#   --images             image generation (stable-diffusion.cpp Vulkan + Z-Image Turbo)
+#   --images             image generation (stable-diffusion.cpp Vulkan)
+#   --image-model NAME   zimage (fast, default) or chroma (Chroma1-HD: uncensored, better people)
 #   --all                main,coder,fast + --voice + --images
 #   --name NAME          how this Engine shows up in your Core (default: hostname)
 #   --workspace DIR      the only folder AI tools may touch (default: ~/TeknikWork)
@@ -30,7 +31,7 @@ set -euo pipefail
 
 CORE_URL="__TEKNIK_CORE_URL__"
 TOKEN=""; MODELS=""; NAME="$(hostname)"; SKIP_MODELS=0; SERVICES=1; PICKS=()
-VOICE=0; IMAGES=0; TOOLS=true; CHOSEN=0; ASSUME_YES=0
+VOICE=0; IMAGES=0; TOOLS=true; CHOSEN=0; ASSUME_YES=0; IMAGE_MODEL=""
 TEKNIK_HOME="${TEKNIK_HOME:-$HOME/.local/share/teknik}"
 MODELS_DIR="$TEKNIK_HOME/models"
 WORKSPACE="$HOME/TeknikWork"
@@ -44,6 +45,7 @@ while [ $# -gt 0 ]; do
     --main|--coder|--quick|--fast) PICKS+=("$1" "$2"); CHOSEN=1; shift 2;;
     --voice) VOICE=1; CHOSEN=1; shift;;
     --images) IMAGES=1; CHOSEN=1; shift;;
+    --image-model) IMAGE_MODEL="$2"; shift 2;;
     --all) MODELS="main,coder,fast"; VOICE=1; IMAGES=1; CHOSEN=1; shift;;
     --yes|-y) ASSUME_YES=1; shift;;
     --name) NAME="$2"; shift 2;;
@@ -173,6 +175,8 @@ if [ "$SKIP_MODELS" = 0 ]; then
   [ ${#PICKS[@]} -gt 0 ] && SETUP_ARGS+=("${PICKS[@]}")
   [ "$VOICE" = 1 ] && SETUP_ARGS+=(--voice)
   [ "$IMAGES" = 1 ] && SETUP_ARGS+=(--images)
+  if [ -z "$IMAGE_MODEL" ]; then [ -f "$MODELS_DIR/image/Chroma1-HD-Q4_K_M.gguf" ] && IMAGE_MODEL=chroma || IMAGE_MODEL=zimage; fi
+  SETUP_ARGS+=(--image-model "$IMAGE_MODEL")
   if [ "$CHOSEN" = 0 ] && { [ "$ASSUME_YES" = 1 ] || ! { : < /dev/tty; } 2>/dev/null; }; then SETUP_ARGS+=(--defaults); fi
   [ "$CHOSEN" = 0 ] && [ "$ASSUME_YES" = 0 ] && say "Choose your models"
   set +e; TE models setup "${SETUP_ARGS[@]}"; rc=$?; set -e
@@ -180,6 +184,7 @@ if [ "$SKIP_MODELS" = 0 ]; then
   [ "$rc" = 0 ] || { echo "The model picker failed (see above)."; exit 1; }
   VOICE="$("$NODE_BIN" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).voice ? 1 : 0' "$CHOICES")"
   IMAGES="$("$NODE_BIN" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).images ? 1 : 0' "$CHOICES")"
+  IMAGE_MODEL="$("$NODE_BIN" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).imageModel || "zimage"' "$CHOICES")"
   if [ "$CHOSEN" = 0 ] && [ "$ASSUME_YES" = 0 ] && { : < /dev/tty; } 2>/dev/null; then
     printf '  Name for this computer in Teknik [%s]: ' "$NAME"; IFS= read -r n < /dev/tty || n=""; [ -n "$n" ] && NAME="$n"
     TE_NAME="$NAME" "$NODE_BIN" -e 'const fs=require("fs");const f=process.argv[1];const c=JSON.parse(fs.readFileSync(f,"utf8"));c.name=process.env.TE_NAME;fs.writeFileSync(f,JSON.stringify(c,null,2),{mode:0o600})' "$ENGINE_CFG"
@@ -234,9 +239,14 @@ if [ "$IMAGES" = 1 ]; then
   [ -n "$SD_SERVER" ] || { echo "sd-server missing from $SD_URL"; exit 1; }
   chmod +x "$SD_SERVER"
   if [ "$SKIP_MODELS" = 0 ]; then
-    fetch leejet/Z-Image-Turbo-GGUF z_image_turbo-Q4_K.gguf image/z_image_turbo-Q4_K.gguf
-    fetch unsloth/Qwen3-4B-Instruct-2507-GGUF Qwen3-4B-Instruct-2507-Q4_K_M.gguf image/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
-    fetch Comfy-Org/z_image_turbo split_files/vae/ae.safetensors image/ae.safetensors
+    fetch Comfy-Org/z_image_turbo split_files/vae/ae.safetensors image/ae.safetensors   # Flux VAE, used by both
+    if [ "${IMAGE_MODEL:-zimage}" = chroma ]; then
+      fetch silveroxides/Chroma1-HD-GGUF Chroma1-HD-Q4_K_M.gguf image/Chroma1-HD-Q4_K_M.gguf
+      fetch city96/t5-v1_1-xxl-encoder-gguf t5-v1_1-xxl-encoder-Q5_K_M.gguf image/t5-v1_1-xxl-encoder-Q5_K_M.gguf
+    else
+      fetch leejet/Z-Image-Turbo-GGUF z_image_turbo-Q4_K.gguf image/z_image_turbo-Q4_K.gguf
+      fetch unsloth/Qwen3-4B-Instruct-2507-GGUF Qwen3-4B-Instruct-2507-Q4_K_M.gguf image/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+    fi
   fi
 fi
 
@@ -250,9 +260,32 @@ GPU_MEMBERS=(); CPU_MEMBERS=()
 THREADS="$(( $(nproc) / 2 ))"; [ "$THREADS" -ge 1 ] || THREADS=1
 SD_SERVER="$(find "$TEKNIK_HOME/sd" -type f -name sd-server 2>/dev/null | awk 'NR==1' || true)"
 M="$MODELS_DIR"
+# Chroma needs its DiT mask off; the flag name changed between stable-diffusion.cpp versions.
+SD_CHROMA_FLAG=""
+if [ -n "$SD_SERVER" ]; then
+  SD_HELP="$(LD_LIBRARY_PATH="$(dirname "$SD_SERVER")" "$SD_SERVER" --help 2>&1 || true)"
+  if printf '%s' "$SD_HELP" | grep -q -- '--model-args'; then SD_CHROMA_FLAG="--model-args chroma_use_dit_mask=false"
+  elif printf '%s' "$SD_HELP" | grep -q -- '--chroma-disable-dit-mask'; then SD_CHROMA_FLAG="--chroma-disable-dit-mask"; fi
+fi
 # Voice and image servers (the language models come from the Engine's model store).
 {
-  if [ -n "$SD_SERVER" ] && [ -f "$M/image/z_image_turbo-Q4_K.gguf" ] && [ -f "$M/image/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" ] && [ -f "$M/image/ae.safetensors" ]; then GPU_MEMBERS+=(image); cat <<EOF
+  if [ -z "$IMAGE_MODEL" ]; then [ -f "$M/image/Chroma1-HD-Q4_K_M.gguf" ] && IMAGE_MODEL=chroma || IMAGE_MODEL=zimage; fi
+  if [ -n "$SD_SERVER" ] && [ "$IMAGE_MODEL" = chroma ] && [ -f "$M/image/Chroma1-HD-Q4_K_M.gguf" ] && [ -f "$M/image/t5-v1_1-xxl-encoder-Q5_K_M.gguf" ] && [ -f "$M/image/ae.safetensors" ]; then GPU_MEMBERS+=(image); cat <<EOF
+  "image":
+    proxy: http://127.0.0.1:\${PORT}
+    checkEndpoint: /v1/models
+    env:
+      - "LD_LIBRARY_PATH=$(dirname "$SD_SERVER")"
+    cmd: >
+      $SD_SERVER --listen-ip 127.0.0.1 --listen-port \${PORT}
+      --model-dir $M/image
+      --diffusion-model $M/image/Chroma1-HD-Q4_K_M.gguf
+      --t5xxl $M/image/t5-v1_1-xxl-encoder-Q5_K_M.gguf
+      --vae $M/image/ae.safetensors
+      --cfg-scale 4.0 --steps 26 --sampling-method euler --vae-tiling --clip-on-cpu
+      $SD_CHROMA_FLAG
+EOF
+  elif [ -n "$SD_SERVER" ] && [ -f "$M/image/z_image_turbo-Q4_K.gguf" ] && [ -f "$M/image/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" ] && [ -f "$M/image/ae.safetensors" ]; then GPU_MEMBERS+=(image); cat <<EOF
   "image":
     proxy: http://127.0.0.1:\${PORT}
     checkEndpoint: /v1/models
