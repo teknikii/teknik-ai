@@ -1,0 +1,24 @@
+HTTP/2 200 
+content-type: application/json; charset=utf-8
+content-length: 5111
+date: Sat, 19 Dec 2026 02:09:52 GMT
+etag: W/"13f7-396Y4xLo72/quG2u1fLcHbTxZyM"
+x-powered-by: huggingface-moon
+x-request-id: Root=1-6b25e770-7a8fcfd2584ab51356cab01f
+ratelimit: "api";r=499;t=148
+ratelimit-policy: "fixed window";"api";q=500;w=300
+cross-origin-opener-policy: same-origin
+referrer-policy: strict-origin-when-cross-origin
+access-control-max-age: 86400
+access-control-allow-origin: https://huggingface.co
+vary: Origin
+access-control-expose-headers: X-Repo-Commit,X-HF-Warning,X-Request-Id,X-Error-Code,X-Error-Message,X-Total-Count,ETag,Link,Accept-Ranges,Content-Range,X-Linked-Size,X-Linked-ETag,X-Xet-Hash,RateLimit,RateLimit-Policy
+server-timing: atlas1-0;dur=9.434324998408556
+link: <https://huggingface.co/api/models?search=qwen3+0.6b&filter=gguf&sort=downloads&direction=-1&limit=5&full=true&cursor=eyIkb3IiOlt7ImRvd25sb2FkcyI6MTIyNjM4LCJfaWQiOnsiJGd0IjoiNjhkZmExZjM1MGRkZDg0NmYxNjZlOGQ2In19LHsiZG93bmxvYWRzIjp7IiRsdCI6MTIyNjM4fX0seyJkb3dubG9hZHMiOm51bGx9XSwic2VhcmNoU2VxdWVuY2VUb2tlbiI6IkNMMk5sQUVhQ1NFQUFBQUE0UEQ5UUJvT1dneG8zNkh6VU4zWVJ2Rm02TllpRGxvTWFOK2g4MURkMkVieFp1alcifQ%3D%3D>; rel="next"
+x-cache: Miss from cloudfront
+via: 1.1 0b6e21bba67a3d3f7f22b378d6206aa4.cloudfront.net (CloudFront)
+x-amz-cf-pop: SFO5-P3
+alt-svc: h3=":443"; ma=86400
+x-amz-cf-id: m6NFrIXin4UVzzoRf-Tef6-gunjiiiDUq85p-w5sZbB2SP6Rk_P_-A==
+strict-transport-security: max-age=31536000
+

@@ -67,7 +67,7 @@ function onConnect(ws, tok, req) {
   const node = {
     key, tokenId: Number(tok.id), name: tok.name, ws, alive: true, version: null,
     models: [], capabilities: { tools: [] }, connectedAt: new Date(), remote: req.headers['x-forwarded-for'] || req.socket.remoteAddress,
-    inflight: new Map(), tools: new Map(), mcp: new Set(),
+    inflight: new Map(), tools: new Map(), admin: new Map(), mcp: new Set(),
   };
   nodes.set(key, node);
   console.log(`[nodes] ${node.name} connected from ${node.remote}`);
@@ -90,6 +90,7 @@ function dropNode(node, why) {
   }
   for (const sid of node.mcp) { const fn = mcpListeners.get(sid); if (fn) fn({ t: 'mcp_exit', id: sid, code: null, error: `the Engine ${why}` }); }
   node.mcp.clear();
+  for (const [id, t] of node.admin) { clearTimeout(t.timer); t.resolve({ ok: false, error: `the Engine ${why}` }); node.admin.delete(id); }
   for (const [id, t] of node.tools) { clearTimeout(t.timer); t.resolve({ ok: false, result: '', error: `the Engine ${why} before the tool finished` }); node.tools.delete(id); }
   console.log(`[nodes] ${node.name} ${why}`);
 }
@@ -107,6 +108,13 @@ function onMessage(node, msg) {
       if (!t) return;
       node.tools.delete(msg.id); clearTimeout(t.timer);
       t.resolve({ ok: !!msg.ok, result: String(msg.result ?? ''), error: msg.error ? String(msg.error) : undefined });
+      return;
+    }
+    case 'engine_admin_result': {
+      const t = node.admin.get(msg.id);
+      if (!t) return;
+      node.admin.delete(msg.id); clearTimeout(t.timer);
+      t.resolve({ ok: !!msg.ok, result: msg.result, error: msg.error ? String(msg.error) : undefined, code: msg.code || null });
       return;
     }
     case 'models':
@@ -175,6 +183,9 @@ function sanitizeCaps(c) {
   if (typeof c.workspace === 'string') out.workspace = c.workspace.slice(0, 300);
   if (c.sandbox === 'bwrap') out.sandbox = 'bwrap';
   out.mcp = c.mcp === true;
+  // Model manager: the Engine accepts engine_admin frames for these ops (node/engine/admin.js).
+  out.models_admin = c.models_admin === true;
+  out.admin_ops = Array.isArray(c.admin_ops) ? c.admin_ops.filter((x) => typeof x === 'string' && /^[\w.]+$/.test(x)).slice(0, 100) : [];
   return out;
 }
 
@@ -208,6 +219,17 @@ function mcpStart(node, sid, spec, onFrame) {
   };
 }
 
+// Run an Engine admin op (model manager). Resolves {ok, result, error?, code?}; never rejects.
+function admin(node, op, args, timeoutS = 60) {
+  const id = crypto.randomUUID();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { node.admin.delete(id); resolve({ ok: false, error: `the Engine did not answer ${op} in time` }); }, timeoutS * 1000);
+    node.admin.set(id, { resolve, timer });
+    send(node, { t: 'engine_admin', id, op, args: args || {} });
+  });
+}
+const byName = (name) => [...nodes.values()].find((n) => n.name === name) || null;
+
 function pickToolNode(name) {
   for (const n of nodes.values()) if (n.capabilities.tools.includes(name)) return n;
   return null;
@@ -236,4 +258,4 @@ function pickNode(model) {
 
 function closeAll() { for (const n of nodes.values()) n.ws.close(1001, 'core shutting down'); if (wss) wss.close(); auth.stopRevokeListener().catch(() => {}); }
 
-module.exports = { attach, request, list, pickNode, tool, pickToolNode, pickMcpNode, mcpStart, closeAll, revokeToken, recheckTokens };
+module.exports = { attach, request, list, pickNode, tool, admin, byName, pickToolNode, pickMcpNode, mcpStart, closeAll, revokeToken, recheckTokens };

@@ -96,7 +96,7 @@ test.after(() => {
 });
 
 test('hello carries version, models and capabilities', () => {
-  assert.equal(hello.version, '0.2.0');
+  assert.equal(hello.version, require('../node/package.json').version);
   assert.deepEqual(hello.models, ['whisper']);
   assert.deepEqual(hello.capabilities.tools, ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir']);
   assert.equal(hello.capabilities.workspace, fs.realpathSync(ws));

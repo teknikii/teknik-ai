@@ -20,18 +20,35 @@ function createControl(app) {
   const routes = [
     ['GET', /^\/state$/, async () => app.snapshot()],
     ['GET', /^\/models$/, async () => {
-      const inst = new Set(app.engine.installed()); const roles = app.engine.roles(); const s = app.settings.get();
-      return { data: catalog.CATALOG.map((m) => {
-        const p = catalog.plan(m, app.hw); const d = app.engine.downloads.get(m.id);
-        return { id: m.id, name: m.name, blurb: m.blurb, vision: !!m.vision, size: catalog.totalBytes(m), fits: p.fits, fitLabel: p.label,
-          installed: inst.has(m.id), default: s.defaultModel === m.id, roles: Object.keys(roles).filter((k) => roles[k] === m.id),
-          downloading: d ? { done: d.done, total: d.total, bps: d.bps } : null };
-      }), recommended: catalog.recommend(app.hw) };
+      const inst = new Set(app.engine.installed()); const roles = app.engine.roles();
+      const dl = (id) => { const d = app.engine.downloads.get(id); return d ? { done: d.done, total: d.total, bps: d.bps } : null; };
+      // Chips show what is explicitly assigned; `roles` is the effective routing (Main answers empty roles).
+      const assigned = app.engine.store.roles();
+      const roleOf = (id) => Object.keys(assigned).filter((k) => assigned[k] === id);
+      // Recommended (curated) list, then every model in the registry (incl. any Hugging Face model you added).
+      const data = catalog.CATALOG.map((m) => {
+        const p = catalog.plan(m, app.hw);
+        return { id: m.id, name: m.name, blurb: m.blurb, vision: !!m.vision, size: catalog.totalBytes(m), fits: p.fits, fitLabel: p.label, curated: true,
+          installed: inst.has(m.id), default: roles.main === m.id, roles: roleOf(m.id), downloading: dl(m.id) };
+      });
+      const yours = app.engine.storeList().filter((e) => !catalog.byId(e.id)).map((e) => ({ id: e.id, name: e.name, repo: e.repo, quant: e.quant, vision: !!e.mmproj, size: e.size,
+        fits: e.tuning.fit || 'gpu', fitLabel: e.tuning.fitLabel || '', labels: e.labels || null, installed: e.present, default: roles.main === e.id, roles: roleOf(e.id), downloading: dl(e.id), tuning: e.tuning }));
+      const tuning = Object.fromEntries(app.engine.storeList().map((e) => [e.id, e.tuning]));
+      return { data, yours, roles, assigned, tuning, recommended: catalog.recommend(app.hw) };
     }],
+    ['GET', /^\/hf\/search$/, async (m, b, url) => {
+      const hf = require('../../packages/hf-models'); const token = app.settings.get().hfToken;
+      return url.searchParams.get('uncensored') === '1' ? hf.searchUncensored({ token }) : hf.search(url.searchParams.get('q') || '', { next: url.searchParams.get('next') || null, token });
+    }],
+    ['GET', /^\/hf\/repo$/, async (m, b, url) => require('../../packages/hf-models').describeRepo(String(url.searchParams.get('id') || ''), app.hw, { token: app.settings.get().hfToken })],
+    ['POST', /^\/hf\/add$/, async (m, b) => ({ id: await app.engine.addFromHf(b) })],
+    ['POST', /^\/hf\/token$/, async (m, b) => { app.settings.patch({ hfToken: b.token ? String(b.token).trim() : null }); return { ok: true, saved: !!b.token }; }],
+    ['POST', /^\/models\/([\w.-]+)\/role$/, async (m, b) => { if (!app.engine.isInstalled(m[1])) throw Object.assign(new Error('download it first'), { status: 400 }); return { roles: await app.engine.setRole(m[1], b.role) }; }],
+    ['PATCH', /^\/models\/([\w.-]+)$/, async (m, b) => ({ model: await app.engine.editModel(m[1], { name: b.name, tuning: b.tuning || {} }) })],
     ['POST', /^\/models\/([\w.-]+)\/download$/, async (m) => { app.engine.downloadModel(m[1]).catch(() => {}); return { started: true }; }],
     ['POST', /^\/models\/([\w.-]+)\/cancel$/, async (m) => { app.engine.cancelDownload(m[1]); return { ok: true }; }],
     ['DELETE', /^\/models\/([\w.-]+)$/, async (m) => { await app.engine.deleteModel(m[1]); return { deleted: true }; }],
-    ['POST', /^\/models\/([\w.-]+)\/default$/, async (m) => { if (!app.engine.isInstalled(m[1])) throw Object.assign(new Error('download it first'), { status: 400 }); app.settings.patch({ defaultModel: m[1] }); if (app.engine.state.status === 'running') await app.engine.restart(); return { ok: true }; }],
+    ['POST', /^\/models\/([\w.-]+)\/default$/, async (m) => { if (!app.engine.isInstalled(m[1])) throw Object.assign(new Error('download it first'), { status: 400 }); app.settings.patch({ defaultModel: m[1] }); await app.engine.setRole(m[1], 'main'); return { ok: true }; }],
     ['POST', /^\/engine\/(start|stop|restart)$/, async (m) => { await app.engine[m[1]](); return app.snapshot(); }],
     ['GET', /^\/logs$/, async () => ({ data: app.engine.logs })],
     ['POST', /^\/settings$/, async (m, b) => app.updateSettings(b)],
@@ -45,7 +62,7 @@ function createControl(app) {
   const server = http.createServer(async (req, res) => {
     res.setHeader('access-control-allow-origin', '*');
     res.setHeader('access-control-allow-headers', 'x-teknik-control, content-type');
-    res.setHeader('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader('access-control-allow-methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
     const url = new URL(req.url, 'http://x');
     const given = req.headers['x-teknik-control'] || url.searchParams.get('token') || '';
@@ -59,7 +76,7 @@ function createControl(app) {
     for (const [method, re, fn] of routes) {
       const m = url.pathname.match(re);
       if (!m || method !== req.method) continue;
-      try { return send(res, 200, await fn(m, req.method === 'GET' || req.method === 'DELETE' ? {} : await body(req))); }
+      try { return send(res, 200, await fn(m, req.method === 'GET' || req.method === 'DELETE' ? {} : await body(req), url)); }
       catch (e) { app.engine.log(`error: ${e.message}`); return send(res, e.status || 500, { error: e.message }); }
     }
     send(res, 404, { error: 'not found' });

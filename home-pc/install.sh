@@ -3,12 +3,15 @@
 # Sets up: llama.cpp (Vulkan, for AMD GPUs), llama-swap, the models, and the Teknik Engine service,
 # which connects this computer to your Teknik Core so every Teknik app can use its GPU and tools.
 #
-#   curl -fsSL __TEKNIK_CORE_URL__/install/engine.sh | bash -s -- --token tn_xxx [--all]
+#   curl -fsSL __TEKNIK_CORE_URL__/install/engine.sh | bash -s -- --token tn_xxx
+#   (it asks which models to install; --all, --models or --main/--coder/--quick are for scripts)
 #   (the old address /install/node.sh serves the same script)
 #
 # Options:
 #   --token TOKEN        Engine token from your Core (required on first install; later runs reuse the saved one)
-#   --models LIST        comma list of: main,coder,fast   (default: main,fast)
+#   --models LIST        recommended models for these roles: main,coder,quick (fast = quick)
+#   --main X / --coder X / --quick X   a recommended id (qwen3-8b) or any Hugging Face GGUF repo:
+#                        owner/repo:Q4_K_M or owner/repo:path/file.gguf (for scripts; the picker can search)
 #   --voice              speech to text (whisper.cpp, CPU) + text to speech (Kokoro, CPU)
 #   --images             image generation (stable-diffusion.cpp Vulkan + Z-Image Turbo)
 #   --all                main,coder,fast + --voice + --images
@@ -18,13 +21,15 @@
 #   --models-dir DIR     where the model files go (default: ~/.local/share/teknik/models)
 #   --skip-models        install everything but download no models
 #   --yes                no questions: use the defaults (Main + Quick) unless flags say otherwise
-#   With no model flags the installer shows your GPU, RAM and disk and asks what to install.
+#   With no model flags the installer shows your GPU, RAM and disk and asks what to install: a recommended
+#   model per role, or ANY GGUF model on Hugging Face (search, plus an "Uncensored" quick search).
+#   Manage models later with: teknik-engine models
 #   --no-services        do not create/start systemd user services
 # Re-running is safe: finished downloads are kept, the config is rebuilt from what is installed.
 set -euo pipefail
 
 CORE_URL="__TEKNIK_CORE_URL__"
-TOKEN=""; MODELS="main,fast"; NAME="$(hostname)"; SKIP_MODELS=0; SERVICES=1
+TOKEN=""; MODELS=""; NAME="$(hostname)"; SKIP_MODELS=0; SERVICES=1; PICKS=()
 VOICE=0; IMAGES=0; TOOLS=true; CHOSEN=0; ASSUME_YES=0
 TEKNIK_HOME="${TEKNIK_HOME:-$HOME/.local/share/teknik}"
 MODELS_DIR="$TEKNIK_HOME/models"
@@ -36,6 +41,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --token) TOKEN="$2"; shift 2;;
     --models) MODELS="$2"; CHOSEN=1; shift 2;;
+    --main|--coder|--quick|--fast) PICKS+=("$1" "$2"); CHOSEN=1; shift 2;;
     --voice) VOICE=1; CHOSEN=1; shift;;
     --images) IMAGES=1; CHOSEN=1; shift;;
     --all) MODELS="main,coder,fast"; VOICE=1; IMAGES=1; CHOSEN=1; shift;;
@@ -86,82 +92,6 @@ if command -v vulkaninfo >/dev/null; then
   case "$GPU" in *Radeon*|*AMD*) ;; *) warn "No Radeon seen by Vulkan. llama.cpp may fall back to CPU.";; esac
 fi
 
-# ---------- 1b. let the person choose what to install ----------
-# Asked only in a terminal and only when no model flags were given (curl | bash still works: we read /dev/tty).
-vram_gb() {
-  local b=0 f
-  for f in /sys/class/drm/card*/device/mem_info_vram_total; do [ -r "$f" ] && b=$(( $(cat "$f") > b ? $(cat "$f") : b )); done
-  if [ "$b" -gt 0 ]; then echo $(( b / 1073741824 )); return; fi
-  if command -v nvidia-smi >/dev/null; then nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | sort -n | tail -1 | awk '{print int($1/1024)}'; return; fi
-  echo 0
-}
-pick_install() {
-  local vram ram disk gpu_name
-  vram="$(vram_gb)"; ram=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1048576 ))
-  disk=$(( $(df -Pk "$MODELS_DIR" | awk 'NR==2 {print $4}') / 1048576 ))
-  gpu_name="${GPU:-no GPU found (models will run on the CPU, slowly)}"
-  # id | label | what | size GB (x10 for integer math) | needs VRAM GB for "fits fully"
-  local -a ids=(main coder fast voice images)
-  local -a names=("Main   (Qwen3 VL 30B)" "Coder  (Qwen3 Coder 30B)" "Quick  (gpt-oss 20B)" "Voice  (Whisper + Kokoro)" "Images (Z-Image Turbo)")
-  local -a what=("everyday chat, reads images" "coding, for Teknik Code" "fast short answers" "talk and listen; runs on the CPU" "make pictures")
-  local -a size10=(196 186 121 9 67)
-  local -a need=(20 19 13 0 8)
-  local -a on=(1 0 1 0 0)
-  while true; do
-    printf '\n\033[1mYour computer:\033[0m %s, %s GB GPU memory, %s GB RAM, %s GB free disk\n\n' "$gpu_name" "$vram" "$ram" "$disk"
-    local total=0 k fit
-    for k in 0 1 2 3 4; do
-      if [ "${need[$k]}" = 0 ]; then fit="CPU"
-      elif [ "$vram" -ge "${need[$k]}" ]; then fit="fits on your GPU"
-      elif [ $(( vram + ram )) -ge "${need[$k]}" ] && [ "$vram" -ge 8 ]; then fit="GPU + RAM (fast, MoE)"
-      elif [ "$ram" -ge "${need[$k]}" ]; then fit="CPU only (slow)"
-      else fit="too big for this computer"; fi
-      [ "${on[$k]}" = 1 ] && total=$(( total + size10[k] ))
-      printf '  [%s] %d  %-27s %5s GB  %-34s %s\n' "$([ "${on[$k]}" = 1 ] && echo x || echo ' ')" $((k+1)) "${names[$k]}" "$(awk "BEGIN{printf \"%.1f\", ${size10[$k]}/10}")" "${what[$k]}" "$fit"
-    done
-    printf '\n  Download: \033[1m%s GB\033[0m' "$(awk "BEGIN{printf \"%.1f\", $total/10}")"
-    [ $(( total / 10 )) -ge "$disk" ] && printf '  \033[1;31m(more than your free disk)\033[0m'
-    printf '\n  Type numbers to switch items on/off (for example: 2 4), Enter to continue, q to quit: '
-    local ans; IFS= read -r ans < /dev/tty || ans=""
-    case "$ans" in
-      q|Q) echo "Nothing installed."; exit 0;;
-      "") break;;
-      *) for k in $ans; do case "$k" in [1-5]) on[$((k-1))]=$(( 1 - on[$((k-1))] ));; esac; done;;
-    esac
-  done
-  local m=""; for k in 0 1 2; do [ "${on[$k]}" = 1 ] && m="${m:+$m,}${ids[$k]}"; done
-  MODELS="${m:-none}"; VOICE="${on[3]}"; IMAGES="${on[4]}"
-  [ "$MODELS" = none ] && [ "$VOICE" = 0 ] && [ "$IMAGES" = 0 ] && SKIP_MODELS=1
-  printf '  Name for this computer in Teknik [%s]: ' "$NAME"; local n; IFS= read -r n < /dev/tty || n=""; [ -n "$n" ] && NAME="$n"
-  echo "  Installing: models=${MODELS} voice=$([ "$VOICE" = 1 ] && echo yes || echo no) images=$([ "$IMAGES" = 1 ] && echo yes || echo no), name=$NAME"
-}
-if [ "$CHOSEN" = 0 ] && [ "$ASSUME_YES" = 0 ] && [ -r /dev/tty ] && { : < /dev/tty; } 2>/dev/null; then
-  say "Choose what to install"
-  pick_install
-fi
-
-# Ubuntu 23.10+ blocks unprivileged user namespaces unless an AppArmor profile allows the program.
-# bubblewrap needs them, so give /usr/bin/bwrap that permission (the same fix Ubuntu documents).
-if [ "$TOOLS" = true ] && command -v bwrap >/dev/null \
-   && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ] \
-   && ! bwrap --ro-bind / / true 2>/dev/null; then
-  say "Allowing bubblewrap to create its sandbox (AppArmor profile)"
-  BWRAP_BIN="$(command -v bwrap)"
-  $SUDO tee /etc/apparmor.d/teknik-bwrap >/dev/null <<EOF
-abi <abi/4.0>,
-include <tunables/global>
-
-profile teknik-bwrap $BWRAP_BIN flags=(unconfined) {
-  userns,
-  include if exists <local/teknik-bwrap>
-}
-EOF
-  $SUDO apparmor_parser -r /etc/apparmor.d/teknik-bwrap || warn "Could not load the AppArmor profile; shell tools will run without a sandbox."
-fi
-if [ "$TOOLS" = true ]; then
-  if command -v bwrap >/dev/null && bwrap --ro-bind / / true 2>/dev/null; then echo "sandbox: bubblewrap works"
-  else warn "bubblewrap is not usable here: AI shell commands will run WITHOUT a sandbox (still limited to approved commands)."; fi
-fi
 
 # ---------- 2. Node.js (for the Teknik Engine and text to speech) ----------
 NODE_BIN="$(command -v node || true)"
@@ -177,6 +107,30 @@ fi
 NPM_BIN="$(dirname "$NODE_BIN")/npm"
 echo "node: $NODE_BIN ($("$NODE_BIN" -v))"
 npm_install() { (cd "$1" && PATH="$(dirname "$NODE_BIN"):$PATH" "$NPM_BIN" install --omit=dev --silent --no-audit --no-fund); }
+
+# ---------- 2b. the Teknik Engine program (also runs the model picker and manager) ----------
+say "Installing the Teknik Engine"
+ENGINE_DIR="$TEKNIK_HOME/teknik-engine"
+mkdir -p "$ENGINE_DIR/engine" "$ENGINE_DIR/hf-models"
+for pair in teknik-engine.js:teknik-engine.js package.json:package.json \
+  engine-common.js:engine/common.js engine-admin.js:engine/admin.js engine-cli.js:engine/cli.js \
+  engine-models-cli.js:engine/models-cli.js engine-picker.js:engine/picker.js engine-tty.js:engine/tty.js \
+  hf-models-index.js:hf-models/index.js hf-models-curated.js:hf-models/curated.js \
+  hf-models-store.js:hf-models/store.js hf-models-download.js:hf-models/download.js; do
+  curl -fsSL "$CORE_URL/install/files/${pair%%:*}" -o "$ENGINE_DIR/${pair#*:}"
+done
+npm_install "$ENGINE_DIR"
+export TEKNIK_HOME TEKNIK_MODELS_DIR="$MODELS_DIR"
+TE() { "$NODE_BIN" "$ENGINE_DIR/teknik-engine.js" "$@"; }
+# engine.json: merge (keeps settings made later with `teknik-engine`, like modelsDir or hfToken)
+( umask 077; mkdir -p "$(dirname "$ENGINE_CFG")"
+  CORE_URL="$CORE_URL" TOKEN="$TOKEN" NAME="$NAME" WORKSPACE="$WORKSPACE" TOOLS="$TOOLS" MODELS_DIR="$MODELS_DIR" OLD="$OLD_NODE_CFG" \
+  "$NODE_BIN" -e '
+    const fs = require("fs"); const f = process.argv[1]; const e = process.env;
+    let cur = {}; for (const p of [e.OLD, f]) { try { cur = { ...cur, ...JSON.parse(fs.readFileSync(p, "utf8")) }; } catch {} }
+    const next = { ...cur, core: e.CORE_URL, token: e.TOKEN, backend: cur.backend || "http://127.0.0.1:8080", name: e.NAME,
+      workspace: e.WORKSPACE, tools: e.TOOLS === "true", modelsDir: e.MODELS_DIR };
+    fs.writeFileSync(f, JSON.stringify(next, null, 2), { mode: 0o600 });' "$ENGINE_CFG" )
 
 # ---------- 3. llama.cpp (Vulkan build) ----------
 say "Installing llama.cpp (Vulkan)"
@@ -210,12 +164,28 @@ fetch() { # repo path-in-repo [local-name]
   curl -fL -C - --retry 5 --progress-bar -o "$out" "$HF/$1/resolve/main/$2?download=true"
   rm -f "$out.part"
 }
-want() { case ",$MODELS," in *",$1,"*) return 0;; *) return 1;; esac; }
+# Language models: the picker (or the flags) decides, the Engine downloads them (resumable, sha256-checked)
+# into its model store and points the roles (Main, Coder, Quick) at them.
+CHOICES="$HOME/.config/teknik/install-choices.json"
 if [ "$SKIP_MODELS" = 0 ]; then
-  say "Downloading language models into $MODELS_DIR (this is the long part)"
-  want main  && { fetch unsloth/Qwen3-VL-30B-A3B-Instruct-GGUF Qwen3-VL-30B-A3B-Instruct-Q4_K_M.gguf; fetch unsloth/Qwen3-VL-30B-A3B-Instruct-GGUF mmproj-F16.gguf; }
-  want coder && fetch unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf
-  want fast  && fetch ggml-org/gpt-oss-20b-GGUF gpt-oss-20b-MXFP4.gguf
+  SETUP_ARGS=(--out "$CHOICES")
+  [ -n "$MODELS" ] && SETUP_ARGS+=(--models "$MODELS")
+  [ ${#PICKS[@]} -gt 0 ] && SETUP_ARGS+=("${PICKS[@]}")
+  [ "$VOICE" = 1 ] && SETUP_ARGS+=(--voice)
+  [ "$IMAGES" = 1 ] && SETUP_ARGS+=(--images)
+  if [ "$CHOSEN" = 0 ] && { [ "$ASSUME_YES" = 1 ] || ! { : < /dev/tty; } 2>/dev/null; }; then SETUP_ARGS+=(--defaults); fi
+  [ "$CHOSEN" = 0 ] && [ "$ASSUME_YES" = 0 ] && say "Choose your models"
+  set +e; TE models setup "${SETUP_ARGS[@]}"; rc=$?; set -e
+  [ "$rc" = 3 ] && { echo "Nothing installed."; exit 0; }
+  [ "$rc" = 0 ] || { echo "The model picker failed (see above)."; exit 1; }
+  VOICE="$("$NODE_BIN" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).voice ? 1 : 0' "$CHOICES")"
+  IMAGES="$("$NODE_BIN" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).images ? 1 : 0' "$CHOICES")"
+  if [ "$CHOSEN" = 0 ] && [ "$ASSUME_YES" = 0 ] && { : < /dev/tty; } 2>/dev/null; then
+    printf '  Name for this computer in Teknik [%s]: ' "$NAME"; IFS= read -r n < /dev/tty || n=""; [ -n "$n" ] && NAME="$n"
+    TE_NAME="$NAME" "$NODE_BIN" -e 'const fs=require("fs");const f=process.argv[1];const c=JSON.parse(fs.readFileSync(f,"utf8"));c.name=process.env.TE_NAME;fs.writeFileSync(f,JSON.stringify(c,null,2),{mode:0o600})' "$ENGINE_CFG"
+  fi
+  say "Downloading your models into $MODELS_DIR (this is the long part)"
+  TE models install --choices "$CHOICES" --no-restart
 fi
 
 # ---------- 6. voice: whisper.cpp (speech to text) + Kokoro (text to speech), both on the CPU ----------
@@ -275,42 +245,13 @@ fi
 # raise it if you run out of VRAM, lower it for more speed.
 say "Writing llama-swap config"
 CONF="$HOME/.config/teknik/llama-swap.yaml"
+EXTRAS="$HOME/.config/teknik/llama-swap.extras.yaml"
 GPU_MEMBERS=(); CPU_MEMBERS=()
 THREADS="$(( $(nproc) / 2 ))"; [ "$THREADS" -ge 1 ] || THREADS=1
 SD_SERVER="$(find "$TEKNIK_HOME/sd" -type f -name sd-server 2>/dev/null | awk 'NR==1' || true)"
 M="$MODELS_DIR"
+# Voice and image servers (the language models come from the Engine's model store).
 {
-  echo "# Teknik AI models. Generated by the installer; edit freely, then: systemctl --user restart teknik-llama-swap"
-  echo "healthCheckTimeout: 600"
-  echo "models:"
-  if [ -f "$M/Qwen3-VL-30B-A3B-Instruct-Q4_K_M.gguf" ]; then GPU_MEMBERS+=(main); cat <<EOF
-  "main":
-    proxy: http://127.0.0.1:\${PORT}
-    cmd: >
-      $LLAMA_SERVER --host 127.0.0.1 --port \${PORT}
-      -m $M/Qwen3-VL-30B-A3B-Instruct-Q4_K_M.gguf
-      --mmproj $M/mmproj-F16.gguf
-      -ngl 99 --n-cpu-moe 18 -c 32768 -ctk q8_0 -ctv q8_0 --jinja
-EOF
-  fi
-  if [ -f "$M/Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf" ]; then GPU_MEMBERS+=(coder); cat <<EOF
-  "coder":
-    proxy: http://127.0.0.1:\${PORT}
-    cmd: >
-      $LLAMA_SERVER --host 127.0.0.1 --port \${PORT}
-      -m $M/Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf
-      -ngl 99 --n-cpu-moe 20 -c 65536 -ctk q8_0 -ctv q8_0 --jinja
-EOF
-  fi
-  if [ -f "$M/gpt-oss-20b-MXFP4.gguf" ]; then GPU_MEMBERS+=(fast); cat <<EOF
-  "fast":
-    proxy: http://127.0.0.1:\${PORT}
-    cmd: >
-      $LLAMA_SERVER --host 127.0.0.1 --port \${PORT}
-      -m $M/gpt-oss-20b-MXFP4.gguf
-      -ngl 99 -c 32768 --jinja
-EOF
-  fi
   if [ -n "$SD_SERVER" ] && [ -f "$M/image/z_image_turbo-Q4_K.gguf" ] && [ -f "$M/image/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" ] && [ -f "$M/image/ae.safetensors" ]; then GPU_MEMBERS+=(image); cat <<EOF
   "image":
     proxy: http://127.0.0.1:\${PORT}
@@ -345,49 +286,18 @@ EOF
       --cache $M/kokoro
 EOF
   fi
-  # GPU models swap with each other (one at a time in VRAM); CPU voice models stay loaded beside them.
-  if [ ${#GPU_MEMBERS[@]} -gt 0 ] || [ ${#CPU_MEMBERS[@]} -gt 0 ]; then
-    echo "routing:"
-    echo "  router:"
-    echo "    use: group"
-    echo "    settings:"
-    echo "      groups:"
-    if [ ${#GPU_MEMBERS[@]} -gt 0 ]; then
-      echo "        \"gpu\":"
-      echo "          swap: true"
-      echo "          exclusive: false"
-      echo "          members:"
-      for x in "${GPU_MEMBERS[@]}"; do echo "            - \"$x\""; done
-    fi
-    if [ ${#CPU_MEMBERS[@]} -gt 0 ]; then
-      echo "        \"cpu\":"
-      echo "          swap: false"
-      echo "          exclusive: false"
-      echo "          persistent: true"
-      echo "          members:"
-      for x in "${CPU_MEMBERS[@]}"; do echo "            - \"$x\""; done
-    fi
-  fi
-} > "$CONF"
-if [ ${#GPU_MEMBERS[@]} -eq 0 ] && [ ${#CPU_MEMBERS[@]} -eq 0 ]; then
-  warn "No models downloaded yet, so llama-swap has nothing to serve."
-else
-  echo "models: ${GPU_MEMBERS[*]:-} ${CPU_MEMBERS[*]:-}"
+} > "$EXTRAS"
+J() { local out="" x; for x in "$@"; do out="$out${out:+,}\"$x\""; done; echo "[$out]"; }
+echo "{\"gpu\": $(J "${GPU_MEMBERS[@]}"), \"cpu\": $(J "${CPU_MEMBERS[@]}")}" > "$HOME/.config/teknik/llama-swap.extras.json"
+LLAMA_SERVER="$LLAMA_SERVER" "$NODE_BIN" -e 'const fs=require("fs");const f=process.argv[1];const c=JSON.parse(fs.readFileSync(f,"utf8"));c.llamaServer=process.env.LLAMA_SERVER;fs.writeFileSync(f,JSON.stringify(c,null,2),{mode:0o600})' "$ENGINE_CFG"
+TE models rescan >/dev/null || true
+TE models apply --no-restart >/dev/null
+echo "$(TE models list | head -1)"
+if grep -q '^  "' "$CONF"; then
   "$TEKNIK_HOME/bin/llama-swap" -config "$CONF" -validate || warn "llama-swap says the config has a problem (see above)."
+else
+  warn "No models yet, so llama-swap has nothing to serve. Add one with: teknik-engine models"
 fi
-
-# ---------- 9. Teknik Engine ----------
-say "Installing the Teknik Engine"
-mkdir -p "$TEKNIK_HOME/teknik-engine"
-curl -fsSL "$CORE_URL/install/files/teknik-engine.js" -o "$TEKNIK_HOME/teknik-engine/teknik-engine.js"
-curl -fsSL "$CORE_URL/install/files/package.json"     -o "$TEKNIK_HOME/teknik-engine/package.json"
-npm_install "$TEKNIK_HOME/teknik-engine"
-( umask 077
-  cat > "$ENGINE_CFG" <<EOF
-{ "core": "$CORE_URL", "token": "$TOKEN", "backend": "http://127.0.0.1:8080", "name": "$NAME",
-  "workspace": "$WORKSPACE", "tools": $TOOLS }
-EOF
-)
 
 # ---------- 10. services ----------
 if [ "$SERVICES" = 1 ]; then
@@ -418,7 +328,7 @@ Description=Teknik Engine (runs your models for Teknik Core)
 After=network-online.target teknik-llama-swap.service
 
 [Service]
-ExecStart=$NODE_BIN $TEKNIK_HOME/teknik-engine/teknik-engine.js
+ExecStart=$NODE_BIN $ENGINE_DIR/teknik-engine.js run
 Restart=always
 RestartSec=5
 
@@ -434,6 +344,16 @@ EOF
   systemctl --user --no-pager --lines=5 status teknik-engine.service || true
 fi
 
+# `teknik-engine` on the PATH (models, ops, and the commands later releases add)
+mkdir -p "$HOME/.local/bin"
+cat > "$HOME/.local/bin/teknik-engine" <<WRAP
+#!/usr/bin/env bash
+export TEKNIK_HOME="$TEKNIK_HOME"
+exec "$NODE_BIN" "$ENGINE_DIR/teknik-engine.js" "\$@"
+WRAP
+chmod 755 "$HOME/.local/bin/teknik-engine"
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) warn "Add ~/.local/bin to your PATH to use the teknik-engine command (or run $HOME/.local/bin/teknik-engine).";; esac
+
 say "Done"
 cat <<EOF
 This computer now runs a Teknik Engine for your Core. Check it:
@@ -442,5 +362,6 @@ This computer now runs a Teknik Engine for your Core. Check it:
   curl -s http://127.0.0.1:8080/v1/models      (local models)
 Config: $CONF and $ENGINE_CFG
 AI tools can only touch: $WORKSPACE
-Add more later: rerun with --models main,coder,fast, --voice, --images or --all
+Manage models (swap, edit, replace with any Hugging Face model, delete): teknik-engine models
+Add voice or images later: rerun this installer
 EOF

@@ -9,6 +9,10 @@ const { EventEmitter } = require('events');
 const catalog = require('./catalog');
 const releases = require('./releases');
 const { download } = require('./download');
+// The model registry is the same one the Engine uses (packages/hf-models/store.js): one manifest next to the models.
+const hf = require('../../../packages/hf-models');
+const { ModelStore, curatedChoice } = require('../../../packages/hf-models/store');
+const hfDownload = require('../../../packages/hf-models/download').download;
 
 const LOG_MAX = 2000;
 const exe = (n) => (process.platform === 'win32' ? `${n}.exe` : n);
@@ -36,6 +40,23 @@ class Engine extends EventEmitter {
     this.child = null;
     this.downloads = new Map(); // id -> {done,total,bps,abort}
     this.rel = opts.releases || releases;
+    this.store = new ModelStore(this.modelsDir, { download: opts.download || hfDownload, hw: opts.hw, token: () => opts.settings().hfToken,
+      resolve: (repo, file) => (this.rel.hfFile ? this.rel.hfFile(repo, file) : Promise.resolve(null)) });
+    this.migrate();
+  }
+
+  // Models downloaded before the shared registry (folders named after curated ids) are adopted once,
+  // and the old default/roles settings become store roles.
+  migrate() {
+    try {
+      this.store.rescan();
+      const s = this.o.settings(); const r = this.store.roles(); const ids = new Set(this.store.list().map((e) => e.id));
+      if (!r.main && s.defaultModel && ids.has(s.defaultModel)) this.store.assign(s.defaultModel, 'main');
+      for (const role of ['coder', 'fast']) if (!this.store.roles()[role] && s.roles && s.roles[role] && ids.has(s.roles[role])) this.store.assign(s.roles[role], role);
+      // A computer with models always has a Main model.
+      if (!this.store.roles().main && this.installed().length) this.store.assign(this.installed()[0], 'main');
+      for (const [id, t] of Object.entries(s.tuning || {})) if (ids.has(id) && t && Object.keys(t).length) { try { this.store.edit(id, { tuning: t }); } catch { /* ignore old values */ } }
+    } catch (e) { this.log(`model registry: ${e.message}`); }
   }
 
   log(line, src = 'teknik') {
@@ -76,74 +97,82 @@ class Engine extends EventEmitter {
     this.emit('progress', { id: 'engine', done: 1, total: 1, finished: true });
   }
 
-  // ---------- models ----------
-  modelPaths(id) {
-    const m = catalog.byId(id); if (!m) return null;
-    const dir = path.join(this.modelsDir, id);
-    const main = m.files.find((f) => !f.mmproj); const mm = m.files.find((f) => f.mmproj);
-    return { dir, model: path.join(dir, main.file), mmproj: mm ? path.join(dir, mm.file) : null };
-  }
-  isInstalled(id) { const p = this.modelPaths(id); return !!p && fs.existsSync(p.model) && (!p.mmproj || fs.existsSync(p.mmproj)); }
-  installed() { return catalog.CATALOG.filter((m) => this.isInstalled(m.id)).map((m) => m.id); }
+  // ---------- models (shared registry) ----------
+  entry(id) { try { return this.store.get(id); } catch { return null; } }
+  modelPaths(id) { const e = this.entry(id); if (!e) return null; const p = this.store.paths(e); return { dir: path.join(this.modelsDir, id), model: p.model, mmproj: p.mmproj }; }
+  isInstalled(id) { const e = this.entry(id); return !!e && this.store.present(e); }
+  installed() { return this.store.list().filter((e) => e.present).map((e) => e.id); }
+  storeList() { return this.store.list(); }
 
-  async downloadModel(id) {
-    const m = catalog.byId(id); if (!m) throw new Error(`unknown model ${id}`);
+  async downloadEntry(id, name) {
     if (this.downloads.has(id)) return;
     const ac = new AbortController();
-    const files = m.files;
-    const totalAll = catalog.totalBytes(m);
-    const st = { done: 0, total: totalAll, bps: 0, abort: () => ac.abort() };
+    const e = this.store.get(id);
+    const st = { done: 0, total: e.size, bps: 0, abort: () => ac.abort() };
     this.downloads.set(id, st);
-    let base = 0;
     try {
-      for (const f of files) {
-        const meta = await this.rel.hfFile(f.repo, f.file).catch(() => ({ url: `https://huggingface.co/${f.repo}/resolve/main/${encodeURIComponent(f.file)}?download=true`, size: f.size, sha256: null }));
-        await download(meta.url, path.join(this.modelsDir, id, f.file), { sha256: meta.sha256, size: meta.size, signal: ac.signal,
-          onProgress: (p) => { st.done = base + p.done; st.bps = p.bps; this.emit('progress', { id, done: st.done, total: totalAll, bps: p.bps, verifying: p.verifying }); } });
-        base += meta.size || f.size;
-      }
-      this.log(`downloaded ${m.name}`);
-      const s = this.o.settings();
-      if (!s.defaultModel) this.o.saveSettings({ defaultModel: id });
-      this.emit('progress', { id, done: totalAll, total: totalAll, finished: true });
+      await this.store.download(id, { signal: ac.signal, onProgress: (p) => { st.done = p.done; st.bps = p.bps; this.emit('progress', { id, done: p.done, total: p.total, bps: p.bps, verifying: p.verifying }); } });
+      this.log(`downloaded ${name}`);
+      if (!this.store.roles().main) this.store.assign(id, 'main');
+      this.emit('progress', { id, done: e.size, total: e.size, finished: true });
       this.emit('models');
-    } catch (e) {
-      this.log(`download of ${m.name} stopped: ${e.message}`);
-      this.emit('progress', { id, error: ac.signal.aborted ? 'cancelled' : e.message });
-      if (!ac.signal.aborted) throw e;
+    } catch (err) {
+      this.log(`download of ${name} stopped: ${err.message}`);
+      this.emit('progress', { id, error: ac.signal.aborted ? 'cancelled' : err.message });
+      if (!ac.signal.aborted) throw err;
     } finally { this.downloads.delete(id); }
   }
+
+  // A recommended (curated) model.
+  async downloadModel(id) {
+    const m = catalog.byId(id);
+    if (!m) { if (this.entry(id)) return this.downloadEntry(id, this.entry(id).name); throw new Error(`unknown model ${id}`); }
+    if (!this.entry(id)) this.store.add(curatedChoice(m), { id, name: m.name });
+    return this.downloadEntry(id, m.name);
+  }
+
+  // Any GGUF repo on Hugging Face: {repo, quant|file, role?, vision?}. Returns the new model id; downloads in the background.
+  async addFromHf({ repo, quant, file, role, vision }) {
+    const d = await hf.describeRepo(String(repo), this.o.hw, { token: this.o.settings().hfToken });
+    const row = file ? d.quants.find((q) => q.files.some((f) => f.path === file)) : quant ? d.quants.find((q) => q.quant.toUpperCase() === String(quant).toUpperCase()) : d.quants.find((q) => q.recommended);
+    if (!row) throw Object.assign(new Error('that quantization is not in the repo'), { status: 400 });
+    const e = this.store.add(hf.choiceFrom(String(repo), row, vision === false ? null : d.mmproj, role || null, d.info));
+    this.downloadEntry(e.id, e.name).then(() => { if (role) return this.setRole(e.id, role); }).catch(() => {});
+    return e.id;
+  }
+
   cancelDownload(id) { const d = this.downloads.get(id); if (d) d.abort(); }
 
-  async deleteModel(id) {
-    const p = this.modelPaths(id); if (!p) throw new Error(`unknown model ${id}`);
+  async deleteModel(id, { force = true } = {}) {
+    if (!this.entry(id)) throw new Error(`unknown model ${id}`);
     const running = this.state.status === 'running';
     if (running) await this.stop();
-    fs.rmSync(p.dir, { recursive: true, force: true });
-    const s = this.o.settings();
-    if (s.defaultModel === id) this.o.saveSettings({ defaultModel: this.installed()[0] || null });
-    this.log(`deleted ${id}`); this.emit('models');
-    if (running && this.installed().length) await this.start();
+    try { this.store.remove(id, { force }); } finally {
+      if (!this.store.roles().main && this.installed().length) this.store.assign(this.installed()[0], 'main');
+      this.log(`deleted ${id}`); this.emit('models');
+      if (running && this.installed().length) await this.start();
+    }
   }
+
+  async setRole(id, role) { this.store.assign(id, role); this.emit('models'); if (this.state.status === 'running') await this.restart(); return this.store.roles(); }
+  async editModel(id, patch) { const e = this.store.edit(id, patch); this.emit('models'); if (this.state.status === 'running') await this.restart(); return e; }
 
   // Roles the rest of Teknik asks for (main / coder / fast) mapped to installed models.
   roles() {
-    const s = this.o.settings(); const inst = this.installed();
-    const pick = (role) => (s.roles && s.roles[role] && inst.includes(s.roles[role]) ? s.roles[role]
-      : inst.find((id) => catalog.byId(id).roles.includes(role)) || null);
-    const main = inst.includes(s.defaultModel) ? s.defaultModel : inst[0] || null;
-    return { main, coder: pick('coder') || main, fast: pick('fast') || main };
+    const r = this.store.roles(); const inst = this.installed();
+    const main = inst.includes(r.main) ? r.main : inst[0] || null;
+    return { main, coder: inst.includes(r.coder) ? r.coder : main, fast: inst.includes(r.fast) ? r.fast : main };
   }
 
   // ---------- llama-swap config ----------
+  // One entry per installed model (named by id; the endpoint maps main/coder/quick to ids), tuning from the registry.
   swapConfig() {
     const { server } = this.binaries();
-    const s = this.o.settings();
     const lines = ['# Written by Teknik Core. Change models and tuning in the app, not here.', 'healthCheckTimeout: 600', 'models:'];
     for (const id of this.installed()) {
-      const m = catalog.byId(id); const p = catalog.plan(m, this.o.hw, { ctx: s.tuning?.[id]?.ctx });
-      const args = catalog.serverArgs(m, p, this.modelPaths(id), s.tuning?.[id] || {});
-      lines.push(`  ${q(id)}:`, `    cmd: ${q([q(server), '--host 127.0.0.1 --port ${PORT}', ...args.map((a) => (/^[\w.:/=-]+$/.test(a) ? a : q(a)))].join(' '))}`);
+      const e = this.store.get(id);
+      const args = hf.serverArgs({ tuning: e.tuning, info: e.info }, this.store.paths(e)).concat(e.tuning.extraArgs || []);
+      lines.push(`  ${q(id)}:`, `    cmd: ${q([q(server), '--host 127.0.0.1 --port ${PORT}', ...args.map((a) => (/^[\w.:/=+,|-]+$/.test(a) ? a : q(a)))].join(' '))}`);
     }
     const def = this.roles().main;
     if (def) lines.push('hooks:', '  on_startup:', '    preload:', `      - ${q(def)}`);

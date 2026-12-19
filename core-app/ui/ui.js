@@ -82,9 +82,113 @@
             : el('button', { class: 'btn primary', disabled: m.fits === 'no', onclick: act(() => api('POST', `/models/${m.id}/download`)) }, 'Download')));
   }
 
+  // ---------- Models: yours (roles, edit, delete), recommended, and any model on Hugging Face ----------
+  const ROLE_LABEL = { main: 'Main', coder: 'Coder', fast: 'Quick' };
+  const fitBadge = (fits, label) => { const b = { gpu: ['ok', 'Fits on your GPU'], partial: ['warn', label || 'GPU + RAM'], cpu: ['warn', 'CPU only, slower'], no: ['bad', 'Too big for this computer'] }[fits] || ['', label || '']; return el('span', { class: `badge ${b[0]}`, text: b[1] }); };
+  const labelBadges = (l) => (l ? [l.vision ? el('span', { class: 'badge', text: 'Reads images' }) : null, l.uncensored ? el('span', { class: 'badge warn', text: 'Uncensored' }) : null, l.adult ? el('span', { class: 'badge bad', text: '18+' }) : null, l.gated ? el('span', { class: 'badge', text: 'Needs a token' }) : null] : []);
+  let hfQuery = ''; let hfResults = null; let hfBusy = false; let sheet = null;
+
+  function roleButtons(m) {
+    return el('div', { class: 'row small' }, el('span', { class: 'muted', text: 'Use as' }), ['main', 'coder', 'fast'].map((r) => {
+      const on = (m.roles || []).includes(r);
+      return el('button', { class: `chip${on ? ' on' : ''}`, 'aria-pressed': on ? 'true' : 'false', disabled: !m.installed || on, onclick: act(() => api('POST', `/models/${m.id}/role`, { role: r }), `${m.name} is now the ${ROLE_LABEL[r]} model`) }, ROLE_LABEL[r]);
+    }));
+  }
+  function yourCard(m) {
+    const p = progress[m.id] || (m.downloading ? m.downloading : null);
+    const downloading = p && !p.finished && !p.error;
+    return el('div', { class: 'card model' },
+      el('div', { class: 'row' }, el('h3', { text: m.name }), ...labelBadges(m.labels || { vision: m.vision })),
+      m.repo ? el('div', { class: 'muted small', text: `${m.repo}${m.quant ? `, ${m.quant}` : ''}` }) : el('div', { class: 'muted small', text: m.blurb || '' }),
+      el('div', { class: 'row small' }, fitBadge(m.fits, m.fitLabel), el('span', { class: 'muted', text: fmtBytes(m.size) })),
+      downloading ? el('div', {}, el('div', { class: 'meter' }, el('span', { style: `width:${pct(p.done, p.total)}%` })), el('div', { class: 'progress', text: `${fmtBytes(p.done || 0)} of ${fmtBytes(p.total || m.size)}` }),
+        el('button', { class: 'btn', onclick: act(() => api('POST', `/models/${m.id}/cancel`)) }, 'Cancel')) : roleButtons(m),
+      !downloading && m.installed ? el('div', { class: 'row' },
+        el('button', { class: 'btn', onclick: () => { sheet = { kind: 'edit', model: m, tuning: (models.tuning || {})[m.id] || {} }; render(); } }, 'Edit'),
+        el('button', { class: 'btn danger', onclick: act(async () => {
+          const held = (m.roles || []).map((r) => ROLE_LABEL[r]).join(' and ');
+          if (confirm(`Delete ${m.name} (${fmtBytes(m.size)})?${held ? ` It is your ${held} model; another model takes over.` : ''} You can download it again later.`)) await api('DELETE', `/models/${m.id}`);
+        }) }, 'Delete')) : null);
+  }
+
+  function hfRow(it) {
+    return el('button', { class: 'hf-row', onclick: act(async () => { sheet = { kind: 'repo', item: it, loading: true }; render(); try { sheet.detail = await api('GET', `/hf/repo?id=${encodeURIComponent(it.id)}`); } catch (e) { sheet.error = e.message; } sheet.loading = false; render(); }) },
+      el('div', { class: 'row' }, el('strong', { text: it.id }), ...labelBadges(it.labels)),
+      el('div', { class: 'muted small', text: `${it.downloads.toLocaleString()} downloads, ${it.likes} likes${it.updated ? `, updated ${it.updated.slice(0, 10)}` : ''}${it.role === 'coder' ? ', good for Coder' : ''}` }));
+  }
+
+  async function runSearch(uncensored) {
+    hfBusy = true; render();
+    try { hfResults = await api('GET', uncensored ? '/hf/search?uncensored=1' : `/hf/search?q=${encodeURIComponent(hfQuery)}`); hfResults.uncensored = !!uncensored; }
+    catch (e) { toast(e.message, true); }
+    hfBusy = false; render();
+  }
+
+  function sheetView() {
+    if (!sheet) return null;
+    const close = () => { sheet = null; render(); };
+    let body;
+    if (sheet.kind === 'edit') {
+      const t = sheet.tuning || {};
+      const ctx = el('input', { type: 'number', min: '512', step: '512', value: t.ctx || '' });
+      const ncm = el('input', { type: 'number', min: '0', value: t.nCpuMoe ?? '' });
+      const ngl = el('input', { type: 'number', min: '0', value: t.ngl ?? '' });
+      const vis = el('input', { type: 'checkbox', checked: t.vision !== false });
+      const extra = el('input', { placeholder: '--temp 0.7 --top-p 0.9', value: (t.extraArgs || []).join(' ') });
+      body = [el('h2', { text: `Edit ${sheet.model.name}` }), el('p', { class: 'muted small', text: t.auto ? 'Tuned automatically for this computer.' : 'Custom tuning.' }),
+        el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Context (tokens)' }), ctx),
+        el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'MoE layers kept in RAM (n-cpu-moe)' }), ncm),
+        el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Layers on the GPU (ngl)' }), ngl),
+        sheet.model.vision ? el('label', { class: 'toggle' }, vis, 'Read images (uses the image reader)') : null,
+        el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Extra llama.cpp flags (sampling and performance only)' }), extra),
+        el('div', { class: 'row' },
+          el('button', { class: 'btn primary', onclick: act(async () => {
+            const tuning = { ctx: Number(ctx.value), nCpuMoe: Number(ncm.value), ngl: Number(ngl.value), extraArgs: extra.value.trim() ? extra.value.trim().split(/\s+/) : [] };
+            if (sheet.model.vision) tuning.vision = vis.checked;
+            await api('PATCH', `/models/${sheet.model.id}`, { tuning }); sheet = null;
+          }, 'Saved') }, 'Save'),
+          el('button', { class: 'btn', onclick: act(async () => { await api('PATCH', `/models/${sheet.model.id}`, { tuning: { auto: true } }); sheet = null; }, 'Tuned for this computer') }, 'Auto'),
+          el('button', { class: 'btn', onclick: close }, 'Cancel'))];
+    } else {
+      const d = sheet.detail; const it = sheet.item;
+      const role = el('select', {}, el('option', { value: '', text: 'Just download it' }), ...['main', 'coder', 'fast'].map((r) => el('option', { value: r, text: `Use as ${ROLE_LABEL[r]}`, selected: (it.role === r) ? 'selected' : null })));
+      let pick = d && d.quants.find((q) => q.recommended);
+      body = [el('h2', { text: it.id }), el('div', { class: 'row' }, ...labelBadges(it.labels)),
+        sheet.loading ? el('p', { class: 'muted', text: 'Reading the model...' }) : null,
+        sheet.error ? el('p', { class: 'error', text: sheet.error }) : null,
+        d && d.info ? el('p', { class: 'muted small', text: `${d.info.arch}, ${d.info.blockCount} layers${d.info.expertCount > 1 ? `, ${d.info.expertCount} experts (MoE)` : ''}, trained for ${d.info.ctxTrain} tokens${d.mmproj ? `; reads images (+${fmtBytes(d.mmproj.size)})` : ''}` }) : null,
+        d ? el('div', { class: 'quants' }, d.quants.map((q) => el('label', { class: 'quant' },
+          el('input', { type: 'radio', name: 'quant', value: q.quant, checked: q.recommended, onchange: () => { pick = q; } }),
+          el('strong', { text: q.quant }), el('span', { class: 'muted', text: fmtBytes(q.size) }), fitBadge(q.plan.fits, q.plan.label),
+          q.recommended ? el('span', { class: 'badge ok', text: 'Recommended' }) : null))) : null,
+        d ? el('div', { class: 'row' }, role, el('button', { class: 'btn primary', onclick: act(async () => {
+          if (pick.plan.fits === 'no' && !confirm('That one is too big for this computer. Download it anyway?')) return;
+          await api('POST', '/hf/add', { repo: it.id, quant: pick.quant, role: role.value || undefined }); sheet = null;
+        }, 'Downloading. It shows under Your models.') }, 'Download'), el('button', { class: 'btn', onclick: close }, 'Close')) : el('div', { class: 'row' }, el('button', { class: 'btn', onclick: close }, 'Close'))];
+    }
+    return el('div', { class: 'sheet-back', onclick: (ev) => { if (ev.target === ev.currentTarget) close(); } }, el('div', { class: 'sheet card', role: 'dialog', 'aria-modal': 'true' }, body));
+  }
+
   function pageModels() {
-    return [...header('Models', 'Download the models you want. Teknik picks the GPU settings for your computer.'),
-      el('div', { class: 'grid' }, models ? models.data.map(modelCard) : el('p', { class: 'muted', text: 'Loading...' }))];
+    if (!models) return [...header('Models'), el('p', { class: 'muted', text: 'Loading...' })];
+    const yours = [...models.data.filter((m) => m.installed || m.downloading || (progress[m.id] && !progress[m.id].finished && !progress[m.id].error)), ...(models.yours || [])];
+    const rec = models.data.filter((m) => !yours.includes(m));
+    const q = el('input', { type: 'search', placeholder: 'Search Hugging Face: qwen3 coder, llama 3.1 8b, gemma 3...', value: hfQuery, oninput: (ev) => { hfQuery = ev.target.value; }, onkeydown: (ev) => { if (ev.key === 'Enter') runSearch(false); } });
+    const token = el('input', { type: 'password', placeholder: 'hf_... (only for gated models)', autocomplete: 'off' });
+    return [...header('Models', 'Pick the model for each role. Any GGUF model on Hugging Face works; Teknik shows what fits this computer.'),
+      el('h2', { text: 'Your models' }),
+      yours.length ? el('div', { class: 'grid' }, yours.map(yourCard)) : el('p', { class: 'muted', text: 'No models yet. Download a recommended one or search below.' }),
+      el('h2', { text: 'Recommended for you' }), el('div', { class: 'grid' }, rec.map(modelCard)),
+      el('h2', { text: 'Find on Hugging Face' }),
+      el('div', { class: 'card' },
+        el('div', { class: 'row' }, q, el('button', { class: 'btn primary', disabled: hfBusy, onclick: () => runSearch(false) }, 'Search'),
+          el('button', { class: 'btn', disabled: hfBusy, onclick: () => runSearch(true) }, 'Uncensored')),
+        el('p', { class: 'muted small', text: 'Results are never filtered. 18+ and Uncensored badges come from the model tags and names.' }),
+        hfBusy ? el('p', { class: 'muted', text: 'Searching...' }) : null,
+        hfResults ? el('div', { class: 'hf-list' }, hfResults.items.length ? hfResults.items.map(hfRow) : el('p', { class: 'muted', text: 'No GGUF models found.' })) : null,
+        el('details', {}, el('summary', { class: 'small muted', text: 'Hugging Face token' }),
+          el('div', { class: 'row' }, token, el('button', { class: 'btn', onclick: act(() => api('POST', '/hf/token', { token: token.value }), 'Saved') }, 'Save token')))),
+      sheetView()];
   }
 
   function pageConnections() {
@@ -222,10 +326,43 @@
     es.addEventListener('models', refresh); es.addEventListener('changed', refresh);
   }
 
+  // The runtime needs a moment on first start (and longer while it sets up its database), so keep
+  // asking instead of giving up; show the real error and a copy button if it truly failed.
+  async function waitForRuntime() {
+    const started = Date.now();
+    for (;;) {
+      try { const info = await tauri.invoke('runtime_info'); if (info && info.control) return info; }
+      catch (e) {
+        const msg = String((e && e.message) || e || '');
+        if (msg.startsWith('fatal:')) { showStartError(msg.slice(6).trim()); return null; }
+      }
+      const secs = Math.round((Date.now() - started) / 1000);
+      if (secs >= 120) { showStartError('It is taking longer than 2 minutes to start.'); return null; }
+      $('#main').replaceChildren(el('div', { class: 'center muted' },
+        el('p', { text: secs < 8 ? 'Starting Teknik Core...' : `Starting Teknik Core... (${secs} s, the first start sets up its database)` })));
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+
+  async function showStartError(reason) {
+    let lines = [];
+    try { lines = await tauri.invoke('runtime_log'); } catch { /* older shell */ }
+    const details = [`Teknik Core ${(window.__TEKNIK_VERSION__ || '')}`.trim(), `Reason: ${reason}`, '', ...lines.slice(-60)].join('\n');
+    const copy = el('button', { class: 'btn', type: 'button', text: 'Copy details' });
+    copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(details); copy.textContent = 'Copied'; } catch { copy.textContent = 'Select the text below and copy it'; } });
+    const retry = el('button', { class: 'btn primary', type: 'button', text: 'Try again' });
+    retry.addEventListener('click', () => location.reload());
+    $('#main').replaceChildren(el('div', { class: 'start-error' },
+      el('h2', { text: 'Teknik Core could not start' }),
+      el('p', { class: 'muted', text: reason }),
+      el('div', { class: 'cta-row' }, retry, copy),
+      el('pre', { class: 'logbox small', text: lines.slice(-30).join('\n') || 'No output from the runtime yet.' })));
+  }
+
   async function boot() {
-    if (tauri) C = await tauri.invoke('runtime_info');
+    if (tauri) C = await waitForRuntime();
     else { const q = new URLSearchParams(location.search); C = { control: q.get('control'), token: q.get('token') }; }
-    if (!C || !C.control) { $('#main').replaceChildren(el('p', { class: 'error center', text: 'Teknik Core did not start. Check the logs folder and try again.' })); return; }
+    if (!C || !C.control) return; // waitForRuntime already showed why
     await refresh();
     if (state && state.mode) wiz.step = 3;
     render(); events();

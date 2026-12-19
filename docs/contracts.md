@@ -506,3 +506,45 @@ Database: `TEKNIK_DB=pglite` runs Core on embedded PGlite in `TEKNIK_PGLITE_DIR`
 ### Local AI endpoint (the desktop app, not Core)
 
 OpenAI-compatible, served by the Teknik Core app on `127.0.0.1:47322/v1` by default (optionally the LAN, then a `tke_...` key is required): `GET /v1/models`, `POST /v1/chat/completions`, `/v1/completions`, `/v1/embeddings`. Model names `teknik`/`main`, `teknik-code`/`coder`, `teknik-fast`/`fast` map to the installed models; catalog ids (e.g. `qwen3-vl-30b`) also work. 503 `backend_offline` when the AI is stopped.
+
+## 20. Models: Hugging Face picker and the Engine model manager
+
+One model layer (`packages/hf-models`) serves the Engine installer, `teknik-engine models`, the Engine's remote
+admin ops and Teknik Core for your computer. Search results are never filtered: repos tagged
+`not-for-all-audiences` get an **18+** badge, abliterated/uncensored/heretic/dolphin names get **Uncensored**,
+gated repos need a Hugging Face token (sent only to huggingface.co, never to the download CDN).
+
+Roles: `main`, `coder`, `fast` (shown as Main, Coder, Quick; `quick` is accepted as an alias of `fast`).
+Each role points at one installed model in the Engine's manifest (`<models dir>/teknik-models.json`).
+
+### Node protocol additions (Core <-> Engine)
+
+- Engine `hello.capabilities` adds `models_admin: true` and `admin_ops: [names]` (from `node/engine/admin.js`).
+- core -> engine `{t:'engine_admin', id, op, args}`; engine -> core `{t:'engine_admin_result', id, ok, result|error, code}`.
+- Ops (registry, extensible): `ops.list`, `models.list`, `models.rescan`, `models.assign` {id|null, role},
+  `models.swap` {a, b}, `models.edit` {id, name?, tuning:{auto|ctx|nCpuMoe|ngl|kvQ8|vision|extraArgs}},
+  `models.delete` {id, force}, `models.search` {query|uncensored, next?}, `models.describe` {repo},
+  `models.add` {curated | repo + quant|file, role?} -> `{job:{id}}`, `jobs.get` {id}, `engine.apply`, `engine.restart`.
+  Ops that change things need `confirm:true` (code `confirm` otherwise). Delete refuses a model that holds a role or
+  is loaded (code `in_use`) unless `force`. Config changes restart llama-swap and roll back if it does not come back.
+- `extraArgs` only allows sampling/performance flags (`--temp`, `--top-p`, `--threads`, `-fa`, ...), plain values.
+- An Engine owner can turn remote management off with `"admin": false` in `engine.json`.
+
+### Core API (owner only, API-key scope `engines`; every change audit-logged as `engine.*`)
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/api/engines` | | `{data:[{name, version, models, sandbox, models_admin, ops}]}` |
+| GET | `/api/engines/:name/models` | | `{models:[{id,name,repo,quant,size,roles,present,vision,tuning,fit,fitLabel}], roles, freeDisk}` |
+| GET | `/api/engines/:name/search?q=` / `?uncensored=1` | | `{items:[{id,downloads,likes,updated,labels:{vision,uncensored,adult,gated},role}], next}` |
+| GET | `/api/engines/:name/repo?repo=owner/name` | | `{info, quants:[{quant,size,files,plan:{fits,label,ctx,nCpuMoe,ngl},recommended}], mmproj}` |
+| POST | `/api/engines/:name/models/assign` | `{id, role, confirm:true}` | `{roles}` |
+| POST | `/api/engines/:name/models/swap` | `{a, b, confirm:true}` | `{roles}` |
+| PATCH | `/api/engines/:name/models/:id` | `{name?, tuning, confirm:true}` | `{model}` |
+| POST | `/api/engines/:name/models` | `{repo, quant|file \| curated, role?, confirm:true}` | `{job:{id}, model}` (poll the job) |
+| GET | `/api/engines/:name/jobs/:id` | | `{status:'running'|'done'|'error', progress:{done,total,bps}, result, error}` |
+| DELETE | `/api/engines/:name/models/:id` | `{confirm:true, force?}` | `{deleted, freed, unassigned}` |
+| POST | `/api/engines/:name/restart` | `{confirm:true}` | `{ok}` |
+
+Errors: 403 not owner / missing scope, 404 Engine not connected, 409 Engine too old or remote management off,
+409 `in_use`, 400 `confirm`, 502 the Engine refused (message explains).

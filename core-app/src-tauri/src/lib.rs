@@ -27,6 +27,10 @@ struct RuntimeInfo {
 struct Shell {
     child: Mutex<Option<CommandChild>>,
     info: Mutex<Option<RuntimeInfo>>,
+    /// Why the runtime could not start (shown in the window instead of waiting forever).
+    fatal: Mutex<Option<String>>,
+    /// Last lines the runtime wrote to stderr, for "Copy details".
+    log: Mutex<std::collections::VecDeque<String>>,
     status_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     quitting: Mutex<bool>,
 }
@@ -63,7 +67,28 @@ fn open_url_window(app: &AppHandle, url: &str) {
 /// Address and token of the runtime's control API, for the dashboard.
 #[tauri::command]
 fn runtime_info(state: tauri::State<Shell>) -> Result<RuntimeInfo, String> {
-    state.info.lock().unwrap().clone().ok_or_else(|| "Teknik Core is still starting".into())
+    if let Some(info) = state.info.lock().unwrap().clone() {
+        return Ok(info);
+    }
+    if let Some(msg) = state.fatal.lock().unwrap().clone() {
+        return Err(format!("fatal: {msg}"));
+    }
+    Err("starting".into())
+}
+
+/// The runtime's recent output, for the "Copy details" button.
+#[tauri::command]
+fn runtime_log(state: tauri::State<Shell>) -> Vec<String> {
+    state.log.lock().unwrap().iter().cloned().collect()
+}
+
+fn remember_line(app: &AppHandle, line: String) {
+    let shell = app.state::<Shell>();
+    let mut log = shell.log.lock().unwrap();
+    if log.len() >= 80 {
+        log.pop_front();
+    }
+    log.push_back(line);
 }
 
 /// Opens the Teknik web app (the local Core, or the paired server) in its own window.
@@ -118,6 +143,11 @@ fn start_runtime(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                                 let _ = w.eval("location.reload()");
                             }
                         }
+                        Some("fatal") => {
+                            let msg = v["message"].as_str().unwrap_or("unknown error").to_string();
+                            remember_line(&handle, format!("fatal: {msg}"));
+                            *handle.state::<Shell>().fatal.lock().unwrap() = Some(msg);
+                        }
                         Some("status") => {
                             let text = v["text"].as_str().unwrap_or("Teknik Core");
                             if let Some(item) = handle.state::<Shell>().status_item.lock().unwrap().as_ref() {
@@ -137,13 +167,18 @@ fn start_runtime(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                         _ => {}
                     }
                 }
-                CommandEvent::Stderr(line) => eprintln!("[runtime] {}", String::from_utf8_lossy(&line)),
+                CommandEvent::Stderr(line) => {
+                    let text = String::from_utf8_lossy(&line).trim_end().to_string();
+                    eprintln!("[runtime] {text}");
+                    remember_line(&handle, text);
+                }
                 CommandEvent::Terminated(t) => {
                     let quitting = *handle.state::<Shell>().quitting.lock().unwrap();
                     if quitting {
                         handle.exit(0);
                     } else {
                         eprintln!("[runtime] stopped ({:?}); restarting in 3 s", t.code);
+                        remember_line(&handle, format!("runtime stopped (exit code {:?}); restarting", t.code));
                         *handle.state::<Shell>().child.lock().unwrap() = None;
                         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                         let _ = start_runtime(&handle);
@@ -177,7 +212,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(Shell::default())
-        .invoke_handler(tauri::generate_handler![runtime_info, open_teknik, set_autostart, get_autostart])
+        .invoke_handler(tauri::generate_handler![runtime_info, runtime_log, open_teknik, set_autostart, get_autostart])
         .setup(|app| {
             let minimized = std::env::args().any(|a| a == "--minimized");
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -239,7 +274,11 @@ pub fn run() {
             }
             tray.build(app)?;
 
-            start_runtime(app.handle())?;
+            if let Err(e) = start_runtime(app.handle()) {
+                let msg = format!("could not launch the Teknik Core runtime: {e}");
+                eprintln!("[runtime] {msg}");
+                *app.state::<Shell>().fatal.lock().unwrap() = Some(msg);
+            }
 
             // Check for updates shortly after start, then once a day (always asks first).
             let handle = app.handle().clone();

@@ -16,7 +16,8 @@ const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '0.2.0';
+// Stamped from package.json next to this file (the installer downloads both).
+const VERSION = (() => { try { return require('./package.json').version; } catch { return 'dev'; } })();
 
 // Only these paths may be called on the local backend.
 const ALLOWED = [
@@ -53,6 +54,8 @@ function loadConfig() {
     sandbox: process.env.TEKNIK_SANDBOX || fileCfg.sandbox || 'auto', // auto | bwrap | none
     // Run stdio MCP servers that the owner configured in Core (Settings, Tools). "mcp": false turns it off.
     mcp: process.env.TEKNIK_MCP !== undefined ? !/^(0|false|no|off)$/i.test(process.env.TEKNIK_MCP) : fileCfg.mcp !== false,
+    // Let Teknik Core manage models on this computer (owner only, confirm for changes). "admin": false turns it off.
+    admin: process.env.TEKNIK_ENGINE_ADMIN !== undefined ? !/^(0|false|no|off)$/i.test(process.env.TEKNIK_ENGINE_ADMIN) : fileCfg.admin !== false,
   };
 }
 
@@ -299,6 +302,9 @@ function startNode(cfg, opts = {}) {
     workspace: wsReal,
     sandbox: state.sandbox.kind === 'bwrap' ? 'bwrap' : 'none',
     mcp: cfg.mcp,
+    // Manage models from Teknik Core (engine_admin frames); the op list comes from node/engine/admin.js.
+    models_admin: cfg.admin !== false,
+    admin_ops: cfg.admin !== false ? adminOps() : [],
   };
   log(`teknik-engine ${VERSION}: workspace ${wsReal}, tools ${cfg.tools ? 'on' : 'off'}, sandbox ${state.sandbox.kind}`);
 
@@ -359,6 +365,20 @@ function startNode(cfg, opts = {}) {
     }
   }
 
+  // Engine admin over the node protocol: {t:'engine_admin', id, op, args} -> {t:'engine_admin_result', id, ok, result|error}
+  async function handleAdmin(msg) {
+    if (cfg.admin === false) { send({ t: 'engine_admin_result', id: msg.id, ok: false, error: 'managing this Engine from Teknik is turned off' }); return; }
+    try {
+      const result = await require('./engine/admin').run(String(msg.op || ''), msg.args || {});
+      log(`admin ${msg.op} ok`);
+      send({ t: 'engine_admin_result', id: msg.id, ok: true, result });
+      if (/^models\.(assign|swap|delete|edit)|^engine\./.test(msg.op)) setTimeout(() => localModels().then((models) => send({ t: 'models', models })), 1500);
+    } catch (e) {
+      log(`admin ${msg.op} failed: ${e.message}`);
+      send({ t: 'engine_admin_result', id: msg.id, ok: false, error: e.message, code: e.code || null });
+    }
+  }
+
   function connect() {
     const url = cfg.core.replace(/^http/, 'ws') + '/node/connect';
     ws = new WebSocket(url, { headers: { authorization: `Bearer ${cfg.token}` }, maxPayload: 64 * 1024 * 1024 });
@@ -379,6 +399,7 @@ function startNode(cfg, opts = {}) {
       else if (msg.t === 'mcp_start') { if (cfg.mcp) mcpHost.start(msg); else send({ t: 'mcp_exit', id: msg.id, code: null, error: 'MCP is turned off on this PC' }); }
       else if (msg.t === 'mcp_msg') mcpHost.message(msg);
       else if (msg.t === 'mcp_stop') mcpHost.stop(msg.id);
+      else if (msg.t === 'engine_admin') handleAdmin(msg);
     });
     ws.on('unexpected-response', (req, res) => {
       const why = `core refused the connection: HTTP ${res.statusCode}${res.statusCode === 401 ? ' (bad or revoked node token)' : ''}`;
@@ -411,7 +432,11 @@ function startNode(cfg, opts = {}) {
   };
 }
 
-function main() {
+function adminOps() { try { return require('./engine/admin').listOps().map((o) => o.name); } catch { return []; } }
+
+function main(argv = process.argv.slice(2)) {
+  // `teknik-engine <command>` runs a command; no command (or `run`) starts the Engine.
+  if (argv.length && argv[0] !== 'run') return require('./engine/cli').main(argv);
   const cfg = loadConfig();
   if (!cfg.token) { console.error(`No Engine token. Put it in ${cfg.cfgFile} or TEKNIK_ENGINE_TOKEN.`); process.exit(1); }
   const node = startNode(cfg);

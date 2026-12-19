@@ -25,6 +25,7 @@ const SCOPES = {
   tools: 'Run tools directly, manage MCP servers and plugins',
   crew: 'Crew members, their chats, routines and tasks',
   connectors: 'Email and calendar accounts, push notifications',
+  engines: 'Manage the models on your Teknik Engines (owner only)',
   admin: 'Settings, providers, API keys and anything not listed above',
 };
 const SCOPE_BY_PREFIX = [
@@ -34,6 +35,7 @@ const SCOPE_BY_PREFIX = [
   [/^\/api\/(tools|mcp|plugins)(\/|$)/, 'tools'],
   [/^\/api\/crew(\/|$)/, 'crew'],
   [/^\/api\/(connectors|push)(\/|$)/, 'connectors'],
+  [/^\/api\/engines(\/|$)/, 'engines'],
   [/^\/api\/(me|status)$/, null],
 ];
 function scopeFor(pathname) {

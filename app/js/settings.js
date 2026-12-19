@@ -7,6 +7,7 @@ import { toolsPanel } from './tools-panel.js';
 import { securityPanel, scopePicker, scopeText } from './security.js';
 import { connectionsPanel } from './connections.js';
 import { auditPanel } from './audit.js';
+import { enginesPanel } from './engines.js';
 
 const ORIGIN = location.origin.includes('localhost') || location.origin.includes('127.0.0.1') ? 'https://ai.teknik.sh' : location.origin;
 
@@ -510,3 +511,4 @@ Settings.prototype.panel_security = function panelSecurity() { return securityPa
 // Connections tab (email, calendar, notifications) lives in connections.js.
 Settings.prototype.panel_connections = function panelConnections() { return connectionsPanel(this); };
 Settings.prototype.panel_activity = function panelActivity() { return auditPanel(this); };
+Settings.prototype.panel_engines = function panelEngines() { return enginesPanel(this); };

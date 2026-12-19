@@ -1,6 +1,6 @@
 {
   "name": "teknik-engine",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "description": "Teknik Engine: connects this computer's local models to Teknik Core",
   "main": "teknik-engine.js",

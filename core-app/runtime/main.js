@@ -184,7 +184,7 @@ class App extends EventEmitter {
     return {
       version: require(path.join(__dirname, '..', 'package.json')).version,
       mode: s.mode, hardware: this.hw, live, engine: { ...this.engine.state, installed: this.engine.engineInstalled() },
-      models: { installed: this.engine.installed(), default: s.defaultModel, roles, recommended: catalog.recommend(this.hw) },
+      models: { installed: this.engine.installed(), default: roles.main, roles, recommended: catalog.recommend(this.hw) },
       speed: { ...this.stats },
       core: s.mode === 'local' ? { url: this.coreUrl, running: !!this.core, lan: s.core.lan, lanUrl: s.core.lan && lanIp ? `http://${lanIp.address}:${s.core.port}` : null } : null,
       attach: s.mode === 'attach' ? { core: s.attach.core, name: s.attach.name } : null,

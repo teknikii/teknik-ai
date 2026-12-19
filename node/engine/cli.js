@@ -1,0 +1,29 @@
+'use strict';
+// `teknik-engine <command> [sub] [flags]`. Commands register here; each takes --json and --help.
+// No command (or `run`) starts the Engine connector itself (what the systemd service runs).
+const commands = new Map(); // name -> {describe, main(argv)}
+function registerCommand(name, describe, main) { commands.set(name, { describe, main }); }
+
+registerCommand('models', 'install, swap, edit, replace and delete models', (argv) => require('./models-cli').main(argv));
+registerCommand('ops', 'list the admin operations this Engine supports (also used by Teknik Core)', async (argv) => {
+  const ops = require('./admin').listOps();
+  if (argv.includes('--json')) console.log(JSON.stringify(ops, null, 2)); else for (const o of ops) console.log(`  ${o.name.padEnd(18)}${o.destructive ? '(confirm) ' : ''}${o.describe}`);
+});
+
+function help() {
+  const lines = ['teknik-engine: runs your models and connects this computer to Teknik Core', '', '  teknik-engine [run]            start the Engine (what the service runs)'];
+  for (const [n, c] of commands) lines.push(`  teknik-engine ${n.padEnd(17)}${c.describe}`);
+  lines.push('  teknik-engine version', '', 'Add --help to a command for its options, --json for machine-readable output.');
+  return lines.join('\n');
+}
+
+async function main(argv) {
+  const [cmd, ...rest] = argv;
+  if (cmd === 'help' || cmd === '--help' || cmd === '-h') { console.log(help()); return; }
+  if (cmd === 'version' || cmd === '--version') { console.log((() => { try { return require('../package.json').version; } catch { return 'dev'; } })()); return; }
+  const c = commands.get(cmd);
+  if (!c) { console.error(`unknown command: ${cmd}\n\n${help()}`); process.exitCode = 1; return; }
+  await c.main(rest);
+}
+
+module.exports = { main, registerCommand, commands, help };

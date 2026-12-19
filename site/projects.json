@@ -114,6 +114,14 @@
       ]
     },
     {
+      "slug": "models",
+      "name": "Models",
+      "description": "The model layer: search any GGUF model on Hugging Face, read its header, work out how it runs on your computer, and the Engine's model registry (roles, swap, edit, delete).",
+      "roots": [
+        "packages/hf-models"
+      ]
+    },
+    {
       "slug": "website",
       "name": "Website",
       "description": "teknik.sh itself: the pages, downloads and this code browser.",

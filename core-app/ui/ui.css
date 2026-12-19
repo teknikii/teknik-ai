@@ -51,3 +51,26 @@ h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.01em; } h2 { font-size
 [hidden] { display: none !important; }
 a { color: var(--accent); }
 a:hover { color: var(--accent-2); }
+
+/* Models: role chips, Hugging Face results, sheets */
+h2 { font-size: 18px; margin: 26px 0 10px; }
+.chip { border: 1px solid var(--border); background: var(--panel-2); color: var(--text); padding: 4px 12px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 13px; }
+.chip.on { background: var(--accent); border-color: var(--accent); color: #062019; cursor: default; }
+.chip:disabled:not(.on) { opacity: .5; cursor: default; }
+.hf-list { display: grid; gap: 8px; margin-top: 12px; }
+.hf-row { text-align: left; background: var(--panel-2); border: 1px solid var(--border); border-radius: 14px; padding: 10px 14px; color: var(--text); cursor: pointer; font: inherit; }
+.hf-row:hover { border-color: var(--accent); }
+.card input[type=search], .card input[type=password] { flex: 1 1 220px; min-width: 0; }
+.sheet-back { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; padding: 16px; z-index: 30; }
+.sheet { width: min(640px, 100%); max-height: 88vh; overflow: auto; }
+.quants { display: grid; gap: 6px; margin: 10px 0 14px; }
+.quant { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 6px 8px; border-radius: 10px; background: var(--panel-2); }
+details summary { cursor: pointer; margin-top: 10px; }
+.card input[type=search], .card input[type=password], .sheet input, .sheet select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; font: inherit; }
+.sheet input[type=radio], .sheet input[type=checkbox] { padding: 0; }
+
+/* Start-up error screen: says why, offers Try again + Copy details. */
+.start-error { max-width: 760px; margin: 48px auto; padding: 0 16px; }
+.start-error h2 { margin: 0 0 8px; }
+.start-error .cta-row { display: flex; gap: 10px; margin: 16px 0; flex-wrap: wrap; }
+.start-error pre { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; }

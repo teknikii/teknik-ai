@@ -14,6 +14,9 @@ const INSTALL_FILES = {
   'teknik-engine.js': path.join(config.ROOT, 'node', 'teknik-engine.js'),
   'teknik-node.js': path.join(config.ROOT, 'node', 'teknik-node.js'), // old name: thin alias of teknik-engine.js
   'package.json': path.join(config.ROOT, 'node', 'package.json'),
+  // The Engine's commands (teknik-engine models ...) and the shared Hugging Face model layer.
+  ...Object.fromEntries(['common', 'admin', 'cli', 'models-cli', 'picker', 'tty'].map((n) => [`engine-${n}.js`, path.join(config.ROOT, 'node', 'engine', `${n}.js`)])),
+  ...Object.fromEntries(['index', 'curated', 'store', 'download'].map((n) => [`hf-models-${n}.js`, path.join(config.ROOT, 'packages', 'hf-models', `${n}.js`)])),
   'teknik-tts.js': path.join(config.ROOT, 'home-pc', 'teknik-tts.js'),
   'tts-package.json': path.join(config.ROOT, 'home-pc', 'tts-package.json'),
 };
