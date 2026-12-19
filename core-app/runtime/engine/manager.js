@@ -65,7 +65,9 @@ class Engine extends EventEmitter {
       const out = path.join(this.dir, into);
       if (what !== 'CUDA runtime') fs.rmSync(out, { recursive: true, force: true });
       fs.mkdirSync(out, { recursive: true });
-      execFileSync('tar', ['-xf', file, '-C', out], { windowsHide: true });
+      // Windows: the system bsdtar (zip + drive letters); a Git tar earlier in PATH would fail.
+      const tarBin = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+      execFileSync(tarBin, ['-xf', file, '-C', out], { windowsHide: true });
       fs.rmSync(file, { force: true });
       this.log(`installed ${what} ${item.tag || ''}`.trim());
     }

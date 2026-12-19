@@ -32,7 +32,9 @@ const tmp = join(tmpdir(), `teknik-node-${process.pid}`);
 rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
 const archive = join(tmp, `${name}.${ext}`);
 writeFileSync(archive, buf);
-execFileSync('tar', ['-xf', archive, '-C', tmp]);
+// Windows: use the system bsdtar (handles .zip and C:\ paths); Git's GNU tar reads "C:" as a remote host.
+const tarBin = process.platform === 'win32' ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+execFileSync(tarBin, ['-xf', archive, '-C', tmp]);
 const exe = plat.startsWith('win') ? join(tmp, name, 'node.exe') : join(tmp, name, 'bin', 'node');
 if (!existsSync(exe)) throw new Error(`node binary not found in ${name}`);
 const here = dirname(fileURLToPath(import.meta.url));
