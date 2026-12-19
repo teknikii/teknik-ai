@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: Teknik.TeknikCore
+PackageVersion: 0.0.0-TBD
+PackageLocale: en-US
+Publisher: Teknik
+PublisherUrl: https://teknik.sh
+PublisherSupportUrl: https://github.com/teknikii/teknik-ai/issues
+PrivacyUrl: https://teknik.sh/legal/privacy
+PackageName: Teknik Core
+PackageUrl: https://teknik.sh/download
+License: MIT
+LicenseUrl: https://teknik.sh/code/docs/blob/main/LICENSE
+ShortDescription: "Run your own AI on your computer: models, history, tools and the Teknik apps, from the tray."
+Tags: [ai, assistant, open-source, llm, self-hosted]
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

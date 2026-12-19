@@ -97,7 +97,7 @@ function renderCoreSetup(container, { onSaved, intro } = {}) {
       <h2>Connect to Teknik</h2>
       <p class="muted small">${intro || 'Paste an API key from the Teknik App (Settings, then API keys). It stays in this browser only.'}</p>
       <label for="setup-url">Core URL</label>
-      <input id="setup-url" type="url" spellcheck="false" autocomplete="off">
+      <input id="setup-url" type="url" spellcheck="false" autocomplete="off" placeholder="https://your-core.example.com">
       <label for="setup-key">API key</label>
       <input id="setup-key" type="password" spellcheck="false" autocomplete="off" placeholder="tk_...">
       <div class="row">
@@ -117,6 +117,11 @@ function renderCoreSetup(container, { onSaved, intro } = {}) {
     msg.className = 'msg-line'; msg.textContent = '';
     if (!/^https?:\/\//.test(coreUrl)) { msg.className = 'msg-line err'; msg.textContent = 'The URL must start with https://'; return; }
     if (!/^tk_\S+$/.test(apiKey)) { msg.className = 'msg-line err'; msg.textContent = 'API keys start with tk_'; return; }
+    // Ask for access to this one Core address (no Core is built in); must happen straight from the click.
+    let granted = false;
+    try { const u = new URL(coreUrl); granted = await chrome.permissions.request({ origins: [`${u.protocol}//${u.hostname}/*`] }); }
+    catch (e) { msg.className = 'msg-line err'; msg.textContent = e.message; return; }
+    if (!granted) { msg.className = 'msg-line err'; msg.textContent = 'Teknik needs permission to talk to your Core.'; return; }
     btn.disabled = true; msg.textContent = 'Checking...';
     try {
       const me = await TeknikApi.check(coreUrl, apiKey);

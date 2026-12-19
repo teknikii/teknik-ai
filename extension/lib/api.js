@@ -2,7 +2,8 @@
 // Talks to the core with an API key (Bearer tk_...). See docs/contracts.md.
 'use strict';
 
-const DEFAULT_CORE = 'https://ai.teknik.sh';
+// No Core is built in: each person enters their own (a self-hosted Core, or a friend's).
+const DEFAULT_CORE = '';
 
 const TeknikApi = {
   // 'core' (a Teknik Core with an API key) or 'local' (the user's own AI, see lib/local.js).

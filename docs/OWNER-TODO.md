@@ -25,7 +25,13 @@ Each item says where and what. Secrets go into `/srv/apps/teknik-ai/.env` on the
 ## Decisions (no rush)
 - [ ] **iPhone native app:** Apple Developer account ($99/year) for TestFlight/App Store, or stay with the installed web app.
 - [ ] **Code signing:** Windows certificate and Apple notarization, so installers stop showing "unknown publisher" warnings.
-- [ ] **Store listings:** Chrome Web Store developer account ($5 once) and Firefox Add-ons (free) to publish the extension.
+- [ ] **Store listings** (everything is prepared; step-by-step in `docs/store-listings.md`, review the legal drafts at teknik.sh/legal first):
+  - [ ] Chrome Web Store: developer account ($5 once), upload + paste from `store/chrome/listing.md`.
+  - [ ] Firefox Add-ons: free account, upload + paste from `store/firefox/listing.md`.
+  - [ ] winget (Windows): validate + `wingetcreate submit` the manifests in `store/winget/`.
+  - [ ] Microsoft Store (optional): Partner Center account, Win32 listing.
+  - [ ] Flathub (Linux): say go and Claude prepares the manifest (`store/flathub/NOTES.md`).
+  - [ ] Google Play: Play Console account, then Claude switches CI to AAB (`store/google-play/listing.md`).
 - [ ] **Teknik Cloud:** what it should be (hosted storage/sync, hosted Core) and whether it is paid.
 - [ ] **Offsite backups:** the server's offsite backup is paused (disk space); Teknik backups are local only until it resumes.
 

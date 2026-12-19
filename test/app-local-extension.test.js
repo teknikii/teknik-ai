@@ -23,7 +23,7 @@ function stageExtension() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'teknik-ext-local-'));
   fs.cpSync(EXT_SRC, dir, { recursive: true, filter: (src) => !src.includes(`${path.sep}dev`) });
   const mf = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
-  mf.host_permissions = [...mf.host_permissions, '<all_urls>']; // headless cannot click permission prompts
+  mf.host_permissions = [...(mf.host_permissions || []), '<all_urls>']; // headless cannot click permission prompts
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(mf, null, 2));
   return dir;
 }

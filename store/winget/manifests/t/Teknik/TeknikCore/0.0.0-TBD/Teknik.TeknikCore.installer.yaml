@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: Teknik.TeknikCore
+PackageVersion: 0.0.0-TBD
+InstallerType: nullsoft
+Scope: user
+InstallModes: [interactive, silent]
+UpgradeBehavior: install
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://teknik.sh/dl/TeknikCore-windows-x64-setup.exe
+    InstallerSha256: TBD_FILL_FROM_SHA256SUMS
+ManifestType: installer
+ManifestVersion: 1.6.0

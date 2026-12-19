@@ -9,6 +9,7 @@ const { loadRepos, cleanPath, GitError } = require('./src/git');
 const { SITE } = require('./src/layout');
 const releases = require('./src/releases');
 const extra = require('./src/extra');
+const legal = require('./src/legal');
 const { loadProjects, enc, codeLinks } = require('./src/projects');
 
 const ROOT = __dirname;
@@ -65,7 +66,7 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
 })()));`;
 
 function sitemap() {
-  const urls = ['/', '/tools', ...pages.TOOLS.map((t) => `/tools/${t.slug}`), '/docs', '/download', '/code', '/cloud', '/chat', '/plugins', '/roadmap', '/changelog', '/help/local-ai',
+  const urls = ['/', '/tools', ...pages.TOOLS.map((t) => `/tools/${t.slug}`), '/docs', '/download', '/code', '/cloud', '/chat', '/plugins', '/roadmap', '/changelog', '/help/local-ai', '/legal', '/legal/privacy', '/legal/terms',
     ...(projects ? [...projects.list.map((p) => `/code/${p.name}`), '/code/all'] : []),
     ...[...repos.keys()].filter((r) => !projects || r !== projects.repoName).map((r) => `/code/${r}`)];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${SITE}${u}</loc></url>`).join('\n')}\n</urlset>\n`;
@@ -230,6 +231,9 @@ async function handle(req, res) {
     case '/chat': res.writeHead(302, { location: 'https://chat.teknik.sh/' }); return res.end();
     case '/cloud': return send(res, 200, pages.cloud());
     case '/help/local-ai': return send(res, 200, extra.helpLocalAi());
+    case '/legal': return send(res, 200, legal.index());
+    case '/legal/privacy': return send(res, 200, legal.privacy());
+    case '/legal/terms': return send(res, 200, legal.terms());
     case '/changelog': case '/roadmap': case '/plugins': {
       // Built from the mirror of the main repo (refreshed every 10 minutes by bin/sync-repos.sh).
       const repo = repos.get('teknik-ai') || [...repos.values()][0];

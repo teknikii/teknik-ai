@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: Teknik.Teknik
+PackageVersion: 0.3.0
+PackageLocale: en-US
+Publisher: Teknik
+PublisherUrl: https://teknik.sh
+PublisherSupportUrl: https://github.com/teknikii/teknik-ai/issues
+PrivacyUrl: https://teknik.sh/legal/privacy
+PackageName: Teknik
+PackageUrl: https://teknik.sh/download
+License: MIT
+LicenseUrl: https://teknik.sh/code/docs/blob/main/LICENSE
+ShortDescription: "Open-source AI chat app that works with your own AI: a Teknik Core, your API key, or a local model."
+Tags: [ai, assistant, open-source, llm, self-hosted]
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

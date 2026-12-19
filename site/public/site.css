@@ -50,7 +50,7 @@ svg { flex: none; }
   .header-row { gap: 12px; height: 60px; }
   .gh-link span { display: none; }
   .gh-link { margin-left: auto; padding: 9px; }
-  .menu-btn { display: inline-flex; margin-left: 0; }
+  .menu-btn { display: inline-flex; margin-left: auto; }
   .nav { display: none; position: absolute; left: 0; right: 0; top: 60px; flex-direction: column; padding: 8px 16px 16px; background: var(--bg); border-bottom: 1px solid var(--border); gap: 2px; }
   .nav.open { display: flex; }
   .nav a { padding: 12px; font-size: 16px; }
@@ -412,3 +412,8 @@ table.diff tr.meta .tx { color: var(--muted); font-style: italic; }
 .all-code { margin: 18px 0 8px; }
 .all-card { border-style: dashed; }
 .btn.disabled { opacity: .6; cursor: default; pointer-events: none; }
+
+/* Legal pages */
+.legal-meta { color: var(--muted); font-size: 14px; margin: 4px 0 24px; }
+.legal-nav { color: var(--muted); font-size: 14px; margin: 24px 0 0; }
+.legal-nav a { color: var(--muted); }
