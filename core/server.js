@@ -24,6 +24,7 @@ require('./api/audit').register(router);
 require('./api/engines').register(router);
 require('./api/pair').register(router);
 require('./api/desktop').register(router);
+require('./api/images').register(router);
 const staticApp = require('./static');
 const schedules = require('./schedules');
 

@@ -238,6 +238,9 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Everywhere: same ops in the terminal (`teknik-engine ...`), Teknik Core for your computer, and the Teknik app (Settings > Engines) via Core; destructive ops confirm and are audit-logged.
 - **Done when:** a new user installs, picks models from HF, updates, diagnoses and uninstalls the Engine without touching config files.
 
+### Phase 14: Image Studio (owner 2026-12-19) [DONE 2026-12-19]
+- Images page in the app (sidebar next to Crew): Create and Edit with the Engine's image model directly, prompt never rewritten or filtered; negative prompt, sizes, steps, guidance, seed, batch of 1-4, strength for edits; queue + cancel; gallery with viewer (download, reuse settings, edit this, send to chat, delete). API in docs/contracts.md section 21; Engine op `image.info`; Engine allows /sdapi/v1/txt2img + img2img.
+
 ### Phase 9: Teknik Cloud (later, owner's call)
 - Hosted storage and sync for Teknik tools (the old Cloud backend and data are preserved on `:3000`).
 - Optional hosted Core for people who don't want to self-host. BYO AI still the default.

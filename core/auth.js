@@ -21,7 +21,7 @@ async function ensureUser(name) {
 const SCOPES = {
   chat: 'Talk to models: /v1 (OpenAI-compatible) and voice',
   conversations: 'Chats, projects, memories and schedules',
-  files: 'Upload and read files',
+  files: 'Upload and read files, and make images in the Image Studio',
   tools: 'Run tools directly, manage MCP servers and plugins',
   crew: 'Crew members, their chats, routines and tasks',
   connectors: 'Email and calendar accounts, push notifications',
@@ -31,7 +31,7 @@ const SCOPES = {
 const SCOPE_BY_PREFIX = [
   [/^\/v1\//, 'chat'], [/^\/api\/audio(\/|$)/, 'chat'],
   [/^\/api\/(conversations|projects|memories|schedules)(\/|$)/, 'conversations'],
-  [/^\/api\/files(\/|$)/, 'files'],
+  [/^\/api\/(files|images)(\/|$)/, 'files'],
   [/^\/api\/(tools|mcp|plugins)(\/|$)/, 'tools'],
   [/^\/api\/crew(\/|$)/, 'crew'],
   [/^\/api\/(connectors|push)(\/|$)/, 'connectors'],

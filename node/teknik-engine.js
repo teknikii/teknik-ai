@@ -23,7 +23,8 @@ const VERSION = (() => { try { return require('./package.json').version; } catch
 const ALLOWED = [
   /^\/v1\/chat\/completions$/, /^\/v1\/completions$/, /^\/v1\/embeddings$/, /^\/v1\/models$/,
   /^\/v1\/audio\/transcriptions$/, /^\/v1\/audio\/speech$/, /^\/v1\/images\/generations$/,
-  /^\/sdapi\/v1\/img2img$/, // edit_image (image-to-image)
+  /^\/sdapi\/v1\/img2img$/, // edit_image + Image Studio edits (image-to-image)
+  /^\/sdapi\/v1\/txt2img$/, // Image Studio: prompt, negative prompt, steps, guidance, seed
 ];
 const FORWARD_HEADERS = ['content-type', 'accept'];
 const TOOL_NAMES = ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir'];

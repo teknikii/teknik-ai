@@ -9,10 +9,12 @@ import { createProjects } from './js/projects.js';
 import { attachPrompts } from './js/prompts.js';
 import { secondStepForm } from './js/security.js';
 import { createCrew } from './js/crew.js';
+import { createStudio } from './js/studio.js';
 
 const $ = (sel) => document.querySelector(sel);
 let projectsUI = null; // set once the projects module is wired (below)
 let crewUI = null;     // Teknik Crew pages under /crew (core mode only)
+let studioUI = null;   // Image Studio under /images (core mode only)
 const coarse = matchMedia('(pointer: coarse)').matches;
 
 const state = {
@@ -385,6 +387,7 @@ new ResizeObserver(() => scrollToBottom()).observe(ui.thread);
 
 async function openConversation(id, { push = true } = {}) {
   if (crewUI) crewUI.leave();
+  if (studioUI) studioUI.leave();
   stopStreaming();
   setDrawer(false);
   if (push && location.pathname !== `/c/${id}`) history.pushState({ id }, '', `/c/${id}`);
@@ -407,6 +410,7 @@ async function openConversation(id, { push = true } = {}) {
 
 function newChat({ push = true, project = null } = {}) {
   if (crewUI) crewUI.leave();
+  if (studioUI) studioUI.leave();
   stopStreaming();
   state.conv = null; state.draftModel = null; state.draftMode = 'chat';
   state.projectPage = null; state.draftProject = project || null;
@@ -424,7 +428,8 @@ function routeFromLocation(push) {
   const m = location.pathname.match(/^\/c\/([0-9a-f-]{36})\/?$/i);
   const p = location.pathname.match(/^\/p\/([0-9a-f-]{36})\/?$/i);
   if (m) openConversation(m[1], { push });
-  else if (p && projectsUI) { if (crewUI) crewUI.leave(); projectsUI.open(p[1], { push }); }
+  else if (p && projectsUI) { if (crewUI) crewUI.leave(); if (studioUI) studioUI.leave(); projectsUI.open(p[1], { push }); }
+  else if (/^\/images(\/|$)/.test(location.pathname) && studioUI && backendKind() !== 'local') { if (crewUI) crewUI.leave(); studioUI.open(location.pathname + location.search, { push }); }
   else if (/^\/crew(\/|$)/.test(location.pathname) && crewUI && backendKind() !== 'local') crewUI.open(location.pathname + location.search, { push });
   else newChat({ push: false });
 }
@@ -679,14 +684,20 @@ projectsUI = createProjects({
   },
   getCurrent: () => ({ projectPageId: state.projectPage, convProjectId: (state.conv && state.conv.project_id) || (state.draftProject && state.draftProject.id) || null }),
   // On a project page the composer starts a new chat in that project.
-  onOpenPage: (p) => { if (crewUI) crewUI.leave(); stopStreaming(); state.conv = null; state.draftProject = p; state.projectPage = p.id; renderModelSelect(); renderBanner(); renderConversations(); },
+  onOpenPage: (p) => { if (crewUI) crewUI.leave(); if (studioUI) studioUI.leave(); stopStreaming(); state.conv = null; state.draftProject = p; state.projectPage = p.id; renderModelSelect(); renderBanner(); renderConversations(); },
   refreshChats: () => loadConversations(),
 });
 crewUI = createCrew({
   toast, thread: ui.thread, scroll: ui.scroll, setTitle, setDrawer, navEl: $('#crew-nav'), onSpeak: speak,
   // Entering a crew page: no regular chat is open; the crew page has its own composer.
-  onEnter: () => { stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
+  onEnter: () => { if (studioUI) studioUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
   onLeave: () => {},
+});
+studioUI = createStudio({
+  toast, thread: ui.thread, scroll: ui.scroll, setTitle, setDrawer, navEl: $('#studio-nav'),
+  // Entering the studio: no regular chat is open; the studio has its own form.
+  onEnter: () => { if (crewUI) crewUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
+  openChat: (id) => { loadConversations(); openConversation(id); },
 });
 attachPrompts({ input: ui.input, composer: ui.composer, onChange: () => { autosize(); updateSend(); }, enabled: () => backendKind() !== 'local' });
 
@@ -694,6 +705,7 @@ attachPrompts({ input: ui.input, composer: ui.composer, onChange: () => { autosi
 async function startApp() {
   ui.boot.hidden = true; ui.login.hidden = true; ui.setup.hidden = true; ui.shell.hidden = false;
   crewUI.setEnabled(backendKind() !== 'local');
+  studioUI.setEnabled(backendKind() !== 'local');
   routeFromLocation(false);
   await Promise.all([
     refreshStatus(),

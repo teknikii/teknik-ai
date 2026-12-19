@@ -78,6 +78,32 @@ registerOp('models.add', async (a, c) => {
   return { job: { id: job.id, status: job.status }, model: entry.id };
 }, { destructive: true, describe: 'download a model (repo + quant, or a curated id); role makes it a replacement' });
 registerOp('jobs.get', async (a) => { const j = jobs.get(String(a.id)); if (!j) throw new Error('no such job'); return j; }, { describe: 'progress of a running download' });
+// ---------- image model (Image Studio) ----------
+// Which diffusion model the Engine's "image" entry runs, so Teknik can preset sensible steps/guidance.
+registerOp('image.info', async () => {
+  const p = common.paths();
+  const read = (f) => { try { return require('fs').readFileSync(f, 'utf8'); } catch { return ''; } };
+  const text = read(p.swapConfig) || read(p.extrasYaml);
+  const at = text.search(/^\s*"?image"?\s*:/m);
+  if (at < 0) return { installed: false };
+  const block = text.slice(at, at + 4000).split(/\n(?=\s{2}"?[\w-]+"?\s*:\s*$)/m)[0];
+  const m = block.match(/--diffusion-model\s+(\S+)/) || block.match(/(?:^|\s)(?:-m|--model)\s+(\S+)/);
+  const file = m ? require('path').basename(m[1].replace(/["']/g, '')) : null;
+  return { installed: true, file, family: imageFamily(file || '') };
+}, { describe: 'which image model the image entry runs' });
+
+function imageFamily(f) {
+  const n = f.toLowerCase();
+  if (n.includes('chroma')) return 'chroma';
+  if (n.includes('z_image') || n.includes('z-image')) return 'z_image';
+  if (n.includes('qwen') && n.includes('image')) return 'qwen_image';
+  if (n.includes('flux') && n.includes('schnell')) return 'flux_schnell';
+  if (n.includes('flux')) return 'flux';
+  if (n.includes('sd3')) return 'sd3';
+  if (n.includes('xl')) return 'sdxl';
+  return 'unknown';
+}
+
 registerOp('engine.apply', async (a, c) => c.apply({ restart: a.restart !== false }), { destructive: true, describe: 'rewrite the llama-swap config and restart (rolls back if it fails)' });
 registerOp('engine.restart', async () => { common.service('restart', 'swap'); return { ok: true }; }, { destructive: true, describe: 'restart the model server' });
 

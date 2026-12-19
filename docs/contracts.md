@@ -548,3 +548,29 @@ Each role points at one installed model in the Engine's manifest (`<models dir>/
 
 Errors: 403 not owner / missing scope, 404 Engine not connected, 409 Engine too old or remote management off,
 409 `in_use`, 400 `confirm`, 502 the Engine refused (message explains).
+
+## 21. Image Studio (make and edit images directly)
+
+The prompt goes **straight to the Engine's image model**. No chat model is involved, so nothing rewrites,
+softens or filters it. Scope: `files` (images are files). Images count toward the storage quota.
+
+| Method | Path | Body / query | Result |
+|---|---|---|---|
+| GET | `/api/images/info` | | `{available, engine, model, family, defaults:{steps,cfg_scale,label}, exact_settings, edit, reason?}` (`reason`: `engine_offline` or `no_image_model`) |
+| POST | `/api/images/generate` | `{prompt, negative_prompt?, width?, height?, steps?, cfg_scale?, seed?, n?}` | 202 job (below). Sizes snap to multiples of 64 (256..2048); n 1..4; seed -1 or missing = random (Teknik picks it, so it can be reused) |
+| POST | `/api/images/edit` | `{image (file id or /api/files/<id>), prompt, negative_prompt?, strength (0.05..0.95, default 0.6), steps?, cfg_scale?, seed?, n?, width?, height?}` | 202 job. Size defaults to the source image's shape at about one megapixel |
+| GET | `/api/images/jobs/:id` | | `{id, status: queued|running|done|failed|cancelled, position, elapsed_ms, images:[image], error, warning}` (kept 1 hour) |
+| DELETE | `/api/images/jobs/:id` | | cancels: a queued job never reaches the Engine; a running one is stopped on the Engine |
+| GET | `/api/images` | `?before=<created_at>&limit=` | `{data:[image], next_before}` newest first |
+| GET / DELETE | `/api/images/:id` | | one image / delete it and its file |
+| POST | `/api/images/:id/to-chat` | `{conversation_id?}` | `{conversation_id}`: the image is posted as the owner's message (new chat when no id) |
+
+Image object: `{id, url, file_id, mode: generate|edit, prompt, negative_prompt, width, height, steps, cfg_scale,
+seed, strength, source_file_id, source_url, model, engine, created_at}`. For a batch, image *i* has seed `seed+i`.
+
+Engine side: `POST /sdapi/v1/txt2img` and `/sdapi/v1/img2img` (stable-diffusion.cpp's WebUI API, routed by llama-swap
+on `"model": "image"`). Jobs run one at a time per Core (one GPU), the rest queue. An Engine older than 0.4.2 only
+allows `/v1/images/generations`: generation still works with prompt and size only (the job carries a `warning`, and
+the unused settings are not recorded), edits fail with "update your Engine". The Engine op `image.info` reports
+which diffusion model the `image` entry runs (`family`: chroma, z_image, flux, flux_schnell, qwen_image, sd3, sdxl,
+unknown) so the app presets steps and guidance.
