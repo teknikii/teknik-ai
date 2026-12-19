@@ -232,6 +232,12 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - M2: voice + image models in the engine, remote access without a server, any-GGUF downloads, measured VRAM per model, signing.
 - **Done when:** a new user installs one app on Windows, macOS or Linux, picks a model, and chats, with no terminal.
 
+### Phase 13: Teknik Engine as a full installer + manager (owner 2026-12-19)
+- Models: Hugging Face search for any GGUF as Main/Coder/Quick (uncensored searchable, 18+ badges, never filtered), fit + auto-tuning from the GGUF header, manager to swap/edit/replace/delete/rescan with safe restart + rollback (in progress).
+- Lifecycle: `teknik-engine update` (engine + llama.cpp/llama-swap/whisper/sd) with rollback, start/stop/restart/status, autostart, `doctor` (diagnose + offer fixes), logs + redacted bug-report bundle, `bench` (measure tok/s, tune), backend switch (Vulkan/ROCm/CUDA/CPU), add/remove components (voice, images, sandbox, MCP), pair/re-pair by code, settings (workspace, ports, local endpoint, HF token, move models dir), clean uninstall (ask what to keep).
+- Everywhere: same ops in the terminal (`teknik-engine ...`), Teknik Core for your computer, and the Teknik app (Settings > Engines) via Core; destructive ops confirm and are audit-logged.
+- **Done when:** a new user installs, picks models from HF, updates, diagnoses and uninstalls the Engine without touching config files.
+
 ### Phase 9: Teknik Cloud (later, owner's call)
 - Hosted storage and sync for Teknik tools (the old Cloud backend and data are preserved on `:3000`).
 - Optional hosted Core for people who don't want to self-host. BYO AI still the default.
