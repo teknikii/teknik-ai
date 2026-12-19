@@ -17,13 +17,15 @@
 #   --no-tools           do not let the AI run shell commands or touch files on this computer
 #   --models-dir DIR     where the model files go (default: ~/.local/share/teknik/models)
 #   --skip-models        install everything but download no models
+#   --yes                no questions: use the defaults (Main + Quick) unless flags say otherwise
+#   With no model flags the installer shows your GPU, RAM and disk and asks what to install.
 #   --no-services        do not create/start systemd user services
 # Re-running is safe: finished downloads are kept, the config is rebuilt from what is installed.
 set -euo pipefail
 
 CORE_URL="__TEKNIK_CORE_URL__"
 TOKEN=""; MODELS="main,fast"; NAME="$(hostname)"; SKIP_MODELS=0; SERVICES=1
-VOICE=0; IMAGES=0; TOOLS=true
+VOICE=0; IMAGES=0; TOOLS=true; CHOSEN=0; ASSUME_YES=0
 TEKNIK_HOME="${TEKNIK_HOME:-$HOME/.local/share/teknik}"
 MODELS_DIR="$TEKNIK_HOME/models"
 WORKSPACE="$HOME/TeknikWork"
@@ -33,15 +35,16 @@ OLD_NODE_CFG="$HOME/.config/teknik/node.json"   # before the Teknik Engine renam
 while [ $# -gt 0 ]; do
   case "$1" in
     --token) TOKEN="$2"; shift 2;;
-    --models) MODELS="$2"; shift 2;;
-    --voice) VOICE=1; shift;;
-    --images) IMAGES=1; shift;;
-    --all) MODELS="main,coder,fast"; VOICE=1; IMAGES=1; shift;;
+    --models) MODELS="$2"; CHOSEN=1; shift 2;;
+    --voice) VOICE=1; CHOSEN=1; shift;;
+    --images) IMAGES=1; CHOSEN=1; shift;;
+    --all) MODELS="main,coder,fast"; VOICE=1; IMAGES=1; CHOSEN=1; shift;;
+    --yes|-y) ASSUME_YES=1; shift;;
     --name) NAME="$2"; shift 2;;
     --workspace) WORKSPACE="$2"; shift 2;;
     --no-tools) TOOLS=false; shift;;
     --models-dir) MODELS_DIR="$2"; shift 2;;
-    --skip-models) SKIP_MODELS=1; shift;;
+    --skip-models) SKIP_MODELS=1; CHOSEN=1; shift;;
     --no-services) SERVICES=0; shift;;
     *) echo "unknown option: $1"; exit 1;;
   esac
@@ -81,6 +84,60 @@ if command -v vulkaninfo >/dev/null; then
   GPU="$(vulkaninfo --summary 2>/dev/null | grep -m1 -i 'deviceName' | sed 's/.*= //' || true)"
   echo "Vulkan GPU: ${GPU:-not found}"
   case "$GPU" in *Radeon*|*AMD*) ;; *) warn "No Radeon seen by Vulkan. llama.cpp may fall back to CPU.";; esac
+fi
+
+# ---------- 1b. let the person choose what to install ----------
+# Asked only in a terminal and only when no model flags were given (curl | bash still works: we read /dev/tty).
+vram_gb() {
+  local b=0 f
+  for f in /sys/class/drm/card*/device/mem_info_vram_total; do [ -r "$f" ] && b=$(( $(cat "$f") > b ? $(cat "$f") : b )); done
+  if [ "$b" -gt 0 ]; then echo $(( b / 1073741824 )); return; fi
+  if command -v nvidia-smi >/dev/null; then nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | sort -n | tail -1 | awk '{print int($1/1024)}'; return; fi
+  echo 0
+}
+pick_install() {
+  local vram ram disk gpu_name
+  vram="$(vram_gb)"; ram=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1048576 ))
+  disk=$(( $(df -Pk "$MODELS_DIR" | awk 'NR==2 {print $4}') / 1048576 ))
+  gpu_name="${GPU:-no GPU found (models will run on the CPU, slowly)}"
+  # id | label | what | size GB (x10 for integer math) | needs VRAM GB for "fits fully"
+  local -a ids=(main coder fast voice images)
+  local -a names=("Main   (Qwen3 VL 30B)" "Coder  (Qwen3 Coder 30B)" "Quick  (gpt-oss 20B)" "Voice  (Whisper + Kokoro)" "Images (Z-Image Turbo)")
+  local -a what=("everyday chat, reads images" "coding, for Teknik Code" "fast short answers" "talk and listen; runs on the CPU" "make pictures")
+  local -a size10=(196 186 121 9 67)
+  local -a need=(20 19 13 0 8)
+  local -a on=(1 0 1 0 0)
+  while true; do
+    printf '\n\033[1mYour computer:\033[0m %s, %s GB GPU memory, %s GB RAM, %s GB free disk\n\n' "$gpu_name" "$vram" "$ram" "$disk"
+    local total=0 k fit
+    for k in 0 1 2 3 4; do
+      if [ "${need[$k]}" = 0 ]; then fit="CPU"
+      elif [ "$vram" -ge "${need[$k]}" ]; then fit="fits on your GPU"
+      elif [ $(( vram + ram )) -ge "${need[$k]}" ] && [ "$vram" -ge 8 ]; then fit="GPU + RAM (fast, MoE)"
+      elif [ "$ram" -ge "${need[$k]}" ]; then fit="CPU only (slow)"
+      else fit="too big for this computer"; fi
+      [ "${on[$k]}" = 1 ] && total=$(( total + size10[k] ))
+      printf '  [%s] %d  %-27s %5s GB  %-34s %s\n' "$([ "${on[$k]}" = 1 ] && echo x || echo ' ')" $((k+1)) "${names[$k]}" "$(awk "BEGIN{printf \"%.1f\", ${size10[$k]}/10}")" "${what[$k]}" "$fit"
+    done
+    printf '\n  Download: \033[1m%s GB\033[0m' "$(awk "BEGIN{printf \"%.1f\", $total/10}")"
+    [ $(( total / 10 )) -ge "$disk" ] && printf '  \033[1;31m(more than your free disk)\033[0m'
+    printf '\n  Type numbers to switch items on/off (for example: 2 4), Enter to continue, q to quit: '
+    local ans; IFS= read -r ans < /dev/tty || ans=""
+    case "$ans" in
+      q|Q) echo "Nothing installed."; exit 0;;
+      "") break;;
+      *) for k in $ans; do case "$k" in [1-5]) on[$((k-1))]=$(( 1 - on[$((k-1))] ));; esac; done;;
+    esac
+  done
+  local m=""; for k in 0 1 2; do [ "${on[$k]}" = 1 ] && m="${m:+$m,}${ids[$k]}"; done
+  MODELS="${m:-none}"; VOICE="${on[3]}"; IMAGES="${on[4]}"
+  [ "$MODELS" = none ] && [ "$VOICE" = 0 ] && [ "$IMAGES" = 0 ] && SKIP_MODELS=1
+  printf '  Name for this computer in Teknik [%s]: ' "$NAME"; local n; IFS= read -r n < /dev/tty || n=""; [ -n "$n" ] && NAME="$n"
+  echo "  Installing: models=${MODELS} voice=$([ "$VOICE" = 1 ] && echo yes || echo no) images=$([ "$IMAGES" = 1 ] && echo yes || echo no), name=$NAME"
+}
+if [ "$CHOSEN" = 0 ] && [ "$ASSUME_YES" = 0 ] && [ -r /dev/tty ] && { : < /dev/tty; } 2>/dev/null; then
+  say "Choose what to install"
+  pick_install
 fi
 
 # Ubuntu 23.10+ blocks unprivileged user namespaces unless an AppArmor profile allows the program.
