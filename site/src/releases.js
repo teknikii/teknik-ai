@@ -26,9 +26,16 @@ const EDITOR_PLATFORMS = [
   { os: 'linux', label: 'Linux', detail: 'AppImage for any distro', file: 'TeknikCode-linux-x86_64.AppImage', alt: { file: 'TeknikCode-linux-amd64.deb', label: '.deb' } },
 ];
 
+// Teknik Core desktop app (runs your AI on this computer): added to the same release by .github/workflows/core-app.yml.
+const CORE_PLATFORMS = [
+  { os: 'windows', label: 'Windows', detail: '64-bit installer', file: 'TeknikCore-windows-x64-setup.exe', alt: { file: 'TeknikCore-windows-x64.msi', label: '.msi' } },
+  { os: 'mac', label: 'macOS', detail: 'Universal (Apple Silicon and Intel)', file: 'TeknikCore-macos-universal.dmg' },
+  { os: 'linux', label: 'Linux', detail: 'AppImage for any distro', file: 'TeknikCore-linux-x86_64.AppImage', alt: { file: 'TeknikCore-linux-amd64.deb', label: '.deb' } },
+];
+
 // Every file name /dl/<name> will redirect for (anything else is 404, so /dl cannot be used as an open redirect).
 const KNOWN_FILES = new Set([
-  ...PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), ...EDITOR_PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]),
+  ...PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), ...EDITOR_PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), ...CORE_PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), 'TeknikCore-SHA256SUMS', 'latest-core.json',
   'SHA256SUMS', 'TeknikCode-SHA256SUMS', 'teknik-chrome.zip', 'teknik-firefox.zip', 'latest.json',
 ].filter(Boolean));
 
@@ -79,4 +86,4 @@ function fmtSize(n) {
   return `${Math.max(1, Math.round(n / 1024))} KB`;
 }
 
-module.exports = { latest, PLATFORMS, EDITOR_PLATFORMS, KNOWN_FILES, latestUrl, fmtSize, REPO, _reset: () => { cache = { at: 0, value: null }; } };
+module.exports = { latest, PLATFORMS, EDITOR_PLATFORMS, CORE_PLATFORMS, KNOWN_FILES, latestUrl, fmtSize, REPO, _reset: () => { cache = { at: 0, value: null }; } };

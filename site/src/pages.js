@@ -251,6 +251,20 @@ function download(rel) {
     }).join('')}</div>`
     : `<p class="dl-sub">A fast, open-source editor with an AI panel that uses your own AI, git built in and change-by-change review. Coming with the next release for Windows, macOS and Linux. Read about it on <a href="/tools/code">the Teknik Code page</a> or follow along in the <a href="/changelog">changelog</a>.</p>`;
 
+  // Teknik Core desktop app: same pattern as the editor section.
+  const hasCore = R.CORE_PLATFORMS.some((p) => asset(p.file));
+  const coreIntro = 'Run your own AI on this computer, like Ollama: one app that keeps your chats, Crew and tools, downloads models that fit your GPU, and starts or stops the AI from the tray. It can also lend your GPU to a Teknik Core on a server.';
+  const coreSection = hasCore
+    ? `<p class="dl-sub">${esc(coreIntro)} Same unsigned-build notes as the apps above.</p><div class="dl-grid">${R.CORE_PLATFORMS.map((p) => {
+      const a = asset(p.file); const alt = p.alt && asset(p.alt.file);
+      return `<div class="dl-card" data-os="${p.os}">
+  <div class="dl-card-head"><strong>${esc(p.label)}</strong>${a ? `<span class="dl-size">${esc(R.fmtSize(a.size))}</span>` : ''}</div>
+  <span class="dl-detail">${esc(p.detail)}</span>
+  <div class="cta-row">${a ? `<a class="btn primary" href="${esc(link(p.file))}">${ICONS.download}<span>${p.file.endsWith('.exe') ? 'Installer' : 'Download'}</span></a>${alt ? `<a class="btn" href="${esc(link(p.alt.file))}">${esc(p.alt.label)}</a>` : ''}` : '<span class="dl-detail">Coming with the next release</span>'}</div>
+</div>`;
+    }).join('')}</div>`
+    : `<p class="dl-sub">${esc(coreIntro)} Coming with the next release for Windows, macOS and Linux.</p>`;
+
   const chromeZip = asset('teknik-chrome.zip') ? link('teknik-chrome.zip') : '/install/teknik-chrome.zip';
   const status = has
     ? `<p class="dl-version">${rel.preview ? 'Preview' : 'Latest'}: <a href="${esc(rel.url)}">${esc(rel.preview ? (rel.name || rel.tag) : rel.tag)}</a>${when ? `, ${when}` : ''}.${asset('SHA256SUMS') ? ` <a href="${esc(link('SHA256SUMS'))}">Checksums</a>` : ''}${rel.preview ? ' Other platforms arrive with the first full release.' : ''}</p>`
@@ -261,6 +275,9 @@ function download(rel) {
 
 <h2 class="dl-h2">Desktop and Android apps</h2>
 <div class="dl-grid">${cards}</div>
+
+<h2 class="dl-h2" id="teknik-core">Teknik Core (run AI on this computer)</h2>
+${coreSection}
 
 <h2 class="dl-h2" id="teknik-code">Teknik Code (desktop editor)</h2>
 ${editorSection}

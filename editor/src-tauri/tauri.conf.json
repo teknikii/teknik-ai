@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Teknik Code",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "identifier": "sh.teknik.code",
   "build": {
     "frontendDist": "../web/dist",
@@ -32,6 +32,12 @@
     "longDescription": "Teknik Code is an open-source editor with an AI panel that uses your own provider (OpenAI-compatible, Anthropic, Ollama, llama.cpp, LM Studio) or your Teknik Core.",
     "copyright": "MIT License",
     "license": "MIT",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
   }
 }
