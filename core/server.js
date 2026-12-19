@@ -20,6 +20,9 @@ require('./api/cli').register(router);
 require('./api/connectors').register(router);
 require('./api/push').register(router);
 require('./api/crew').register(router);
+require('./api/audit').register(router);
+require('./api/pair').register(router);
+require('./api/desktop').register(router);
 const staticApp = require('./static');
 const schedules = require('./schedules');
 

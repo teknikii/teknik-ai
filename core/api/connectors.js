@@ -1,6 +1,7 @@
 'use strict';
 // Email + calendar connections (Phase 11). Contract: docs/contracts.md section 15.
 const accounts = require('../connectors');
+const audit = require('../audit');
 const oauth = require('../connectors/oauth');
 const watchers = require('../connectors/watchers');
 const { json, error, readJson } = require('../http');
@@ -53,6 +54,7 @@ function register(router) {
   router.add('POST', '/api/connectors/imap', async (req, res) => {
     const b = await readJson(req);
     const row = await accounts.createImap(req.user.userId, b, { verify: b.skip_test !== true });
+    audit.event(req, 'connector.add', `connector:${row.id}`, { kind: 'imap' });
     json(res, 201, accounts.publicView(row));
   });
 
@@ -66,7 +68,8 @@ function register(router) {
     const send = (status, html) => { res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'referrer-policy': 'no-referrer' }); res.end(html); };
     if (url.searchParams.get('error')) return send(400, page('Not connected', `The sign-in was cancelled or refused (${url.searchParams.get('error')}).`, false));
     try {
-      await oauth.callback(provider, { code: url.searchParams.get('code'), state: url.searchParams.get('state') });
+      const acct = await oauth.callback(provider, { code: url.searchParams.get('code'), state: url.searchParams.get('state') });
+      audit.record(req, 'connector.add', { userId: acct.userId, target: `connector:${acct.id}`, details: { kind: provider } });
       send(200, page('Connected', 'Your account is connected. You can turn on watching in Settings > Connections.', true));
     } catch (e) {
       send(e.status && e.status < 500 ? e.status : 502, page('Not connected', e.message, false));
@@ -74,13 +77,15 @@ function register(router) {
   }, { public: true });
 
   router.add('PATCH', '/api/connectors/:id', async (req, res, { id }) => {
-    const row = await accounts.update(req.user.userId, id, await readJson(req));
+    const b = await readJson(req); const row = await accounts.update(req.user.userId, id, b);
     if (!row) return error(res, 404, 'connection not found', 'not_found');
+    audit.event(req, 'connector.update', `connector:${id}`, { fields: Object.keys(b) });
     json(res, 200, accounts.publicView(row));
   });
 
   router.add('DELETE', '/api/connectors/:id', async (req, res, { id }) => {
     if (!(await accounts.remove(req.user.userId, id))) return error(res, 404, 'connection not found', 'not_found');
+    audit.event(req, 'connector.remove', `connector:${id}`);
     json(res, 200, { deleted: true });
   });
 

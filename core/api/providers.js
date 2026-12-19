@@ -1,6 +1,7 @@
 'use strict';
 // /api/providers: bring-your-own AI for Core. Keys are write-only (encrypted at rest, only the last 4 shown).
 const providers = require('../providers');
+const audit = require('../audit');
 const { json, error, readJson } = require('../http');
 
 function register(router) {
@@ -10,6 +11,7 @@ function register(router) {
   });
   router.add('POST', '/api/providers', async (req, res) => {
     const p = await providers.create(req.user.userId, await readJson(req));
+    audit.event(req, 'provider.add', `provider:${p.id}`, { name: p.name, kind: p.kind });
     json(res, 201, p);
   });
   // Test before saving ({kind, base_url, api_key}) or test a saved one ({id}, optionally with a new api_key).
@@ -33,12 +35,14 @@ function register(router) {
     json(res, 200, p);
   });
   router.add('PATCH', '/api/providers/:id', async (req, res, { id }) => {
-    const p = await providers.update(req.user.userId, id, await readJson(req));
+    const b = await readJson(req); const p = await providers.update(req.user.userId, id, b);
     if (!p) return error(res, 404, 'provider not found', 'not_found');
+    audit.event(req, 'provider.update', `provider:${id}`, { fields: Object.keys(b) });
     json(res, 200, p);
   });
   router.add('DELETE', '/api/providers/:id', async (req, res, { id }) => {
     if (!(await providers.remove(req.user.userId, id))) return error(res, 404, 'provider not found', 'not_found');
+    audit.event(req, 'provider.remove', `provider:${id}`);
     json(res, 200, { deleted: true });
   });
   router.add('POST', '/api/providers/:id/models', async (req, res, { id }) => {

@@ -1,6 +1,7 @@
 'use strict';
 // Conversations live in the core, so every app (web, CLI, Chrome, phone) sees the same history.
 const db = require('../db');
+const audit = require('../audit');
 const settings = require('../settings');
 const agent = require('../agent');
 const tools = require('../tools');
@@ -141,6 +142,7 @@ async function approve(req, res, { id }) {
   if (!conv) return error(res, 404, 'conversation not found', 'not_found');
   const b = await readJson(req);
   if (!agent.resolveApproval(id, String(b.call_id || ''), b.approve === true)) return error(res, 404, 'no pending approval with that call_id', 'not_found');
+  audit.event(req, 'approval.decided', `conversation:${id}`, { decision: b.approve === true ? 'allow' : 'deny', id: String(b.call_id || '') });
   json(res, 200, { ok: true, approved: b.approve === true });
 }
 

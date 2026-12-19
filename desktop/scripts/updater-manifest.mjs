@@ -1,12 +1,13 @@
 // Writes the Tauri updater manifest (latest.json) for a release, from the renamed files in <dir>.
 //   node desktop/scripts/updater-manifest.mjs out v0.4.0 > out/latest.json
+//   node desktop/scripts/updater-manifest.mjs out v0.4.0 TeknikCore > out/latest-core.json   (another app's files)
 // Installed desktop apps fetch https://github.com/teknikii/teknik-ai/releases/latest/download/latest.json,
 // pick their platform entry, download the file and check its signature against the public key in
 // tauri.conf.json before installing. Android has no updater (new APKs come from teknik.sh/download).
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-const [dir, tag] = process.argv.slice(2);
+const [dir, tag, prefix = 'Teknik'] = process.argv.slice(2);
 if (!dir || !tag) { console.error('usage: updater-manifest.mjs <dir> <tag>'); process.exit(1); }
 const REPO = process.env.TEKNIK_REPO || 'teknikii/teknik-ai';
 const url = (file) => `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/${file}`;
@@ -17,11 +18,11 @@ const sig = (file) => {
 };
 const entry = (file) => ({ signature: sig(file), url: url(file) });
 
-const nsis = entry('Teknik-windows-x64-setup.exe');
-const msi = entry('Teknik-windows-x64.msi');
-const appimage = entry('Teknik-linux-x86_64.AppImage');
-const deb = entry('Teknik-linux-amd64.deb');
-const mac = entry('Teknik-macos-universal.app.tar.gz');
+const nsis = entry(`${prefix}-windows-x64-setup.exe`);
+const msi = entry(`${prefix}-windows-x64.msi`);
+const appimage = entry(`${prefix}-linux-x86_64.AppImage`);
+const deb = entry(`${prefix}-linux-amd64.deb`);
+const mac = entry(`${prefix}-macos-universal.app.tar.gz`);
 
 // The updater looks for "{os}-{arch}-{installer}" first, then "{os}-{arch}".
 const platforms = {

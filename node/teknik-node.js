@@ -277,10 +277,14 @@ async function runTool(state, name, args) {
 }
 
 // ---------- connection ----------
-function main() {
+// Start the node link. Usable as a library (the Teknik Core desktop app runs it in-process) and by the CLI below.
+// cfg: {core, token, backend, name, workspace, tools, sandbox, mcp}. Returns {stop(), status()}.
+function startNode(cfg, opts = {}) {
   const WebSocket = require('ws');
-  const cfg = loadConfig();
-  if (!cfg.token) { console.error(`No node token. Put it in ${cfg.cfgFile} or TEKNIK_NODE_TOKEN.`); process.exit(1); }
+  const onStatus = typeof opts.onStatus === 'function' ? opts.onStatus : () => {};
+  const st = { connected: false, core: cfg.core, name: cfg.name, models: [], lastError: null, since: null };
+  const setSt = (patch) => { Object.assign(st, patch); try { onStatus({ ...st }); } catch { /* listener error */ } };
+  let stopped = false; let reconnectTimer = null;
 
   fs.mkdirSync(cfg.workspace, { recursive: true });
   const wsReal = fs.realpathSync(cfg.workspace);
@@ -356,6 +360,7 @@ function main() {
     ws.on('open', async () => {
       backoff = 1000;
       const models = await localModels();
+      setSt({ connected: true, models, lastError: null, since: new Date().toISOString() });
       log(`connected to ${cfg.core} as "${cfg.name}", models: ${models.join(', ') || '(none yet: is llama-swap running?)'}`);
       send({ t: 'hello', name: cfg.name, version: VERSION, models, capabilities });
       clearInterval(modelTimer);
@@ -371,28 +376,42 @@ function main() {
       else if (msg.t === 'mcp_stop') mcpHost.stop(msg.id);
     });
     ws.on('unexpected-response', (req, res) => {
-      log(`core refused the connection: HTTP ${res.statusCode}${res.statusCode === 401 ? ' (bad or revoked node token)' : ''}`);
+      const why = `core refused the connection: HTTP ${res.statusCode}${res.statusCode === 401 ? ' (bad or revoked node token)' : ''}`;
+      log(why); setSt({ lastError: why });
     });
     ws.on('close', (code) => {
       clearInterval(modelTimer);
       for (const ac of active.values()) ac.abort();
       active.clear();
       mcpHost.stopAll(); // Core starts them again on the next use
+      setSt({ connected: false });
+      if (stopped) return;
       log(`disconnected (${code}), retrying in ${Math.round(backoff / 1000)}s`);
-      setTimeout(connect, backoff);
+      reconnectTimer = setTimeout(connect, backoff);
       backoff = Math.min(backoff * 2, 60000);
     });
-    ws.on('error', (e) => log('socket error:', e.message));
+    ws.on('error', (e) => { log('socket error:', e.message); setSt({ lastError: e.message }); });
   }
 
   connect();
-  process.on('SIGTERM', () => {
-    for (const kill of state.running) kill();
-    mcpHost.stopAll();
-    if (ws) ws.close(1000);
-    process.exit(0);
-  });
+  return {
+    status: () => ({ ...st, sandbox: capabilities.sandbox, workspace: wsReal }),
+    refreshModels: async () => { const models = await localModels(); setSt({ models }); send({ t: 'models', models }); return models; },
+    stop() {
+      stopped = true; clearTimeout(reconnectTimer); clearInterval(modelTimer);
+      for (const kill of state.running) kill();
+      mcpHost.stopAll();
+      if (ws) { try { ws.close(1000); } catch { /* closed */ } }
+    },
+  };
+}
+
+function main() {
+  const cfg = loadConfig();
+  if (!cfg.token) { console.error(`No node token. Put it in ${cfg.cfgFile} or TEKNIK_NODE_TOKEN.`); process.exit(1); }
+  const node = startNode(cfg);
+  process.on('SIGTERM', () => { node.stop(); process.exit(0); });
 }
 
 if (require.main === module) main();
-module.exports = { resolveInside, bwrapArgs, detectSandbox, runTool, looksBinary, createMcpHost, ALLOWED, VERSION };
+module.exports = { startNode, loadConfig, resolveInside, bwrapArgs, detectSandbox, runTool, looksBinary, createMcpHost, ALLOWED, VERSION };

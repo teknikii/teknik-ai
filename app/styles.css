@@ -479,3 +479,7 @@ body.local-mode [data-core-only], body:not(.local-mode) [data-local-only] { disp
 .avatar .logo-mark { width: 18px; }
 .empty-mark .logo-mark { width: 34px; }
 .brand .logo-mark { width: 28px; }
+
+/* Pairing code (Settings > Install) */
+.pair-out { margin-top: 12px; }
+.pair-code { font: 700 28px/1.2 var(--mono, ui-monospace, monospace); letter-spacing: .12em; color: var(--accent); margin: 6px 0; }

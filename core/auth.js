@@ -128,6 +128,16 @@ onRevoke('key', (id) => {
 
 function startRevokeListener() {
   if (revokeClient || process.env.TEKNIK_NO_REVOKE_LISTENER) return;
+  if (db.kind === 'pglite') {
+    // Embedded database: notifications arrive on the same in-process connection.
+    revokeClient = { end: async () => {} };
+    db.pool.listen('teknik_revoke', (payload) => {
+      let p; try { p = JSON.parse(payload); } catch { return; }
+      if (p && (p.kind === 'node' || p.kind === 'key')) emitRevoke(p.kind, p.id);
+    }).then((unsub) => { revokeClient = { end: async () => { try { await unsub(); } catch { /* closed */ } } }; })
+      .catch((e) => console.error('[auth] revoke listener:', e.message));
+    return;
+  }
   const { Client } = require('pg');
   const c = new Client({ connectionString: require('./config').databaseUrl });
   revokeClient = c;

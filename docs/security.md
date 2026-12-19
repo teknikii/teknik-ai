@@ -49,7 +49,9 @@ the Chrome extension, the public site (teknik.sh, chat.teknik.sh) and the self-h
 | **Instant revocation:** revoking a node token disconnects that PC within a second; revoking a key cuts its open streams; works from the CLI too (Postgres NOTIFY), plus a 60 s recheck | migration 010 triggers, `core/auth.js` `startRevokeListener`, `core/nodes.js` `revokeToken/recheckTokens` |
 | Secrets at rest: AES-256-GCM, only `last4`/names returned | `core/secrets.js`, `core/providers.js`, `core/mcp`, `core/plugins`, `core/connectors` |
 | Tool approvals: `pc_shell`, `pc_write_file`, MCP tools (unless marked auto), outward connector tools; non-stream and scheduled runs refuse approval tools | `core/agent.js`, `core/tools.js`, crew/connector `needsApproval` |
-| `fetch_url` SSRF guard: blocks loopback, private, link-local, CGNAT, multicast, IPv4-mapped IPv6, checked at connect time (DNS rebinding) and on every redirect | `core/safe-fetch.js` |
+| `fetch_url` SSRF guard: blocks every IANA special-purpose IPv4/IPv6 range, IPv4 hidden in IPv6, and non-IP answers; checked at connect time (DNS rebinding) and on every redirect | `core/safe-fetch.js` |
+| Audit log: append-only (database trigger), 180 days, no secrets | `core/audit.js`, migration 012 |
+| Per-user file quota + cleanup of unreferenced files | `core/files.js`, `core/api/audit.js` |
 | PC workspace containment (realpath, no symlink escape) and bubblewrap sandbox for `pc_shell` | `node/teknik-node.js` |
 | Node path allowlist (only model/audio/image endpoints proxied) | `node/teknik-node.js` `ALLOWED` |
 | Files served with CSP `sandbox`, `nosniff`, owner-only | `core/api/account.js` (`/api/files/:id`) |
@@ -104,10 +106,10 @@ Install: `sudo install -m 755 ops/teknik-health.sh /usr/local/sbin/teknik-health
 | S5 | Login throttle uses `X-Forwarded-For` | spoofable if Core were exposed without nginx | Core binds 127.0.0.1; self-host compose keeps Core behind Caddy; trust XFF only from the proxy |
 | S6 | Backups hold the DB dump and `.env` (with `TEKNIK_SECRET_KEY`) side by side | stealing one backup decrypts stored secrets | Encrypt the backup set (age/gpg) before any offsite copy; offsite is paused today |
 | S7 | Plugins and MCP HTTP servers can reach internal addresses (owner-installed, by design) | a malicious plugin can probe the server's localhost | Install plugins only from trusted sources; consider running plugin HTTP through `safe-fetch` with an opt-in for local plugins |
-| S8 | `safe-fetch` misses a few special ranges (192.0.0.0/24, 198.18.0.0/15, 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24) | very low (not routable to this server's services) | Add them to `isPrivate` |
+| S8 | ~~`safe-fetch` misses a few special ranges~~ **DONE 2026-12-19** | | `isPrivate` now covers every IANA IPv4 and IPv6 special-purpose range (incl. 192.0.0/24, 192.0.2/24, 192.88.99/24, 198.18/15, 198.51.100/24, 203.0.113/24, 240/4, 100::/64, 2001::/23, 2001:db8::/32, fec0::/10), checks IPv4 inside IPv6 (mapped, compatible, NAT64, 6to4), refuses anything that is not a clean IP; numeric host tricks (2130706433, 0x7f.1, 0177.0.0.1) are normalized by the URL parser first. Tests: `test/security-gaps-core.test.js` |
 | S9 | Session cookie `Secure` depends on `X-Forwarded-Proto` | plain-HTTP self-hosts send it without Secure | Self-host docs require HTTPS; Caddy profile sets it |
-| S10 | No audit log of security events | harder incident review | Log logins, 2FA changes, key create/revoke, approvals to a table |
-| S11 | `/api/files` has no per-user quota | disk fill by a leaked key | Quota per user; `files` scope lets you keep keys away from uploads |
+| S10 | ~~No audit log~~ **DONE 2026-12-19** | | `audit_log` table (migration 012), append-only by trigger (no UPDATE; DELETE only past 180 days), daily prune, written by `core/audit.js` (credential-looking fields stripped). Logged: sign-ins and failures, 2FA and passkey changes, recovery codes, session revokes, API keys, providers, MCP servers, plugins, connections, approvals, settings, crew hire/remove, file cleanup and quota. `GET /api/audit` (admin scope), Settings > Activity |
+| S11 | ~~No per-user file quota~~ **DONE 2026-12-19** | | Per-user quota (default 2 GB, `TEKNIK_FILE_QUOTA_MB`, owner override `PUT /api/admin/users/:name/quota`), 413 "Storage full" on upload and on generated images, usage in Settings > Activity, cleanup of files older than 30 days that no message or project references (dry run, then confirmed delete, logged) |
 
 ## 8. Reporting
 

@@ -1,0 +1,30 @@
+#!/usr/bin/env node
+// Fake llama-swap for Teknik Core app tests: same CLI flags and HTTP API shape, answers instantly.
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const i = process.argv.indexOf('-listen'); const [host, port] = process.argv[i + 1].split(':');
+const cfg = fs.readFileSync(process.argv[process.argv.indexOf('-config') + 1], 'utf8');
+const models = [...cfg.matchAll(/^ {2}"([^"]+)":$/gm)].map((m) => m[1]);
+let running = [];
+http.createServer((req, res) => {
+  if (req.url === '/v1/models') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ data: models.map((id) => ({ id })) })); }
+  if (req.url === '/running') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ running })); }
+  let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+    const j = JSON.parse(b || '{}');
+    if (!models.includes(j.model)) { res.writeHead(400, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { message: `unknown model ${j.model}` } })); }
+    running = [{ model: j.model, state: 'ready' }];
+    const text = `fake reply from ${j.model}`;
+    const timings = { prompt_n: 5, prompt_per_second: 250.5, predicted_n: 4, predicted_per_second: 42.4 };
+    if (j.stream) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: text } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], timings })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 5, completion_tokens: 4 } })}\n\n`);
+      return res.end('data: [DONE]\n\n');
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ model: j.model, choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }], timings }));
+  });
+}).listen(Number(port), host, () => console.log(`fake llama-swap on ${host}:${port}`));
+process.on('SIGTERM', () => process.exit(0));

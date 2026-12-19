@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('fs');
+const audit = require('../audit');
 const auth = require('../auth');
 const db = require('../db');
 const files = require('../files');
@@ -42,10 +43,11 @@ function register(router) {
     if (throttled(ip)) return error(res, 429, 'too many attempts, wait 15 minutes', 'rate_limited');
     const b = await readJson(req);
     const r = typeof b.password === 'string' && b.password ? await auth.passwordStep(b.password) : null;
-    if (!r) { fails.get(ip).push(Date.now()); return error(res, 401, 'wrong password', 'unauthorized'); }
+    if (!r) { fails.get(ip).push(Date.now()); audit.event(req, 'auth.login_failed', null, { method: 'password' }); return error(res, 401, 'wrong password', 'unauthorized'); }
     // Two-factor accounts get a short-lived single-use ticket, not a session.
     if (r.needs_2fa) return json(res, 200, { needs_2fa: true, ticket: r.ticket, methods: r.methods });
     await startSession(req, res, r.user);
+    audit.record(req, 'auth.login', { user: { userId: r.user.userId, via: 'session' }, details: { method: 'password' } });
     json(res, 200, { user: { name: r.user.userName } });
   }, { public: true });
 
@@ -53,8 +55,9 @@ function register(router) {
   router.add('POST', '/api/auth/2fa', async (req, res) => {
     const b = await readJson(req);
     const r = await auth.secondStep(String(b.ticket || ''), { code: b.code ? String(b.code) : '', recovery_code: b.recovery_code ? String(b.recovery_code) : '' });
-    if (!r.ok) return error(res, r.status, r.message, r.type);
+    if (!r.ok) { audit.event(req, 'auth.2fa_failed', null, { method: b.recovery_code ? 'recovery' : 'totp' }); return error(res, r.status, r.message, r.type); }
     await startSession(req, res, r.user);
+    audit.record(req, 'auth.login', { user: { userId: r.user.userId, via: 'session' }, details: { method: r.used_recovery ? 'recovery' : 'totp' } });
     const st = await auth.twoFactorState(r.user.userId);
     json(res, 200, { user: { name: r.user.userName }, used_recovery_code: r.used_recovery, recovery_codes_left: st.recovery_codes_left });
   }, { public: true });
@@ -69,12 +72,14 @@ function register(router) {
   router.add('POST', '/api/auth/2fa/passkey', async (req, res) => {
     const b = await readJson(req);
     const r = await auth.passkeySecondStep(String(b.ticket || ''), b.credential);
-    if (!r.ok) return error(res, r.status, r.message, r.type);
+    if (!r.ok) { audit.event(req, 'auth.2fa_failed', null, { method: 'passkey' }); return error(res, r.status, r.message, r.type); }
     await startSession(req, res, r.user);
+    audit.record(req, 'auth.login', { user: { userId: r.user.userId, via: 'session' }, details: { method: 'passkey' } });
     json(res, 200, { user: { name: r.user.userName } });
   }, { public: true });
 
   router.add('POST', '/api/auth/logout', async (req, res) => {
+    const who = await auth.authenticate(req).catch(() => null); if (who) audit.record(req, 'auth.logout', { user: who });
     await auth.destroySession(req);
     res.setHeader('set-cookie', 'tk_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
     json(res, 200, { ok: true });
@@ -111,6 +116,7 @@ function register(router) {
     const b = await readJson(req);
     const r = await auth.totpConfirm(req.user, String(b.code || ''), req.user.sessionId);
     if (!r.ok) return error(res, r.status, r.message, 'invalid_request');
+    audit.event(req, 'security.totp_enabled');
     json(res, 200, { enabled: true, recovery_codes: r.recovery_codes });
   });
 
@@ -120,6 +126,7 @@ function register(router) {
     if (!(await checkPassword(req, b))) return error(res, 401, 'wrong password', 'unauthorized');
     if (!(await auth.verifySecondFactorForUser(req.user.userId, { code: b.code, recovery_code: b.recovery_code }))) return error(res, 401, 'That code is not right.', 'bad_code');
     await auth.totpDisable(req.user.userId);
+    audit.event(req, 'security.totp_disabled');
     json(res, 200, { disabled: true });
   });
 
@@ -130,7 +137,8 @@ function register(router) {
     const st = await auth.twoFactorState(req.user.userId);
     if (!st.enabled) return error(res, 400, 'Turn on two-factor sign-in first.', 'invalid_request');
     if (st.totp && !(await auth.verifySecondFactorForUser(req.user.userId, { code: b.code, recovery_code: b.recovery_code }))) return error(res, 401, 'That code is not right.', 'bad_code');
-    json(res, 200, { recovery_codes: await auth.newRecoveryCodes(req.user.userId) });
+    const codes = await auth.newRecoveryCodes(req.user.userId); audit.event(req, 'security.recovery_codes_regenerated', null, { count: codes.length });
+    json(res, 200, { recovery_codes: codes });
   });
 
   router.add('POST', '/api/security/passkeys/options', async (req, res) => {
@@ -144,6 +152,7 @@ function register(router) {
     if (!needSession(req, res)) return;
     const b = await readJson(req);
     const r = await auth.passkeyRegister(req.user, b.credential, b.name, req.user.sessionId);
+    audit.event(req, 'security.passkey_added', null, { name: b.name || null });
     json(res, 201, r);
   });
 
@@ -152,6 +161,7 @@ function register(router) {
     const b = await readJson(req);
     if (!(await checkPassword(req, b))) return error(res, 401, 'wrong password', 'unauthorized');
     if (!(await auth.passkeyDelete(req.user.userId, id))) return error(res, 404, 'passkey not found', 'not_found');
+    audit.event(req, 'security.passkey_removed', `passkey:${id}`);
     json(res, 200, { deleted: true });
   });
 
@@ -159,6 +169,7 @@ function register(router) {
     if (!needSession(req, res)) return;
     const r = await db.query('DELETE FROM sessions WHERE id = $1 AND user_id = $2', [Number(id) || 0, req.user.userId]);
     if (!r.rowCount) return error(res, 404, 'session not found', 'not_found');
+    audit.event(req, 'security.session_revoked', `session:${id}`);
     json(res, 200, { revoked: true, current: String(id) === String(req.user.sessionId) });
   });
 
@@ -180,11 +191,13 @@ function register(router) {
     }
     const key = await auth.createApiKey(req.user.userName, name, scopes);
     const r = await db.query('SELECT id FROM api_keys WHERE hash = $1', [auth.sha256(key)]);
+    audit.event(req, 'key.create', `key:${r.rows[0].id}`, { name, scopes });
     json(res, 201, { id: r.rows[0].id, name, scopes, key });
   });
   router.add('DELETE', '/api/keys/:id', async (req, res, { id }) => {
     const r = await db.query('UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL', [Number(id) || 0, req.user.userId]);
     if (!r.rowCount) return error(res, 404, 'key not found', 'not_found');
+    audit.event(req, 'key.revoke', `key:${Number(id)}`);
     auth.emitRevoke('key', Number(id)); // also cut this process's streams at once (NOTIFY covers other processes)
     json(res, 200, { revoked: true });
   });
@@ -239,7 +252,7 @@ function register(router) {
 
   // Settings
   router.add('GET', '/api/settings', async (req, res) => json(res, 200, await settings.get(req.user.userId)));
-  router.add('PATCH', '/api/settings', async (req, res) => json(res, 200, await settings.patch(req.user.userId, await readJson(req))));
+  router.add('PATCH', '/api/settings', async (req, res) => { const b = await readJson(req); const out = await settings.patch(req.user.userId, b); audit.event(req, 'settings.update', null, { fields: Object.keys(b) }); json(res, 200, out); });
 }
 
 module.exports = { register };

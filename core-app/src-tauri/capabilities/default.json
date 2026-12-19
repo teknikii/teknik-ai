@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The bundled dashboard only: it may ask the shell for the runtime address and the login-autostart switch. The Teknik web app window (a 127.0.0.1 page) gets no native access.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

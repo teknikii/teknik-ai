@@ -13,7 +13,9 @@ function loadDotEnv(file) {
     process.env[m[1]] = m[2].replace(/^"(.*)"$/, '$1');
   }
 }
-loadDotEnv(path.join(ROOT, '.env'));
+// TEKNIK_ENV_FILE moves the settings file (the desktop app keeps it in the user's data folder; the code folder is read-only).
+const ENV_FILE = process.env.TEKNIK_ENV_FILE || path.join(ROOT, '.env');
+loadDotEnv(ENV_FILE);
 
 function loadModels() {
   const file = process.env.TEKNIK_MODELS_FILE || path.join(ROOT, 'models.json');
@@ -23,6 +25,7 @@ function loadModels() {
 
 module.exports = {
   ROOT,
+  envFile: ENV_FILE,
   host: process.env.TEKNIK_HOST || '127.0.0.1',
   port: Number(process.env.TEKNIK_PORT || 3420),
   databaseUrl: process.env.DATABASE_URL || 'postgres://localhost/teknik_ai',

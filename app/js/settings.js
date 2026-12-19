@@ -6,6 +6,7 @@ import { providerForm } from './local/provider-form.js';
 import { toolsPanel } from './tools-panel.js';
 import { securityPanel, scopePicker, scopeText } from './security.js';
 import { connectionsPanel } from './connections.js';
+import { auditPanel } from './audit.js';
 
 const ORIGIN = location.origin.includes('localhost') || location.origin.includes('127.0.0.1') ? 'https://ai.teknik.sh' : location.origin;
 
@@ -267,10 +268,31 @@ export class Settings {
     return wrap;
   }
 
+  // Teknik Core desktop app: pair this server with a computer by a short code (no token copying).
+  pairStep() {
+    const out = el('div', { class: 'pair-out' });
+    const btn = el('button', { class: 'btn btn-primary', type: 'button', text: 'Make a pairing code' });
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        const r = await api.post('/api/nodes/pair-codes', {});
+        const mins = Math.max(1, Math.round((new Date(r.expires_at) - Date.now()) / 60000));
+        out.replaceChildren(
+          el('p', { class: 'pair-code', text: r.code }),
+          el('p', { class: 'muted', text: `In the Teknik Core app on that computer, choose "Connect to my Teknik server", enter ${r.core} and this code. It works once, for ${mins} minutes.` }));
+      } catch (e) { out.replaceChildren(el('p', { class: 'error', text: e.message })); } finally { btn.disabled = false; }
+    });
+    return el('div', { class: 'install-step' },
+      el('h4', { text: 'Pair a computer (Teknik Core app)' }),
+      el('p', { text: 'Let a computer with a GPU run models for this server. Install the Teknik Core app on it, then pair it with a code.' }),
+      btn, out);
+  }
+
   panel_install() {
     return el('div', { class: 'panel' },
       el('h3', { text: 'Install' }),
       el('p', { class: 'lead', text: 'Every Teknik app shares the same chats, memory and settings.' }),
+      this.pairStep(),
       el('div', { class: 'install-step' },
         el('h4', { text: 'Home PC (runs the models)' }),
         el('p', { text: 'Run this on your Linux PC. The node token comes from the server: run node bin/teknik.js node-token create home-pc in /srv/apps/teknik-ai.' }),
@@ -487,3 +509,4 @@ export class Settings {
 Settings.prototype.panel_security = function panelSecurity() { return securityPanel(this); };
 // Connections tab (email, calendar, notifications) lives in connections.js.
 Settings.prototype.panel_connections = function panelConnections() { return connectionsPanel(this); };
+Settings.prototype.panel_activity = function panelActivity() { return auditPanel(this); };

@@ -1,6 +1,7 @@
 'use strict';
 // Teknik Crew API. See docs/contracts.md section 15 and docs/crew.md.
 const db = require('../db');
+const audit = require('../audit');
 const crew = require('../crew');
 const { FACES } = require('../crew/faces');
 const { json, error, readJson } = require('../http');
@@ -34,7 +35,7 @@ function register(router) {
   });
 
   router.add('POST', '/api/crew/members', async (req, res) => {
-    try { json(res, 201, pub(await crew.createMember(req.user.userId, await readJson(req)))); } catch (e) { fail(res, e); }
+    try { const m = await crew.createMember(req.user.userId, await readJson(req)); audit.event(req, 'crew.hire', `crew:${m.id}`, { name: m.name }); json(res, 201, pub(m)); } catch (e) { fail(res, e); }
   });
   router.add('GET', '/api/crew/members/:id', async (req, res, { id }) => {
     const m = await crew.getMember(req.user.userId, id);
@@ -46,7 +47,7 @@ function register(router) {
     try { json(res, 200, pub(await crew.updateMember(req.user.userId, id, await readJson(req)))); } catch (e) { fail(res, e); }
   });
   router.add('DELETE', '/api/crew/members/:id', async (req, res, { id }) => {
-    try { await crew.deleteMember(req.user.userId, id); json(res, 200, { deleted: true }); } catch (e) { fail(res, e); }
+    try { await crew.deleteMember(req.user.userId, id); audit.event(req, 'crew.fire', `crew:${id}`); json(res, 200, { deleted: true }); } catch (e) { fail(res, e); }
   });
   // Wake a member's watch routines from outside (webhooks, scripts). Same event shape the connectors use.
   router.add('POST', '/api/crew/members/:id/trigger', async (req, res, { id }) => {
@@ -127,7 +128,7 @@ function register(router) {
     const b = await readJson(req);
     const t = (await db.query('SELECT * FROM crew_tasks WHERE id = $1 AND user_id = $2', [Number(id) || 0, req.user.userId])).rows[0];
     if (!t) return error(res, 404, 'task not found', 'not_found');
-    try { json(res, 200, await crew.decideTask(req.user, t, String(b.decision || ''))); } catch (e) { fail(res, e); }
+    try { const out = await crew.decideTask(req.user, t, String(b.decision || '')); audit.event(req, 'approval.decided', `task:${t.id}`, { decision: String(b.decision || ''), tool: t.approval && t.approval.tool }); json(res, 200, out); } catch (e) { fail(res, e); }
   });
   // Decide from a live approval card in a crew chat: same as /decide, found by conversation + call id.
   router.add('POST', '/api/crew/approvals', async (req, res) => {
@@ -135,7 +136,7 @@ function register(router) {
     const t = (await db.query(`SELECT * FROM crew_tasks WHERE user_id = $1 AND status = 'waiting_approval' AND approval->>'conversation_id' = $2 AND approval->>'call_id' = $3 ORDER BY id DESC LIMIT 1`,
       [req.user.userId, String(b.conversation_id || ''), String(b.call_id || '')])).rows[0];
     if (!t) return error(res, 404, 'no pending approval with that call_id', 'not_found');
-    try { json(res, 200, { ...(await crew.decideTask(req.user, t, String(b.decision || ''))), task_id: t.id }); } catch (e) { fail(res, e); }
+    try { const out = await crew.decideTask(req.user, t, String(b.decision || '')); audit.event(req, 'approval.decided', `task:${t.id}`, { decision: String(b.decision || ''), tool: t.approval && t.approval.tool }); json(res, 200, { ...out, task_id: t.id }); } catch (e) { fail(res, e); }
   });
 }
 

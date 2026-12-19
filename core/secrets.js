@@ -32,7 +32,7 @@ function decrypt(blob) {
 }
 
 // Make sure a key exists; write a new one into .env if not. Returns true when it created one.
-function ensureSecretKey(envFile = path.join(config.ROOT, '.env')) {
+function ensureSecretKey(envFile = config.envFile) {
   if (process.env.TEKNIK_SECRET_KEY) return false;
   const key = crypto.randomBytes(32).toString('base64');
   const line = `TEKNIK_SECRET_KEY=${key}\n`;

@@ -88,6 +88,7 @@ Ryzen 5800X3D, 64 GB RAM, Linux) has **not been connected yet**.
 | `desktop/` | Tauri 2 wrapper for Windows, macOS, Linux, Android + `.github/workflows/apps.yml` | First CI run 2026-12-18: all 4 built (Windows needed one re-run after a GitHub download blip while bundling NSIS) |
 | `site/` | teknik.sh site + code browser + nginx block + sync cron | Live |
 | `migrations/` | Postgres schema 001-003 | Applied |
+| `core-app/` | Teknik Core desktop tray app (Tauri 2 + Node 20 sidecar): runs Core on PGlite + the model engine (llama.cpp/llama-swap, catalog, GPU detection, verified downloads), local AI endpoint, pairing with a server Core by code. See docs/core-app.md | M1 built 2026-12-19; runtime tested on real llama.cpp (aarch64 CPU); Rust shell not compiled yet (core-app.yml) |
 | `packages/providers/` | The one provider layer (OpenAI-compatible + Anthropic) used by app, extension and core | Live |
 | `Dockerfile`, `docker-compose.yml`, `install/self-host.sh` | One-command self-host | Live at teknik.sh/install/self-host.sh |
 | `ops/teknik-db-backup.sh` | Backups (db, files, .env, secrets) | Live |
@@ -210,7 +211,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Versioning: one version for the whole repo (semver), changelog on teknik.sh.
 - **Done when:** teknik.sh/download offers real installers for every platform.
 
-### Phase 8: Security and operations (G10, G11, G12) [mostly DONE 2026-12-18: key scopes, instant revoke, sandbox warning, health cron + /api/admin/health, docs/security.md threat model; open: S2 MCP sandbox on PC, S6 encrypted offsite backups, S8 safe-fetch ranges, S10 audit log, S11 file quotas]
+### Phase 8: Security and operations (G10, G11, G12) [mostly DONE 2026-12-19: key scopes, instant revoke, sandbox warning, health cron + /api/admin/health, docs/security.md threat model, S8 safe-fetch ranges, S10 audit log (Settings > Activity), S11 file quotas; open: S2 MCP sandbox on PC, S6 encrypted offsite backups]
 - Passkeys or TOTP for web login; per-key scopes; drop live node sockets on revoke.
 - Backups of `teknik_ai` and `data/files` into the existing pg_dump/offsite routine.
 - Health monitoring of teknik-ai, teknik-site, searxng; error reporting.
@@ -224,6 +225,11 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Watchers: new mail / upcoming events / schedule triggers wake a crew member. Daily brief (calendar, important mail, news, open tasks).
 - Push notifications: Web Push to the installed app (iPhone/Android/desktop) and native notifications in the desktop app.
 - **Done when:** a crew member sends a morning brief to the owner's phone, drafts replies to new mail for approval, and answers in a group chat with hand-offs.
+
+### Phase 12: Teknik Core desktop app [M1 BUILT 2026-12-19, see docs/core-app.md]
+- M1: tray app, embedded Core on PGlite (`TEKNIK_DB=pglite`), engine with catalog + fit + downloads, local endpoint, pairing (`/api/nodes/pair-codes`, `/api/nodes/pair`, migration 011), dashboard, `core-app.yml` (TeknikCore-* + latest-core.json).
+- M2: voice + image models in the engine, remote access without a server, any-GGUF downloads, measured VRAM per model, signing.
+- **Done when:** a new user installs one app on Windows, macOS or Linux, picks a model, and chats, with no terminal.
 
 ### Phase 9: Teknik Cloud (later, owner's call)
 - Hosted storage and sync for Teknik tools (the old Cloud backend and data are preserved on `:3000`).

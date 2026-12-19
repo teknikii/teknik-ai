@@ -1,10 +1,10 @@
 // Teknik service worker: caches the app shell only. Never touches /api, /v1, /install or /node.
-const VERSION = 'teknik-shell-v10';
+const VERSION = 'teknik-shell-v11';
 const SHELL = [
   '/', '/index.html', '/styles.css', '/phase4.css', '/crew.css', '/app.js', '/js/crew.js', '/js/crew-faces.js',
   '/js/api.js', '/js/render.js', '/js/settings.js', '/js/voice.js', '/js/backend-core.js', '/js/backend-local.js',
   '/js/local/store.js', '/js/local/config.js', '/js/providers/index.js', '/js/local/provider-form.js',
-  '/js/projects.js', '/js/prompts.js', '/js/tools-panel.js', '/js/security.js', '/js/connections.js', '/vendor/qrcode.js',
+  '/js/projects.js', '/js/prompts.js', '/js/tools-panel.js', '/js/security.js', '/js/audit.js', '/js/connections.js', '/vendor/qrcode.js',
   '/vendor/marked.js', '/vendor/purify.js', '/vendor/highlight.js', '/vendor/hl-dark.css', '/vendor/hl-light.css',
   '/manifest.webmanifest', '/icons/favicon.svg', '/icons/logo.svg', '/icons/favicon-32.png', '/icons/icon-192.png', '/icons/icon-512.png',
 ];

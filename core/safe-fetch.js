@@ -6,15 +6,65 @@ const https = require('https');
 const dns = require('dns');
 const net = require('net');
 
-function isPrivate(ip) {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split('.').map(Number);
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+// S8: every IANA special-purpose range is refused, for IPv4 and IPv6, including IPv4 hidden
+// inside IPv6 (mapped, compatible, NAT64, 6to4). Numeric-host tricks (2130706433, 0x7f.1, 0177.0.0.1)
+// are normalized by the WHATWG URL parser before this check, and DNS answers are checked at connect time.
+const V4_BLOCK = [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
+  ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16],
+  ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
+  ['255.255.255.255', 32],
+];
+function v4ToInt(ip) {
+  const p = ip.split('.');
+  if (p.length !== 4 || p.some((x) => !/^\d{1,3}$/.test(x) || Number(x) > 255)) return null;
+  return p.reduce((n, x) => (n * 256) + Number(x), 0);
+}
+function v4Blocked(ip) {
+  const n = v4ToInt(ip);
+  if (n === null) return true; // not a clean dotted quad: refuse
+  return V4_BLOCK.some(([base, bits]) => {
+    const size = 2 ** (32 - bits);
+    return Math.floor(n / size) === Math.floor(v4ToInt(base) / size);
+  });
+}
+// Parse an IPv6 address (with optional embedded IPv4 tail and zone) into a 128-bit BigInt.
+function v6ToBig(ip) {
+  let s = ip.toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  const tail = s.match(/(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (tail) {
+    const n = v4ToInt(tail[1]);
+    if (n === null) return null;
+    s = s.slice(0, -tail[1].length) + ((n >>> 16) & 0xffff).toString(16) + ':' + (n & 0xffff).toString(16);
   }
-  const v = ip.toLowerCase();
-  if (v.startsWith('::ffff:')) return isPrivate(v.slice(7));
-  return v === '::1' || v === '::' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80') || v.startsWith('ff');
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const rest = halves.length === 2 ? (halves[1] ? halves[1].split(':') : []) : [];
+  const fill = halves.length === 2 ? 8 - head.length - rest.length : 0;
+  const parts = [...head, ...Array(Math.max(fill, 0)).fill('0'), ...rest];
+  if (parts.length !== 8 || parts.some((x) => !/^[0-9a-f]{1,4}$/.test(x))) return null;
+  return parts.reduce((n, x) => (n << 16n) + BigInt(parseInt(x, 16)), 0n);
+}
+const inV6 = (n, base, bits) => (n >> BigInt(128 - bits)) === (v6ToBig(base) >> BigInt(128 - bits));
+const embeddedV4 = (n, shift) => { const v = Number((n >> BigInt(shift)) & 0xffffffffn); return [v >>> 24, (v >>> 16) & 255, (v >>> 8) & 255, v & 255].join('.'); };
+function v6Blocked(ip) {
+  const n = v6ToBig(ip);
+  if (n === null) return true;
+  if (n === 0n || n === 1n) return true;                                   // :: and ::1
+  if (inV6(n, '::ffff:0:0', 96)) return v4Blocked(embeddedV4(n, 0));       // IPv4-mapped
+  if (inV6(n, '::', 96)) return v4Blocked(embeddedV4(n, 0));               // IPv4-compatible (deprecated)
+  if (inV6(n, '64:ff9b::', 96)) return v4Blocked(embeddedV4(n, 0));        // NAT64
+  if (inV6(n, '64:ff9b:1::', 48)) return true;                             // local-use NAT64
+  if (inV6(n, '2002::', 16)) return v4Blocked(embeddedV4(n, 80));          // 6to4
+  return [['100::', 64], ['2001::', 23], ['2001:db8::', 32], ['3fff::', 20], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]]
+    .some(([b, bits]) => inV6(n, b, bits));
+}
+function isPrivate(ip) {
+  const v = String(ip || '').trim();
+  if (net.isIPv4(v)) return v4Blocked(v);
+  if (net.isIPv6(v.replace(/^\[|\]$/g, '').split('%')[0])) return v6Blocked(v);
+  return true; // not an IP literal at all: never treat as safe
 }
 
 function safeLookup(hostname, opts, cb) {

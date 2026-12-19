@@ -21,7 +21,7 @@ function endpointAllowed(endpoint) {
 }
 
 // ---------- VAPID ----------
-function ensureVapidKeys(envFile = path.join(config.ROOT, '.env')) {
+function ensureVapidKeys(envFile = config.envFile) {
   if (process.env.TEKNIK_VAPID_PUBLIC && process.env.TEKNIK_VAPID_PRIVATE) return false;
   const ecdh = crypto.createECDH('prime256v1'); ecdh.generateKeys();
   const pub = b64u(ecdh.getPublicKey());

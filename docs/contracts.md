@@ -458,3 +458,43 @@ or key is revoked or deleted (from the app, the CLI or psql). Core listens and d
 streams within a second; a 60 s recheck of connected node tokens backs it up.
 
 CLI: `node bin/teknik.js key create <name> --scopes chat,files`, `node bin/teknik.js scopes`.
+
+## 18. Audit log and storage (Phase 8: S10, S11)
+
+Audit events are written by Core itself; there is no API to add or change them. Rows are append-only
+(the database refuses UPDATE, and DELETE of rows younger than 180 days) and never contain secrets.
+
+| Method | Path | Scope | Body / query | Result |
+|---|---|---|---|---|
+| GET | `/api/audit` | admin | `?action=<name or prefix, e.g. key or auth.login>&since=<iso>&until=<iso>&before=<id>&limit=<1..500, default 100>` | `{data:[{id, actor, action, target, details, ip, user_agent, at}], retention_days:180, next_before}`; your own events, plus events with no user (failed sign-ins) for the owner |
+| GET | `/api/storage` | files | | `{used, quota, quota_mb, custom, files}` (bytes) |
+| GET | `/api/storage/cleanup` | admin | `?days=30` | dry run: `{dry_run:true, days, count, bytes, files:[{id, name, mime, size, created_at}]}`: files older than `days` that no message (`/api/files/<id>` in content) and no project references |
+| POST | `/api/storage/cleanup` | admin | `{ids:[...], confirm:true, days?}` | `{removed, bytes, skipped}`; only ids still unreferenced are deleted; logged as `files.cleanup` |
+| PUT | `/api/admin/users/:name/quota` | admin, owner only | `{quota_mb: <int MB> or null for the default}` | the user's `/api/storage` view |
+
+Actions: `auth.login`, `auth.login_failed`, `auth.2fa_failed`, `auth.logout`, `security.totp_enabled`, `security.totp_disabled`,
+`security.recovery_codes_regenerated`, `security.passkey_added`, `security.passkey_removed`, `security.session_revoked`,
+`key.create`, `key.revoke`, `provider.add|update|remove`, `mcp.add|update|remove`, `plugin.add|update|remove`,
+`connector.add|update|remove`, `approval.decided`, `crew.hire`, `crew.fire`, `settings.update`, `files.cleanup`, `files.quota`.
+`actor` is `session`, `key:<id>`, `anonymous` (not signed in) or `system`.
+
+Uploads (`POST /api/files`) and generated files return **413** `Storage full: you are using X of Y...` when the user's quota
+(default 2048 MB, `TEKNIK_FILE_QUOTA_MB`, or the per-user override) would be exceeded.
+
+## 19. Pairing computers and the desktop app (Teknik Core desktop, M1)
+
+Pair a computer that runs the Teknik Core app with this Core by a short code, instead of copying a node token.
+
+| Method | Path | Auth | Body | Result |
+|---|---|---|---|---|
+| POST | `/api/nodes/pair-codes` | owner (session or admin key) | `{name?}` | 201 `{code:'ABCD-EFGH', expires_at, core}`; codes use A-Z without I/O and 2-9, live 10 minutes, at most 5 waiting per user (429) |
+| POST | `/api/nodes/pair` | public | `{code, name}` | 201 `{token:'tn_...', core, name}`; single use; case and dashes ignored; 400 if not 8 characters, 401 wrong/used/expired, 429 after 10 failures per IP in 15 minutes |
+| GET | `/api/auth/desktop?t=<exp>.<hmac>` | loopback only | | 302 to `/` with a session cookie. Exists only when `TEKNIK_DESKTOP_SECRET` is set (the desktop runtime sets it; servers never do); links last 60 s and work once |
+
+The token from `/api/nodes/pair` is an ordinary node token: it connects over `/node/connect` (section 10) and is revoked like any other (section 17).
+
+Database: `TEKNIK_DB=pglite` runs Core on embedded PGlite in `TEKNIK_PGLITE_DIR` (memory when unset) instead of Postgres; `TEKNIK_ENV_FILE` moves the generated-secrets file out of the code folder.
+
+### Local AI endpoint (the desktop app, not Core)
+
+OpenAI-compatible, served by the Teknik Core app on `127.0.0.1:47322/v1` by default (optionally the LAN, then a `tke_...` key is required): `GET /v1/models`, `POST /v1/chat/completions`, `/v1/completions`, `/v1/embeddings`. Model names `teknik`/`main`, `teknik-code`/`coder`, `teknik-fast`/`fast` map to the installed models; catalog ids (e.g. `qwen3-vl-30b`) also work. 503 `backend_offline` when the AI is stopped.

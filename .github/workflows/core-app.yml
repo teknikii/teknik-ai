@@ -1,0 +1,182 @@
+# Builds Teknik Core for your computer (Tauri 2 tray app + Node runtime sidecar) for Linux, Windows and macOS.
+# Runs when started by hand (Actions tab > "Teknik Core app" > Run workflow) and on v* tags.
+# On a tag, the builds are added to the SAME GitHub release the "Teknik apps" workflow publishes, with stable
+# names (releases/latest/download/TeknikCore-...), plus latest-core.json for the app's auto-update.
+name: Teknik Core app
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: 'Which builds to make'
+        type: choice
+        default: all
+        options: [all, linux, windows, macos]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-app-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux (deb + AppImage)
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'linux'
+    runs-on: ubuntu-22.04
+    defaults: { run: { working-directory: core-app, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: core-app/src-tauri -> target }
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev build-essential file
+      - run: npm install --no-audit --no-fund
+      - run: npx tauri icon ../app/icons/icon-512.png
+      - run: node scripts/fetch-node.mjs x86_64-unknown-linux-gnu
+      - run: node scripts/prepare-bundle.mjs
+      - name: Build (retry once if a bundler download drops)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles deb,appimage || npx tauri build --bundles deb,appimage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teknik-core-linux
+          path: |
+            core-app/src-tauri/target/release/bundle/deb/*.deb
+            core-app/src-tauri/target/release/bundle/deb/*.deb.sig
+            core-app/src-tauri/target/release/bundle/appimage/*.AppImage
+            core-app/src-tauri/target/release/bundle/appimage/*.AppImage.sig
+          if-no-files-found: error
+
+  windows:
+    name: Windows (MSI + installer)
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'windows'
+    runs-on: windows-latest
+    defaults: { run: { working-directory: core-app, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: core-app/src-tauri -> target }
+      - run: npm install --no-audit --no-fund
+      - run: npx tauri icon ../app/icons/icon-512.png
+      - run: node scripts/fetch-node.mjs x86_64-pc-windows-msvc
+      - run: node scripts/prepare-bundle.mjs
+      - name: Build (NSIS helper downloads have dropped before; retry up to twice)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles msi,nsis || npx tauri build --bundles msi,nsis || npx tauri build --bundles msi,nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teknik-core-windows
+          path: |
+            core-app/src-tauri/target/release/bundle/msi/*.msi
+            core-app/src-tauri/target/release/bundle/msi/*.msi.sig
+            core-app/src-tauri/target/release/bundle/nsis/*.exe
+            core-app/src-tauri/target/release/bundle/nsis/*.exe.sig
+          if-no-files-found: error
+
+  macos:
+    name: macOS (universal, unsigned)
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'macos'
+    runs-on: macos-latest
+    defaults: { run: { working-directory: core-app, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: 'aarch64-apple-darwin,x86_64-apple-darwin' }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: core-app/src-tauri -> target }
+      - run: npm install --no-audit --no-fund
+      - run: npx tauri icon ../app/icons/icon-512.png
+      # A universal app needs a universal sidecar: join the arm64 and x64 Node builds with lipo.
+      - name: Node runtime (universal)
+        run: |
+          set -euo pipefail
+          node scripts/fetch-node.mjs aarch64-apple-darwin
+          node scripts/fetch-node.mjs x86_64-apple-darwin
+          lipo -create src-tauri/binaries/node-aarch64-apple-darwin src-tauri/binaries/node-x86_64-apple-darwin -output src-tauri/binaries/node-universal-apple-darwin
+          lipo -info src-tauri/binaries/node-universal-apple-darwin
+      - run: node scripts/prepare-bundle.mjs
+      # Unsigned: on first launch, right-click the app and choose Open (Gatekeeper). "app" makes the updater archive.
+      - name: Build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --target universal-apple-darwin --bundles app,dmg || npx tauri build --target universal-apple-darwin --bundles app,dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teknik-core-macos
+          path: |
+            core-app/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            core-app/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+            core-app/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+          if-no-files-found: error
+
+  release:
+    name: Add to the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: desktop/scripts }
+      - uses: actions/download-artifact@v4
+        with: { path: built, merge-multiple: true }
+      - name: Rename to stable names, checksum, updater manifest
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          pick() { f="$(find built -type f -name "$1" | head -1)"; [ -n "$f" ] || { echo "missing $1"; exit 1; }; cp "$f" "out/$2"; }
+          pick '*setup.exe'          TeknikCore-windows-x64-setup.exe
+          pick '*setup.exe.sig'      TeknikCore-windows-x64-setup.exe.sig
+          pick '*.msi'               TeknikCore-windows-x64.msi
+          pick '*.msi.sig'           TeknikCore-windows-x64.msi.sig
+          pick '*.dmg'               TeknikCore-macos-universal.dmg
+          pick '*.app.tar.gz'        TeknikCore-macos-universal.app.tar.gz
+          pick '*.app.tar.gz.sig'    TeknikCore-macos-universal.app.tar.gz.sig
+          pick '*.AppImage'          TeknikCore-linux-x86_64.AppImage
+          pick '*.AppImage.sig'      TeknikCore-linux-x86_64.AppImage.sig
+          pick '*.deb'               TeknikCore-linux-amd64.deb
+          pick '*.deb.sig'           TeknikCore-linux-amd64.deb.sig
+          node desktop/scripts/updater-manifest.mjs out "$TAG" TeknikCore > out/latest-core.json
+          (cd out && sha256sum -- TeknikCore-* > TeknikCore-SHA256SUMS)
+          ls -la out
+      # The apps workflow publishes the release for this tag. Wait for it so the workflows never race to create it.
+      - name: Wait for the release from the apps workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          for i in $(seq 1 90); do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "release $TAG exists"; exit 0; fi
+            echo "waiting for release $TAG ($i/90)"; sleep 40
+          done
+          echo "release $TAG did not appear; this job will create it"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
