@@ -198,13 +198,19 @@ class App extends EventEmitter {
   statusText() {
     const st = this.engine.state.status;
     const main = this.engine.roles().main;
-    const name = main ? catalog.byId(main).name : 'no model';
+    // The Main model may not be in the curated catalog (Hugging Face pick, adopted file): fall back to its id.
+    const name = main ? ((catalog.byId(main) || {}).name || main) : 'no model';
     if (st === 'running') return `Running: ${name}${this.stats.lastTps ? `, ${this.stats.lastTps} tok/s` : ''}`;
     if (st === 'starting') return `Starting ${name}...`;
     if (st === 'error') return 'AI stopped with an error';
     return 'AI is stopped';
   }
-  pushStatus() { emit({ event: 'status', text: this.statusText(), state: this.engine.state.status }); }
+  pushStatus() {
+    // A status line must never take the runtime down (it once crash-looped on an unknown model id).
+    let text = 'Teknik Core';
+    try { text = this.statusText(); } catch (e) { this.log(`status: ${e.message}`); }
+    emit({ event: 'status', text, state: this.engine.state.status });
+  }
 
   async shutdown() {
     if (this.node) this.node.stop();
