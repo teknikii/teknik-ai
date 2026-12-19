@@ -8,7 +8,7 @@ import { faceSvg, faceNode, FACE_IDS } from './crew-faces.js';
 const STATUS = { idle: 'Ready', working: 'Working', waiting: 'Waiting on you' };
 const KNOWN_TOOLS = [
   ['web_search', 'Web search'], ['fetch_url', 'Read web pages'], ['remember', 'Save to shared memory'], ['recall', 'Search shared memory'],
-  ['generate_image', 'Create images'], ['mail_*', 'Email (when connected)'], ['cal_*', 'Calendar (when connected)'],
+  ['generate_image', 'Create images'], ['edit_image', 'Edit images'], ['mail_*', 'Email (when connected)'], ['cal_*', 'Calendar (when connected)'],
   ['pc_shell', 'Run commands on your computer'], ['pc_read_file', 'Read files on your computer'], ['pc_write_file', 'Write files on your computer'], ['pc_list_dir', 'List folders on your computer'],
 ];
 const coarse = matchMedia('(pointer: coarse)').matches;

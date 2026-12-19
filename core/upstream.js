@@ -71,6 +71,9 @@ async function route(model, userId) {
   return { kind: null, requested, target };
 }
 
+// Engine models that are services, not chat models: Main calls them through tools (images, voice).
+const SERVICE_MODELS = new Set(['image', 'whisper', 'tts']);
+
 async function listModels(userId) {
   const created = Math.floor(Date.now() / 1000);
   const out = [];
@@ -81,7 +84,9 @@ async function listModels(userId) {
   const raw = new Set();
   for (const n of nodes.list()) n.models.forEach((x) => raw.add(x));
   for (const b of direct) b.models.forEach((x) => raw.add(x));
-  for (const id of raw) if (!config.models.aliases[id]) out.push({ id, object: 'model', created, owned_by: 'teknik-engine', available: true });
+  // Engine-internal names that a role already covers (e.g. 'fast' = Quick) and service models stay out of the list.
+  const roleTargets = new Set(Object.values(config.models.aliases).map((a) => a.target));
+  for (const id of raw) if (!config.models.aliases[id] && !roleTargets.has(id) && !SERVICE_MODELS.has(id)) out.push({ id, object: 'model', created, owned_by: 'teknik-engine', available: true });
   if (userId) {
     for (const p of await providers.list(userId)) {
       if (!p.enabled) continue;
@@ -156,6 +161,10 @@ async function viaOpenAI(p, path, payload, contentType, signal) {
 // Resolves {status, headers, body: AsyncIterable<Buffer>, via, requested, target}.
 async function send(path, body, signal, ctx = {}) {
   const r = await route(body.model, ctx.userId);
+  if (/\/(chat\/)?completions$/.test(path) && SERVICE_MODELS.has(r.target)) {
+    const what = { image: 'makes pictures', whisper: 'turns speech into text', tts: 'reads text aloud' }[r.target];
+    throw Object.assign(new Error(`"${r.target}" ${what}; it can't chat. Pick Main (or Coder/Quick) and just ask: Main uses the ${r.target} model for you.`), { status: 400, type: 'not_a_chat_model' });
+  }
   if (!r.kind) throw offlineError(r.requested, r.target);
   if (r.kind === 'provider' && r.provider.kind === 'anthropic') {
     const res = await viaAnthropic(r.provider, path, r.target, { ...body, model: r.target }, signal);

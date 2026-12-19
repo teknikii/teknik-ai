@@ -7,7 +7,7 @@ const upstream = require('./upstream');
 const { safeFetch, htmlToText } = require('./safe-fetch');
 
 const SEARXNG = process.env.TEKNIK_SEARXNG_URL || 'http://127.0.0.1:8888';
-const CHAT_TOOLS = ['web_search', 'fetch_url', 'remember', 'recall', 'generate_image'];
+const CHAT_TOOLS = ['web_search', 'fetch_url', 'remember', 'recall', 'generate_image', 'edit_image'];
 const PC_TOOLS = ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir'];
 const NEEDS_APPROVAL = new Set(['pc_shell', 'pc_write_file']);
 
@@ -20,6 +20,8 @@ const DEFS = {
     parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } },
   recall: { description: 'Search saved long-term memories.',
     parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } },
+  edit_image: { description: 'Change an existing image: one the owner sent or one you made earlier in this chat (the latest one unless you pass its /api/files/... url). The image model redraws it from your prompt, so describe the WHOLE desired result (subject, changes, style, setting), not only the change. strength 0.3 keeps it close to the original, 0.6 is a clear change (default), 0.85 reimagines it. The result is shown to the owner automatically.',
+    parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Full description of the edited image' }, image: { type: 'string', description: 'Optional /api/files/<id> url of the image to edit; default: the latest image in this chat' }, strength: { type: 'number', description: '0.1 to 0.95, default 0.6' } }, required: ['prompt'] } },
   generate_image: { description: 'Create an image from a text description. The image is shown to the owner automatically.',
     parameters: { type: 'object', properties: { prompt: { type: 'string' }, size: { type: 'string', description: 'e.g. 1024x1024' } }, required: ['prompt'] } },
   pc_shell: { description: "Run a bash command on the owner's computer (through their Teknik Engine), in the Teknik workspace folder. The owner approves each command unless they turned on auto-approve.",
@@ -42,6 +44,7 @@ function availability() {
   return {
     web_search: searchOk, fetch_url: true, remember: true, recall: true,
     generate_image: upstream.available('image'),
+    edit_image: upstream.available('image'),
     ...Object.fromEntries(PC_TOOLS.map((t) => [t, !!nodes.pickToolNode(t)])),
   };
 }
@@ -100,6 +103,27 @@ async function run(name, args, ctx) {
         const f = await files.save(ctx.userId, 'image.png', 'image/png', Buffer.from(b64, 'base64'));
         return { ok: true, result: `Image created and shown to the owner (${f.url}).`, file: { id: f.id, url: f.url, mime: f.mime } };
       }
+      case 'edit_image': {
+        const src = await findImage(ctx, args.image);
+        if (!src) return { ok: false, result: 'There is no image in this chat to edit. Ask the owner to send one, or create one first.' };
+        const dims = imageSize(src.buf) || { width: 1024, height: 1024 };
+        const { width, height } = fitSize(dims.width, dims.height);
+        const strength = Math.min(0.95, Math.max(0.1, Number(args.strength) || 0.6));
+        const up = await upstream.send('/sdapi/v1/img2img', {
+          model: 'image', prompt: String(args.prompt || ''), init_images: [src.buf.toString('base64')],
+          denoising_strength: strength, width, height, n_iter: 1, batch_size: 1,
+        }, ctx.signal, { userId: ctx.userId });
+        let text = ''; for await (const c of up.body) text += Buffer.from(c).toString('utf8');
+        if (up.status >= 400) {
+          if (/path not allowed/.test(text)) return { ok: false, result: 'The Teknik Engine on the PC is too old for image editing. Update it by re-running the Engine installer.' };
+          return { ok: false, result: `image server error: ${text.slice(0, 500)}` };
+        }
+        const j = JSON.parse(text);
+        const b64 = (j.images && j.images[0]) || (j.data && j.data[0] && j.data[0].b64_json);
+        if (!b64) return { ok: false, result: 'image server returned no image' };
+        const f = await files.save(ctx.userId, 'edited.png', 'image/png', Buffer.from(String(b64).replace(/^data:[^,]+,/, ''), 'base64'));
+        return { ok: true, result: `Edited image created from ${src.url} (strength ${strength}) and shown to the owner (${f.url}).`, file: { id: f.id, url: f.url, mime: f.mime } };
+      }
       default: {
         if (!PC_TOOLS.includes(name)) return { ok: false, result: `unknown tool ${name}` };
         const node = nodes.pickToolNode(name);
@@ -113,4 +137,60 @@ async function run(name, args, ctx) {
   }
 }
 
-module.exports = { DEFS, CHAT_TOOLS, PC_TOOLS, NEEDS_APPROVAL, availability, defaultTools, schemaFor, run, _setSearchOk: (v) => { searchOk = v; } };
+// ---------- image helpers for edit_image ----------
+// The latest image in the conversation (uploads and generated ones), or a given /api/files/<id> url.
+async function findImage(ctx, wanted) {
+  let id = null;
+  const m = typeof wanted === 'string' && wanted.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+  if (m) id = m[1];
+  else if (ctx.convId) {
+    const r = await db.query(`SELECT content FROM messages WHERE conversation_id = $1 AND content::text LIKE '%/api/files/%' ORDER BY id DESC LIMIT 20`, [ctx.convId]);
+    for (const row of r.rows) {
+      const found = [...JSON.stringify(row.content).matchAll(/\/api\/files\/([0-9a-f-]{36})/gi)].map((x) => x[1]);
+      for (const fid of found.reverse()) {
+        const f = await files.meta(ctx.userId, fid);
+        if (f && /^image\//.test(f.mime)) { id = fid; break; }
+      }
+      if (id) break;
+    }
+  }
+  if (!id) return null;
+  const f = await files.meta(ctx.userId, id);
+  if (!f || !/^image\//.test(f.mime)) return null;
+  const fs = require('fs');
+  return { buf: fs.readFileSync(files.filePath(f.id)), url: `/api/files/${f.id}`, mime: f.mime };
+}
+
+// Width/height from PNG, JPEG, GIF or WebP bytes (no image library needed).
+function imageSize(b) {
+  try {
+    if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+    if (b.length > 10 && b.slice(0, 3).toString('latin1') === 'GIF') return { width: b.readUInt16LE(6), height: b.readUInt16LE(8) };
+    if (b.length > 30 && b.slice(0, 4).toString('latin1') === 'RIFF' && b.slice(8, 12).toString('latin1') === 'WEBP') {
+      const kind = b.slice(12, 16).toString('latin1');
+      if (kind === 'VP8X') return { width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3) };
+      if (kind === 'VP8 ') return { width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
+      if (kind === 'VP8L') { const v = b.readUInt32LE(21); return { width: 1 + (v & 0x3fff), height: 1 + ((v >> 14) & 0x3fff) }; }
+    }
+    if (b[0] === 0xff && b[1] === 0xd8) {
+      let i = 2;
+      while (i + 9 < b.length) {
+        if (b[i] !== 0xff) { i++; continue; }
+        const marker = b[i + 1];
+        if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { width: b.readUInt16BE(i + 7), height: b.readUInt16BE(i + 5) };
+        i += 2 + b.readUInt16BE(i + 2);
+      }
+    }
+  } catch { /* unknown format */ }
+  return null;
+}
+
+// Keep the aspect ratio, about one megapixel, sides a multiple of 64 (what diffusion models expect).
+function fitSize(w, h) {
+  if (!w || !h) return { width: 1024, height: 1024 };
+  const scale = Math.sqrt((1024 * 1024) / (w * h));
+  const snap = (v) => Math.max(256, Math.min(2048, Math.round((v * scale) / 64) * 64));
+  return { width: snap(w), height: snap(h) };
+}
+
+module.exports = { DEFS, CHAT_TOOLS, PC_TOOLS, NEEDS_APPROVAL, availability, defaultTools, schemaFor, run, imageSize, fitSize, _setSearchOk: (v) => { searchOk = v; } };

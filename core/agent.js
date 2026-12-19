@@ -196,7 +196,7 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
           approved = await waitApproval(conv.id, call.id, signal);
           if (onApprovalResult) await onApprovalResult(call, approved);
         }
-        const run = extra ? () => extra.run(call.arguments, { userId: user.userId, signal, conv }) : () => tools.run(call.name, call.arguments, { userId: user.userId, signal });
+        const run = extra ? () => extra.run(call.arguments, { userId: user.userId, signal, conv }) : () => tools.run(call.name, call.arguments, { userId: user.userId, signal, convId: conv.id });
         result = approved ? await run() : { ok: false, result: 'The owner denied this action. Do not retry it; ask what they want instead.' };
       }
       const ev = { call_id: call.id, name: call.name, ok: result.ok, result: result.result.length > 4000 ? result.result.slice(0, 4000) + '...' : result.result };
