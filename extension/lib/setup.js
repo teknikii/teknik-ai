@@ -128,7 +128,8 @@ function renderCoreSetup(container, { onSaved, intro } = {}) {
       await TeknikApi.saveSettings(coreUrl, apiKey);
       await chrome.storage.local.set({ mode: 'core' });
       msg.className = 'msg-line ok';
-      msg.textContent = `Connected as ${me.user}.`;
+      const who = typeof me.user === 'string' ? me.user : (me.user && me.user.name) || 'owner'; // Core sends {user:{name}}
+      msg.textContent = `Connected as ${who}.`;
       if (onSaved) onSaved(me);
     } catch (e) {
       msg.className = 'msg-line err';

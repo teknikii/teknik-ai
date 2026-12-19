@@ -38,7 +38,7 @@ function createMockCore() {
 
     if ((req.headers.authorization || '') !== 'Bearer tk_test') return err(res, 401, 'missing or invalid API key', 'unauthorized');
 
-    if (p === '/api/me') return json(res, 200, { user: 'owner', via: 'key' });
+    if (p === '/api/me') return json(res, 200, { user: { name: 'owner' }, via: 'key' }); // same shape as the real Core
     if (p === '/api/status') {
       return json(res, 200, {
         version: '0.2.0', default_model: 'teknik',
