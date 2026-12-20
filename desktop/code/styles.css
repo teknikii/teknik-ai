@@ -106,6 +106,27 @@ body.ai-open .workbench { grid-template-columns: 250px minmax(0, 1fr) 360px; }
 .recent { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; text-align: left; border: 1px solid var(--border); background: var(--panel); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
 .recent .ico { grid-row: span 2; color: var(--accent); align-self: center; }
 .recent small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.welcome-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.welcome-remotes h2 { margin: 10px 0 2px; font-size: 12.5px; font-weight: 700; color: var(--muted); text-align: left; }
+.remote-problem { max-width: 520px; }
+.remote-problem h1 { font-size: 22px; }
+.remote-problem .rp-message { color: var(--text); overflow-wrap: anywhere; }
+.rp-command { font-family: var(--mono); font-size: 12.5px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; user-select: all; }
+.rp-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.rp-log { width: 100%; text-align: left; color: var(--muted); font-size: 12px; }
+.rp-log pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; font-family: var(--mono); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+.dlg-remote { width: min(520px, calc(100vw - 32px)); }
+.dlg-label { display: grid; gap: 4px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.dlg-error { color: var(--bad, #e5534b); font-size: 12.5px; margin: 8px 0 0; }
+.rb-path { font-family: var(--mono); font-size: 12px; color: var(--muted); padding: 4px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rb-list { display: grid; gap: 2px; max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 4px; }
+.rb-row { display: flex; align-items: center; gap: 8px; text-align: left; background: none; border: 0; color: var(--text); padding: 5px 8px; border-radius: 6px; cursor: pointer; font: inherit; }
+.rb-row:hover, .rb-row:focus-visible { background: var(--panel-2); }
+.rb-row .ico { color: var(--accent); flex: none; }
+.rb-note { color: var(--muted); font-size: 12.5px; margin: 6px 8px; }
+.st-remote { cursor: default; }
+.st-remote[data-state="ready"] { color: var(--accent); }
+.st-remote[data-state="error"] { color: var(--bad, #e5534b); cursor: pointer; }
 .keys { display: grid; grid-template-columns: auto auto; gap: 4px 14px; margin: 18px 0 0; color: var(--muted); font-size: 12.5px; }
 .keys dt { font-family: var(--mono); color: var(--text); text-align: right; }
 .keys dd { margin: 0; text-align: left; }

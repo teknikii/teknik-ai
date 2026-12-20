@@ -656,7 +656,7 @@ const FEATURES = [
   'code.ai-review', 'code.ai-backend', 'cli.opencode', 'cli.provider', 'cli.mirror', 'cli.context', 'cli.tools',
   'cli.continue', 'cli.plugin-optional', 'cli.overrides', 'cli.nightly', 'cli.slash-commands', 'cli.web-search',
   'live.share',
-  'cli.ssh',
+  'cli.ssh', 'code.remote',
 ];
 
 module.exports = {

@@ -1367,7 +1367,7 @@
         "code"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik code --ssh <target>"
       }
     },

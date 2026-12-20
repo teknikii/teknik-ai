@@ -144,3 +144,25 @@ test('every native call the Code view makes is a registered command', () => {
     assert.ok(registered.has(c), `${c} is called by the Code view but not registered in desktop/src-tauri`);
   }
 });
+
+test('remote folders: desktop only, system ssh with BatchMode, no host key override, window-bound', () => {
+  const lib = read('src', 'lib.rs');
+  assert.match(lib, /#\[cfg\(desktop\)\]\s*mod remote;/, 'remote folders are left out of Android builds');
+  const ssh = read('src', 'remote', 'ssh.rs');
+  const code = ssh.split('#[cfg(test)]')[0].split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n'); // code, not comments
+  assert.match(code, /"BatchMode=yes"/, 'no prompt the app cannot show');
+  assert.match(code, /"ServerAliveInterval=15"/);
+  assert.match(code, /TEKNIK_SSH_BIN/);
+  for (const bad of ['StrictHostKeyChecking', 'UserKnownHostsFile', '"-i"', 'IdentityFile', '.ssh/']) assert.ok(!code.includes(bad), `ssh.rs must not use ${bad}`);
+  assert.match(code, /v\.push\("--"\.into\(\)\);\s*v\.push\(t\.dest\.clone\(\)\);/, 'the target always follows --');
+  const mod = read('src', 'remote', 'mod.rs');
+  assert.match(mod, /fn window_target[\s\S]*?query_pairs\(\)\.find\(\|\(k, _\)\| k == "remote"\)/, 'a window reaches only the host in its own address');
+  assert.match(mod, /if own != t \{/, 'remote_connect refuses another target than the window was opened for');
+  assert.match(read('src', 'code', 'mod.rs'), /crate::remote::close_owned_by\(app, label\)/, 'closing a Code window ends its ssh');
+  // The Code view's remote adapter calls only registered commands, and never the local file commands.
+  const src = fs.readFileSync(path.join(__dirname, '..', 'desktop', 'code', 'src', 'adapter-remote.js'), 'utf8');
+  const calls = [...src.matchAll(/invoke\('([^']+)'/g)].map((m) => m[1]);
+  const registered = new Set(registeredCommands());
+  for (const c of calls) assert.ok(registered.has(c), `${c} is called by adapter-remote.js but not registered`);
+  for (const local of ['list_dir', 'read_file', 'write_file', 'search', 'git_run', 'lsp_start', 'pty_spawn']) assert.ok(!calls.includes(local), `adapter-remote.js must not call ${local}`);
+});

@@ -55,19 +55,24 @@
       <div class="editor-wrap">
         <div class="editor-host" id="editor-host"></div>
         <div class="editor-empty" id="editor-empty">
-          <section class="welcome">
+          <section class="welcome" id="welcome-main">
             <span class="logo-mark big" aria-hidden="true"></span>
             <h1>Teknik Code</h1>
             <p>An open-source editor that works with your own AI.</p>
-            <button class="btn primary" id="welcome-open">Open folder</button>
+            <div class="welcome-actions">
+              <button class="btn primary" id="welcome-open">Open folder</button>
+              <button class="btn" id="welcome-remote" title="A folder on another computer, over your own ssh">Open remote folder</button>
+            </div>
             <p class="welcome-note" id="welcome-note"></p>
             <div class="welcome-recent" id="welcome-recent"></div>
+            <div class="welcome-recent welcome-remotes" id="welcome-remotes" hidden></div>
             <dl class="keys">
               <dt>Ctrl+O</dt><dd>Open folder</dd><dt>Ctrl+Shift+F</dt><dd>Search in files</dd>
               <dt>Ctrl+`</dt><dd>Terminal</dd><dt>Ctrl+L</dt><dd>Ask the AI</dd><dt>Ctrl+S</dt><dd>Save</dd>
               <dt>Ctrl+P</dt><dd>Go to file</dd><dt>Ctrl+Shift+P</dt><dd>All commands</dd>
             </dl>
           </section>
+          <div id="remote-problem" hidden></div>
         </div>
       </div>
       <section class="terminal-panel" id="terminal-panel" hidden aria-label="Terminal">
@@ -82,7 +87,7 @@
   </div>
 
   <footer class="statusbar">
-    <span id="st-path"></span><span class="grow"></span>
+    <span id="st-remote" class="st-remote" hidden role="button" tabindex="0"></span><span id="st-path"></span><span class="grow"></span>
     <span id="st-large" hidden title="Large file mode: bracket matching, autocomplete, folding and the language server are off for this file">Large file mode</span>
     <span id="st-branch" hidden></span><span id="st-lsp"></span><span id="st-lang"></span><span id="st-pos"></span><span id="st-ai"></span>
   </footer>

@@ -29,6 +29,15 @@ export function titleFrom(content) {
   return t.length > 60 ? t.slice(0, 57).trimEnd() + '...' : t;
 }
 
+// The ssh target of a remote folder as Core accepts it for meta.remote (1-255 characters, no control characters), or
+// null (contract section 27).
+export function remoteMeta(target) {
+  const t = typeof target === 'string' ? target : '';
+  // eslint-disable-next-line no-control-regex
+  if (!t || t.length > 255 || /[\u0000-\u001f\u007f]/.test(t)) return null;
+  return t;
+}
+
 // The folder as Core accepts it (absolute, 1-1024 characters, no control characters), or null.
 export function folderMeta(folder) {
   const f = typeof folder === 'string' ? folder : '';
@@ -61,9 +70,10 @@ export function toRows(convId, messages) {
 
 export class CodeHistory {
   // target: () => {mode:'own', modelRef} | {mode:'core', core, key, model} | null (no history)
-  // folder: () => project folder path or null. store/fetchImpl/now are for tests.
-  constructor({ target, folder, store = localStore, fetchImpl = (...a) => fetch(...a), now = () => new Date().toISOString(), onError = () => {} }) {
-    this.target = target; this.folder = folder; this.store = store; this.fetch = fetchImpl; this.now = now; this.onError = onError;
+  // folder: () => project folder path or null. remote: () => ssh target when the folder is on a remote, or null.
+  // store/fetchImpl/now are for tests.
+  constructor({ target, folder, remote = () => null, store = localStore, fetchImpl = (...a) => fetch(...a), now = () => new Date().toISOString(), onError = () => {} }) {
+    this.target = target; this.folder = folder; this.remote = remote; this.store = store; this.fetch = fetchImpl; this.now = now; this.onError = onError;
     this.reset();
   }
 
@@ -94,7 +104,7 @@ export class CodeHistory {
 
   async syncOwn(t, messages, rows) {
     const now = this.now();
-    const folder = folderMeta(this.folder());
+    const meta = this.meta();
     if (!this.local) {
       this.local = (await this.store.getConversation(this.id)) || {
         id: this.id, title: null, model: t.modelRef || null, system_prompt: null, source: 'editor', mode: 'chat', tools: [], project_id: null,
@@ -103,7 +113,7 @@ export class CodeHistory {
     const c = this.local;
     if (!c.title) { const u = messages.find((m) => m.role === 'user'); if (u) c.title = titleFrom(u.content); }
     if (t.modelRef) c.model = t.modelRef;
-    if (folder) c.meta = { ...(c.meta || {}), folder };
+    if (meta) c.meta = { ...(c.meta || {}), ...meta };
     c.updated_at = now;
     for (const r of rows) {
       const { n, external_id: ext, ...rest } = r;
@@ -113,6 +123,15 @@ export class CodeHistory {
     }
     await this.store.putConversation(c);
     return { mode: 'own', id: this.id };
+  }
+
+  // meta.folder, plus meta.remote when the folder is on a remote (contract section 27). The remote's name only:
+  // nothing about the ssh connection is stored.
+  meta() {
+    const folder = folderMeta(this.folder());
+    if (!folder) return null;
+    const remote = remoteMeta(this.remote());
+    return remote ? { folder, remote } : { folder };
   }
 
   async coreCall(t, method, path, body) {
@@ -125,9 +144,9 @@ export class CodeHistory {
   async syncCore(t, messages, rows) {
     if (!this.coreId) {
       const u = messages.find((m) => m.role === 'user');
-      const folder = folderMeta(this.folder());
+      const meta = this.meta();
       const conv = await this.coreCall(t, 'PUT', `/api/conversations/external/${encodeURIComponent(`editor:${this.id}`)}`, {
-        source: 'editor', title: u ? titleFrom(u.content) : undefined, model: t.model || undefined, ...(folder ? { meta: { folder } } : {}) });
+        source: 'editor', title: u ? titleFrom(u.content) : undefined, model: t.model || undefined, ...(meta ? { meta } : {}) });
       this.coreId = conv.id;
     }
     for (let i = 0; i < rows.length; i += MAX_IMPORT) {

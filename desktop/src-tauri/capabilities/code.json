@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "code",
-  "description": "Code windows (one per project folder, bundled origin only): core events, the folder picker and the Code view commands in src/code (files, search, git, terminal, language servers) plus the update settings. Never granted to the main window or to any remote URL.",
+  "description": "Code windows (one per project folder, bundled origin only): core events, the folder picker and the Code view commands in src/code (files, search, git, terminal, language servers), the remote folder commands in src/remote (ssh to a host the window was opened for) plus the update settings. Never granted to the main window or to any remote URL.",
   "windows": ["code-*"],
   "platforms": ["linux", "macOS", "windows"],
   "permissions": [
@@ -28,6 +28,13 @@
     "allow-code-credentials-clear",
     "allow-code-host-name",
     "allow-code-open-folder",
+    "allow-remote-connect",
+    "allow-remote-call",
+    "allow-remote-disconnect",
+    "allow-remote-pty-spawn",
+    "allow-remote-recent",
+    "allow-remote-install",
+    "allow-code-open-remote",
     "allow-check-updates",
     "allow-get-auto-updates",
     "allow-set-auto-updates"

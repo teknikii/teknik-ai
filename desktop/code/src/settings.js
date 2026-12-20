@@ -216,7 +216,7 @@ export function openSettings({ settings, onSave, adapter = null }) {
         el('div', { class: 'row wrap' }, field('Font', fontFamily), field('Save automatically', autosave)),
         el('label', { class: 'check' }, wrap, 'Wrap long lines')),
       el('section', {}, el('h4', { text: 'Language servers' }), el('label', { class: 'check' }, lsp, 'Start language servers for go to definition, rename and errors'),
-        el('p', { class: 'field-hint', text: 'Uses servers already installed on this computer: typescript-language-server, rust-analyzer, pyright-langserver, gopls, clangd.' })),
+        el('p', { class: 'field-hint', text: 'Uses servers already installed on this computer (for a remote folder, on that computer): typescript-language-server, rust-analyzer, pyright-langserver, gopls, clangd.' })),
       updatesSection,
       el('div', { class: 'dlg-actions' }, el('button', { class: 'btn', text: 'Cancel', onclick: close }), save)));
   overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });

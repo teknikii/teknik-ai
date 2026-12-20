@@ -1,6 +1,8 @@
 // Teknik Code workbench: file tree + search, tabs + editor, terminal, AI panel, status bar.
 import { createTauriAdapter } from './adapter-tauri.js';
 import { createMockAdapter } from './adapter-mock.js';
+import { createRemoteAdapter, expandHome } from './adapter-remote.js';
+import { openRemoteDialog, browseRemoteFolder, remoteProblem } from './remote-dialog.js';
 import { EditorManager } from './editor.js';
 import { FileTree, SearchPanel } from './tree.js';
 import { TerminalPanel } from './terminal.js';
@@ -13,7 +15,14 @@ import { commandPalette, picker, listProjectFiles, shortcutsDialog } from './pal
 import { isFarewell, startFarewell } from './farewell.js';
 import { loadShared } from './ai-config.js';
 
-const adapter = window.__TAURI__ ? createTauriAdapter() : createMockAdapter();
+// The folder this window was opened for: code/index.html?folder=<path>, or ?remote=<ssh target>&folder=<path> for a
+// folder on another computer (contract section 33), where files, search, git, the terminal and language servers go
+// through ssh and the AI stays here.
+const params = new URLSearchParams(location.search);
+const remoteTarget = window.__TAURI__ ? params.get('remote') : null;
+const adapter = !window.__TAURI__ ? createMockAdapter()
+  : remoteTarget ? createRemoteAdapter({ T: window.__TAURI__, target: remoteTarget, browse: browseRemoteFolder })
+    : createTauriAdapter();
 // The old Teknik Code app's farewell build has one window and opens folders in place (no Code windows).
 if (isFarewell()) delete adapter.openFolderWindow;
 let settings = loadSettings();
@@ -85,11 +94,13 @@ async function openFolder(path) {
   for (const t of [...editor.tabs]) if (!(await editor.close(t.path))) return;
   await lsp.stopAll();
   root = path;
-  settings.recent = [path, ...(settings.recent || []).filter((p) => p !== path)].slice(0, 8); saveSettings(settings);
+  // The welcome list is for folders on this computer; remote folders have their own list (Rust keeps it).
+  if (adapter.kind !== 'remote') { settings.recent = [path, ...(settings.recent || []).filter((p) => p !== path)].slice(0, 8); saveSettings(settings); }
   document.body.classList.add('has-folder');
-  $('folder-name').textContent = baseName(path);
-  $('folder-name').title = path;
-  document.title = `${baseName(path)} - Teknik Code`;
+  const on = adapter.kind === 'remote' ? ` on ${adapter.host}` : '';
+  $('folder-name').textContent = `${baseName(path)}${on}`;
+  $('folder-name').title = adapter.kind === 'remote' ? `${adapter.remote}:${path}` : path;
+  document.title = `${baseName(path)}${on} - Teknik Code`;
   quickFiles = null;
   await tree.setRoot(path);
   git.refresh();
@@ -108,6 +119,12 @@ async function pickFolder() {
 function openRecentFolder(p) {
   if (adapter.openFolderWindow) adapter.openFolderWindow(p, false).catch((e) => toast(e.message || String(e), 'bad'));
   else openFolder(p);
+}
+// "Open remote folder": an ssh target and a folder there; Rust opens that folder's own window.
+async function openRemoteFolder() {
+  if (!adapter.openRemote) { toast('Remote folders need the Teknik desktop app', 'bad'); return; }
+  const r = await openRemoteDialog({ target: adapter.kind === 'remote' ? adapter.remote : '' });
+  if (r) adapter.openRemote(r.target, r.folder).catch((e) => toast(e.message || String(e), 'bad'));
 }
 
 function renderTabs() {
@@ -181,6 +198,7 @@ function toggleAi(force) { const p = $('ai'); p.hidden = force !== undefined ? !
 document.querySelectorAll('.side-tab').forEach((b) => b.addEventListener('click', () => showSide(b.dataset.side)));
 $('btn-open').addEventListener('click', pickFolder);
 $('welcome-open').addEventListener('click', pickFolder);
+$('welcome-remote').addEventListener('click', openRemoteFolder);
 $('btn-terminal').addEventListener('click', () => toggleTerminal());
 $('btn-ai').addEventListener('click', () => toggleAi());
 $('btn-settings').addEventListener('click', showSettings);
@@ -210,6 +228,7 @@ const COMMANDS = [
   { id: 'palette', title: 'Show all commands', keys: 'Ctrl+Shift+P', run: () => commandPalette(COMMANDS) },
   { id: 'quick-open', title: 'Go to file', keys: 'Ctrl+P', run: quickOpen },
   { id: 'open-folder', title: 'Open folder', keys: 'Ctrl+O', run: pickFolder },
+  { id: 'open-remote', title: 'Open remote folder (ssh)', when: () => !!adapter.openRemote, run: openRemoteFolder },
   { id: 'save', title: 'Save', keys: 'Ctrl+S', when: () => !!editor.active, run: () => editor.save() },
   { id: 'save-all', title: 'Save all', keys: 'Ctrl+Alt+S', when: () => editor.tabs.length > 0, run: async () => { for (const t of editor.tabs) { const st = t.path === editor.active ? editor.view.state : t.state; if (st.doc.toString() !== t.saved) await editor.save(t.path); } } },
   { id: 'close-tab', title: 'Close tab', keys: 'Ctrl+W', when: () => !!editor.active, run: () => editor.close(editor.active) },
@@ -254,10 +273,59 @@ window.addEventListener('beforeunload', (e) => { if (editor.tabs.some((t) => edi
 // welcome screen
 const recent = $('welcome-recent');
 const renderRecent = () => recent.replaceChildren(...(settings.recent || []).map((p) => el('button', { class: 'recent', title: p, onclick: () => openRecentFolder(p) }, icon('folder'), el('span', { text: baseName(p) }), el('small', { text: p }))));
-renderRecent();
-// The folder this window was opened for (Rust builds the address as code/index.html?folder=<path>).
-const startFolder = new URLSearchParams(location.search).get('folder');
-if (startFolder) openFolder(startFolder);
+// Recent remote folders: in every desktop window (Rust keeps the list, newest first).
+async function renderRemotes() {
+  const box = $('welcome-remotes');
+  const list = adapter.recentRemotes ? await adapter.recentRemotes().catch(() => []) : [];
+  box.hidden = !list.length || adapter.kind === 'mock';
+  box.replaceChildren(...(list.length ? [el('h2', { text: 'Recent remotes' })] : []), ...list.map((r) => el('button', { class: 'recent', title: `${r.target}:${r.path}`,
+    onclick: () => adapter.openRemote(r.target, r.path).catch((e) => toast(e.message || String(e), 'bad')) },
+  icon('folder'), el('span', { text: `${baseName(r.path) || r.path} on ${r.target}` }), el('small', { text: `${r.target}:${r.path}` }))));
+}
+if (adapter.kind === 'remote') { recent.hidden = true; } else { renderRecent(); }
+renderRemotes();
+$('welcome-remote').hidden = adapter.kind === 'mock';
+const startFolder = params.get('folder');
+
+// A remote window: connect first, then open the folder there. On failure the welcome area explains why, with
+// "Try again" and, when the helper is missing, the install offer (never installs without the click).
+async function connectRemote() {
+  const status = $('st-remote');
+  status.hidden = false; status.textContent = `ssh: ${adapter.remote}`; status.dataset.state = 'connecting';
+  $('welcome-note').textContent = `Connecting to ${adapter.remote}...`;
+  $('remote-problem').replaceChildren(); $('remote-problem').hidden = true; $('welcome-main').hidden = false;
+  try {
+    const hello = await adapter.connect();
+    status.textContent = `ssh: ${adapter.host}`; status.dataset.state = 'ready'; status.title = `Connected to ${adapter.remote} (${hello.hostname || adapter.host})`;
+    $('welcome-note').textContent = '';
+    const folder = expandHome(startFolder || '~', hello.home);
+    if (root && root === folder) { await tree.setRoot(folder); git.refresh(); } else await openFolder(folder);
+  } catch (e) {
+    status.dataset.state = 'error'; status.textContent = `ssh: ${adapter.remote} (not connected)`;
+    showRemoteProblem(e);
+  }
+}
+function showRemoteProblem(e) {
+  $('welcome-note').textContent = '';
+  $('welcome-main').hidden = true;
+  const box = $('remote-problem');
+  box.hidden = false;
+  box.replaceChildren(remoteProblem({ err: e, host: adapter.remote, onRetry: connectRemote,
+    onInstall: async () => {
+      const btn = $('remote-install'); if (btn) { btn.disabled = true; btn.textContent = 'Installing...'; }
+      try { await adapter.install(); toast(`Installed teknik on ${(e && e.host) || adapter.remote}`); await connectRemote(); }
+      catch (err) { toast(err && err.message ? err.message : String(err), 'bad'); if (btn) { btn.disabled = false; btn.textContent = `Install teknik on ${(e && e.host) || adapter.remote}`; } }
+    } }));
+}
+if (adapter.kind === 'remote') {
+  adapter.onClosed((p) => {
+    const status = $('st-remote');
+    status.dataset.state = 'error'; status.textContent = `ssh: ${adapter.host} (disconnected)`; status.title = (p.log || []).join('\n');
+    toast(p.reason || `The connection to ${adapter.host} closed`, 'bad');
+  });
+  $('st-remote').addEventListener('click', () => { if ($('st-remote').dataset.state === 'error') connectRemote(); });
+  connectRemote();
+} else if (startFolder) openFolder(startFolder);
 if (adapter.kind === 'mock') $('welcome-note').textContent = 'You are running Teknik Code in a browser, so it opens a demo project. The desktop app opens real folders.';
 document.body.classList.toggle('ai-open', !$('ai').hidden);
 renderTabs(); updateStatus();

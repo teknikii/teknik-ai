@@ -201,7 +201,6 @@ const NOT_BUILT = {
   R101: 'WP-R1: teknik chat --computer, /computer',
   R102: 'WP-R1: [on <computer>] on tool lines',
   R103: 'WP-R1: teknik computers default',
-  R301: 'WP-R3b: Open remote folder in the Code view',
   R401: 'WP-R4: teknik computers files|cat|edit',
   R402: 'WP-R4: teknik computers run',
   R403: 'WP-R4: teknik core settings folders',

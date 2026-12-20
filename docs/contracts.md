@@ -1483,6 +1483,16 @@ sentinel) makes the window offer "Install teknik on <host>", which runs the loca
 set. `fileUri(path)` is `file://<remote path>` (the language server runs there). Credentials, `hostName` and updates
 stay local. Conversations from a remote folder carry `meta.folder` (remote path) and `meta.remote` (section 27).
 
+Built by WP-R3b (2026-12-20). Details the desktop side settled: `remote_connect` returns `{hello, target, host}` and
+rejects with `{kind: bad_target|ssh|missing_helper|protocol|timeout|closed, message, host, log, can_install,
+install_command}`; it refuses a target other than the window's own `?remote=` (a local folder's window reaches no
+host). `remote_call` accepts only the methods above (plus `hello`, `shutdown`), checks `git.run` arguments locally
+first, and sends `$/cancel` for a window's running `search` when it starts another. One extra command,
+`remote_install(target)`, runs the local `teknik remote install <target> --yes --json` after the user presses
+"Install teknik on <host>". The terminal's ssh also gets `-o BatchMode=yes`. A target with a port goes to ssh as
+`ssh://[user@]host:port` (OpenSSH reads `host:port` as a host name). `test/fixtures/fake-remote-helper.js` stands in
+for the helper through `TEKNIK_SSH_BIN`.
+
 ## 34. A linked computer's folders from the app (2026-12-20, remote plan R4)
 
 Plan: `docs/plans/remote.md` section 7. Built by WP-R4 (`node/engine/files.js`, `core/api/computer-files.js`,
