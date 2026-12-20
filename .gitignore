@@ -4,3 +4,6 @@ secrets/
 data/files/
 dist/
 data/
+
+# local Claude Code worktrees/settings
+.claude/
