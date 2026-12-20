@@ -76,6 +76,8 @@ test('app commands are under the ACL: build.rs manifest matches the registered c
   assert.deepEqual(declaredCommands().sort(), registered, 'every #[tauri::command] is registered, and only those');
 });
 
+const isCoreHere = (c) => c.startsWith('core_here_');
+
 test('Code commands are granted to code-* windows only', () => {
   const code = cap('code');
   assert.ok(code, 'capabilities/code.json exists');
@@ -83,15 +85,30 @@ test('Code commands are granted to code-* windows only', () => {
   for (const other of ['main', 'computer', 'connect']) assert.ok(!globMatch('code-*', other), other);
   assert.ok(globMatch('code-1a2b3c4d', 'code-1a2b3c4d') && globMatch('code-*', 'code-1a2b3c4d'));
   assert.deepEqual(code.platforms.sort(), ['linux', 'macOS', 'windows'], 'no Code view on Android or iOS');
-  const want = registeredCommands().map((c) => `allow-${kebab(c)}`).sort();
+  const want = registeredCommands().filter((c) => !isCoreHere(c)).map((c) => `allow-${kebab(c)}`).sort();
   const appPerms = code.permissions.filter((p) => !p.includes(':')).sort();
-  assert.deepEqual(appPerms, want, 'code.json grants exactly the registered commands');
+  assert.deepEqual(appPerms, want, 'code.json grants exactly the registered Code commands, none of core_here_*');
   assert.ok(code.permissions.includes('dialog:allow-open'), 'folder picker');
   for (const c of caps) {
-    if (c.identifier === 'code') continue;
+    if (c.identifier === 'code' || c.identifier === 'computer') continue;
     const granted = c.permissions.filter((p) => typeof p === 'string' ? !p.includes(':') : true);
-    assert.deepEqual(granted, [], `${c.file} grants app commands outside code-* windows`);
+    assert.deepEqual(granted, [], `${c.file} grants app commands outside code-* and computer windows`);
   }
+});
+
+test('Teknik Core on this computer: core_here_* commands go to the computer window only', () => {
+  const comp = cap('computer');
+  assert.ok(comp, 'capabilities/computer.json exists');
+  assert.deepEqual(comp.windows, ['computer'], 'one window, exact label');
+  assert.deepEqual(comp.platforms.sort(), ['linux', 'macOS', 'windows'], 'desktop only');
+  const coreHere = registeredCommands().filter(isCoreHere).sort();
+  assert.ok(coreHere.length >= 9, 'status, enable, disable, info, log, engine, open, autostart get/set');
+  const appPerms = comp.permissions.filter((p) => !p.includes(':')).sort();
+  assert.deepEqual(appPerms, [...coreHere.map((c) => `allow-${kebab(c)}`), 'allow-check-updates'].sort());
+  assert.deepEqual(comp.permissions.filter((p) => p.includes(':')), ['core:default'], 'no plugin permissions (no autostart:*, no dialog)');
+  const code = cap('code');
+  assert.ok(!code.permissions.some((p) => p.startsWith('allow-core-here')), 'Code windows cannot run Core here');
+  assert.ok(!caps.some((c) => c.permissions.some((p) => String(p).startsWith('autostart:'))), 'pages cannot switch the login entry directly');
 });
 
 test('Code windows: label scheme, URL and desktop-only module', () => {
@@ -102,9 +119,10 @@ test('Code windows: label scheme, URL and desktop-only module', () => {
   assert.match(mod, /"http:\/\/localhost\/code\/index\.html"/, 'window URL is code/index.html?folder= (contract with WP-D1)');
   assert.match(mod, /append_pair\("folder", folder\)/);
   assert.match(mod, /\.on_navigation\(/, 'Code windows refuse navigation off the bundled origin');
+  assert.match(lib, /#\[cfg\(desktop\)\]\s*mod core_here;/, 'Core here is left out of Android builds');
   const cargo = read('Cargo.toml');
   const desktopDeps = cargo.split("[target.'cfg(not(any(target_os = \"android\", target_os = \"ios\")))'.dependencies]")[1] || '';
-  for (const dep of ['portable-pty', 'ignore', 'sha2']) assert.match(desktopDeps.split('[profile')[0], new RegExp(`^${dep} = `, 'm'), `${dep} is a desktop-only dependency`);
+  for (const dep of ['portable-pty', 'ignore', 'sha2', 'tauri-plugin-autostart', 'reqwest', 'rustls']) assert.match(desktopDeps.split('[profile')[0], new RegExp(`^${dep} = `, 'm'), `${dep} is a desktop-only dependency`);
 });
 
 test('every native call the Code view makes is a registered command', () => {

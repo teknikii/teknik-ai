@@ -9,7 +9,8 @@
 //! window, which may show a remote Teknik Core page, gets no command at all.
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-#[cfg(desktop)] mod core_here; // Core pack (WP-D6a); runtime, tray, autostart come with WP-D6b
+#[cfg(desktop)]
+mod core_here; // Teknik Core on this computer: pack, runtime, tray, autostart (src/core_here/mod.rs)
 
 #[cfg(desktop)]
 mod code;
@@ -56,6 +57,7 @@ pub fn run() {
         builder = builder
             .plugin(tauri_plugin_updater::Builder::new().build())
             .plugin(tauri_plugin_dialog::init());
+        builder = core_here::register(builder);
         // Code view commands. Keep this list in sync with COMMANDS in build.rs and capabilities/code.json.
         builder = builder
             .manage(code::pty::Ptys::default())
@@ -85,6 +87,15 @@ pub fn run() {
                 updates::check_updates,
                 updates::get_auto_updates,
                 updates::set_auto_updates,
+                core_here::core_here_status,
+                core_here::core_here_enable,
+                core_here::core_here_disable,
+                core_here::core_here_info,
+                core_here::core_here_log,
+                core_here::core_here_engine,
+                core_here::core_here_open_teknik,
+                core_here::core_here_get_autostart,
+                core_here::core_here_set_autostart,
             ])
             .on_window_event(|window, event| {
                 if let tauri::WindowEvent::Destroyed = event {
@@ -187,6 +198,7 @@ pub fn run() {
                         _ => {}
                     }
                 });
+                core_here::setup(app.handle());
             }
             Ok(())
         })

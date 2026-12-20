@@ -53,6 +53,8 @@ pub enum Action {
     Recent(usize),
     /// "This computer" window at a section.
     Computer(&'static str),
+    /// `core-here?...`: Teknik Core on this computer (core_here::parse_native reads it, WP-D6b).
+    CoreHere(tauri::Url),
     /// A `__native` address that means nothing: cancel and do nothing.
     Nothing,
 }
@@ -89,6 +91,7 @@ pub fn parse(url: &tauri::Url) -> Option<Action> {
             let s = url.fragment().unwrap_or("");
             Action::Computer(SECTIONS.iter().copied().find(|x| *x == s).unwrap_or("home"))
         }
+        "core-here" => Action::CoreHere(url.clone()),
         _ => Action::Nothing,
     })
 }
@@ -197,8 +200,20 @@ fn run<R: Runtime>(app: &AppHandle<R>, action: Action) {
                 crate::code::open_window(app, std::path::Path::new(&r.path));
             }
         }
+        // One opener for the computer window (core_here), same rule: on, the window; off, the first-run choice.
         #[cfg(desktop)]
-        Action::Computer(section) => open_computer(app, section),
+        Action::Computer(section) => match crate::core_here::wry(app) {
+            Some(app) => crate::core_here::open_computer_or_offer(app, Some(section)),
+            None => open_computer(app, section),
+        },
+        // `use=` is honoured only while the main window shows the bundled connect.html (checked in core_here).
+        #[cfg(desktop)]
+        Action::CoreHere(url) => {
+            if let (Some(app), Some(action)) = (crate::core_here::wry(app), crate::core_here::parse_native(&url)) {
+                let current = app.get_webview_window("main").and_then(|w| w.url().ok());
+                crate::core_here::on_native(app, action, current.as_ref());
+            }
+        }
         _ => {}
     }
 }
@@ -274,6 +289,9 @@ mod tests {
         assert_eq!(p("tauri://localhost/__native/computer#nope"), Some(Action::Computer("home")));
         assert_eq!(p("tauri://localhost/__native/shell?cmd=rm"), Some(Action::Nothing));
         assert_eq!(p("tauri://localhost/__native"), Some(Action::Nothing));
+        let ch = "tauri://localhost/__native/core-here?use=local";
+        assert_eq!(p(ch), Some(Action::CoreHere(tauri::Url::parse(ch).unwrap())));
+        assert_eq!(p("https://core.example.com/__native/core-here?use=local"), None);
     }
 
     #[test]
