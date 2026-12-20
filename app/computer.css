@@ -47,6 +47,11 @@ body.computer-view .composer-wrap, body.computer-view .topbar-controls, body.com
 .pc-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-row-meta { font-size: 13px; color: var(--muted); white-space: nowrap; }
 .pc-new { margin-top: 12px; }
+/* A coding session in this folder (section 36) */
+.pc-session { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.pc-session-start { width: 100%; min-height: 44px; }
+.pc-session .pc-cmd { display: block; box-sizing: border-box; width: 100%; margin-bottom: 10px; }
+.pc-session-off { margin-top: 16px; font-size: 13px; overflow-wrap: anywhere; }
 
 /* Viewer and editor */
 .pc-file-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }

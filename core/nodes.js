@@ -38,6 +38,7 @@ function attach(server) {
   // and a recheck every 60 s catches anything the listener missed.
   auth.startRevokeListener();
   auth.onRevoke('node', (tokenId) => revokeToken(tokenId, 'token revoked'));
+  auth.startKeyExpirySweep(); // keys that end by themselves, e.g. a computer session's (contracts section 36)
   const recheck = setInterval(() => recheckTokens().catch((e) => console.error('[nodes] token recheck', e.message)), 60000);
   recheck.unref();
 }
@@ -67,7 +68,7 @@ function onConnect(ws, tok, req) {
   const node = {
     key, tokenId: Number(tok.id), name: tok.name, userId: tok.user_id == null ? null : String(tok.user_id), ws, alive: true, version: null,
     models: [], capabilities: { tools: [] }, connectedAt: new Date(), remote: req.headers['x-forwarded-for'] || req.socket.remoteAddress,
-    inflight: new Map(), tools: new Map(), admin: new Map(), mcp: new Set(), files: new Map(),
+    inflight: new Map(), tools: new Map(), admin: new Map(), mcp: new Set(), files: new Map(), sessions: new Map(),
   };
   nodes.set(key, node);
   console.log(`[nodes] ${node.name} connected from ${node.remote}`);
@@ -92,6 +93,7 @@ function dropNode(node, why) {
   node.mcp.clear();
   for (const [id, t] of node.admin) { clearTimeout(t.timer); t.resolve({ ok: false, error: `the computer ${why}` }); node.admin.delete(id); }
   for (const [id, t] of node.files) { clearTimeout(t.timer); t.resolve({ ok: false, result: null, error: `the computer ${why}`, code: 'failed' }); node.files.delete(id); }
+  for (const [id, t] of node.sessions) { clearTimeout(t.timer); t.resolve({ ok: false, message: `the computer ${why}`, code: 'failed' }); node.sessions.delete(id); }
   for (const [id, t] of node.tools) { clearTimeout(t.timer); t.resolve({ ok: false, result: '', error: `the computer ${why} before the tool finished` }); node.tools.delete(id); }
   console.log(`[nodes] ${node.name} ${why}`);
 }
@@ -127,6 +129,19 @@ function onMessage(node, msg) {
     }
     case 'models':
       node.models = Array.isArray(msg.models) ? msg.models : [];
+      return;
+    case 'session_started': // section 36
+    case 'session_failed': {
+      const t = node.sessions.get(msg.id);
+      if (!t) { if (msg.t === 'session_started') emitSession(node, { t: 'session_orphan', id: String(msg.id || '') }); return; }
+      node.sessions.delete(msg.id); clearTimeout(t.timer);
+      t.resolve(msg.t === 'session_started'
+        ? { ok: true, live_id: typeof msg.live_id === 'string' ? msg.live_id.slice(0, 64) : null }
+        : { ok: false, message: String(msg.message || 'the session did not start').slice(0, 2000), code: typeof msg.code === 'string' ? msg.code.slice(0, 40) : 'failed' });
+      return;
+    }
+    case 'session_ended':
+      emitSession(node, { t: 'session_ended', id: String(msg.id || ''), code: msg.code == null ? null : Number(msg.code) });
       return;
     case 'mcp_msg':
     case 'mcp_exit': {
@@ -198,6 +213,11 @@ function sanitizeCaps(c) {
   out.files = c.files === true && out.tools.length > 0;
   out.roots = out.files && Array.isArray(c.roots) ? c.roots.filter((r) => r && typeof r.id === 'string' && /^[\w-]{1,40}$/.test(r.id)).slice(0, 50)
     .map((r) => ({ id: r.id, label: String(r.label || r.id).slice(0, 80), write: r.write !== false })) : [];
+  // Coding sessions (section 36): usable only when the computer turned them on and has teknik and OpenCode.
+  const ses = c.sessions && typeof c.sessions === 'object' ? c.sessions : null;
+  const ver = (v) => (typeof v === 'string' && v ? v.slice(0, 40) : null);
+  out.session_info = { on: !!(ses && ses.on === true), opencode: ses ? ver(ses.opencode) : null, teknik: ses ? ver(ses.teknik) : null };
+  out.sessions = out.tools.length > 0 && out.session_info.on && !!out.session_info.opencode && !!out.session_info.teknik;
   // Outcome of the Engine's last self-update (reported on every hello; see node/engine/update.js).
   if (c.update && typeof c.update === 'object') {
     const u = c.update; const str = (v, n = 40) => (typeof v === 'string' ? v.slice(0, n) : null);
@@ -259,6 +279,23 @@ function files(node, op, args, timeoutS) {
     send(node, { t: 'files', id, op, args: args || {} });
   });
 }
+// ---- coding sessions on a computer (section 36) ----
+// Start one: sends {t:'session_start', ...msg} and resolves {ok:true, live_id} or {ok:false, message, code} (code
+// 'timeout' after timeoutS); never rejects. session_ended (and a session_started nobody waits for) go to the listeners.
+const sessionListeners = new Set();
+function onSession(fn) { sessionListeners.add(fn); return () => sessionListeners.delete(fn); }
+function emitSession(node, ev) { for (const fn of sessionListeners) { try { fn(node, ev); } catch (e) { console.error('[nodes] session listener', e.message); } } }
+function sessionStart(node, msg, timeoutS = 60) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { node.sessions.delete(msg.id); resolve({ ok: false, message: `${node.name} did not start the session in time`, code: 'timeout' }); }, timeoutS * 1000);
+    node.sessions.set(msg.id, { resolve, timer });
+    send(node, { ...msg, t: 'session_start' });
+  });
+}
+function sessionStop(node, id) { if (node) send(node, { t: 'session_stop', id }); }
+// The connected computer of a user by its token key (a session remembers which socket started it).
+const byKey = (key) => nodes.get(key) || null;
+
 // A connected computer by name; with {userId}, only among that user's computers (/api/engines).
 const byName = (name, { userId } = {}) => forUser(userId).find((n) => n.name === name) || null;
 
@@ -322,6 +359,7 @@ function pickNode(model, candidates = []) {
   return best;
 }
 
-function closeAll() { for (const n of nodes.values()) n.ws.close(1001, 'core shutting down'); if (wss) wss.close(); auth.stopRevokeListener().catch(() => {}); }
+function closeAll() { for (const n of nodes.values()) n.ws.close(1001, 'core shutting down'); if (wss) wss.close(); auth.stopRevokeListener().catch(() => {}); auth.stopKeyExpirySweep(); }
 
-module.exports = { attach, request, list, pickNode, tool, admin, files, byName, pickToolNode, resolveTarget, forUser, hasTools, COMPUTER_NAME, pickMcpNode, mcpStart, closeAll, revokeToken, recheckTokens };
+module.exports = { attach, request, list, pickNode, tool, admin, files, byName, pickToolNode, resolveTarget, forUser, hasTools, COMPUTER_NAME, pickMcpNode, mcpStart, closeAll, revokeToken, recheckTokens,
+  sessionStart, sessionStop, onSession, byKey };

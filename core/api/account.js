@@ -176,7 +176,7 @@ function register(router) {
   // API keys
   // scopes: null = full access. Shown as `scopes: null | [..]`.
   router.add('GET', '/api/keys', async (req, res) => {
-    const r = await db.query('SELECT id, name, prefix, scopes, created_at, last_used_at FROM api_keys WHERE user_id = $1 AND revoked_at IS NULL ORDER BY id', [req.user.userId]);
+    const r = await db.query('SELECT id, name, prefix, scopes, created_at, last_used_at, expires_at FROM api_keys WHERE user_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) ORDER BY id', [req.user.userId]);
     json(res, 200, { data: r.rows, available_scopes: auth.SCOPES });
   });
   router.add('POST', '/api/keys', async (req, res) => {

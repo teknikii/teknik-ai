@@ -11,7 +11,7 @@ const A = require('../admin');
 const { usage, CliError } = require('../errors');
 
 const ACTIONS = ['list', 'default', 'show', 'models', 'search', 'repo', 'add-model', 'assign', 'swap', 'tune', 'remove-model', 'job', 'update', 'rollback',
-  'components', 'model-server', 'autostart', 'logs', 'doctor', 'bench', 'bugreport', 'restart', 'pair', 'files', 'cat', 'edit', 'run'];
+  'components', 'model-server', 'autostart', 'logs', 'doctor', 'bench', 'bugreport', 'restart', 'pair', 'files', 'cat', 'edit', 'run', 'session'];
 const ROLES = ['main', 'coder', 'quick', 'fast'];
 const sleep = (ms, signal) => new Promise((resolve) => { const t = setTimeout(resolve, ms); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true }); });
 const enc = encodeURIComponent;
@@ -87,6 +87,27 @@ async function filesAction(ctx, core, act, name, rest) {
   throw usage('unknown action');
 }
 
+// A coding session on a computer (section 36): start one in a folder, list them, or stop one. It runs OpenCode there
+// with your Core's AI and shares it live, so `teknik live watch <id>` or the app's live page steers it.
+async function sessionAction(ctx, core, name, rest) {
+  const f = ctx.flags;
+  const base = `/api/computers/${enc(name)}/sessions`;
+  if (f.list) return { kind: 'sessions', computer: name, ...(await core.get(base)) };
+  if (f.stop) return { kind: 'session_stop', computer: name, id: f.stop, ...(await core.request('DELETE', `${base}/${enc(f.stop)}`)) };
+  if (!rest[1]) throw usage(`Say which folder: teknik computers session ${name} <root:path>  (teknik computers files ${name} lists the roots)`);
+  const { root, path: p } = rootPath(rest[1], f.root);
+  await A.confirm(ctx, `Start a coding session on ${name} in ${root}:${p || '.'}? OpenCode runs there with your Core's AI, shared with this Core.`);
+  const body = { root, path: p, mode: 'full', confirm: true };
+  if (f.prompt) body.prompt = String(f.prompt);
+  try {
+    const r = await core.post(base, body, { timeoutMs: 90000 });
+    return { kind: 'session', computer: name, ...r, url: `${core.base}/live/${r.live_id}` };
+  } catch (e) {
+    if (e.type === 'sessions_off') throw new CliError(e.message, { type: 'sessions_off' });
+    throw e;
+  }
+}
+
 // Follows a job on a computer until it ends (downloads, component updates, speed tests).
 async function followJob(ctx, core, name, id) {
   let last = '';
@@ -121,6 +142,13 @@ function filesHuman(r, { paint, render }) {
     }
     case 'cat': return r.text.replace(/\n$/, '');
     case 'edit': return r.saved ? `Saved ${where(r.path)} on ${r.computer}.` : 'No changes, nothing was saved.';
+    case 'session': return [`Started a coding session on ${r.computer} in ${r.folder}.`,
+      `Watch and steer it: teknik live watch ${r.live_id}   (in the app: ${r.url})`,
+      paint.dim(`Stop it: teknik computers session ${r.computer} --stop ${r.id}`)].join('\n');
+    case 'sessions': return r.data && r.data.length
+      ? r.data.map((x) => `  ${x.id}  ${x.folder}  live ${x.live_id}  since ${A.fmtDate(x.started_at)}`).join('\n')
+      : `No coding sessions on ${r.computer}. Start one: teknik computers session ${r.computer} <root:path>`;
+    case 'session_stop': return `Stopped session ${r.id} on ${r.computer}. Its key no longer works.`;
     case 'run': {
       const end = r.timed_out ? paint.yellow('Stopped: it ran past the time limit.') : paint.dim(`exit code ${r.code}`);
       return `${(r.output || '').replace(/\n$/, '')}${r.truncated ? paint.dim('\n[output cut at 100 KB]') : ''}\n${end}`;
@@ -160,7 +188,10 @@ const computers = {
   teknik computers cat <pc> <root:path>     print a file
   teknik computers edit <pc> <root:path>    edit a file in $EDITOR; saved only if nobody changed it meanwhile
   teknik computers run <pc> [--root r] [--cwd path] [--timeout s] -- <command>   run a command there (asks first)
+  teknik computers session <pc> <root:path> [--prompt text]   start a coding session there (OpenCode with your AI,
+                                        shared live: teknik live watch <id>); --list shows them, --stop <id> ends one
 Roots: workspace, then f1, f2, ... (the computer chooses them: teknik core settings folders, on that computer).
+Sessions are off until that computer turns them on: teknik core settings set sessions on (on that computer).
 
 Anything that changes a computer asks first (or --yes). Only the Core's owner can manage computers.`,
   flags: {
@@ -191,9 +222,12 @@ Anything that changes a computer asks first (or --yes). Only the Core's owner ca
     cwd: { type: 'string', value: 'path', desc: 'run: the folder to run in, inside the root' },
     timeout: { type: 'string', value: 's', desc: 'run: stop it after this many seconds (default 120, at most 600)' },
     git: { type: 'boolean', desc: 'files: the git status of that folder' },
+    prompt: { type: 'string', value: 'text', desc: 'session: the first message for the new session' },
+    list: { type: 'boolean', desc: 'session: the coding sessions on that computer' },
+    stop: { type: 'string', value: 'id', desc: 'session: end this coding session (its key stops working)' },
     ...A.YES_FLAG,
   },
-  features: ['settings.computers', 'computers.default', 'computer.files', 'computer.run'],
+  features: ['settings.computers', 'computers.default', 'computer.files', 'computer.run', 'computer.sessions'],
   async run(ctx) {
     const { core } = A.coreFor(ctx, 'Managing computers');
     const [act, rest] = A.action(ctx, ACTIONS, 'list');
@@ -223,6 +257,7 @@ Anything that changes a computer asks first (or --yes). Only the Core's owner ca
     const name = rest[0];
     if (!name) throw usage(`Say which computer: teknik computers ${act} <name>. \`teknik computers\` lists them.`);
     if (['files', 'cat', 'edit', 'run'].includes(act)) return filesAction(ctx, core, act, name, rest);
+    if (act === 'session') return sessionAction(ctx, core, name, rest);
     const base = `/api/engines/${enc(name)}`;
     const changeOk = (q) => A.confirm(ctx, q);
     const job = async (r) => (f.wait === false || !r || !r.job ? r : { ...r, job: { id: r.job.id, ...(await followJob(ctx, core, name, r.job.id)) } });

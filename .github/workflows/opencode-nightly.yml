@@ -12,6 +12,8 @@
 #   - live sharing (WP-R5a): a shared session shows up in GET /api/live, a message sent from the API runs in OpenCode,
 #     OpenCode's permission request (permission.asked) becomes an approvals item of kind live, and the answer from the
 #     API reaches OpenCode (permission.reply) so the tool runs and the reply streams back
+#   - headless sessions (WP-R6): `teknik code --headless --share=full` (what a linked computer runs when the app starts a
+#     session) starts `opencode serve --stdio`, prints the live id, its first message runs, and SIGTERM stops it
 # On a scheduled failure it opens (or comments on) one GitHub issue labeled "opencode-compat"; a later pass closes it.
 # Also runs on pushes to wp/** work branches that touch the plugin or `teknik code`.
 name: OpenCode nightly
@@ -32,6 +34,7 @@ on:
       - 'test/cli-mock-model.js'
       - 'core/live.js'
       - 'core/api/live.js'
+      - 'node/engine/sessions.js'
       - '.github/workflows/opencode-nightly.yml'
 
 permissions:
@@ -269,6 +272,47 @@ jobs:
           A -X DELETE "$TEKNIK_PUBLIC_URL/api/live/$LID" | grep -q '"ended":true'
           A "$TEKNIK_PUBLIC_URL/api/live/$LID" | grep -q '"state":"ended"'
           kill "$(cat "$RUNNER_TEMP/live-serve.pid")" || true
+
+      - name: A headless session, started the way a linked computer starts one (WP-R6)
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/home" XDG_CONFIG_HOME="$RUNNER_TEMP/home/.config" XDG_DATA_HOME="$RUNNER_TEMP/home/.local/share" \
+                 XDG_STATE_HOME="$RUNNER_TEMP/home/.local/state" XDG_CACHE_HOME="$RUNNER_TEMP/home/.cache"
+          mkdir -p "$RUNNER_TEMP/headproj" && cd "$RUNNER_TEMP/headproj" && git init -q
+          KEY="$(cat "$RUNNER_TEMP/key")"
+          A() { curl -sf -H "authorization: Bearer $KEY" -H 'content-type: application/json' "$@"; }
+          T="$GITHUB_WORKSPACE/packages/cli/bin/teknik.js"
+          node "$T" code --headless --probe | tee "$RUNNER_TEMP/probe.json"
+          grep -q '"opencode":"[0-9]' "$RUNNER_TEMP/probe.json" || { echo "the probe did not find OpenCode"; exit 1; }
+          # What the engine runs (node/engine/sessions.js): the Core and a key in the environment, the first message too.
+          TEKNIK_CORE="$TEKNIK_PUBLIC_URL" TEKNIK_API_KEY="$KEY" TEKNIK_SESSION_PROMPT="hello from the headless check" TEKNIK_HEADLESS_POLL_MS=2000 \
+            node "$T" code --headless --share=full "$RUNNER_TEMP/headproj" > "$RUNNER_TEMP/headless.out" 2> "$RUNNER_TEMP/headless.err" &
+          HPID=$!
+          LID=""
+          for i in $(seq 1 60); do
+            LID="$(head -1 "$RUNNER_TEMP/headless.out" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).live_id||"")}catch{}})')"
+            [ -n "$LID" ] && break
+            kill -0 "$HPID" 2>/dev/null || { echo "teknik code --headless ended before it shared"; cat "$RUNNER_TEMP/headless.err"; exit 1; }
+            sleep 1
+          done
+          [ -n "$LID" ] || { echo "teknik code --headless never printed its live id"; cat "$RUNNER_TEMP/headless.err"; exit 1; }
+          echo "headless live session $LID"
+          for i in $(seq 1 45); do
+            A "$TEKNIK_PUBLIC_URL/api/live/$LID" > "$RUNNER_TEMP/headless-live.json"
+            if node -e '
+              const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const ev = j.events || [];
+              const ok = j.folder && j.folder.endsWith("headproj")
+                && ev.some((e) => e.type === "user_message" && /hello from the headless check/.test(e.text))
+                && /Hello from the Teknik mock model/.test(ev.filter((e) => e.type === "text").map((e) => e.delta).join(""));
+              process.exit(ok ? 0 : 1);' "$RUNNER_TEMP/headless-live.json"; then echo "headless session ok"; break; fi
+            if [ "$i" = 45 ]; then echo "the first message did not run in the headless session"; head -c 6000 "$RUNNER_TEMP/headless-live.json"; cat "$RUNNER_TEMP/headless.err"; exit 1; fi
+            sleep 2
+          done
+          # Stopping it (what session_stop does) ends OpenCode too.
+          kill -TERM "$HPID"
+          for i in $(seq 1 20); do kill -0 "$HPID" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$HPID" 2>/dev/null; then echo "teknik code --headless did not stop"; kill -KILL "$HPID"; exit 1; fi
+          echo "headless stopped"
 
       - name: A session mirrored while Core is unreachable is sent on the next start
         run: |

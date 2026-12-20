@@ -183,7 +183,9 @@ export function createTeknikPlugin(overrides = {}) {
       let shared = { at: 0, instructions: '', memories: [] };
       async function sharedContext() {
         if (Date.now() - shared.at < 60000) return shared;
-        const [s, m] = await Promise.all([api.call('GET', '/api/settings'), api.call('GET', '/api/memories')]);
+        // A key without the admin scope (a session started from the app, contracts section 36) cannot read the
+        // settings; the memories still come.
+        const [s, m] = await Promise.all([api.call('GET', '/api/settings').catch(() => null), api.call('GET', '/api/memories')]);
         shared = { at: Date.now(), instructions: (s && s.instructions) || '', memories: (m && m.data) || [] };
         return shared;
       }
