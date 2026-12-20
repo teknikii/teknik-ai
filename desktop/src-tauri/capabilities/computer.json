@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "computer",
+  "description": "The This computer window (bundled origin only): Teknik Core on this computer. It may read the pack and runtime status, turn it on or off (turning off asks about the data natively), start, stop or restart the AI, get the runtime's control address and token, open Teknik, switch Start with my computer, and check for updates. Never granted to the main window, Code windows or any remote URL.",
+  "windows": ["computer"],
+  "platforms": ["linux", "macOS", "windows"],
+  "permissions": [
+    "core:default",
+    "allow-core-here-status",
+    "allow-core-here-enable",
+    "allow-core-here-disable",
+    "allow-core-here-info",
+    "allow-core-here-log",
+    "allow-core-here-engine",
+    "allow-core-here-open-teknik",
+    "allow-core-here-get-autostart",
+    "allow-core-here-set-autostart",
+    "allow-check-updates"
+  ]
+}

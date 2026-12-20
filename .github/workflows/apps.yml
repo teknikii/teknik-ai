@@ -255,6 +255,8 @@ jobs:
           set -euo pipefail
           export TEKNIK_CORE_PACK_PUBKEY="$(cat "$RUNNER_TEMP/pack.pub")"
           cargo test --manifest-path src-tauri/Cargo.toml --lib core_here::pack -- --nocapture
+          # Starts the runtime from this runner's pack the way the app does (ready, open, quit).
+          cargo test --manifest-path src-tauri/Cargo.toml --lib core_here::runtime::tests::ci_pack_runs -- --nocapture
       - uses: actions/upload-artifact@v4
         with:
           name: teknik-core-pack
