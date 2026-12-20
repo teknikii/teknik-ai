@@ -172,9 +172,9 @@ ${codeBlock('curl -fsSL https://YOUR-CORE/install/core.sh | bash -s -- --token t
   <li>Download <a href="/install/teknik-chrome.zip">teknik-chrome.zip</a> and unzip it.</li>
   <li>Open <code>chrome://extensions</code> and turn on Developer mode.</li>
   <li>Click Load unpacked and pick the unzipped folder.</li>
-  <li>Open the side panel, enter your core address and an API key.</li>
+  <li>Open the side panel and choose Just chat (your own AI key) or Connect to a Teknik Core. With a Core, the extension shows a code that you approve in Teknik under Settings, API keys (pasting a key also works).</li>
 </ol>
-<p>Works in Chrome, Edge, Brave and other Chromium browsers.</p>`,
+<p>Works in Chrome, Edge, Brave and other Chromium browsers. For Firefox, see <a href="/download#firefox">Download</a>.</p>`,
   code: () => `
 <h2>Code in the Teknik app</h2>
 <p>A fast, from-scratch editor inside the Teknik desktop app, with git, a terminal and an AI panel that shows every change for you to accept or reject. Open a project folder with File, Open folder. Get Teknik from <a href="/download#teknik-code">Download</a>.</p>
@@ -350,19 +350,30 @@ ${codeBlock('cd my-project && teknik code', 'Code in a project folder')}
 </ul>
 </section>
 
-<section class="prose" id="chrome">
-<h2>Teknik for Chrome and Firefox</h2>
-<p>A side panel that can read the page you are on when you ask it to.</p>
-<div class="cta-row"><a class="btn primary" href="${esc(chromeZip)}">${ICONS.download}<span>teknik-chrome.zip</span></a>${firefoxZip ? `<a class="btn" href="${esc(firefoxZip)}">${ICONS.download}<span>teknik-firefox.zip</span></a>` : ''}</div>
-<ol>
-<li>Unzip it into a folder you will keep.</li>
-<li>Open <code>chrome://extensions</code> and turn on Developer mode.</li>
-<li>Click Load unpacked and pick the folder.</li>
-<li>Open the Teknik side panel and choose Teknik Core or Your own AI.</li>
-</ol>
-<h3 id="firefox">Firefox</h3>
-<p>${firefoxZip ? 'Unzip <code>teknik-firefox.zip</code>' : 'Unzip <code>teknik-firefox.zip</code> from the release'}, open <code>about:debugging</code>, choose This Firefox, then Load Temporary Add-on and pick <code>manifest.json</code>. Firefox removes it when it restarts.</p>
+<section class="prose" id="extension">
+<h2>Browser extension</h2>
+<p>A side panel that can read the page you are on when you ask it to. After loading it, open the side panel and choose Just chat (your own AI key) or Connect to a Teknik Core. With a Core, the extension shows a code that you approve in Teknik under Settings, API keys (pasting a key also works).</p>
 </section>
+<div class="dl-grid dl-ext">
+<div class="dl-card" id="chrome" data-browser="chrome">
+  <div class="dl-card-head"><strong>Teknik for Chrome</strong>${asset('teknik-chrome.zip') ? `<span class="dl-size">${esc(R.fmtSize(asset('teknik-chrome.zip').size))}</span>` : ''}</div>
+  <span class="dl-detail">Also Edge, Brave and other Chromium browsers</span>
+  <div class="cta-row"><a class="btn primary" href="${esc(chromeZip)}">${ICONS.download}<span>teknik-chrome.zip</span></a></div>
+  <p class="dl-note">Unzip it into a folder you will keep. Open <code>chrome://extensions</code>, turn on Developer mode, click Load unpacked and pick the folder.</p>
+</div>
+<div class="dl-card" id="firefox" data-browser="firefox">
+  <div class="dl-card-head"><strong>Teknik for Firefox</strong>${asset('teknik-firefox.zip') ? `<span class="dl-size">${esc(R.fmtSize(asset('teknik-firefox.zip').size))}</span>` : ''}</div>
+  <span class="dl-detail">Firefox on Windows, macOS and Linux</span>
+  <div class="cta-row">${firefoxZip ? `<a class="btn primary" href="${esc(firefoxZip)}">${ICONS.download}<span>teknik-firefox.zip</span></a>` : '<span class="btn disabled">Comes with the next release</span>'}</div>
+  <p class="dl-note">Not on the Firefox add-ons site yet, so Firefox loads it as a temporary add-on: unzip it, open <code>about:debugging</code>, choose This Firefox, then Load Temporary Add-on and pick <code>manifest.json</code>. Firefox removes it when it closes, so load it again after a restart.</p>
+</div>
+<div class="dl-card" id="safari" data-browser="safari">
+  <div class="dl-card-head"><strong>Safari</strong></div>
+  <span class="dl-detail">No Safari version</span>
+  <div class="cta-row"><a class="btn" href="#web-app">Use the web app</a></div>
+  <p class="dl-note">There is no Teknik extension for Safari. On a Mac, iPhone or iPad, use Teknik on the web, or the desktop app on a Mac.</p>
+</div>
+</div>
 
 <section class="prose" id="self-host">
 <h2>Run your own Teknik Core</h2>
@@ -422,7 +433,7 @@ ${codeBlock('curl -fsSL https://ai.example.com/install/core.sh | bash -s -- --to
 <h2 id="apps">Connect apps</h2>
 <ul>
 <li><strong>Teknik:</strong> open your Core's address and sign in, or use the desktop and phone apps. Install the web version from the browser menu on desktop or phone.</li>
-<li><strong>Chrome and Firefox:</strong> load the extension, enter your Core address and an API key.</li>
+<li><strong>Chrome and Firefox:</strong> load the extension, then choose Connect to a Teknik Core and type your Core's address. The extension shows a code that you approve in Teknik under Settings, API keys (pasting a key also works).</li>
 <li><strong>Anything OpenAI-compatible:</strong> base URL <code>https://ai.example.com/v1</code>, your key, model <code>main</code>.</li>
 </ul>
 

@@ -259,9 +259,9 @@ svg { flex: none; }
 .dl-card.mine .btn.primary { background: var(--teal); border-color: var(--teal); color: var(--on-teal); }
 .dl-card.mine .btn:not(.primary) { background: var(--surface); }
 .dl-note { color: var(--soft); font-size: 14px; line-height: 1.5; margin: 8px 0 0; }
-#cli, #web-app, #chrome, #self-host { margin-top: 0; padding-top: 0; padding-bottom: 0; }
+#cli, #web-app, #extension, #self-host { margin-top: 0; padding-top: 0; padding-bottom: 0; }
 #self-host { padding-bottom: 72px; }
-#cli h2, #web-app h2, #chrome h2, #self-host h2 { margin-top: 48px; }
+#cli h2, #web-app h2, #extension h2, #self-host h2 { margin-top: 48px; }
 .dl-primary[hidden] { display: none; }
 
 /* ---------- small pages ---------- */

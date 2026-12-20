@@ -52,8 +52,25 @@
     else if (/Mac/i.test(plat) || /Mac OS X/.test(ua)) os = 'mac';
     else if (/Linux|X11|CrOS/i.test(plat + ' ' + ua)) os = 'linux';
     prim.forEach((a) => { if (a.dataset.os === os) a.hidden = false; });
-    const card = document.querySelector(`.dl-card[data-os="${os}"]`);
-    if (card) card.classList.add('mine');
+    // Highlight the matching card and move it to the front of its row. Without JS every card is shown in order.
+    const lead = (card) => {
+      if (!card) return;
+      card.classList.add('mine');
+      const row = card.parentNode;
+      if (row && row.firstElementChild && row.firstElementChild !== card) row.insertBefore(card, row.firstElementChild);
+    };
+    lead(document.querySelector(`.dl-card[data-os="${os}"]`));
+    // Browser extension: Firefox gets the Firefox add-on, Chromium browsers the Chrome one, Safari (and every
+    // browser on iPhone and iPad, which are Safari underneath) the note that there is no Safari version.
+    // Phones other than that get no extension highlight (mobile Chrome has no extensions).
+    let browser = '';
+    if (os === 'ios') browser = 'safari';
+    else if (os !== 'android') {
+      if (/Firefox\//.test(ua)) browser = 'firefox';
+      else if (/Chrome\/|Chromium\/|Edg\/|OPR\//.test(ua)) browser = 'chrome';
+      else if (/Safari\//.test(ua)) browser = 'safari';
+    }
+    if (browser) lead(document.querySelector(`.dl-card[data-browser="${browser}"]`));
   }
 
   // Home page setup builder: the questions are plain HTML radios; this writes the matching steps.

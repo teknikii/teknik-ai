@@ -156,7 +156,7 @@ test('download page with the Core pack in the release shows one app only', async
   const html = pages.download({ tag: 'v0.8.0', published: '2026-12-21T00:00:00Z', url: 'https://x', assets });
   assert.doesNotMatch(html, /TeknikCode-|TeknikCore-/, 'farewell builds are not offered as downloads');
   assert.match(html, /Run Teknik Core on this computer/);
-  assert.equal((html.match(/class="dl-card"/g) || []).length, 4, 'one card per platform: Windows, macOS, Linux, Android');
+  assert.equal((html.match(/class="dl-card" data-os=/g) || []).length, 4, 'one card per platform: Windows, macOS, Linux, Android');
 });
 
 test('nav, footer and sitemap include the new pages; all new pages have no em dashes', async () => {
