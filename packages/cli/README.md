@@ -38,8 +38,9 @@ module.exports = {
 ```
 
 `ctx` has `args`, `flags`, `rest` (after `--`), `json`, `env`, `config` (`require()` gives the profile or exits 3),
-`paint` and `render`, `prompt`, `signal`, `say()` (stdout, silent with `--json`), `note()` (stderr), and
-`exitCode`. Throw `CliError` / `usage()` / `notSetUp()` / `needsCore(feature)` from `errors.js` for the exit codes.
+`paint` and `render`, `prompt`, `signal`, `say()` (stdout, silent with `--json`), `write()` (stdout without a newline,
+for streaming; silent with `--json`), `note()` (stderr), `stdout` / `stderr` (the streams), and `exitCode`. A string
+flag with `multiple: true` collects every use into an array (`-f a -f b`). Throw `CliError` / `usage()` / `notSetUp()` / `needsCore(feature)` from `errors.js` for the exit codes.
 The unit test checks that every feature id a command lists exists in the registry and that every registry entry
 naming the command is listed by it.
 

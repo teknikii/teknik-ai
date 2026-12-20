@@ -1,6 +1,6 @@
 'use strict';
 // The `teknik` command router. Every file in commands/ is a command (or an array of commands):
-//   { name, summary, usage, flags: {name: {type:'boolean'|'string', short, desc, value}}, features: [registry ids],
+//   { name, summary, usage, flags: {name: {type:'boolean'|'string', short, desc, value, multiple}}, features: [registry ids],
 //     hidden, run(ctx) -> result, human(result, ctx) -> text }
 // Later work packages add commands by adding files; nothing here needs to change.
 // Conventions (docs/contracts.md section 30): every command takes --help and --json. With --json the result is one
@@ -67,7 +67,7 @@ function parseArgs(argv, spec) {
         if (i + 1 >= argv.length) throw usage(`--${name} needs a value${def.value ? ` (${def.value})` : ''}`);
         val = argv[++i];
       }
-      flags[name] = val;
+      if (def.multiple) (flags[name] = flags[name] || []).push(val); else flags[name] = val;
       continue;
     }
     if (a.startsWith('-') && a.length > 1 && !/^-\d/.test(a)) {
@@ -78,7 +78,8 @@ function parseArgs(argv, spec) {
         if (spec[name].type === 'boolean') { flags[name] = true; continue; }
         const val = letters.slice(j + 1) || argv[++i];
         if (val === undefined) throw usage(`-${letters[j]} needs a value`);
-        flags[name] = val; break;
+        if (spec[name].multiple) (flags[name] = flags[name] || []).push(val); else flags[name] = val;
+        break;
       }
       continue;
     }
@@ -188,6 +189,10 @@ async function main(argv, io = {}) {
       name, args, flags, rest, json, env, config, paint, render, version: pkg.version, commands,
       prompt: prompter, signal: io.signal, stdin: io.stdin || process.stdin,
       say: (s = '') => { if (!json) writeOut(String(s)); },
+      // Raw output for streaming (no newline added; silent with --json), and the streams themselves (isTTY checks,
+      // one JSON value per line for --watch style commands).
+      write: (s = '') => { if (!json) stdout.write(String(s)); },
+      stdout, stderr, interactive: io.interactive,
       note: (s = '') => { stderr.write(`${s}\n`); },
       exitCode: EXIT.ok,
     };
