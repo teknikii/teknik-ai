@@ -161,7 +161,7 @@ jobs:
 
       - name: Without a choice it installs nothing
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           curl -fsSL $B/install/teknik.sh | bash; rc=$?
           [ "$rc" = 2 ] || { echo "expected exit 2, got $rc"; exit 1; }
           curl -fsSL $B/install/teknik.sh | bash -s -- --core-here --token "$TOK"; rc=$?
