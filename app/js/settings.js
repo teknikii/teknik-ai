@@ -9,6 +9,7 @@ import { connectionsPanel } from './connections.js';
 import { auditPanel } from './audit.js';
 import { enginesPanel } from './engines.js';
 import { cloudPanel, backupsPanel } from './cloud-panel.js';
+import { pendingLinksSection } from './link.js';
 
 // This Core's own address, as the browser sees it (install commands and API base URLs use it).
 const ORIGIN = location.origin;
@@ -202,7 +203,9 @@ export class Settings {
       } catch (err) { this.toast(err.message, 'error'); }
     });
     await load();
-    return el('div', { class: 'panel' }, el('h3', { text: 'API keys' }),
+    // Devices waiting for approval (device link) come first; approving one adds a key to the list below.
+    const waiting = await pendingLinksSection({ toast: (m, k) => this.toast(m, k), onChanged: () => load() });
+    return el('div', { class: 'panel' }, el('h3', { text: 'API keys' }), waiting,
       el('p', { class: 'lead', text: 'Keys let other Teknik apps and OpenAI-compatible tools use your account. Use base URL ' + ORIGIN + '/v1 with model teknik.' }),
       form, scopes.node, reveal, list);
   }
