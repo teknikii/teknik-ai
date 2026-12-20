@@ -134,7 +134,7 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
 
 | # | Item | Impact | Plan |
 |---|---|---|---|
-| G1 | Home PC installer never run on real x86_64 + Radeon | Core has no models until it works | Owner runs it; fix whatever breaks (phase 0) |
+| G1 | Home PC installer never run on a real Radeon | Core has no models until it works | 2026-12-20: CI job `pc-installer.yml` runs the real installer on clean x86_64 Ubuntu 24.04 (CPU): installs, joins a Docker Core, chats, CLI, re-run. Passed; one earlier run failed on the re-run step (exit 2, cause not captured; failures now post log tails as public annotations). GPU part still needs the owner's PC (phase 0) |
 | G2 | VRAM tuning (`--n-cpu-moe`, ctx) is calculated, not measured | OOM or slow | Measure on the PC, update defaults |
 | G3 | Image generation never executed (no GPU here) | tool may fail | Test on the PC |
 | G4 | bwrap on Ubuntu 24.04 needs an AppArmor profile (installer adds it) | PC tools run unsandboxed if it fails; node reports `sandbox:'none'` | App warns (banner + Settings > Computers) when sandbox is `none`; verify on the real PC |
