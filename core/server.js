@@ -25,6 +25,7 @@ require('./api/engines').register(router);
 require('./api/pair').register(router);
 require('./api/desktop').register(router);
 require('./api/images').register(router);
+require('./api/cloud').register(router);
 const staticApp = require('./static');
 const schedules = require('./schedules');
 
@@ -81,9 +82,10 @@ async function main() {
   if (applied.length) console.log('[core] applied migrations:', applied.join(', '));
   const server = createServer();
   await schedules.start();
+  await require('./cloud-backup').start();
   require('./connectors/watchers').start();
   server.listen(config.port, config.host, () => console.log(`[core] Teknik Core listening on ${config.host}:${config.port}`));
-  const stop = () => { console.log('[core] shutting down'); schedules.stop(); require('./connectors/watchers').stop(); require('./mcp/manager').closeAll().catch(() => {}); nodes.closeAll(); server.close(() => db.pool.end().then(() => process.exit(0))); setTimeout(() => process.exit(0), 5000).unref(); };
+  const stop = () => { console.log('[core] shutting down'); schedules.stop(); require('./cloud-backup').stop(); require('./connectors/watchers').stop(); require('./mcp/manager').closeAll().catch(() => {}); nodes.closeAll(); server.close(() => db.pool.end().then(() => process.exit(0))); setTimeout(() => process.exit(0), 5000).unref(); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 }

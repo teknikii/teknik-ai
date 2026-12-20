@@ -83,6 +83,7 @@ class App extends EventEmitter {
     await auth.ensureUser('owner');
     const server = C('server.js').createServer();
     await C('schedules.js').start();
+    try { await C('cloud-backup.js').start(); } catch (e) { this.log(`cloud backups: ${e.message}`); }
     try { C('connectors/watchers.js').start(); } catch (e) { this.log(`watchers: ${e.message}`); }
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
     this.core = { server, db, auth, C };
@@ -99,6 +100,7 @@ class App extends EventEmitter {
     if (!this.core) return;
     const { server, db, C } = this.core; this.core = null;
     try { C('schedules.js').stop(); } catch { /* ok */ }
+    try { C('cloud-backup.js').stop(); } catch { /* ok */ }
     try { C('connectors/watchers.js').stop(); } catch { /* ok */ }
     try { C('nodes.js').closeAll(); } catch { /* ok */ }
     await new Promise((r) => { server.close(() => r()); server.closeAllConnections?.(); });
