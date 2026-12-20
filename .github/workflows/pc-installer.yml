@@ -1,0 +1,111 @@
+name: Computer installer (x86_64)
+
+# Runs the headless Teknik Core installer (home-pc/install.sh, served by Core as /install/core.sh) on a real
+# x86_64 Ubuntu machine, exactly as a person would: a Core runs in Docker, the installer joins this machine to it
+# with a token, downloads llama.cpp + llama-swap + a tiny model, starts the systemd user services, and a chat goes
+# through Core to this machine. The runner has no GPU, so llama.cpp runs on the CPU; that is the one difference
+# from a real desktop. Re-running the installer must keep everything working (upgrade path).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - home-pc/**
+      - node/**
+      - packages/hf-models/**
+      - packages/core-ops/**
+      - packages/tui/**
+      - core/api/system.js
+      - .github/workflows/pc-installer.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pc-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: Install, join Core, chat, re-run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      B: http://127.0.0.1:3420
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start a Core (Docker)
+        run: |
+          r() { head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 40; }
+          cat > .env <<EOF
+          TEKNIK_PUBLIC_URL=$B
+          TEKNIK_BIND=127.0.0.1
+          TEKNIK_HOST_PORT=3420
+          POSTGRES_PASSWORD=$(r)
+          TEKNIK_SECRET_KEY=$(r)
+          SEARXNG_SECRET=$(r)
+          EOF
+          docker compose up -d --build --wait --wait-timeout 300
+          curl -fsS $B/health
+
+      - name: Tokens
+        run: |
+          set -euo pipefail
+          DC="docker compose"
+          printf 'ci-password-123\n' | $DC exec -T core node bin/teknik.js password set
+          echo "KEY=$($DC exec -T core node bin/teknik.js key create ci | tail -1)" >> "$GITHUB_ENV"
+          echo "TOK=$($DC exec -T core node bin/teknik.js engine-token create ci-pc | tail -1)" >> "$GITHUB_ENV"
+
+      - name: Systemd user session for the runner
+        run: |
+          sudo loginctl enable-linger "$USER"
+          for i in $(seq 1 20); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+
+      - name: Run the installer (as documented, piped from Core)
+        run: |
+          set -euo pipefail
+          curl -fsSL $B/install/core.sh | bash -s -- --token "$TOK" --name ci-pc \
+            --main unsloth/Qwen3-0.6B-GGUF:Q4_K_M --yes 2>&1 | tee install.log
+          systemctl --user is-active teknik-llama-swap.service teknik-core.service
+
+      - name: Computer online in Core, chat goes through it
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 60); do curl -fsS $B/health | grep -q '"nodes_online":1' && break; sleep 2; done
+          curl -fsS $B/health | tee /dev/stderr | grep -q '"nodes_online":1'
+          for i in $(seq 1 30); do curl -fsS -H "authorization: Bearer $KEY" $B/v1/models | grep -q '"main"' && break; sleep 2; done
+          curl -fsS -H "authorization: Bearer $KEY" $B/v1/models | tee /dev/stderr | grep -q '"main"'
+          curl -fsS --max-time 600 -H "authorization: Bearer $KEY" -H 'content-type: application/json' $B/v1/chat/completions \
+            -d '{"model":"main","max_tokens":24,"messages":[{"role":"user","content":"Say hello in one word. /no_think"}]}' | tee reply.json
+          python3 -c 'import json;j=json.load(open("reply.json"));c=j["choices"][0]["message"];assert (c.get("content") or c.get("reasoning_content")), j'
+
+      - name: teknik-core CLI works (status, health, models as JSON)
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          command -v teknik-core
+          teknik-core status --json | tee status.json | python3 -c 'import json,sys;json.load(sys.stdin)'
+          teknik-core models list --json | python3 -c 'import json,sys;json.load(sys.stdin)'
+          teknik-core doctor --json | tee doctor.json || true
+
+      - name: Re-run the installer (upgrade in place keeps the model and the join)
+        run: |
+          set -euo pipefail
+          curl -fsSL $B/install/core.sh | bash -s -- --main unsloth/Qwen3-0.6B-GGUF:Q4_K_M --yes 2>&1 | tee reinstall.log
+          for i in $(seq 1 60); do curl -fsS $B/health | grep -q '"nodes_online":1' && break; sleep 2; done
+          curl -fsS $B/health | grep -q '"nodes_online":1'
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          journalctl --user -u teknik-core -u teknik-llama-swap --no-pager -n 200 || true
+          docker compose logs --tail 100 core || true
+          tail -n 100 install.log reinstall.log 2>/dev/null || true
+
+      - name: Clean up
+        if: always()
+        run: docker compose down -v
