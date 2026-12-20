@@ -5,9 +5,8 @@
   "license": "MIT",
   "description": "Teknik Code: the Teknik desktop editor (Tauri 2 + CodeMirror 6)",
   "scripts": {
-    "sync-providers": "node scripts/sync-providers.mjs",
-    "build:web": "npm run sync-providers && node scripts/build.mjs",
-    "dev:web": "npm run build:web && node dev/serve.mjs",
+    "build:web": "node scripts/build.mjs",
+    "dev:web": "npm run build:web && node ../desktop/scripts/serve-code.mjs 4477 web/dist",
     "icons": "tauri icon ../app/icons/icon-512.png",
     "tauri": "tauri",
     "build": "npm run build:web && tauri build"

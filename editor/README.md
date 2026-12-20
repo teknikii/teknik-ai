@@ -27,12 +27,16 @@ The Teknik editor: Tauri 2 + CodeMirror 6, MIT licensed, written from scratch (s
   (the same as a 15-line file). With highlighting kept on, the same file cost about 13 ms per keystroke.
 
 ## Layout
+The web UI moved into Teknik: it is now the Code view at `desktop/code/` (built by `desktop/scripts/build-code.mjs`
+into `desktop/dist/code/` with `npm run prepare-app` in `desktop/`). This folder keeps only what the last builds of
+the separate Teknik Code app need, and goes away after that release.
+
 | Path | What |
 |---|---|
-| `web/src/` | UI (bundled by esbuild into `web/dist/`): `main.js` workbench + command registry, `editor.js` tabs + inline review + diff, `tree.js` files + search, `git.js` + `git-panel.js`, `project-ai.js` (tool loop), `palette.js`, `terminal.js`, `ai.js`, `lsp.js`, `settings.js` |
-| `web/src/adapter-tauri.js` | Calls the Rust commands; `adapter-mock.js` is the same interface in memory (browser demo and tests) |
+| `../desktop/code/src/` | UI: `main.js` workbench + command registry, `editor.js` tabs + inline review + diff, `tree.js` files + search, `git.js` + `git-panel.js`, `project-ai.js` (tool loop), `palette.js`, `terminal.js`, `ai.js`, `lsp.js`, `settings.js`. `providers.js` re-exports `packages/providers` (no copy) |
+| `../desktop/code/src/adapter-tauri.js` | Calls the Rust commands; `adapter-mock.js` is the same interface in memory (browser demo and tests) |
 | `src-tauri/src/lib.rs` | Rust commands: files, search (`ignore` crate), PTY (`portable-pty`), language-server stdio bridge, `git_run` |
-| `scripts/sync-providers.mjs` | Copies `packages/providers/index.js` into `web/src/providers.js` (never edit the copy) |
+| `scripts/build.mjs` | Bundles `desktop/code` into `web/dist/` (what this app's `tauri.conf.json` ships), with this folder's packages |
 
 ## Build
 ```bash
@@ -40,4 +44,5 @@ cd editor && npm ci
 npm run dev:web          # browser demo with the in-memory project: http://127.0.0.1:4477
 npm run icons && npm run build   # native app for this OS (needs Rust + the Tauri prerequisites)
 ```
-CI: `.github/workflows/editor.yml` (manual run) builds Linux, Windows and macOS. Tests: `node --test test/editor-e2e.test.js`.
+CI: `.github/workflows/editor.yml` (manual run) builds Linux, Windows and macOS. Tests: `node --test test/editor-e2e.test.js`
+(builds and serves the Code view from `desktop/`).

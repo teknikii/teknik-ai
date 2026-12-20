@@ -246,11 +246,6 @@
       "note": "synced copy of packages/providers"
     },
     {
-      "path": "editor/web/src/providers.js",
-      "project": "providers",
-      "note": "synced copy of packages/providers (generated at build time)"
-    },
-    {
       "path": "app/js/cloud",
       "project": "cloud",
       "note": "synced copy of packages/cloud-client"
@@ -271,12 +266,12 @@
       "target": "brand/teknik-logo.svg"
     },
     {
-      "path": "editor/web/assets/logo.svg",
+      "path": "desktop/code/assets/logo.svg",
       "project": "brand",
       "target": "brand/teknik-logo.svg"
     },
     {
-      "path": "editor/web/assets/favicon.svg",
+      "path": "desktop/code/assets/favicon.svg",
       "project": "brand",
       "target": "brand/teknik-favicon.svg"
     },

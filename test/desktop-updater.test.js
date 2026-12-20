@@ -109,7 +109,7 @@ test('each app shows the switch and a manual check', () => {
   assert.match(coreUi, /'Check for updates automatically'/); assert.match(coreUi, /invoke\('check_updates'\)/);
   const coreLib = fs.readFileSync(path.join(ROOT, 'core-app/src-tauri/src/lib.rs'), 'utf8');
   assert.match(coreLib, /generate_handler!\[[^\]]*check_updates/);
-  const ed = fs.readFileSync(path.join(ROOT, 'editor/web/src/settings.js'), 'utf8');
+  const ed = fs.readFileSync(path.join(ROOT, 'desktop/code/src/settings.js'), 'utf8');
   assert.match(ed, /'Check for updates automatically'/);
   const edLib = fs.readFileSync(path.join(ROOT, 'editor/src-tauri/src/lib.rs'), 'utf8');
   assert.match(edLib, /get_auto_updates, set_auto_updates/);

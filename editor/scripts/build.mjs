@@ -1,20 +1,10 @@
-// Bundles the editor web UI into web/dist (what Tauri ships, and what the browser test harness serves).
-import { build } from 'esbuild';
-import { cpSync, mkdirSync, rmSync, copyFileSync } from 'node:fs';
+// Farewell build of the old Teknik Code app: its web UI now lives in desktop/code (the Code view of Teknik).
+// Bundles that source into editor/web/dist, where editor/src-tauri/tauri.conf.json expects it, using this
+// folder's own esbuild and node_modules (the editor CI job installs only editor/). Deleted with editor/.
+import * as esbuild from 'esbuild';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildCode } from '../../desktop/scripts/build-code.mjs';
 const here = join(dirname(fileURLToPath(import.meta.url)), '..');
-const web = join(here, 'web');
-const dist = join(web, 'dist');
-rmSync(dist, { recursive: true, force: true });
-mkdirSync(dist, { recursive: true });
-await build({
-  entryPoints: [join(web, 'src', 'main.js')],
-  bundle: true, format: 'esm', target: ['es2022'], minify: true, sourcemap: false,
-  outfile: join(dist, 'main.js'), legalComments: 'external', logLevel: 'warning',
-});
-copyFileSync(join(web, 'index.html'), join(dist, 'index.html'));
-copyFileSync(join(web, 'styles.css'), join(dist, 'styles.css'));
-copyFileSync(join(here, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css'), join(dist, 'xterm.css'));
-cpSync(join(web, 'assets'), join(dist, 'assets'), { recursive: true });
-console.log('built editor/web/dist');
+const out = await buildCode({ esbuild, outDir: join(here, 'web', 'dist'), nodeModules: join(here, 'node_modules') });
+console.log(`built the Code view from desktop/code into ${out}`);

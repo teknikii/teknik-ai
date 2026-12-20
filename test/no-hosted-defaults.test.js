@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const DIRS = ['core', 'app', 'extension', 'core-app', 'desktop', 'editor/web/src', 'editor/src-tauri', 'node', 'packages', 'cloud', 'computer', 'install', 'store', 'migrations'];
+const DIRS = ['core', 'app', 'extension', 'core-app', 'desktop', 'editor/src-tauri', 'node', 'packages', 'cloud', 'computer', 'install', 'store', 'migrations'];
 const SKIP_DIRS = new Set(['node_modules', 'target', 'dist', 'build', 'gen', '.git']);
 const TEXT = /\.(js|mjs|cjs|ts|json|html|css|sh|ps1|rs|toml|sql|yml|yaml|conf|service|txt)$/i;
 const HOSTED = /\b(?:ai|chat|cloud)\.teknik\.sh\b/;
