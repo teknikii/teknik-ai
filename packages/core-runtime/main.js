@@ -117,8 +117,12 @@ class App extends EventEmitter {
     const { startNode } = require(path.join(this.res, 'node', 'teknik-engine.js'));
     const s = this.settings.get();
     this.node = startNode({ core: core.replace(/\/$/, ''), token, backend: `http://127.0.0.1:${this.internalPort}`, name: s.mode === 'attach' ? s.attach.name : `${os.hostname()} (this computer)`,
-      workspace: this.workspace, tools: true, sandbox: 'auto', mcp: true }, { onStatus: () => this.pushStatus() });
+      workspace: this.workspace, tools: true, sandbox: 'auto', mcp: true }, { onStatus: () => this.pushStatus(), admin: this.adminOps() });
   }
+
+  // The Core's admin pages (models, roles, folders, the model server) act on this app's Engine, never on a
+  // headless install's folders or systemd services (see admin-ops.js).
+  adminOps() { return this.admin || (this.admin = require('./admin-ops').createAdminOps(this)); }
 
   // ---------- setup ----------
   async setupLocal() {

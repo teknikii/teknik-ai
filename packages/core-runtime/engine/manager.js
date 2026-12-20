@@ -155,11 +155,13 @@ class Engine extends EventEmitter {
     if (!this.entry(id)) throw new Error(`unknown model ${id}`);
     const running = this.state.status === 'running';
     if (running) await this.stop();
-    try { this.store.remove(id, { force }); } finally {
+    let r;
+    try { r = this.store.remove(id, { force }); } finally {
       if (!this.store.roles().main && this.installed().length) this.store.assign(this.installed()[0], 'main');
       this.log(`deleted ${id}`); this.emit('models');
       if (running && this.installed().length) await this.start();
     }
+    return r;
   }
 
   async setRole(id, role) { this.store.assign(id, role); this.emit('models'); if (this.state.status === 'running') await this.restart(); return this.store.roles(); }

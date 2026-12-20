@@ -321,10 +321,14 @@ async function runTool(state, name, args) {
 // ---------- connection ----------
 // Start the node link. Usable as a library (the Teknik Core desktop app runs it in-process) and by the CLI below.
 // cfg: {core, token, backend, name, workspace, tools, sandbox, mcp}. Returns {stop(), status()}.
+// opts.admin: {list(), run(op, args)} answers engine_admin frames instead of node/engine/admin.js. The desktop app
+// (packages/core-runtime/admin-ops.js) passes one so the Core's admin pages work on its own Engine, not on the
+// headless install's folders and systemd services. Only the ops it lists are advertised.
 function startNode(cfg, opts = {}) {
   const WebSocket = require('ws');
   const onStatus = typeof opts.onStatus === 'function' ? opts.onStatus : () => {};
   const st = { connected: false, core: cfg.core, name: cfg.name, models: [], lastError: null, since: null };
+  const adminCtx = opts.admin && typeof opts.admin.run === 'function' && typeof opts.admin.list === 'function' ? opts.admin : null;
   const setSt = (patch) => { Object.assign(st, patch); try { onStatus({ ...st }); } catch { /* listener error */ } };
   let stopped = false; let reconnectTimer = null;
 
@@ -338,7 +342,7 @@ function startNode(cfg, opts = {}) {
     mcp: cfg.mcp,
     // Manage models from Teknik Core (engine_admin frames); the op list comes from node/engine/admin.js.
     models_admin: cfg.admin !== false,
-    admin_ops: cfg.admin !== false ? adminOps() : [],
+    admin_ops: cfg.admin !== false ? (adminCtx ? adminCtx.list().map((o) => o.name) : adminOps()) : [],
   };
   log(`teknik-core ${VERSION}: workspace ${wsReal}, tools ${cfg.tools ? 'on' : 'off'}, sandbox ${state.sandbox.kind}`);
   try { require('./engine/lifecycle').setLink(() => ({ ...st })); } catch { /* lifecycle module missing in very old installs */ }
@@ -406,7 +410,8 @@ function startNode(cfg, opts = {}) {
   async function handleAdmin(msg) {
     if (cfg.admin === false) { send({ t: 'engine_admin_result', id: msg.id, ok: false, error: 'managing this computer from Teknik is turned off' }); return; }
     try {
-      const result = await require('./engine/admin').run(String(msg.op || ''), msg.args || {});
+      const op = String(msg.op || ''); const args = msg.args || {};
+      const result = adminCtx ? await adminCtx.run(op, args) : await require('./engine/admin').run(op, args);
       log(`admin ${msg.op} ok`);
       send({ t: 'engine_admin_result', id: msg.id, ok: true, result });
       if (/^models\.(assign|swap|delete|edit)|^engine\./.test(msg.op)) setTimeout(() => localModels().then((models) => send({ t: 'models', models })), 1500);
