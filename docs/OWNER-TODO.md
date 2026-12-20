@@ -3,6 +3,9 @@
 Claude keeps building; this list collects every step only the owner can do. Do them in any order.
 Each item says where and what. Secrets go into `/srv/apps/teknik-ai/.env` on the server (or hand them to Claude).
 
+## First: security
+- [ ] **Change the ai.teknik.sh web password.** The old one was written in this file and published in the public repo (git history keeps it). Pick a new one (Settings > Security, or ask Claude to set it), and don't reuse the old one anywhere. Then turn on two-factor (below).
+
 ## At home (your computer)
 - [ ] **Teknik Core (headless) on your computer.** Easiest: install Teknik Core for your computer from https://teknik.sh/download, choose "Only run the computer for my Core" and pair it with a code from ai.teknik.sh > Settings > Install. Or on Linux, the command-line installer:
   `curl -fsSL https://ai.teknik.sh/install/core.sh | bash -s -- --token <engine token from secrets/keys.env (NODE_TOKEN_HOME_PC)>` (it shows your GPU, RAM and disk and asks which models to install)
@@ -22,18 +25,11 @@ Each item says where and what. Secrets go into `/srv/apps/teknik-ai/.env` on the
   Give Claude `MS_CLIENT_ID` and `MS_CLIENT_SECRET`.
 - [ ] **Push notifications on iPhone:** add ai.teknik.sh to the Home Screen (Share > Add to Home Screen), open it from there, Settings > Connections > enable notifications.
 
-## Decisions (no rush)
-- [ ] **iPhone native app:** Apple Developer account ($99/year) for TestFlight/App Store, or stay with the installed web app.
-- [ ] **Code signing:** Windows certificate and Apple notarization, so installers stop showing "unknown publisher" warnings.
-- [ ] **Store listings** (everything is prepared; step-by-step in `docs/store-listings.md`, review the legal drafts at teknik.sh/legal first):
-  - [ ] Chrome Web Store: developer account ($5 once), upload + paste from `store/chrome/listing.md`.
-  - [ ] Firefox Add-ons: free account, upload + paste from `store/firefox/listing.md`.
-  - [ ] winget (Windows): validate + `wingetcreate submit` the manifests in `store/winget/`.
-  - [ ] Microsoft Store (optional): Partner Center account, Win32 listing.
-  - [ ] Flathub (Linux): say go and Claude prepares the manifest (`store/flathub/NOTES.md`).
-  - [ ] Google Play: Play Console account, then Claude switches CI to AAB (`store/google-play/listing.md`).
-- [ ] **Teknik Cloud:** what it should be (hosted storage/sync, hosted Core) and whether it is paid.
-- [ ] **Offsite backups:** the server's offsite backup is paused (disk space); Teknik backups are local only until it resumes.
+## Decisions
+Answered 2026-12-20: no paid accounts or store sign-ups for now (no Apple Developer, no Windows signing, no Chrome/Firefox/Play stores);
+iPhone stays the installed web app, installers stay unsigned, downloads only from teknik.sh/download.
+Teknik Cloud = **free sync + backup** (Claude builds it). Offsite backups stay **paused**.
+Prepared store material stays in `store/` and `docs/store-listings.md` if you change your mind.
 
 ## Done (for reference)
-- Web password set (Waddles2017), API key and computer token (NODE_TOKEN_HOME_PC) in `secrets/keys.env`.
+- Web password set (stored only in `secrets/keys.env`), API key and computer token (NODE_TOKEN_HOME_PC) in `secrets/keys.env`.
