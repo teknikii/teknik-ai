@@ -136,8 +136,10 @@ What changed from the design after running the real OpenCode 2.6.4:
   (works against the public repo; local folders are only accepted as config entries), then `code.sh` rewrites the entry
   to `{ package, options: { core, keyEnv, mirror, tools, context } }`. If the plugin cannot be installed, Teknik Code
   still works without it. Override the source with `TEKNIK_PLUGIN=...` and the version with `TEKNIK_OPENCODE_VERSION`.
-- **Sync.** Writes are queued per session and retried (1 s, 3 s, 9 s) on network errors; 4xx errors are dropped with a
-  warning. The queue is in memory: messages from a session that ends while Core is unreachable are not resent later.
+- **Sync.** Writes are queued and retried (1 s, 3 s, 9 s, then every 30 s) on network errors; 4xx errors other than 408
+  and 429 are dropped with a warning. The queue is kept in OpenCode's plugin storage, so messages from a session that
+  ends while Core is unreachable are sent the next time the plugin starts against the same Core (jobs older than 14 days
+  are dropped).
 - **Subagents.** OpenCode's `subagent` tool runs child sessions (with `parentID`) in the background. The plugin asks
   `ctx.session.get` for each new session (cached, walks up to the root for grandchildren) and does not give children
   their own conversation. Each finished child round (an assistant step with no tool calls) is imported into the ROOT
@@ -152,8 +154,7 @@ What changed from the design after running the real OpenCode 2.6.4:
   headless `opencode run` through the plugin with no `TEKNIK_API_KEY` in the env, and checks the session was mirrored.
   Scheduled failures open or comment on one issue labeled `opencode-compat`; a later pass closes it.
   (`app/dev/mock-providers.js` ends streams without `finish_reason`, which OpenCode 2.6.4 rejects, hence the own mock.)
-- **Not done yet:** the app's "Terminal" badge (a patch is ready for the app owner); messages from a session that
-  ends while Core is unreachable are not resent later.
+- **Not done yet:** the app's "Terminal" badge (part of the one-app plan, docs/plans/one-app.md, WP-D3).
 
 Verification (real OpenCode 2.6.4 + Teknik Core on a test database + a scratch OpenAI-compatible model):
 the session appeared as a `cli` conversation with prompt, assistant, tool call, tool result and answer in order;
