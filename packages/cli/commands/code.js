@@ -8,6 +8,10 @@
 //   teknik code --desktop [dir]               open the folder in the Code view of the Teknik desktop app instead
 //   teknik code --setup                       install or update OpenCode, the Teknik plugin, the provider config and
 //                                             the teknik-code command (what computer/code.sh runs)
+//   teknik code --ssh <target>[:/path]        OpenCode on another computer over ssh; the AI key stays here
+//                                             (packages/cli/ssh/run.js, docs/contracts.md section 32). --install
+//                                             answers the "install teknik there?" question.
+//   teknik code --tunnel <id> [dir]           the remote side of --ssh (hidden; only the local side runs it)
 //   teknik-code ...                           the older command: `teknik code --compat`, parsed exactly as before
 //
 // The OpenCode config (~/.config/opencode/opencode.json, JSONC allowed) keeps everything else the user has there: a
@@ -51,7 +55,8 @@ const CORE_MODELS = {
 // (`--continue` without a conversation id is OpenCode's own "continue the last session").
 // compat (teknik-code): only a leading `--continue <uuid>` is ours, exactly like the old wrapper.
 function parseArgs(argv, { compat = false } = {}) {
-  const o = { compat, continueId: null, review: false, desktop: false, setup: false, json: false, profile: null, core: null, key: null, keyStdin: false, yes: false, opencode: [] };
+  const o = { compat, continueId: null, review: false, desktop: false, setup: false, json: false, profile: null, core: null, key: null, keyStdin: false, yes: false,
+    ssh: null, install: false, nodeFromNodejs: false, tunnel: null, opencode: [] };
   if (compat) {
     if (argv[0] === '--continue' && UUID.test(argv[1] || '')) { o.continueId = argv[1]; o.opencode = argv.slice(2); } else o.opencode = argv.slice();
     return o;
@@ -87,6 +92,10 @@ function parseArgs(argv, { compat = false } = {}) {
       case '--key-stdin': o.keyStdin = flag(); break;
       // WP-R5a: share this run with the Core (docs/contracts.md section 35). --share is full, --share=view watch-only.
       case '--share': if (inline !== undefined && inline !== 'full' && inline !== 'view') throw usage('--share is --share or --share=view'); o.share = inline || 'full'; break;
+      case '--ssh': o.ssh = value(); break;
+      case '--install': o.install = flag(); break;
+      case '--node-from-nodejs-org': o.nodeFromNodejs = flag(); break;
+      case '--tunnel': o.tunnel = value(); break;
       case '--json': if (ours) o.json = flag(); else o.opencode.push(a); break;
       case '--yes': case '-y': if (ours) o.yes = true; else o.opencode.push(a); break;
       default: o.opencode.push(a);
@@ -96,6 +105,10 @@ function parseArgs(argv, { compat = false } = {}) {
   if (o.setup && o.desktop) throw usage('Pick one: --setup or --desktop.');
   if (o.setup && (o.continueId || o.review)) throw usage('--setup only sets things up; start `teknik code` again afterwards.');
   if (o.core) o.core = checkUrl(o.core);
+  if ((o.install || o.nodeFromNodejs) && !o.ssh) throw usage(`${o.install ? '--install' : '--node-from-nodejs-org'} goes with --ssh.`);
+  if (o.ssh && (o.setup || o.desktop || o.tunnel)) throw usage(`--ssh does not go with ${o.setup ? '--setup' : o.desktop ? '--desktop' : '--tunnel'}.`);
+  if (o.tunnel && (o.setup || o.desktop)) throw usage('--tunnel is only run by `teknik code --ssh`.');
+  if (o.ssh) require('../ssh/target').parseTarget(o.ssh); // exit 2 before anything runs
   return o;
 }
 
@@ -643,18 +656,23 @@ const FEATURES = [
   'code.ai-review', 'code.ai-backend', 'cli.opencode', 'cli.provider', 'cli.mirror', 'cli.context', 'cli.tools',
   'cli.continue', 'cli.plugin-optional', 'cli.overrides', 'cli.nightly', 'cli.slash-commands', 'cli.web-search',
   'live.share',
+  'cli.ssh',
 ];
 
 module.exports = {
   name: 'code',
   summary: 'Code with AI in this folder: OpenCode wired to Teknik (teknik-code is the older name)',
-  usage: 'teknik code [dir] [--continue <conversation id>] [--review] [--share[=view]] [--desktop] [--setup] [-- opencode options]',
+  usage: 'teknik code [dir] [--continue <conversation id>] [--review] [--share[=view]] [--desktop] [--setup] [--ssh <target>[:/path] [--install]] [-- opencode options]',
   passthrough: true,
   help: `
 Runs OpenCode with your Teknik Core (the coder, main and quick models, history, memories, Teknik tools and slash
 commands) or with your own AI. Words teknik does not know go to OpenCode unchanged, so \`teknik code run "fix the
 tests"\` works; put them after \`--\` to be sure. --setup installs or updates OpenCode ${OPENCODE_VERSION}.
 --setup also takes --json. --profile <name> uses another profile for one run.
+
+--ssh user@host[:/path] runs OpenCode on that computer over your own ssh, while the AI key stays on this one: the
+remote only gets a short-lived token for a tunnel back here. teknik is installed there only after you say yes
+(--install says yes without asking; --node-from-nodejs-org also allows fetching Node.js there).
 
 Plain \`opencode\` keeps working with the same config. Overrides: TEKNIK_OPENCODE_VERSION, TEKNIK_PLUGIN,
 TEKNIK_PLUGIN_OPTIONS, TEKNIK_OPENCODE_BIN.`,
@@ -667,9 +685,12 @@ TEKNIK_PLUGIN_OPTIONS, TEKNIK_OPENCODE_BIN.`,
     core: { type: 'string', value: 'address', desc: 'with --setup: the Teknik Core' },
     key: { type: 'string', value: 'tk_...', desc: 'with --setup: an API key for that Core' },
     'key-stdin': { type: 'boolean', desc: 'with --setup: read the API key from stdin' },
+    ssh: { type: 'string', value: 'user@host[:/path]', desc: 'run OpenCode on another computer; the AI key stays here' },
+    install: { type: 'boolean', desc: 'with --ssh: install teknik there without asking' },
+    'node-from-nodejs-org': { type: 'boolean', desc: 'with --ssh: allow fetching Node.js from nodejs.org there' },
   },
   features: FEATURES,
-  complete(ctx, words) { return words.length ? [] : ['--continue', '--review', '--share', '--desktop', '--setup', '--profile']; },
+  complete(ctx, words) { return words.length ? [] : ['--continue', '--review', '--share', '--desktop', '--setup', '--ssh', '--profile']; },
   async run(ctx) {
     const compat = ctx.args[0] === '--compat';
     const o = parseArgs(compat ? ctx.args.slice(1) : ctx.args, { compat });
@@ -694,6 +715,8 @@ TEKNIK_PLUGIN_OPTIONS, TEKNIK_OPENCODE_BIN.`,
       openDesktop(app, folder, { env: ctx.env });
       return out({ desktop: app, folder }, `Opening ${folder} in Teknik.`);
     }
+    if (o.tunnel) return require('../ssh/run').tunnelLaunch(ctx, o, { ensureOpencode, reviewConfig, pluginSpec, extraPluginOptions });
+    if (o.ssh) return require('../ssh/run').sshLaunch(ctx, o, { activeProfile, CORE_MODELS });
     return launch(ctx, o);
   },
   // for tests and other commands

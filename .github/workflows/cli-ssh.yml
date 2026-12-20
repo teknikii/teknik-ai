@@ -1,0 +1,28 @@
+# `teknik code --ssh` and `teknik remote install` (packages/cli/ssh, docs/contracts.md section 32) on every OS.
+# Windows runs the unit subset (target parser, ssh argv, quoting, ustar, proxy, tickets); the end-to-end tests over
+# test/fixtures/fake-ssh.js need a POSIX sh and skip themselves there. Linux and macOS run everything (macOS also
+# checks that BSD tar unpacks the ustar the install writes). No real ssh to any host.
+name: teknik code --ssh
+
+on:
+  push:
+    branches: [main, 'wp/**']
+    paths: ['packages/cli/**', 'packages/local-store/**', 'packages/providers/**', 'packages/opencode-plugin/lib.js', 'test/teknik-cli-ssh.test.js', 'test/fixtures/fake-ssh.js', '.github/workflows/cli-ssh.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node --test test/teknik-cli-ssh.test.js

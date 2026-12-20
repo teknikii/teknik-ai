@@ -25,6 +25,7 @@ Run it from a checkout with `node packages/cli/bin/teknik.js`, or `npm link` in 
 | `local/index.js` | own-AI mode: `clientFor(ctx)` (below), the store, `packages/local-core` |
 | `local/opencode.js` | `teknik code` in own-AI mode: the opencode.json provider and plugin entries |
 | `local/sync.js` | own-AI sync: Teknik Cloud, WebDAV folder, push into a Core |
+| `ssh/*.js` | `teknik code --ssh` and `teknik remote install` (below): `target.js` (ssh targets), `ssh.js` (the system ssh, its options and the remote command), `proxy.js` (the local end of the tunnel), `tar.js` (a ustar writer), `install.js` (probe, install), `run.js` (both ends of a session) |
 | `commands/*.js` | one file per area |
 | `subcommands.js` | shared pieces for commands with subcommands: the backend for a feature (Core, or the own-AI store from `local/` when it offers `client(profile, env)` answering the same `/api` paths), dispatch, `--yes` confirmations, stdin text, lookups by id or name |
 
@@ -122,6 +123,62 @@ never installed or updated) are for testing and mirrors.
 `teknik-code` is `teknik code --compat`: only a leading `--continue <uuid>` is read, everything else (even `--help`)
 goes to OpenCode, exactly like the wrapper `code.sh` used to write. Plain `opencode` keeps working with the same
 config.
+
+## `teknik code --ssh` and `teknik remote` (the AI key stays here)
+
+`teknik code --ssh user@host[:/path] [--install] [--node-from-nodejs-org] [-- opencode options]` runs OpenCode on
+another computer while the AI stays on this one (docs/contracts.md section 32). Targets are `[user@]host[:port]`, an
+ssh config alias, `ssh://[user@]host[:port][/path]` or `[IPv6]`; a path after `:` starts with `/` or `~/`. Anything
+starting with `-` or holding spaces, quotes or shell characters is refused (exit 2), and the target always comes after
+`--`, so it can never become an ssh option.
+
+How a session runs:
+
+1. `ssh/install.js` probes the remote (`sh -lc`, BatchMode): `teknik remote --version --json` after its sentinel line
+   `\x1eTEKNIK VERSION 1`, then `uname -sm`, the Node version and `$HOME`. Login banners before the sentinel are
+   dropped. On a terminal a refused BatchMode login is tried once more with ssh's own prompts.
+2. No `teknik` there (or one without `protocol.tunnel`): it asks "Install teknik <version> on <host> ...?". `--install`
+   says yes; with no terminal and no flag it stops with exit 2 naming `--install`. The CLI's own files (the same set as
+   `/install/cli-manifest.json`) go over as a ustar written in Node (`ssh/tar.js`, no tar.exe needed on Windows) into
+   `~/.local/share/teknik/cli`, with the wrapper `~/.local/bin/teknik` and `source.json` `{url:null, from:"ssh"}`.
+   The remote needs Node 20+; without it, Node 22 is fetched there from nodejs.org only after a second yes or
+   `--node-from-nodejs-org`. Nothing is fetched from a Teknik server.
+3. `ssh/proxy.js` listens on `127.0.0.1:0` with a random token T (32 bytes). It checks T in constant time
+   (`Authorization: Bearer` or `x-api-key`), takes at most 25 MB in, streams answers back (SSE too) and only forwards
+   an allowlist: for a Core profile `/v1/chat/completions`, `/v1/models` and the `/api` paths the Teknik plugin uses,
+   with the real `tk_` key put on; never `/api/keys`, `/api/engines`, `/api/computers`, `PATCH /api/settings` or a
+   `pc_*` tool (403 `not_through_tunnel`). For an own-AI profile chat goes to the provider with its key (an
+   Anthropic provider is translated, as Core's upstream does) and the plugin's `/api` calls are answered from the
+   local store, so remote sessions land in this computer's own-AI history. The plugin's conversation PUT gets
+   `meta.remote` (the target as typed).
+4. A ticket `{v:1, url:"http://127.0.0.1:<P>", token:T, kind, models, from, expires_at (2 minutes)}` is written on the
+   remote under `~/.config/teknik/tunnels/<id>.json` with umask 077, then
+   `ssh -t -o ExitOnForwardFailure=yes -R 127.0.0.1:<P>:127.0.0.1:<L> -- <target> "sh -lc '... teknik code --tunnel <id> <path> -- <args>'"`
+   runs with this terminal. A busy P (exit 255, "remote port forwarding failed") gets a new P and ticket, at most 5
+   tries.
+5. On the remote, `code --tunnel` reads and deletes the ticket at once (refused when missing, expired, of another
+   version or readable by others), then runs OpenCode with `TEKNIK_CORE=<tunnel url>`, `TEKNIK_API_KEY=T` and
+   `OPENCODE_CONFIG_CONTENT` (the `teknik` provider with `apiKey: "{env:TEKNIK_API_KEY}"` and the ticket's models,
+   and the Teknik plugin with `core:<tunnel url>`). The remote user's `opencode.json` and `cli.json` are not written.
+   It prints "AI from <this computer> through ssh".
+6. When ssh exits the proxy stops, the tickets are removed (best effort) and the exit code is ssh's.
+
+The Core key, the provider key and the Core or provider address never reach the remote: not in a file, argv or the
+environment. T is useless once the tunnel closes and is limited by the allowlist.
+
+ssh is always the system `ssh` (`TEKNIK_SSH_BIN` overrides; a `.js` file there runs with this Node). It always gets
+`-o ServerAliveInterval=15 -o ServerAliveCountMax=3`; on Linux and macOS also `ControlMaster=auto`,
+`ControlPath=$TEKNIK_HOME/run/ssh/%C` (folder mode 700; left out when that path is too long for a socket) and
+`ControlPersist=60`, so you sign in once. Windows OpenSSH has no ControlMaster, so expect two sign-ins without a key or
+agent. Teknik never reads or stores ssh keys, never passes `-i` or `StrictHostKeyChecking=no`, and never edits
+`~/.ssh`. The remote must be Linux or macOS.
+
+`teknik remote install <target> [--yes] [--node-from-nodejs-org] [--json]` is step 2 on its own (`--yes` instead of
+`--install`; `--json`: `{installed, version, host, path}`). `teknik remote --version [--json]` prints the sentinel
+and `{version, protocol:{tunnel:1, rpc}, platform, arch, node, home, opencode}`; `rpc` is 1 once
+`remote/stdio.js` (`teknik remote --stdio`, the Code view's remote folders) is in the install. Tests:
+`test/teknik-cli-ssh.test.js` with `test/fixtures/fake-ssh.js` (a fake ssh that forwards `-R` locally and runs the
+remote command under a temporary HOME with a clean environment).
 
 ## `teknik update` feed
 

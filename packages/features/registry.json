@@ -1343,7 +1343,7 @@
         "terminal"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik code --ssh <target>"
       }
     },
@@ -1355,7 +1355,7 @@
         "terminal"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik remote install <target>"
       }
     },
@@ -1392,7 +1392,7 @@
         "terminal"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik remote --stdio"
       }
     },
