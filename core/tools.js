@@ -42,12 +42,14 @@ if (process.env.NODE_ENV !== 'test') { checkSearch(); setInterval(checkSearch, 5
 
 // Which tools work right now. The pc_* tools depend on the computer (contracts section 31): {node} is the one this
 // turn uses (null: none); {userId} without node means any of that user's computers; neither means no pc_* tools.
+// {userId} also scopes the image tools to the computers whose models that user may use; none means no image tools.
 function availability({ node, userId } = {}) {
   const pc = (t) => (node !== undefined ? !!(node && node.capabilities.tools.includes(t)) : userId !== undefined && userId !== null ? !!nodes.pickToolNode(t, { userId }) : false);
   return {
     web_search: searchOk, fetch_url: true, remember: true, recall: true,
-    generate_image: upstream.available('image'),
-    edit_image: upstream.available('image'),
+    // Image tools: only a computer this user may use for models (contracts section 31).
+    generate_image: upstream.available('image', userId),
+    edit_image: upstream.available('image', userId),
     ...Object.fromEntries(PC_TOOLS.map((t) => [t, pc(t)])),
   };
 }

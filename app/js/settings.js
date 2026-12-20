@@ -137,6 +137,7 @@ export class Settings {
       el('h3', { text: 'Permissions' }),
       el('p', { class: 'lead', text: 'In Hands-on mode Teknik can use your computer through Teknik Core on it. Reading files never asks. Running commands and writing files ask first unless you turn on auto-approve.' }),
       this.local ? null : await this.defaultComputerRow(s),
+      this.local ? null : this.shareModelsRow(s),
       row('pc_shell', 'Run commands', 'Shell commands in your Teknik workspace folder, on every computer.'),
       row('pc_write_file', 'Write files', 'Create or overwrite files in your Teknik workspace folder, on every computer.'),
       ...perRows,
@@ -149,6 +150,7 @@ export class Settings {
   // another one in its banner. Not shown when the list is not available (another user, an older Core).
   async defaultComputerRow(s) {
     const r = await api.get('/api/computers').catch(() => null);
+    this.ownsComputers = !!(r && Array.isArray(r.data));
     if (!r || !Array.isArray(r.data)) return null;
     const sel = el('select', { id: 'set-default-computer', 'aria-label': 'Default computer for Hands-on' },
       el('option', { value: '', text: r.data.length > 1 ? 'None: ask in each chat' : 'None' }),
@@ -161,6 +163,19 @@ export class Settings {
     });
     return el('label', { class: 'field' }, el('span', { text: 'Default computer for Hands-on' }), sel,
       el('span', { class: 'hint', text: r.data.length ? 'Each chat can pick another one in its Hands-on banner. Hands-on never switches to another computer by itself.' : 'No computer is joined to this Core yet.' }));
+  }
+
+  // Model serving (contracts section 31): the owner's computers serve their models to every user of this Core unless
+  // the owner turns this off. Owner only (shown when /api/computers answered); other users' computers serve only them.
+  shareModelsRow(s) {
+    if (!this.ownsComputers) return null;
+    return el('div', { class: 'row' },
+      el('div', { class: 'row-main' }, el('b', { text: 'Share my computers\' models' }),
+        el('small', { text: 'Everyone who uses this Core can chat with the models on your computers. Computers that other people join serve only them.' })),
+      toggle(s.share_computer_models !== false, async (on, input) => {
+        try { await this.save({ share_computer_models: on }); s.share_computer_models = on; this.toast(on ? 'Everyone on this Core can use your computers\' models' : 'Only you can use your computers\' models'); }
+        catch (e) { input.checked = !on; this.toast(e.message, 'error'); }
+      }, 'Share my computers\' models'));
   }
 
   async panel_memory() {

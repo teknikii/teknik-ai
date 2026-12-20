@@ -140,7 +140,7 @@ function register(router) {
       models: models.map((m) => ({ id: m.id, label: m.label, role: m.role, deprecated: m.deprecated, available: m.available, description: m.description, provider: m.provider, via: m.via, group: m.owned_by })),
       default_model: config.models.default,
       features: {
-        voice_in: upstream.available('whisper'), voice_out: upstream.available('tts'), images: upstream.available('image'),
+        voice_in: upstream.available('whisper', req.user.userId), voice_out: upstream.available('tts', req.user.userId), images: upstream.available('image', req.user.userId),
         pc_tools: t.pc_shell, web_search: t.web_search,
       },
     });

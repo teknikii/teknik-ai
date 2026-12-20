@@ -30,20 +30,24 @@ let running = null;
 
 const err = (status, message, type) => Object.assign(new Error(message), { status, type });
 
-function imageEngine() {
-  return nodes.list().find((n) => (n.models || []).includes('image')) || null;
+// The computers this user may use for models (contracts section 31: their own, plus the owner's while shared) and
+// the one among them with an image model. Never another user's computer.
+async function imageEngine(userId) {
+  const usable = await upstream.usableNodes(userId);
+  return { usable, node: nodes.pickNode('image', usable) };
 }
 
 // What the Engine's image model is, for the page's defaults. Never throws.
 async function info(userId) {
-  const n = imageEngine();
+  const { usable, node: n } = await imageEngine(userId);
   const out = { available: false, engine: null, model: null, family: 'unknown', defaults: FAMILY_DEFAULTS.unknown, edit: false, exact_settings: false };
-  if (!n) return { ...out, reason: nodes.list().length ? 'no_image_model' : 'engine_offline' };
-  out.available = upstream.available('image');
+  if (!n) return { ...out, reason: usable.length ? 'no_image_model' : 'engine_offline' };
+  out.available = upstream.available('image', userId);
   out.engine = n.name;
   const ops = (n.capabilities && n.capabilities.admin_ops) || [];
   if (ops.includes('image.info')) {
-    const r = await nodes.admin(nodes.byName(n.name), 'image.info', {}, 10).catch(() => null);
+    // n is one of this user's usable computers, so ask that computer itself (byName would scope to own computers only).
+    const r = await nodes.admin(n, 'image.info', {}, 10).catch(() => null);
     if (r && r.ok && r.result) {
       out.model = r.result.file || null;
       out.family = FAMILY_DEFAULTS[r.result.family] ? r.result.family : 'unknown';
@@ -112,9 +116,10 @@ async function create(user, mode, body) {
   }
   const u = await files.usage(user.userId);
   if (u.used >= u.quota) throw err(413, 'Your storage is full. Delete some images or files, or ask the owner to raise your quota.', 'quota_exceeded');
-  if (!imageEngine()) {
-    throw err(503, nodes.list().length ? 'Your computer has no image model. Re-run the Teknik Core installer and choose Images.' : 'Your computer is offline. Start it (and Teknik Core on it) and try again.',
-      nodes.list().length ? 'model_not_available' : 'backend_offline');
+  const eng = await imageEngine(user.userId);
+  if (!eng.node) {
+    throw err(503, eng.usable.length ? 'Your computer has no image model. Re-run the Teknik Core installer and choose Images.' : 'Your computer is offline. Start it (and Teknik Core on it) and try again.',
+      eng.usable.length ? 'model_not_available' : 'backend_offline');
   }
   const job = { id: crypto.randomUUID(), userId: user.userId, params, source, status: 'queued', queued_at: new Date().toISOString(), images: [], ac: new AbortController() };
   jobs.set(job.id, job);
