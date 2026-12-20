@@ -1,7 +1,7 @@
 'use strict';
 // A small Model Context Protocol client (JSON-RPC 2.0). Two transports:
 //   HttpTransport:  Streamable HTTP (POST JSON-RPC, reply as JSON or as an SSE stream, Mcp-Session-Id).
-//   NodeStdioTransport: a stdio server started on the owner's computer by its Teknik Engine (never on the cloud server).
+//   NodeStdioTransport: a stdio server started on its user's own computer by Teknik Core there (never on the cloud server).
 // Both expose send(msg) and deliver every incoming JSON-RPC message to onMessage.
 const crypto = require('crypto');
 const nodes = require('../nodes');
@@ -84,13 +84,14 @@ class HttpTransport {
 }
 
 class NodeStdioTransport {
-  constructor({ command, args = [], env = {} }) {
-    this.spec = { command, args, env }; this.onMessage = () => {}; this.onClose = () => {};
+  constructor({ command, args = [], env = {}, userId = null }) {
+    // userId: the server's user; it starts only on that user's own computer.
+    this.spec = { command, args, env }; this.userId = userId; this.onMessage = () => {}; this.onClose = () => {};
     this.closed = false; this.handle = null; this.node = null;
   }
 
   async start() {
-    const node = nodes.pickMcpNode();
+    const node = nodes.pickMcpNode(this.userId);
     if (!node) throw new McpError('This MCP server runs on your computer through Teknik Core, and that computer is offline.');
     this.node = node;
     const sid = crypto.randomUUID();

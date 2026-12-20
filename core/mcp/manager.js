@@ -142,7 +142,7 @@ function transportFor(row) {
     return new HttpTransport({ url: row.url, headers });
   }
   const env = row.env_enc ? JSON.parse(secrets.decrypt(row.env_enc)) : {};
-  return new NodeStdioTransport({ command: row.command, args: row.args || [], env });
+  return new NodeStdioTransport({ command: row.command, args: row.args || [], env, userId: row.user_id });
 }
 
 async function session(row) {

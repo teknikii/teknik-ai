@@ -23,7 +23,7 @@ function cleanSchema(s) {
 async function forUser(userId) {
   const out = [];
   const servers = await db.query('SELECT * FROM mcp_servers WHERE user_id = $1 AND enabled', [userId]);
-  const pcOnline = !!nodes.pickMcpNode();
+  const pcOnline = !!nodes.pickMcpNode(userId); // only this user's own computers
   for (const row of servers.rows) {
     if (row.transport === 'stdio' && !pcOnline) continue;
     let r = row;

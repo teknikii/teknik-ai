@@ -208,8 +208,11 @@ function tool(node, name, args, timeoutS = 120) {
 // ---- stdio MCP servers on a node (Phase 4) ----
 const mcpListeners = new Map(); // session id -> fn(frame)
 
-function pickMcpNode() {
-  for (const n of nodes.values()) if (n.capabilities.mcp) return n;
+// A computer of this user that can run stdio MCP servers. Only ever that user's own computers: no userId (or a user
+// with none) means null, never another user's computer (contracts section 31).
+function pickMcpNode(userId) {
+  if (userId === undefined || userId === null) return null;
+  for (const n of forUser(userId)) if (n.capabilities.mcp) return n;
   return null;
 }
 
@@ -233,13 +236,14 @@ function admin(node, op, args, timeoutS = 60) {
     send(node, { t: 'engine_admin', id, op, args: args || {} });
   });
 }
-const byName = (name) => [...nodes.values()].find((n) => n.name === name) || null;
+// A connected computer by name; with {userId}, only among that user's computers (/api/engines).
+const byName = (name, { userId } = {}) => forUser(userId).find((n) => n.name === name) || null;
 
 // ---- which computer Hands-on uses (contracts section 31) ----
 const COMPUTER_NAME = /^[\w.@-]{1,80}$/;
 const hasTools = (n) => !!(n && n.capabilities && n.capabilities.tools && n.capabilities.tools.length);
-// The connected computers of one user. userId undefined means every computer (the model routing and the owner's
-// /api/engines); null or a user without computers means none.
+// The connected computers of one user. userId undefined means every computer (only the model routing and the
+// image info lookups); null or a user without computers means none.
 function forUser(userId) {
   const all = [...nodes.values()];
   if (userId === undefined) return all;
