@@ -4,7 +4,7 @@ const db = require('./db');
 // word for word (0 = all of them); summarize = older ones are replaced by a rolling summary made by the Quick
 // model (off: they are left out). Tool approvals are always sent word for word.
 const HISTORY_DEFAULTS = { recent: 0, summarize: false };
-const DEFAULTS = { instructions: '', auto_approve: [], default_model: 'main', aliases: {}, history: HISTORY_DEFAULTS, default_computer: null };
+const DEFAULTS = { instructions: '', auto_approve: [], default_model: 'main', aliases: {}, history: HISTORY_DEFAULTS, default_computer: null, share_computer_models: true };
 // Old role ids saved before the 2026-12 rename read as the new ones.
 const OLD_ROLE = { teknik: 'main', 'teknik-code': 'coder', 'teknik-fast': 'quick' };
 const APPROVABLE = ['pc_shell', 'pc_write_file'];
@@ -23,7 +23,22 @@ function autoApproved(s, tool, computer) {
   return list.includes(tool) || (!!computer && list.includes(`${tool}@${computer}`));
 }
 
+// share_computer_models (owner only, contracts section 31): while true, the computers of the Core's owner
+// (TEKNIK_OWNER) serve their models to every user of this Core. Kept here so model routing can read it at once:
+// {ownerId, share}, read on first use and updated by patch(). Not read yet: null (routing then shares nothing).
+const ownerName = () => process.env.TEKNIK_OWNER || 'owner';
+let sharing = null;
+async function modelSharing() {
+  if (sharing && sharing.ownerId !== null) return sharing;
+  const r = await db.query('SELECT id, settings FROM users WHERE name = $1', [ownerName()]);
+  const row = r.rows[0];
+  sharing = { ownerId: row ? String(row.id) : null, share: !(row && row.settings && row.settings.share_computer_models === false) };
+  return sharing;
+}
+const modelSharingNow = () => sharing;
+
 async function get(userId) {
+  if (!sharing) await modelSharing().catch(() => {});
   const r = await db.query('SELECT settings FROM users WHERE id = $1', [userId]);
   const out = { ...DEFAULTS, ...(r.rows[0] ? r.rows[0].settings : {}) };
   out.history = { ...HISTORY_DEFAULTS, ...(out.history || {}) };
@@ -46,6 +61,14 @@ async function patch(userId, body) {
     const v = body.default_computer;
     if (v !== null && (typeof v !== 'string' || !COMPUTER_NAME.test(v))) throw Object.assign(new Error('default_computer is a computer name (letters, numbers, . _ @ -, up to 80) or null'), { status: 400, type: 'invalid_request' });
     next.default_computer = v; // a computer that is not connected now is fine: it may be offline
+  }
+  let shareChanged = false;
+  if ('share_computer_models' in body) {
+    if (typeof body.share_computer_models !== 'boolean') throw Object.assign(new Error('share_computer_models is true or false'), { status: 400, type: 'invalid_request' });
+    const u = await db.query('SELECT name FROM users WHERE id = $1', [userId]);
+    if (!u.rows[0] || u.rows[0].name !== ownerName()) throw Object.assign(new Error('only the owner can share their computers\' models'), { status: 403, type: 'forbidden' });
+    next.share_computer_models = body.share_computer_models;
+    shareChanged = true;
   }
   if (typeof body.default_model === 'string' && body.default_model) next.default_model = (OLD_ROLE[body.default_model] || body.default_model).slice(0, 100);
   if (body.history && typeof body.history === 'object') {
@@ -77,7 +100,8 @@ async function patch(userId, body) {
     next.aliases = aliases;
   }
   await db.query('UPDATE users SET settings = $2 WHERE id = $1', [userId, next]);
+  if (shareChanged) sharing = { ownerId: String(userId), share: next.share_computer_models };
   return next;
 }
 
-module.exports = { get, patch, DEFAULTS, HISTORY_DEFAULTS, APPROVABLE, COMPUTER_NAME, approvable, autoApproved };
+module.exports = { get, patch, modelSharing, modelSharingNow, DEFAULTS, HISTORY_DEFAULTS, APPROVABLE, COMPUTER_NAME, approvable, autoApproved };

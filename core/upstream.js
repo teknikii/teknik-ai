@@ -1,6 +1,6 @@
 'use strict';
 // Turns a model name into "where to send this" and sends it.
-// Order: connected Engines (nodes) first, then the user's own providers (BYO AI), then direct backends.
+// Order: connected Engines (nodes) this user may use first (modelNodes, contracts section 31), then the user's own providers (BYO AI), then direct backends.
 //   - Role aliases (main, coder, quick; old names teknik, teknik-code, teknik-fast) go to the Engine model they name when one serves it;
 //     otherwise to the provider:model mapped in settings.aliases; otherwise to the first enabled provider.
 //   - "<provider-slug>:<model>" goes to that provider.
@@ -36,15 +36,30 @@ function roleKeys(role) {
   return [role, ...Object.keys(a).filter((k) => k !== role && (a[k].role || k) === role)];
 }
 
-// Is a node or direct backend able to serve this (already resolved) target model? (no providers)
-function available(target) {
-  return !!nodes.pickNode(target) || direct.some((b) => b.models.includes(target));
+// Model serving (contracts section 31): the connected computers whose models this user may use. Their own computers,
+// plus the Core owner's while the owner shares them (settings.share_computer_models, default on). Another user's
+// computer never serves them, and its name never shows. sharing = settings.modelSharing(); null shares nothing.
+function modelNodes(userId, sharing) {
+  if (userId === undefined || userId === null) return [];
+  const mine = nodes.forUser(userId);
+  if (!sharing || !sharing.share || sharing.ownerId === null || String(sharing.ownerId) === String(userId)) return mine;
+  return [...mine, ...nodes.forUser(sharing.ownerId)];
+}
+async function usableNodes(userId) {
+  if (userId === undefined || userId === null) return [];
+  return modelNodes(userId, await settings.modelSharing().catch(() => null));
+}
+
+// Is a computer of this user or a direct backend able to serve this (already resolved) target model? (no providers)
+// Synchronous: uses the sharing setting as last read (settings.get and route read it).
+function available(target, userId) {
+  return !!nodes.pickNode(target, modelNodes(userId, settings.modelSharingNow())) || direct.some((b) => b.models.includes(target));
 }
 
 // Where would `model` go for this user? Returns {kind:'node'|'direct'|'provider', ...} or null.
 async function route(model, userId) {
   const { requested, target, isAlias, role } = resolveModel(model);
-  const node = nodes.pickNode(target);
+  const node = nodes.pickNode(target, await usableNodes(userId));
   if (node) return { kind: 'node', node, requested, target };
   if (userId) {
     if (isAlias) {
@@ -82,7 +97,7 @@ async function listModels(userId) {
     out.push({ id, object: 'model', created, owned_by: 'teknik', description: a.description, label: a.label, role: a.role || id, deprecated: !!a.deprecated || undefined, available: !!r.kind, via: r.kind === 'provider' ? r.provider.name : r.kind === 'node' ? r.node.name : undefined });
   }
   const raw = new Set();
-  for (const n of nodes.list()) n.models.forEach((x) => raw.add(x));
+  for (const n of await usableNodes(userId)) n.models.forEach((x) => raw.add(x)); // never another user's computer
   for (const b of direct) b.models.forEach((x) => raw.add(x));
   // Engine-internal names that a role already covers (e.g. 'fast' = Quick) and service models stay out of the list.
   const roleTargets = new Set(Object.values(config.models.aliases).map((a) => a.target));
@@ -98,8 +113,9 @@ async function listModels(userId) {
   return out;
 }
 
-function offlineError(requested, target) {
-  const anyNode = nodes.list().length > 0;
+// Only the computers this user may use count; the message never names a computer.
+async function offlineError(requested, target, userId) {
+  const anyNode = (await usableNodes(userId)).length > 0;
   const err = new Error(anyNode
     ? `No connected computer or provider serves the model "${target}" (asked for "${requested}").`
     : 'No model is available: no computer with models is online and no AI provider is set up (Settings, Providers).');
@@ -165,7 +181,7 @@ async function send(path, body, signal, ctx = {}) {
     const what = { image: 'makes pictures', whisper: 'turns speech into text', tts: 'reads text aloud' }[r.target];
     throw Object.assign(new Error(`"${r.target}" ${what}; it can't chat. Pick Main (or Coder/Quick) and just ask: Main uses the ${r.target} model for you.`), { status: 400, type: 'not_a_chat_model' });
   }
-  if (!r.kind) throw offlineError(r.requested, r.target);
+  if (!r.kind) throw await offlineError(r.requested, r.target, ctx.userId);
   if (r.kind === 'provider' && r.provider.kind === 'anthropic') {
     const res = await viaAnthropic(r.provider, path, r.target, { ...body, model: r.target }, signal);
     return { ...res, via: r.provider.name, requested: r.requested, target: r.target };
@@ -177,7 +193,7 @@ async function send(path, body, signal, ctx = {}) {
 // for nodes it names the local model, for providers the caller should pass a JSON body via send().
 async function sendRaw(path, model, payload, contentType, signal, ctx = {}) {
   const r = await route(model, ctx.userId);
-  if (!r.kind) throw offlineError(r.requested, r.target);
+  if (!r.kind) throw await offlineError(r.requested, r.target, ctx.userId);
   if (r.kind === 'provider' && r.provider.kind === 'anthropic') throw Object.assign(new Error(`${r.provider.name} (Anthropic) cannot serve ${path}.`), { status: 400, type: 'invalid_request' });
   return dispatch(r, path, payload, contentType, signal);
 }
@@ -196,4 +212,4 @@ async function dispatch(r, path, payload, contentType, signal) {
   return { status: res.status, headers: Object.fromEntries(res.headers), body: res.body, via: b.name, requested: r.requested, target: r.target };
 }
 
-module.exports = { resolveModel, route, listModels, send, sendRaw, available };
+module.exports = { resolveModel, route, listModels, send, sendRaw, available, modelNodes, usableNodes };

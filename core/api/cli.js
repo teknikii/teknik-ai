@@ -166,7 +166,7 @@ async function runTool(req, res, { name }) {
     if (tools.PC_TOOLS.includes(name) || tools.NEEDS_APPROVAL.has(name)) return error(res, 403, `${name} cannot be run directly: it acts on a computer and needs approval in a conversation`, 'forbidden');
     return error(res, 404, `unknown tool ${name}`, 'not_found');
   }
-  if (!tools.availability()[name]) return error(res, 503, `${name} is not available right now`, 'tool_unavailable');
+  if (!tools.availability({ userId: req.user.userId })[name]) return error(res, 503, `${name} is not available right now`, 'tool_unavailable');
   const b = await readJson(req);
   const args = b.args && typeof b.args === 'object' && !Array.isArray(b.args) ? b.args : {};
   const r = await tools.run(name, args, { userId: req.user.userId, signal: clientGone(req, res) });

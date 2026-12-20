@@ -197,7 +197,7 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
   // The computer Hands-on uses, chosen once per turn (contracts section 31): pc_* tools are offered only for it.
   const target = nodes.resolveTarget({ userId: user.userId, conv, settings: s });
   const computerOf = (name, extra) => (!extra && tools.PC_TOOLS.includes(name) ? target.name : null);
-  const toolSchema = [...tools.schemaFor(enabled, { node: target.node }), ...dyn.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))];
+  const toolSchema = [...tools.schemaFor(enabled, { node: target.node, userId: user.userId }), ...dyn.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))];
   const messages = await buildMessages(user, conv, { target });
   const toolEvents = [];
   let started = false; let last = null; let totalUsage = null;

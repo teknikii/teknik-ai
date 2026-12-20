@@ -1302,6 +1302,15 @@ before) or `<tool>@<computer>` with the tool one of those two and the name match
 (`APPROVABLE` in `core/settings.js`). A call on computer C is auto-approved when the list has `<tool>` or `<tool>@C`.
 "Always" from an approval stores `<tool>@<computer>`.
 
+**Model serving** (WP-R1c). Which computers' models a user may chat with (`upstream.modelNodes`): their own computers,
+plus the computers of the Core owner (`TEKNIK_OWNER`) while the owner's `settings.share_computer_models` is true (the
+default; boolean, only the owner may change it: others get 403 `forbidden`; the app's Settings, Permissions, "Share my
+computers' models"). A computer owned by any other user serves only that user. `upstream.route`, `available`,
+`listModels`, `send` and `sendRaw` take the user id (chat, Hands-on, Crew, schedules, `/v1/*`, voice, images); without
+one no computer serves. `/v1/models` and `/api/status` list only those computers' raw models, `via` names only such a
+computer, and the "no computer serves this model" errors count only them. The Image Studio (`images.info`, jobs) and
+the image tools use the same set. The public `/health` `nodes_online` stays a plain count.
+
 **API** (`core/api/computers.js`; owner only: other users get 403 `forbidden`, like `/api/engines`).
 
 | Method | Path | Scope | Body | Result |

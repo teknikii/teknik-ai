@@ -242,8 +242,8 @@ const byName = (name, { userId } = {}) => forUser(userId).find((n) => n.name ===
 // ---- which computer Hands-on uses (contracts section 31) ----
 const COMPUTER_NAME = /^[\w.@-]{1,80}$/;
 const hasTools = (n) => !!(n && n.capabilities && n.capabilities.tools && n.capabilities.tools.length);
-// The connected computers of one user. userId undefined means every computer (only the model routing and the
-// image info lookups); null or a user without computers means none.
+// The connected computers of one user. userId undefined means every computer (the public /health count); null or a
+// user without computers means none. Which computers serve a user's models: upstream.modelNodes.
 function forUser(userId) {
   const all = [...nodes.values()];
   if (userId === undefined) return all;
@@ -288,10 +288,11 @@ function list({ userId } = {}) {
   }));
 }
 
-// Pick the least busy node that serves this model.
-function pickNode(model) {
+// Pick the least busy node that serves this model, among `candidates`: the computers this user may use
+// (upstream.modelNodes, contracts section 31). No candidates means none.
+function pickNode(model, candidates = []) {
   let best = null;
-  for (const n of nodes.values()) {
+  for (const n of candidates) {
     if (!n.models.includes(model)) continue;
     if (!best || n.inflight.size < best.inflight.size) best = n;
   }
