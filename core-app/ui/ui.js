@@ -419,6 +419,14 @@
           return el('label', { class: 'toggle' }, box, 'Open Teknik Core when I sign in to this computer');
         })() : null,
         el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Model runtime build' }), backend)),
+      el('div', { style: 'height:14px' }),
+      (() => {
+        const autoUpd = !st.updates || st.updates.auto !== false;
+        return el('div', { class: 'card', 'data-section': 'updates' }, el('h3', { text: 'Updates' }),
+          el('p', { class: 'muted small', text: 'Teknik Core only checks for a new version. It always asks before downloading or installing anything.' }),
+          el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: autoUpd, onchange: act(() => api('POST', '/settings', { updates: { auto: !autoUpd } }), 'Saved') }), 'Check for updates automatically'),
+          tauri ? el('button', { class: 'btn', onclick: () => tauri.invoke('check_updates').catch((e) => toast(String(e), true)) }, 'Check for updates') : null);
+      })(),
       el('h2', { text: 'Advanced: model tuning' }), el('p', { class: 'muted small', text: 'Leave empty for automatic. Lower the expert layers number for speed if you have spare GPU memory; raise it if a model runs out of GPU memory.' }),
       el('div', { class: 'grid' }, tuneRows.length ? tuneRows : el('p', { class: 'muted', text: 'Download a model first.' }))];
   }

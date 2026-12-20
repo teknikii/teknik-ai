@@ -4,7 +4,7 @@ import { el, toast } from './ui.js';
 
 const KEY = 'teknik.code.settings';
 const DEFAULTS = {
-  ai: { mode: 'own', preset: 'ollama', kind: 'openai', baseUrl: 'http://localhost:11434/v1', apiKey: '', model: '', coreUrl: 'https://ai.teknik.sh', coreKey: '', coreModel: 'coder' },
+  ai: { mode: 'own', preset: 'ollama', kind: 'openai', baseUrl: 'http://localhost:11434/v1', apiKey: '', model: '', coreUrl: '', coreKey: '', coreModel: 'coder' },
   editor: { fontSize: 14, wrap: false, theme: 'system', tabSize: 2, insertSpaces: true, fontFamily: '', autosave: 'off' },
   lsp: true, servers: {}, recent: [],
 };
@@ -22,7 +22,7 @@ export function providerFrom(ai) {
 }
 export const aiConfigured = (ai) => (ai.mode === 'core' ? !!(ai.coreUrl && ai.coreKey) : !!((ai.baseUrl) && ai.model));
 
-export function openSettings({ settings, onSave }) {
+export function openSettings({ settings, onSave, adapter = null }) {
   const s = structuredClone(settings);
   const field = (label, input, hint) => el('label', { class: 'field' }, el('span', { class: 'field-label', text: label }), input, hint ? el('span', { class: 'field-hint', text: hint }) : null);
   const modeOwn = el('button', { type: 'button', class: 'seg', 'aria-pressed': String(s.ai.mode !== 'core'), text: 'Your own AI' });
@@ -34,7 +34,7 @@ export function openSettings({ settings, onSave }) {
   const modelList = el('datalist', { id: 'model-list' });
   const loadBtn = el('button', { type: 'button', class: 'btn', text: 'Load models' });
   const help = el('p', { class: 'field-hint' });
-  const coreUrl = el('input', { name: 'coreUrl', type: 'url', value: s.ai.coreUrl, spellcheck: 'false' });
+  const coreUrl = el('input', { name: 'coreUrl', type: 'url', value: s.ai.coreUrl, placeholder: 'https://core.example.com', spellcheck: 'false' });
   const coreKey = el('input', { name: 'coreKey', type: 'password', value: s.ai.coreKey, placeholder: 'tk_...', autocomplete: 'off' });
   const coreModel = el('input', { name: 'coreModel', type: 'text', value: s.ai.coreModel, spellcheck: 'false' });
   const ownBox = el('div', { class: 'stack' }, field('Provider', preset), field('Address (base URL)', baseUrl), field('API key', apiKey, 'Stored on this computer only and sent only to this provider.'), field('Model', el('div', { class: 'row' }, model, loadBtn)), modelList, help);
@@ -64,8 +64,18 @@ export function openSettings({ settings, onSave }) {
   const fontFamily = el('input', { name: 'fontFamily', type: 'text', value: s.editor.fontFamily || '', placeholder: 'Default (system monospace)', spellcheck: 'false' });
   const autosave = el('select', { name: 'autosave' }, ...[['off', 'Off'], ['delay', 'After a short pause'], ['focus', 'When the window loses focus']].map(([v, t]) => el('option', { value: v, text: t, selected: (s.editor.autosave || 'off') === v })));
 
+  // Updates (desktop app only): the setting lives on the native side, read before every automatic check.
+  const canUpdate = !!(adapter && typeof adapter.getAutoUpdates === 'function');
+  const autoUpdates = el('input', { type: 'checkbox', name: 'autoUpdates', checked: true });
+  if (canUpdate) adapter.getAutoUpdates().then((on) => { autoUpdates.checked = on !== false; }).catch(() => {});
+  const updatesSection = canUpdate ? el('section', {}, el('h4', { text: 'Updates' }),
+    el('label', { class: 'check' }, autoUpdates, 'Check for updates automatically'),
+    el('p', { class: 'field-hint', text: 'Teknik Code only checks for a new version. It always asks before installing anything.' }),
+    typeof adapter.checkUpdates === 'function' ? el('button', { type: 'button', class: 'btn', text: 'Check for updates', onclick: () => adapter.checkUpdates() }) : null) : null;
+
   const close = () => overlay.remove();
   const save = el('button', { class: 'btn primary', text: 'Save', onclick: () => {
+    if (canUpdate) adapter.setAutoUpdates(autoUpdates.checked).catch((e) => toast(`Could not save the update setting: ${e.message || e}`, 'bad'));
     s.ai.preset = preset.value; s.ai.baseUrl = baseUrl.value.trim(); s.ai.apiKey = apiKey.value.trim(); s.ai.model = model.value.trim();
     s.ai.coreUrl = coreUrl.value.trim(); s.ai.coreKey = coreKey.value.trim(); s.ai.coreModel = coreModel.value.trim() || 'coder';
     s.editor.fontSize = Math.min(28, Math.max(10, Number(fontSize.value) || 14)); s.editor.wrap = wrap.checked; s.editor.theme = theme.value; s.lsp = lsp.checked;
@@ -82,6 +92,7 @@ export function openSettings({ settings, onSave }) {
         el('label', { class: 'check' }, wrap, 'Wrap long lines')),
       el('section', {}, el('h4', { text: 'Language servers' }), el('label', { class: 'check' }, lsp, 'Start language servers for go to definition, rename and errors'),
         el('p', { class: 'field-hint', text: 'Uses servers already installed on this computer: typescript-language-server, rust-analyzer, pyright-langserver, gopls, clangd.' })),
+      updatesSection,
       el('div', { class: 'dlg-actions' }, el('button', { class: 'btn', text: 'Cancel', onclick: close }), save)));
   overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
   document.body.append(overlay);

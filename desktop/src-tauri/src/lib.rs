@@ -6,7 +6,7 @@ use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(desktop)]
 use tauri::{
-    menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder},
+    menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
     Manager,
 };
 
@@ -51,6 +51,9 @@ pub fn run() {
             {
                 let change = MenuItemBuilder::with_id("change-server", "Change server...").build(app)?;
                 let updates = MenuItemBuilder::with_id("check-updates", "Check for updates...").build(app)?;
+                let auto_updates = CheckMenuItemBuilder::with_id("auto-updates", "Check for updates automatically")
+                    .checked(prefs::auto_check(app.handle()))
+                    .build(app)?;
                 let reload = MenuItemBuilder::with_id("reload", "Reload")
                     .accelerator("CmdOrCtrl+R")
                     .build(app)?;
@@ -58,6 +61,7 @@ pub fn run() {
                     .item(&change)
                     .item(&reload)
                     .item(&updates)
+                    .item(&auto_updates)
                     .separator()
                     .quit()
                     .build()?;
@@ -73,16 +77,24 @@ pub fn run() {
                 let menu = MenuBuilder::new(app).items(&[&teknik, &edit]).build()?;
                 app.set_menu(menu)?;
 
-                // Check for updates shortly after start, then once a day.
+                // Check for updates shortly after start, then once a day, unless the user turned automatic
+                // checks off (Teknik menu). The setting is read before every check.
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(20)).await;
                     loop {
-                        updates::check(&handle, false).await;
+                        if prefs::auto_check(&handle) {
+                            updates::check(&handle, false).await;
+                        }
                         tokio::time::sleep(std::time::Duration::from_secs(24 * 60 * 60)).await;
                     }
                 });
-                app.on_menu_event(|app, event| {
+                app.on_menu_event(move |app, event| {
+                    if event.id().as_ref() == "auto-updates" {
+                        let on = auto_updates.is_checked().unwrap_or(true);
+                        let _ = prefs::set_auto_check(app, on);
+                        return;
+                    }
                     if event.id().as_ref() == "check-updates" {
                         let handle = app.clone();
                         tauri::async_runtime::spawn(async move { updates::check(&handle, true).await });
@@ -108,7 +120,54 @@ pub fn run() {
         .expect("error while running Teknik");
 }
 
-/// Desktop auto-update from https://github.com/teknikii/teknik-ai/releases/latest/download/latest.json.
+#[cfg(desktop)]
+/// Update settings in <app config folder>/updates.json: {"auto": true|false, "url": "<feed>"}.
+/// "auto" off stops the automatic checks (the manual check always works); "url" (or the TEKNIK_UPDATE_URL
+/// environment variable) replaces the feed in tauri.conf.json, so a fork or a self-builder can use their own.
+mod prefs {
+    use std::path::PathBuf;
+    use tauri::{AppHandle, Manager, Runtime};
+
+    fn file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+        app.path().app_config_dir().ok().map(|d| d.join("updates.json"))
+    }
+
+    fn read<R: Runtime>(app: &AppHandle<R>) -> serde_json::Value {
+        file(app)
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .filter(|v| v.is_object())
+            .unwrap_or_else(|| serde_json::json!({}))
+    }
+
+    /// Automatic checks are on unless the user turned them off.
+    pub fn auto_check<R: Runtime>(app: &AppHandle<R>) -> bool {
+        read(app).get("auto").and_then(|v| v.as_bool()).unwrap_or(true)
+    }
+
+    pub fn set_auto_check<R: Runtime>(app: &AppHandle<R>, on: bool) -> Result<(), String> {
+        let mut v = read(app);
+        v["auto"] = serde_json::Value::Bool(on);
+        let f = file(app).ok_or_else(|| "no settings folder".to_string())?;
+        if let Some(dir) = f.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&f, serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string())
+    }
+
+    /// The update feed: TEKNIK_UPDATE_URL, else "url" in updates.json, else None (the feed in tauri.conf.json).
+    pub fn feed_url<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Url> {
+        std::env::var("TEKNIK_UPDATE_URL")
+            .ok()
+            .or_else(|| read(app).get("url").and_then(|v| v.as_str()).map(|s| s.to_string()))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .and_then(|s| s.parse::<tauri::Url>().ok())
+    }
+}
+
+/// Desktop updates from the feed in tauri.conf.json (the project's releases/latest/download/latest.json), or the
+/// feed in prefs.
 /// Updates are signed with the Teknik updater key (public key in tauri.conf.json); the user is
 /// always asked before anything is downloaded or installed.
 #[cfg(desktop)]
@@ -136,7 +195,11 @@ mod updates {
 
     /// `manual`: the user picked "Check for updates...", so also report "up to date" and errors.
     pub async fn check<R: Runtime>(app: &AppHandle<R>, manual: bool) {
-        let update = match app.updater() {
+        let updater = match super::prefs::feed_url(app) {
+            Some(url) => app.updater_builder().endpoints(vec![url]).and_then(|b| b.build()),
+            None => app.updater(),
+        };
+        let update = match updater {
             Ok(u) => u.check().await,
             Err(e) => Err(e),
         };

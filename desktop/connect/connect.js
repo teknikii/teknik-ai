@@ -1,8 +1,8 @@
-// Native start page: remembers the Teknik Core address and opens that core's web app.
+// Native start page: remembers the Teknik Core address and opens that core's web app. No address is filled in:
+// the user types their own Core, or one someone gave them access to.
 (function () {
   'use strict';
   var KEY = 'teknik.coreUrl';
-  var DEFAULT = 'https://ai.teknik.sh';
   var form = document.getElementById('form');
   var input = document.getElementById('url');
   var btn = document.getElementById('go');
@@ -63,7 +63,7 @@
   var changing = /[?&]change=1/.test(location.search);
   var last = saved();
   if (last === 'local' && !changing) { window.location.replace('index.html'); return; }
-  input.value = (last && last !== 'local') ? last : DEFAULT;
+  input.value = (last && last !== 'local') ? last : '';
   if (last && last !== 'local' && !changing) open(last);
   else input.focus();
 })();

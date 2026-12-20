@@ -64,7 +64,7 @@ function applyEditorPrefs() {
 }
 
 function showSettings() {
-  openSettings({ settings, onSave: (s) => {
+  openSettings({ settings, adapter, onSave: (s) => {
     const lspChanged = s.lsp !== settings.lsp;
     settings = s; applyTheme(); editor.setFontSize(s.editor.fontSize); applyEditorPrefs(); ai.refresh(); updateStatus();
     if (lspChanged) lsp.stopAll();

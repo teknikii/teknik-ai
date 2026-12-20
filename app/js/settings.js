@@ -10,7 +10,8 @@ import { auditPanel } from './audit.js';
 import { enginesPanel } from './engines.js';
 import { cloudPanel, backupsPanel } from './cloud-panel.js';
 
-const ORIGIN = location.origin.includes('localhost') || location.origin.includes('127.0.0.1') ? 'https://ai.teknik.sh' : location.origin;
+// This Core's own address, as the browser sees it (install commands and API base URLs use it).
+const ORIGIN = location.origin;
 
 function cmdBox(text) {
   const b = el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Copy command', title: 'Copy', html: ICONS.copy });

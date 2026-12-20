@@ -14,6 +14,8 @@ export function createTauriAdapter() {
     },
     async defaultFolder() { return null; },
     checkUpdates: () => invoke('check_updates'),
+    getAutoUpdates: () => invoke('get_auto_updates'),
+    setAutoUpdates: (enabled) => invoke('set_auto_updates', { enabled }),
     listDir: (dir) => invoke('list_dir', { dir }),
     readFile: (path) => invoke('read_file', { path }),
     writeFile: (path, text) => invoke('write_file', { path, text }),

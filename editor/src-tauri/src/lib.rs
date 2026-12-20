@@ -442,8 +442,54 @@ fn lsp_stop(lsps: State<'_, Lsps>, id: u32) -> Result<(), String> {
 
 /* ------------------------------ updates ------------------------------ */
 
-/// Auto-update from releases/latest/download/latest-code.json, signed with the Teknik updater key
-/// (same scheme as the Teknik app and Teknik Core). Checks 30 s after start, then every 6 hours.
+/// Update settings in <app config folder>/updates.json: {"auto": true|false, "url": "<feed>"}.
+/// "auto" off stops the automatic checks (the manual check always works); "url" (or the TEKNIK_UPDATE_URL
+/// environment variable) replaces the feed in tauri.conf.json, so a fork or a self-builder can use their own.
+mod prefs {
+    use std::path::PathBuf;
+    use tauri::{AppHandle, Manager, Runtime};
+
+    fn file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+        app.path().app_config_dir().ok().map(|d| d.join("updates.json"))
+    }
+
+    fn read<R: Runtime>(app: &AppHandle<R>) -> serde_json::Value {
+        file(app)
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .filter(|v| v.is_object())
+            .unwrap_or_else(|| serde_json::json!({}))
+    }
+
+    /// Automatic checks are on unless the user turned them off.
+    pub fn auto_check<R: Runtime>(app: &AppHandle<R>) -> bool {
+        read(app).get("auto").and_then(|v| v.as_bool()).unwrap_or(true)
+    }
+
+    pub fn set_auto_check<R: Runtime>(app: &AppHandle<R>, on: bool) -> Result<(), String> {
+        let mut v = read(app);
+        v["auto"] = serde_json::Value::Bool(on);
+        let f = file(app).ok_or_else(|| "no settings folder".to_string())?;
+        if let Some(dir) = f.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&f, serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string())
+    }
+
+    /// The update feed: TEKNIK_UPDATE_URL, else "url" in updates.json, else None (the feed in tauri.conf.json).
+    pub fn feed_url<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Url> {
+        std::env::var("TEKNIK_UPDATE_URL")
+            .ok()
+            .or_else(|| read(app).get("url").and_then(|v| v.as_str()).map(|s| s.to_string()))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .and_then(|s| s.parse::<tauri::Url>().ok())
+    }
+}
+
+/// Updates from releases/latest/download/latest-code.json (or the feed in prefs), signed with the updater key in
+/// tauri.conf.json (same scheme as the Teknik app and Teknik Core). Checks 30 s after start, then once a day,
+/// unless automatic checks are off. Always asks before installing.
 mod updates {
     use tauri::{AppHandle, Runtime};
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -462,7 +508,11 @@ mod updates {
     }
 
     pub async fn check<R: Runtime>(app: &AppHandle<R>, manual: bool) {
-        let update = match app.updater() {
+        let updater = match super::prefs::feed_url(app) {
+            Some(url) => app.updater_builder().endpoints(vec![url]).and_then(|b| b.build()),
+            None => app.updater(),
+        };
+        let update = match updater {
             Ok(u) => u.check().await,
             Err(e) => Err(e),
         };
@@ -503,6 +553,16 @@ async fn check_updates(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn get_auto_updates(app: AppHandle) -> bool {
+    prefs::auto_check(&app)
+}
+
+#[tauri::command]
+fn set_auto_updates(app: AppHandle, enabled: bool) -> Result<(), String> {
+    prefs::set_auto_check(&app, enabled)
+}
+
 /* ------------------------------ app ------------------------------ */
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -514,15 +574,18 @@ pub fn run() {
         .manage(Lsps::default())
         .invoke_handler(tauri::generate_handler![
             list_dir, read_file, write_file, create_file, create_dir, rename_path, remove_path, search,
-            pty_spawn, pty_write, pty_resize, pty_kill, lsp_start, lsp_send, lsp_stop, git_run, check_updates
+            pty_spawn, pty_write, pty_resize, pty_kill, lsp_start, lsp_send, lsp_stop, git_run, check_updates,
+            get_auto_updates, set_auto_updates
         ])
         .setup(|app| {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                 loop {
-                    updates::check(&handle, false).await;
-                    tokio::time::sleep(std::time::Duration::from_secs(6 * 60 * 60)).await;
+                    if prefs::auto_check(&handle) {
+                        updates::check(&handle, false).await;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(24 * 60 * 60)).await;
                 }
             });
             Ok(())
