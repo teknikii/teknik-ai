@@ -326,7 +326,7 @@ class Engine extends EventEmitter {
   // Windows, macOS and Linux on x64 and ARM. It is installed with npm: the npm next to Node when there is one
   // (development), else npm itself is downloaded once from the npm registry and checked against a pinned sha512.
   async installTts() {
-    const src = [path.join(__dirname, '..', '..', '..', 'home-pc'), path.join(__dirname, '..', '..', 'home-pc')].find((d) => fs.existsSync(path.join(d, 'teknik-tts.js')));
+    const src = [path.join(__dirname, '..', '..', '..', 'computer'), path.join(__dirname, '..', '..', 'computer')].find((d) => fs.existsSync(path.join(d, 'teknik-tts.js')));
     if (!src) throw new Error('teknik-tts.js is missing in this build');
     const npmCli = await this.ensureNpm();
     const out = path.join(this.dir, 'tts'); fs.mkdirSync(out, { recursive: true });

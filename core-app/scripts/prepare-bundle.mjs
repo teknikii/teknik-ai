@@ -18,8 +18,8 @@ cpSync(join(app, 'runtime'), join(out, 'core-app', 'runtime'), { recursive: true
 copyFileSync(join(app, 'package.json'), join(out, 'core-app', 'package.json'));
 for (const f of ['package.json', 'package-lock.json', 'LICENSE']) copyFileSync(join(repo, f), join(out, f));
 // Kokoro text to speech server (installed with npm on first use of Voice; see engine/manager.js installTts).
-mkdirSync(join(out, 'home-pc'), { recursive: true });
-for (const f of ['teknik-tts.js', 'tts-package.json']) copyFileSync(join(repo, 'home-pc', f), join(out, 'home-pc', f));
+mkdirSync(join(out, 'computer'), { recursive: true });
+for (const f of ['teknik-tts.js', 'tts-package.json']) copyFileSync(join(repo, 'computer', f), join(out, 'computer', f));
 // Production dependencies only (pg, ws, @electric-sql/pglite); all pure JavaScript/WebAssembly.
 execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci', '--omit=dev', '--no-audit', '--no-fund', '--ignore-scripts'], { cwd: out, stdio: 'inherit', shell: process.platform === 'win32' });
 if (!existsSync(join(out, 'node_modules', '@electric-sql', 'pglite'))) throw new Error('pglite missing from the bundle');

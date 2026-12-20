@@ -70,6 +70,7 @@ async function start({ term: givenTerm, initial } = {}) {
     { key: 'name', label: 'Name for this computer' },
     { key: 'hfToken', label: 'Hugging Face token', secret: true },
     { key: 'coreApiKey', label: 'Teknik API key (Memory and chat history)', secret: true },
+    { key: 'publicUrl', label: 'Your address from outside (VPN, tunnel or proxy)' },
   ];
 
   // ---------- drawing ----------
@@ -116,13 +117,14 @@ async function start({ term: givenTerm, initial } = {}) {
       out.push(...rowsOf('Context', W, H - out.length - 1, focused, (m) => `${T.padTo(m.name, 26)} ctx ${T.padTo(String(m.ctx), 7)} KV ${T.padTo(m.kvCache, 5)} FA ${T.padTo(m.flashAttn, 5)} ${m.estimate.fits === 'over' ? S.bad(m.estimate.label) : m.estimate.label}`));
     }
     if (section === 'Connections' && d) {
-      out.push(`Your Core   ${d.core || 'not linked (pair with: teknik-core pair <code>)'}`, `Status      ${d.connected ? S.good('connected') : d.connected === false ? S.warn(`not connected${d.lastError ? `: ${d.lastError}` : ''}`) : 'unknown'}`, `Name        ${d.name || '-'}`, `API key     ${d.apiKey ? 'saved' : 'none (Settings: needed for Memory and chat history)'}`);
+      out.push(`Your Core   ${d.core || 'not joined (runs on its own; to join: teknik-core pair <code> --core <address>)'}`, `Status      ${d.connected ? S.good('connected') : d.connected === false ? S.warn(`not connected${d.lastError ? `: ${d.lastError}` : ''}`) : 'unknown'}`, `Name        ${d.name || '-'}`, `API key     ${d.apiKey ? 'saved' : 'none (Settings: needed for Memory and chat history)'}`);
       const r = data.Remote;
       if (r) {
         const ts = r.tailscale || {};
-        out.push('', S.bold('Away from home'), r.error ? S.warn(`  ${r.error}`) : `  Tailscale   ${ts.running ? S.good(`connected as ${ts.dnsName || ts.ip}`) : ts.installed ? S.warn('installed, not connected') : 'not installed'}`);
+        out.push('', S.bold('Away from home'), r.error ? S.warn(`  ${r.error}`) : `  Tailscale   ${ts.running ? S.good(`connected as ${ts.dnsName || ts.ip}`) : ts.installed ? S.warn('installed, not connected') : 'not found on this computer'}`);
         if (r.url) out.push(`  Address     ${r.url}`);
         for (const x of r.steps || []) out.push(...T.wrap(`- ${x}`, Math.max(20, W - 4)).map((l) => `  ${l}`));
+        if (!r.url && r.options) { out.push('  Ways to reach it:'); for (const o of r.options) out.push(...T.wrap(`- ${o.title}: ${o.detail}`, Math.max(20, W - 4)).map((l) => `  ${l}`)); }
       }
     }
     if (section === 'Logs' && d) { const lines = d.lines.slice(-(H - out.length)); out.push(...lines.map((l) => S.muted(l))); if (!lines.length) out.push(S.muted('No log lines yet.')); }

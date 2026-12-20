@@ -91,7 +91,7 @@ jobs:
           ( umask 077
             printf '%s\n' "$KEY" > "$HOME/.config/teknik/code.key"
             printf 'TEKNIK_API_KEY=%s\nTEKNIK_CORE=%s\n' "$KEY" "$TEKNIK_PUBLIC_URL" > "$HOME/.config/teknik/code.env" )
-          # Same provider shape as home-pc/code.sh, with the plugin loaded from this checkout. No TEKNIK_API_KEY in the
+          # Same provider shape as computer/code.sh, with the plugin loaded from this checkout. No TEKNIK_API_KEY in the
           # environment on purpose: the key must come from the {file:...} setting and code.env.
           cat > "$HOME/.config/opencode/opencode.json" <<EOF
           {

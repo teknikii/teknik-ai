@@ -308,3 +308,129 @@ export async function sync({ client, key, adapter, state, now = () => Date.now()
   }
   return { state, stats };
 }
+
+/* ---------- backup files protected by a passphrase ---------- */
+// A backup you keep yourself (a download, or a file in any folder): "TKP1" | salt[16] | iterations (uint32, big
+// endian) | encryptBlob(key, bytes, aad). Everything needed to decrypt it, except the passphrase, is in the file.
+const FILE_MAGIC = [0x54, 0x4b, 0x50, 0x31]; // "TKP1"
+export function isPassphraseFile(bytes) {
+  const u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return u.length > 24 && FILE_MAGIC.every((b, i) => u[i] === b);
+}
+export async function encryptWithPassphrase(passphrase, bytes, aad = 'backup', { iterations = MIN_ITERATIONS } = {}) {
+  const salt = rand(16);
+  const key = await deriveKey(passphrase, { alg: 'pbkdf2-sha256', iterations, salt: b64(salt) });
+  const blob = await encryptBlob(key, bytes, aad);
+  const out = new Uint8Array(4 + 16 + 4 + blob.length);
+  out.set(FILE_MAGIC, 0); out.set(salt, 4);
+  new DataView(out.buffer).setUint32(20, iterations);
+  out.set(blob, 24);
+  return out;
+}
+export async function decryptWithPassphrase(passphrase, bytes, aad = 'backup') {
+  const u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (!isPassphraseFile(u)) throw new Error('This is not an encrypted Teknik backup file.');
+  const iterations = new DataView(u.buffer, u.byteOffset, u.byteLength).getUint32(20);
+  const key = await deriveKey(passphrase, { alg: 'pbkdf2-sha256', iterations, salt: b64(u.subarray(4, 20)) });
+  try { return await decryptBlob(key, u.subarray(24), aad); }
+  catch (e) { throw Object.assign(new Error('Could not open the file: wrong passphrase, or the file was changed.'), { code: e.code || 'decrypt_failed' }); }
+}
+
+/* ---------- WebDAV folder as a backup target ---------- */
+// Encrypted backups in a WebDAV folder you choose (Nextcloud, ownCloud, a Synology or QNAP NAS, any WebDAV server).
+// The folder holds teknik-key.json ({format, kdf, key_check}: the salt and a check value, no key) and one
+// encrypted file per backup: teknik-<kind>-<YYYYMMDDTHHMMSSZ>-<reason>-<random>.tkc. Backups only, no live sync.
+// In a browser the WebDAV server must allow CORS from the app's address; Teknik Core calls it from the server.
+const DAV_NAME_RE = /^teknik-([a-z]+)-(\d{8}T\d{6}Z)-([a-z]+)-([a-z0-9]{6})\.tkc$/;
+const DAV_KEY_FILE = 'teknik-key.json';
+export class WebDavTarget {
+  constructor(folderUrl, { username = '', password = '', fetch: f = null, keep = 7 } = {}) {
+    const u = String(folderUrl || '').trim();
+    if (!/^https?:\/\/[^\s/]+/i.test(u)) throw new Error('The WebDAV folder address starts with https:// (or http:// on your own network).');
+    this.base = u.replace(/\/*$/, '/');
+    this.auth = username || password ? `Basic ${b64(enc.encode(`${username}:${password}`))}` : null;
+    this.keep = keep;
+    this.fetch = f || ((...a) => globalThis.fetch(...a));
+  }
+  async req(method, name, { body, headers = {}, ok = [] } = {}) {
+    const h = { ...headers };
+    if (this.auth) h.authorization = this.auth;
+    let r;
+    try { r = await this.fetch(this.base + (name ? encodeURIComponent(name) : ''), { method, headers: h, body }); }
+    catch (e) { throw new CloudError(`Could not reach the WebDAV folder at ${this.base} (${e.message}). In a browser, the server must also allow this page's address (CORS).`, 0, 'network'); }
+    if (r.ok || ok.includes(r.status)) return r;
+    if (r.status === 401 || r.status === 403) throw new CloudError(`The WebDAV server refused the username or password (HTTP ${r.status}).`, r.status, 'unauthorized');
+    throw new CloudError(`The WebDAV server answered HTTP ${r.status} for ${method} ${name || 'the folder'}.`, r.status, 'webdav');
+  }
+  // Creates the folder if it is not there (its parent must exist).
+  async ensureFolder() {
+    const r = await this.req('PROPFIND', '', { headers: { depth: '0' }, ok: [404] });
+    if (r.status !== 404) return false;
+    await this.req('MKCOL', '', { ok: [405] });
+    return true;
+  }
+  async readKeyFile() {
+    const r = await this.req('GET', DAV_KEY_FILE, { ok: [404] });
+    if (r.status === 404) return null;
+    try { return JSON.parse(await r.text()); } catch { throw new Error(`${DAV_KEY_FILE} in that folder is not readable.`); }
+  }
+  writeKeyFile(obj) {
+    return this.req('PUT', DAV_KEY_FILE, { body: JSON.stringify(obj, null, 2), headers: { 'content-type': 'application/json' } });
+  }
+  async listBackups() {
+    const r = await this.req('PROPFIND', '', { headers: { depth: '1', 'content-type': 'application/xml' }, body: '<?xml version="1.0"?><propfind xmlns="DAV:"><prop><getcontentlength/></prop></propfind>' });
+    const xml = await r.text();
+    const data = [];
+    for (const part of xml.split(/<(?:[A-Za-z0-9_-]+:)?response[\s>]/).slice(1)) {
+      const href = (part.match(/<(?:[A-Za-z0-9_-]+:)?href>([^<]+)<\//) || [])[1];
+      if (!href) continue;
+      let name; try { name = decodeURIComponent(href.replace(/\/+$/, '').split('/').pop()); } catch { continue; }
+      const m = name.match(DAV_NAME_RE);
+      if (!m) continue;
+      const size = Number((part.match(/<(?:[A-Za-z0-9_-]+:)?getcontentlength>(\d+)<\//) || [])[1] || 0);
+      const t = m[2];
+      const created = `${t.slice(0, 4)}-${t.slice(4, 6)}-${t.slice(6, 8)}T${t.slice(9, 11)}:${t.slice(11, 13)}:${t.slice(13, 15)}Z`;
+      data.push({ id: name, name: `${m[3]} ${created.slice(0, 16).replace('T', ' ')}`, kind: m[1], size, created_at: created });
+    }
+    data.sort((a, b) => (a.id < b.id ? 1 : -1));
+    return { data, keep: this.keep };
+  }
+  async uploadBackup(bytes, { kind = 'core', reason = 'manual' } = {}) {
+    const now = new Date();
+    const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    const id = `teknik-${String(kind).replace(/[^a-z]/g, '') || 'core'}-${stamp}-${String(reason).replace(/[^a-z]/g, '') || 'manual'}-${hex(rand(3))}.tkc`;
+    await this.req('PUT', id, { body: bytes, headers: { 'content-type': 'application/octet-stream' } });
+    // Keep the newest `keep` backups of this kind; older ones are deleted.
+    const removed = [];
+    const all = (await this.listBackups()).data.filter((b) => b.kind === kind);
+    for (const old of all.slice(this.keep)) { await this.deleteBackup(old.id).catch(() => {}); removed.push(old.id); }
+    return { id, name: `${reason} ${now.toISOString().slice(0, 16).replace('T', ' ')}`, kind, size: bytes.length, created_at: now.toISOString(), removed };
+  }
+  async downloadBackup(id) {
+    if (!DAV_NAME_RE.test(String(id))) throw new CloudError('No such backup.', 404, 'not_found');
+    const r = await this.req('GET', id);
+    return new Uint8Array(await r.arrayBuffer());
+  }
+  async deleteBackup(id) {
+    if (!DAV_NAME_RE.test(String(id))) throw new CloudError('No such backup.', 404, 'not_found');
+    await this.req('DELETE', id, { ok: [404] });
+    return { deleted: true };
+  }
+}
+
+// Unlock a WebDAV folder with the passphrase: the first device makes the salt and the key check (teknik-key.json);
+// later devices must give the same passphrase. Returns the AES key.
+export async function unlockWebDav(dav, passphrase, { extractable = false, iterations = MIN_ITERATIONS } = {}) {
+  await dav.ensureFolder();
+  const kf = await dav.readKeyFile();
+  if (kf) {
+    if (!kf || kf.format !== 'teknik-backup-key' || !kf.kdf) throw new Error('teknik-key.json in that folder is not a Teknik key file.');
+    const key = await deriveKey(passphrase, kf.kdf, { extractable });
+    if (!(await verifyKeyCheck(key, kf.key_check))) throw Object.assign(new Error('That passphrase does not match the one used for this folder.'), { code: 'wrong_passphrase' });
+    return key;
+  }
+  const kdf = { alg: 'pbkdf2-sha256', iterations, salt: b64(rand(16)) };
+  const key = await deriveKey(passphrase, kdf, { extractable });
+  await dav.writeKeyFile({ format: 'teknik-backup-key', version: 1, kdf, key_check: await makeKeyCheck(key) });
+  return key;
+}

@@ -38,7 +38,25 @@ test.before(async () => {
 });
 test.after(async () => { if (cloud) await cloud.stop(); });
 
-test('info is public and tells the limits; root redirects to the site', async () => {
+test('GET / is a built-in neutral page (no redirect to any other site); CLOUD_HOME_URL redirects', async () => {
+  const r = await fetch(cloud.url + '/', { redirect: 'manual' });
+  assert.equal(r.status, 200);
+  const html = await r.text();
+  assert.match(html, /Teknik Cloud server/);
+  assert.ok(html.includes(cloud.url.replace('http://', 'http://')), 'shows this server\'s own address, worked out from the request');
+  assert.doesNotMatch(html, /teknik\.sh/);
+  // Behind a trusted local proxy the forwarded proto/host win.
+  const p = await (await fetch(cloud.url + '/', { headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'sync.example.org' } })).text();
+  assert.match(p, /https:\/\/sync\.example\.org/);
+  const other = await startCloud({ homeUrl: 'https://example.org/about-our-cloud' }, { reset: false });
+  try {
+    const red = await fetch(other.url + '/', { redirect: 'manual' });
+    assert.equal(red.status, 302);
+    assert.equal(red.headers.get('location'), 'https://example.org/about-our-cloud');
+  } finally { await other.stop(); }
+});
+
+test('info is public and tells the limits', async () => {
   const r = await raw(cloud.url, 'GET', '/v1/info');
   assert.equal(r.status, 200);
   assert.equal(r.json.end_to_end_encrypted, true);

@@ -29,7 +29,10 @@ module.exports = {
   host: process.env.TEKNIK_HOST || '127.0.0.1',
   port: Number(process.env.TEKNIK_PORT || 3420),
   databaseUrl: process.env.DATABASE_URL || 'postgres://localhost/teknik_ai',
-  publicUrl: (process.env.TEKNIK_PUBLIC_URL || 'https://ai.teknik.sh').replace(/\/$/, ''),
+  // The address people use for this Core. Set TEKNIK_PUBLIC_URL; without it the address comes from each request
+  // (see core/public-url.js). Never a default server.
+  get publicUrl() { return require('./public-url').current(); },
+  get publicUrlConfigured() { return !!require('./public-url').configured(); },
   maxBodyBytes: Number(process.env.TEKNIK_MAX_BODY || 50 * 1024 * 1024),
   // How long to wait for a node to answer before giving up (first byte).
   upstreamTimeoutMs: Number(process.env.TEKNIK_UPSTREAM_TIMEOUT_MS || 10 * 60 * 1000),

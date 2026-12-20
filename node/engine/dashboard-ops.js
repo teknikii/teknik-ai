@@ -50,17 +50,22 @@ R('connection.status', async () => {
 // ---------- Settings (engine.json, secrets shown masked) ----------
 R('settings.get', async () => {
   const c = common.readConfig();
-  return { name: c.name || null, core: c.core || null, modelsDir: common.paths().models, modelFolders: c.modelFolders || [], hfToken: mask(c.hfToken), coreApiKey: mask(c.coreApiKey), tools: c.tools !== false, workspace: c.workspace || null };
+  return { name: c.name || null, core: c.core || null, publicUrl: c.publicUrl || null, modelsDir: common.paths().models, modelFolders: c.modelFolders || [], hfToken: mask(c.hfToken), coreApiKey: mask(c.coreApiKey), tools: c.tools !== false, workspace: c.workspace || null };
 }, { describe: 'settings of this computer (tokens shown masked)' });
 R('settings.set', async (a) => {
   const patch = {};
   if (typeof a.name === 'string' && a.name.trim()) patch.name = a.name.trim().slice(0, 60);
   if (a.hfToken !== undefined) patch.hfToken = a.hfToken ? String(a.hfToken).trim() : null;
   if (a.coreApiKey !== undefined) patch.coreApiKey = a.coreApiKey ? String(a.coreApiKey).trim() : null;
-  if (!Object.keys(patch).length) throw new Error('nothing to change (name, hfToken, coreApiKey)');
+  if (a.publicUrl !== undefined) {
+    const u = require('./remote').cleanUrl(a.publicUrl);
+    if (a.publicUrl && !u) throw new Error('that is not a web address (it starts with http:// or https://)');
+    patch.publicUrl = u || null;
+  }
+  if (!Object.keys(patch).length) throw new Error('nothing to change (name, hfToken, coreApiKey, publicUrl)');
   common.writeConfig(patch);
   return { saved: Object.keys(patch) };
-}, { destructive: true, describe: 'change the name, Hugging Face token or Teknik API key' });
+}, { destructive: true, describe: 'change the name, Hugging Face token, Teknik API key or your own address from outside' });
 
 // ---------- Models folders ----------
 R('models.folders', async (a, c) => {
@@ -92,18 +97,20 @@ async function measureLoaded(st, hw) {
 }
 
 // ---------- Reach it from a phone ----------
-// The headless Core joins a Teknik Core (usually on a server): the phone uses that Core's address. Tailscale on
-// this computer is reported too (its tailnet name), for a Core or endpoint run here.
+// A computer that joined a Teknik Core: the phone uses that Core's address. Otherwise the user's own address (VPN,
+// tunnel or reverse proxy) when they typed one. Tailscale on this computer is reported as one of the options.
 R('remote.status', async () => {
   const remote = require('./remote'); const c = common.readConfig();
   const ts = await remote.tailscaleStatus();
   const core = c.core ? String(c.core).replace(/^ws(s?):/, 'http$1:').replace(/\/node\/connect$/, '') : null;
-  const steps = core ? [`Your phone uses your Teknik Core: open ${core} in its browser and sign in.`]
-    : ['This computer is not linked to a Teknik Core yet: pair it with `teknik-core pair <code>`.'];
-  if (!ts.installed) steps.push('To reach this computer from anywhere without opening ports, install Tailscale here and on the phone (tailscale.com).');
-  else if (!ts.running) steps.push('Tailscale is installed on this computer but not connected: run `tailscale up`.');
-  return { mode: 'joined', core, tailscale: ts, url: core, steps, ready: !!core };
-}, { describe: 'how to reach this Core from a phone: the linked Core, and Tailscale on this computer' });
+  const own = remote.cleanUrl(c.publicUrl) || null;
+  const url = core || own;
+  const steps = core ? [`Your phone uses the Teknik Core this computer joined: open ${core} in its browser and sign in.`]
+    : own ? [`Your phone uses your address: open ${own} in its browser and sign in.`]
+      : ['This computer has not joined a Teknik Core. To use it from a phone, join one (teknik-core pair <code> --core https://your-core), or reach it through a VPN, a tunnel or your own reverse proxy and save that address in Settings.'];
+  if (ts.installed && !ts.running) steps.push('Tailscale is installed on this computer but not connected: run `tailscale up` if you want to use it.');
+  return { mode: core ? 'joined' : 'standalone', core, publicUrl: own, tailscale: ts, url, steps, options: remote.options(ts, 47322), ready: !!url };
+}, { describe: 'how to reach this Core from a phone: the joined Core, your own address, or a VPN such as Tailscale' });
 
 // ---------- Voice and Images ----------
 R('extras.get', async () => {

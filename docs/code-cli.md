@@ -4,9 +4,9 @@ Design for making the terminal half of Teknik Code part of the one Teknik ecosys
 terminal shows up in Teknik (the app) with the same history, memory and tools, and can be continued there.
 
 Status: **built 2026-12-18** (option (a)): `packages/opencode-plugin`, Core endpoints in `core/api/cli.js` (contracts
-section 14), `home-pc/code.sh` pins OpenCode **2.6.4** and installs the plugin. Verified with the real OpenCode 2.6.4
+section 14), `computer/code.sh` pins OpenCode **2.6.4** and installs the plugin. Verified with the real OpenCode 2.6.4
 binary against a local Core (see section 7). Researched against OpenCode **v2.6.4** (repo `anomalyco/opencode`, formerly
-`sst/opencode`, MIT; local clone in `/srv/apps/teknik-ai-refs/opencode`). What ships today: `home-pc/code.sh`
+`sst/opencode`, MIT; local clone in `/srv/apps/teknik-ai-refs/opencode`). What ships today: `computer/code.sh`
 installs the official OpenCode and adds a `teknik` provider pointing at a Teknik Core; `teknik-code` is a wrapper.
 
 ## 1. How OpenCode v2 works (the parts that matter to us)
@@ -17,7 +17,7 @@ installs the official OpenCode and adds a `teknik` provider pointing at a Teknik
 | Layering | `schema` then `core` and `protocol` then `server`; `client` may only use `schema` and `protocol`; `sdk` composes client, core and server. Built on Effect 4. | `AGENTS.md` (repo root) |
 | Storage | SQLite (bun:sqlite / node), drizzle schema, event-sourced: every session change is a durable event (`aggregate: sessionID`). | `packages/core/src/database/*`, `packages/schema/src/session-event.ts` |
 | Config | `opencode.json(c)` per user/project. Relevant keys: `providers`, `model`, `plugins`, `mcp`, `permissions`, `policies`, `agents`, `instructions`, `skills`, `websearch`. | `packages/schema/src/config.ts` |
-| Providers | `providers.<id> = { name, env[], package, settings{baseURL,...}, models{...} }`; the package `@opencode/ai/providers/openai-compatible` covers any OpenAI-compatible endpoint (what `code.sh` already writes). | `packages/core/src/plugin/provider/*`, `home-pc/code.sh` |
+| Providers | `providers.<id> = { name, env[], package, settings{baseURL,...}, models{...} }`; the package `@opencode/ai/providers/openai-compatible` covers any OpenAI-compatible endpoint (what `code.sh` already writes). | `packages/core/src/plugin/provider/*`, `computer/code.sh` |
 | Tools and permissions | Built-in tools (read, write, edit, shell, ...) gated by an ordered `permissions` ruleset; the session asks the user when a rule says so (`session.permission.*`). | `packages/schema/src/permission.ts`, `packages/core/src/shell/permissions.ts` |
 | MCP | `mcp` config block; servers become tools; plugins can also transform the MCP set (`ctx.mcp.transform`). | `packages/core/src/config/plugin/mcp.ts` |
 | Plugins | `plugins: ["pkg-or-path", { "package": "...", "options": {...} }]`, installed with `opencode plugin add '<npm or git+https://...#path:dir>'`. A plugin exports `Plugin.define({ id, setup(ctx) })`. `ctx` exposes domains: `event.subscribe`, `session.hook("context" | "retry" | "experimental.idle")`, `session.synthetic`, `tool.transform`, `provider.transform`, `model.transform`, `mcp.transform`, `storage`, `rpc`, and more. Effect must be a peer dependency (host instance shared). | `packages/plugin/README.md`, `packages/plugin/src/README.md`, `packages/plugin/src/promise/*.ts`, examples in `packages/plugins/*` |
@@ -60,7 +60,7 @@ Config the installer writes (in addition to the existing `teknik` provider):
 }
 ```
 
-Install line in `home-pc/code.sh`:
+Install line in `computer/code.sh`:
 `opencode plugin add 'git+https://github.com/teknikii/teknik-ai.git#path:packages/opencode-plugin'`
 (same mechanism OpenCode uses for its own plugins in `packages/plugins/*`).
 

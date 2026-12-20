@@ -337,7 +337,14 @@ test('Tailscale: not installed, installed but signed out, connected (with and wi
   const none = await remote.tailscaleStatus({ exists: () => false, runCmd: async () => { throw new Error('not run'); }, env: { PATH: '/x' } });
   assert.deepEqual([none.installed, none.running], [false, false]);
   const p0 = remote.plan(none, { port: 47320, lan: false });
-  assert.equal(p0.ready, false); assert.match(p0.steps[0], /Install Tailscale/);
+  assert.equal(p0.ready, false);
+  // Tailscale is one option among several, never the only way.
+  assert.deepEqual(p0.options.map((o) => o.id), ['vpn', 'tunnel', 'proxy', 'server']);
+  assert.match(p0.options[0].detail, /WireGuard/); assert.match(p0.options[1].detail, /Cloudflare Tunnel/);
+  // The user's own address wins and is used as is.
+  const own = remote.plan(none, { port: 47320, lan: false, publicUrl: 'https://core.example.com/' });
+  assert.deepEqual([own.url, own.publicUrl, own.https, own.ready], ['https://core.example.com', 'https://core.example.com', true, true]);
+  assert.equal(remote.plan(none, { port: 47320, publicUrl: 'javascript:alert(1)' }).url, null);
 
   const where = []; const exists = (f) => { where.push(f); return f === '/Applications/Tailscale.app/Contents/MacOS/Tailscale'; };
   const stopped = await remote.tailscaleStatus({ platform: 'darwin', env: { PATH: '' }, exists, runCmd: async () => JSON.stringify({ BackendState: 'NeedsLogin', Self: {} }) });
@@ -371,7 +378,12 @@ test('desktop app: GET /remote for local and attach mode, and the shared op exis
   try {
     const get = async (p) => (await fetch(`http://127.0.0.1:${port}${p}`, { headers: { 'x-teknik-control': ctl.token } })).json();
     let r = await get('/remote');
-    assert.equal(r.mode, 'local'); assert.equal(r.url, null); assert.match(r.serveCommand, /^tailscale serve --bg \d+$/); assert.match(r.server, /teknik\.sh\/docs\/self-host/);
+    assert.equal(r.mode, 'local'); assert.equal(r.url, null); assert.match(r.serveCommand, /^tailscale serve --bg \d+$/); assert.equal(r.server, undefined);
+    assert.ok(r.options.some((o) => o.id === 'server') && r.options.some((o) => o.id === 'tunnel'));
+    await fetch(`http://127.0.0.1:${port}/settings`, { method: 'POST', headers: { 'x-teknik-control': ctl.token, 'content-type': 'application/json' }, body: JSON.stringify({ core: { publicUrl: 'https://desk.example.net' } }) });
+    r = await get('/remote');
+    assert.equal(r.url, 'https://desk.example.net');
+    await fetch(`http://127.0.0.1:${port}/settings`, { method: 'POST', headers: { 'x-teknik-control': ctl.token, 'content-type': 'application/json' }, body: JSON.stringify({ core: { publicUrl: '' } }) });
     app.settings.patch({ core: { ...app.settings.get().core, lan: true } });
     r = await get('/remote');
     assert.equal(r.url, `http://desk.ts.net:${app.settings.get().core.port}`);

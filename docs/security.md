@@ -1,7 +1,8 @@
 # Teknik security: threat model and controls
 
 Last reviewed: 2026-12-18 (Phase 8). Scope: Teknik Core, Teknik (the web/desktop/phone app), Teknik Core on the computer on the owner's computer,
-the Chrome extension, the public site (teknik.sh, chat.teknik.sh) and the self-host stack.
+the Chrome extension, Teknik Cloud (`cloud/`), the project's public site and the self-host stack. Anyone can run
+every piece on their own server; hosted copies run by the Teknik project are one choice among others.
 
 ## 1. What we protect (assets)
 
@@ -17,7 +18,7 @@ the Chrome extension, the public site (teknik.sh, chat.teknik.sh) and the self-h
 
 ## 2. Who might attack (actors)
 
-- Random internet clients hitting `ai.teknik.sh`, `teknik.sh`, `chat.teknik.sh`.
+- Random internet clients hitting a Core, a Teknik Cloud server or the public site.
 - A malicious web page the owner visits (CSRF, cross-origin reads).
 - A prompt-injected model: hostile text in a web page, email, file or tool result that tries to make the AI do something.
 - A malicious or compromised MCP server, plugin, provider, or connector account.
@@ -85,6 +86,22 @@ systemctl --user restart teknik-engine   # teknik-node on installs from before t
 ```
 Fedora: `sudo dnf install bubblewrap`. Arch: `sudo pacman -S bubblewrap`. To refuse shell commands entirely when
 the sandbox is unavailable, set `"sandbox": "bwrap"` in `~/.config/teknik/node.json`.
+
+## 5b. Addresses the owner types in
+
+- **Core's public address.** Without `TEKNIK_PUBLIC_URL`, Core builds links (pairing codes, installer scripts, OAuth
+  callbacks, the TOTP issuer, the WebAuthn origin) from the request's `Host` header. `X-Forwarded-Proto` and
+  `X-Forwarded-Host` are honoured only from 127.0.0.1/::1 or an address in `TEKNIK_TRUSTED_PROXIES`, so a client
+  can't make Core hand out someone else's address by sending those headers itself. Hosts are checked against a strict
+  pattern. Public servers should still set `TEKNIK_PUBLIC_URL`; Core logs a warning at start when it is unset.
+- **WebDAV backups may use private addresses.** Core normally refuses to fetch LAN, loopback and link-local addresses
+  for the model (`core/safe-fetch.js`). The WebDAV folder in Settings > Backups is the exception: only the owner
+  (admin scope) can set it, it is typed in by them, and a NAS on the home network is the common case. Core sends only
+  encrypted backups there and reads back only `teknik-key.json` and `.tkc` files it named itself. The WebDAV password
+  is stored encrypted with `TEKNIK_SECRET_KEY`, like other secrets.
+- **Backup files.** An encrypted file (`.tkbackup`) is PBKDF2-SHA256 (600,000 rounds) + AES-256-GCM; a plain one is
+  readable JSON and says so in the UI. Core's import takes the passphrase in a header, never in the URL, so it stays
+  out of access logs.
 
 ## 6. Monitoring
 

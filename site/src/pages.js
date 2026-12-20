@@ -194,46 +194,54 @@ function cloud() {
   const body = `<article class="prose cloud-page">
   <span class="status-pill">Free</span>
   <h1>Teknik Cloud</h1>
-  <p class="lede">Free sync and backup for Teknik, end-to-end encrypted. Your chats are scrambled on your device with a passphrase only you know, so Teknik Cloud stores data it cannot read.</p>
+  <p class="lede">Free sync and backup for Teknik, end-to-end encrypted. Your chats are encrypted on your device with a passphrase only you know, so the server stores data it cannot read. Use the one the Teknik project runs at cloud.teknik.sh, run your own, or skip it and keep backups somewhere else.</p>
   <ul class="checks left">
     <li><strong>Sync</strong> your chats, projects, memories and settings between browsers and devices when you use Teknik with your own AI.</li>
     <li><strong>Back up</strong> your Teknik Core (chats, memory, projects, Crew, schedules, settings) every day or with one click, and restore it on the same or another computer.</li>
-    <li><strong>Never touches your AI.</strong> Bring your own AI stays the default: Teknik Cloud only stores encrypted copies, it does not run or route any model.</li>
-    <li><strong>Free.</strong> No email, no card, no ads. Just a username and a password.</li>
+    <li><strong>Never touches your AI.</strong> It only stores encrypted copies. It does not run or route any model.</li>
+    <li><strong>Free.</strong> No email, no card, no ads. A username and a password are enough.</li>
   </ul>
 
-  <h2 id="how">How it works</h2>
+  <h2 id="choices">Where your data goes is up to you</h2>
+  <p>In Teknik, Settings &gt; Sync and backup (or Backups in Teknik Core) lists every option side by side, and none is picked for you:</p>
+  <ul>
+    <li><strong>A Teknik Cloud server</strong>: cloud.teknik.sh, or any other server running this code, including your own. Sync and backups.</li>
+    <li><strong>A WebDAV folder</strong>: Nextcloud, a NAS, or any WebDAV server. Encrypted backups with the same passphrase scheme.</li>
+    <li><strong>A file</strong>: download a backup, encrypted with a passphrase or as plain JSON, and keep it wherever you like. Restore it from the same screen.</li>
+  </ul>
+
+  <h2 id="how">How the encryption works</h2>
   <ol class="steps">
     <li>You pick a <strong>password</strong> (to sign in) and a separate <strong>sync passphrase</strong> (to encrypt).</li>
     <li>Your device turns the passphrase into a key (PBKDF2-SHA256, 600,000 rounds, a random salt per account) and encrypts each item with AES-256-GCM before it is sent.</li>
-    <li>Teknik Cloud keeps only the encrypted items, the time they changed and their size. Every other device you connect uses the same passphrase to read them.</li>
+    <li>The server keeps only the encrypted items, the time they changed and their size. Every other device you connect uses the same passphrase to read them.</li>
   </ol>
-  <p><strong>If you lose the sync passphrase, your Cloud data cannot be recovered</strong>, by you or by us. The copy on your own devices is not affected. Write the passphrase down somewhere safe.</p>
+  <p><strong>If you lose the sync passphrase, your Cloud data cannot be recovered</strong>, by you or by whoever runs the server. The copy on your own devices is not affected. Write the passphrase down somewhere safe.</p>
 
-  <h2 id="limits">Limits</h2>
+  <h2 id="limits">Limits on cloud.teknik.sh</h2>
   <table>
     <tr><th>Space per account</th><td>100 MB (sync and backups together)</td></tr>
     <tr><th>Largest single upload</th><td>50 MB</td></tr>
     <tr><th>Backups kept</th><td>the newest 7; older ones are deleted automatically</td></tr>
     <tr><th>Unused accounts</th><td>deleted after 12 months without any sign-in or sync; the app warns you first if you open it</td></tr>
   </table>
-  <p>Teknik Cloud runs on a small server. When it is full, new sign-ups and uploads pause with a clear message; data already stored stays available to download. Provider API keys are left out unless you turn them on, and Core backups leave out uploaded files unless you include them.</p>
+  <p>cloud.teknik.sh runs on a small server. When it is full, new sign-ups and uploads pause with a clear message, and data already stored stays available to download. A server you run yourself has whatever limits you set. Provider API keys are left out unless you turn them on, and Core backups leave out uploaded files unless you include them.</p>
 
   <h2 id="use">How to use it</h2>
   <ul>
-    <li><strong>Teknik on the web</strong> (<a href="https://chat.teknik.sh">chat.teknik.sh</a>, your own AI): Settings, Teknik Cloud. Create an account, set the sync passphrase, and turn on auto-sync. On your other browsers, sign in with the same passphrase.</li>
-    <li><strong>Teknik Core</strong>: in the app, Settings, Backups. Connect an account, then back up now or every day. Restore adds what is missing, or replaces this Core's data with the backup (it asks first).</li>
+    <li><strong>Teknik with your own AI</strong> (on the web or your own Core): Settings &gt; Sync and backup. Choose a Teknik Cloud server, create an account, set the sync passphrase, and turn on auto-sync. On your other browsers, sign in with the same passphrase.</li>
+    <li><strong>Teknik Core</strong>: Settings &gt; Backups. Choose a Teknik Cloud server or a WebDAV folder, then back up now or every day, or download a file. Restore adds what is missing, or replaces this Core's data with the backup (it asks first).</li>
   </ul>
 
   <h2 id="run-your-own">Run your own</h2>
   <p>Teknik Cloud is part of the same MIT-licensed code as the rest of Teknik (<a href="/code/cloud">cloud/</a>). It needs Node.js 18+ and PostgreSQL. With the Docker self-host stack:</p>
   <div class="cmd"><pre>docker compose --profile cloud up -d --build</pre></div>
-  <p>Then point the app and Core at your server (Settings, Teknik Cloud or Backups, "Use another Teknik Cloud"). Quotas and limits are set with environment variables; see the README in <code>cloud/</code>.</p>
+  <p>Then choose "Another Teknik Cloud server" in the app or in Core and enter your address. Quotas and limits are set with environment variables; see the README in <code>cloud/</code>.</p>
 
-  <p class="legal-meta">Teknik Cloud is provided as is, with no warranty. See the <a href="/legal/privacy#cloud">privacy policy</a> and <a href="/legal/terms#cloud">terms</a>.</p>
+  <p class="legal-meta">cloud.teknik.sh is provided as is, with no warranty. See the <a href="/legal/privacy#cloud">privacy policy</a> and <a href="/legal/terms#cloud">terms</a>.</p>
   <div class="cta-row"><a class="btn primary" href="https://chat.teknik.sh">Open Teknik</a><a class="btn" href="/download">Get Teknik Core</a></div>
 </article>`;
-  return page({ title: 'Cloud', body, path: '/cloud', active: '/cloud', description: 'Teknik Cloud: free, end-to-end encrypted sync and backup for Teknik. 100 MB per account, no email needed, never touches your AI.' });
+  return page({ title: 'Cloud', body, path: '/cloud', active: '/cloud', description: 'Teknik Cloud: free, end-to-end encrypted sync and backup for Teknik. Use cloud.teknik.sh, run your own, or back up to WebDAV or a file.' });
 }
 
 function chat() {
@@ -384,7 +392,7 @@ ${codeBlock(`curl -fsSL https://teknik.sh/install/self-host.sh | bash -s -- --do
 
 <h2 id="engine">Join your computer to it</h2>
 <p>A computer with a GPU runs the models and connects out to your server. On Windows, macOS or a Linux desktop, install Teknik Core there, choose "Join another Teknik Core", then pair it with a code from Settings, Install. On a Linux machine without a desktop, use the computer token the server installer printed and run the installer for Teknik Core without a window. It installs the Vulkan driver, llama.cpp, llama-swap, the models and two systemd user services.</p>
-${codeBlock('cd /opt/teknik && docker compose exec core node bin/teknik.js engine-token create home-pc', 'Server (if you need another token)')}
+${codeBlock('cd /opt/teknik && docker compose exec core node bin/teknik.js engine-token create my-computer', 'Server (if you need another token)')}
 ${codeBlock('curl -fsSL https://ai.example.com/install/core.sh | bash -s -- --token tn_...', 'Teknik Core without a window (Linux)')}
 <p>Options: <code>--models main,coder,fast</code>, <code>--voice</code>, <code>--images</code>, <code>--name</code>. Edit <code>~/.config/teknik/llama-swap.yaml</code> to tune VRAM: raise <code>--n-cpu-moe</code> if a model does not fit, lower it for speed.</p>
 

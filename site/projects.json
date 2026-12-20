@@ -43,14 +43,14 @@
       ]
     },
     {
-      "slug": "home-pc",
+      "slug": "computer",
       "name": "Teknik Core (headless installer)",
       "description": "Teknik Core without a window (node/teknik-engine.js, the teknik-core command) and the Linux installer: turns a computer with a GPU into one that runs models for your Teknik Core, with voice, images and sandboxed tools.",
       "roots": [
         "node",
         "packages/tui",
         "packages/core-ops",
-        "home-pc"
+        "computer"
       ],
       "uses": [
         "core"
@@ -66,7 +66,7 @@
       "uses": [
         "core",
         "app",
-        "home-pc",
+        "computer",
         "brand"
       ]
     },

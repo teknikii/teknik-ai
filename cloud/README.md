@@ -1,6 +1,8 @@
 # Teknik Cloud
 
-Free, end-to-end encrypted sync and backup for Teknik. The hosted one is https://cloud.teknik.sh; you can run your own.
+Free, end-to-end encrypted sync and backup for Teknik. Run your own with the steps below, or use a server someone
+else runs (the Teknik project runs one at https://cloud.teknik.sh). It is one option: Teknik can also back up to any
+WebDAV folder (Nextcloud, a NAS) or to a file you keep.
 
 - **Sync** (Teknik with your own AI): chats, projects, memories and settings between browsers. Provider API keys only if the user turns that on.
 - **Backups** (Teknik Core, Settings > Backups): encrypted backups of a Core, daily or by hand, restore by merge or replace.
@@ -23,7 +25,9 @@ node cloud/server.js        # listens on 127.0.0.1:3430, applies migrations on s
 
 With Docker (from the repo root): `docker compose --profile cloud up -d --build` (creates the `teknik_cloud` database in the stack's Postgres).
 Put it behind HTTPS (nginx example: `cloud/deploy/nginx-cloud.teknik.sh`; systemd unit: `cloud/deploy/teknik-cloud.service`).
-In the app and in Core, choose "Use another Teknik Cloud" and enter your address.
+In the app (Settings > Sync and backup) and in Core (Settings > Backups), choose "Teknik Cloud server", then
+"Another Teknik Cloud server", and enter your address. `GET /` shows a short page about the server; set
+`CLOUD_HOME_URL` to send visitors to your own page instead.
 
 ## Settings (environment, or `cloud/.env`, or `CLOUD_ENV_FILE`)
 
@@ -43,6 +47,9 @@ In the app and in Core, choose "Use another Teknik Cloud" and enter your address
 | `CLOUD_TRUSTED_PROXIES` | (none) | extra proxy addresses whose `X-Forwarded-For` is trusted (127.0.0.1 always is) |
 | `CLOUD_IDLE_WARN_DAYS`, `CLOUD_IDLE_DELETE_DAYS` | `335`, `365` | idle-account policy (below) |
 | `CLOUD_LIMIT_SIGNUPS_PER_HOUR`, `CLOUD_LIMIT_REQUESTS_PER_MIN` | `5`, `600` | per-address rate limits |
+| `CLOUD_PUBLIC_URL` | (from each request) | this server's outside address, shown on its page |
+| `CLOUD_HOME_URL` | (none) | send visitors of `GET /` here instead of the built-in page |
+| `CLOUD_SOURCE_URL` | the GitHub repo | the source-code link on the built-in page |
 
 ## Admin
 

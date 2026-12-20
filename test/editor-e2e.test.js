@@ -412,6 +412,8 @@ test('settings dialog saves the theme and AI connection', { skip }, async () => 
   await page.waitForSelector('.dlg.settings');
   await page.selectOption('select[name="theme"]', 'light');
   await page.click('.seg:has-text("Teknik Core")');
+  assert.equal(await page.inputValue('input[name="coreUrl"]'), '', 'no Core address is filled in for the user');
+  await page.fill('input[name="coreUrl"]', 'https://core.example.com');
   await page.fill('input[name="coreKey"]', 'tk_test');
   await page.click('.dlg .btn.primary:has-text("Save")');
   assert.equal(await page.getAttribute('html', 'data-theme'), 'light');

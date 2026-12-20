@@ -108,6 +108,44 @@ fn get_autostart(app: AppHandle) -> Result<bool, String> {
     app.autolaunch().is_enabled().map_err(|e| e.to_string())
 }
 
+/// "Check for updates" in the dashboard: always checks, whatever the automatic setting says.
+#[tauri::command]
+fn check_updates(app: AppHandle) {
+    tauri::async_runtime::spawn(async move { updates::check(&app, true).await });
+}
+
+/// The update settings live in the runtime's settings.json (app data folder), under "updates":
+/// {"auto": true|false, "url": "<feed>"}. The dashboard changes them through the runtime.
+mod prefs {
+    use tauri::{AppHandle, Manager, Runtime};
+
+    fn updates<R: Runtime>(app: &AppHandle<R>) -> serde_json::Value {
+        app.path()
+            .app_data_dir()
+            .ok()
+            .and_then(|d| std::fs::read_to_string(d.join("settings.json")).ok())
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .map(|v| v["updates"].clone())
+            .unwrap_or(serde_json::Value::Null)
+    }
+
+    /// Automatic checks are on unless the user turned them off.
+    pub fn auto_check<R: Runtime>(app: &AppHandle<R>) -> bool {
+        updates(app).get("auto").and_then(|v| v.as_bool()).unwrap_or(true)
+    }
+
+    /// The update feed: TEKNIK_UPDATE_URL, else "updates.url" in settings.json, else the one in tauri.conf.json.
+    /// Lets a fork or a self-builder use their own releases.
+    pub fn feed_url<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Url> {
+        std::env::var("TEKNIK_UPDATE_URL")
+            .ok()
+            .or_else(|| updates(app).get("url").and_then(|v| v.as_str()).map(|s| s.to_string()))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .and_then(|s| s.parse::<tauri::Url>().ok())
+    }
+}
+
 fn start_runtime(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let res = app.path().resource_dir()?.join("teknik");
     let data = app.path().app_data_dir()?;
@@ -212,7 +250,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(Shell::default())
-        .invoke_handler(tauri::generate_handler![runtime_info, runtime_log, open_teknik, set_autostart, get_autostart])
+        .invoke_handler(tauri::generate_handler![runtime_info, runtime_log, open_teknik, set_autostart, get_autostart, check_updates])
         .setup(|app| {
             let minimized = std::env::args().any(|a| a == "--minimized");
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -280,12 +318,15 @@ pub fn run() {
                 *app.state::<Shell>().fatal.lock().unwrap() = Some(msg);
             }
 
-            // Check for updates shortly after start, then once a day (always asks first).
+            // Check for updates shortly after start, then once a day (always asks first), unless the user turned
+            // automatic checks off (Settings > Updates). The setting is read before every check.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                 loop {
-                    updates::check(&handle, false).await;
+                    if prefs::auto_check(&handle) {
+                        updates::check(&handle, false).await;
+                    }
                     tokio::time::sleep(std::time::Duration::from_secs(24 * 60 * 60)).await;
                 }
             });
@@ -304,7 +345,8 @@ pub fn run() {
     });
 }
 
-/// Auto-update from releases/latest/download/latest-core.json, signed with the Teknik updater key.
+/// Updates from the feed in tauri.conf.json (releases/latest/download/latest-core.json), or the feed in
+/// TEKNIK_UPDATE_URL / settings.json "updates.url"; signed with the updater key in tauri.conf.json.
 mod updates {
     use tauri::{AppHandle, Runtime};
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -323,7 +365,11 @@ mod updates {
     }
 
     pub async fn check<R: Runtime>(app: &AppHandle<R>, manual: bool) {
-        let update = match app.updater() {
+        let updater = match super::prefs::feed_url(app) {
+            Some(url) => app.updater_builder().endpoints(vec![url]).and_then(|b| b.build()),
+            None => app.updater(),
+        };
+        let update = match updater {
             Ok(u) => u.check().await,
             Err(e) => Err(e),
         };

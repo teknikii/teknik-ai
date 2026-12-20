@@ -32,7 +32,7 @@ Read [docs/PLAN.md](docs/PLAN.md) first (vision, decisions, current state, roadm
 | `editor/` | Teknik Code desktop editor (Tauri 2 + CodeMirror 6) |
 | `desktop/` | Native Teknik app for Windows, macOS, Linux and Android (Tauri 2) |
 | `node/` | Teknik Core (headless) (`teknik-engine.js`; `teknik-node.js` is the old name): connects a computer with models to a Core |
-| `home-pc/` | Installers for a headless Teknik Core (headless) and for Teknik Code CLI |
+| `computer/` | Installers for a headless Teknik Core (headless) and for Teknik Code CLI |
 | `site/` | teknik.sh: public site, docs, downloads, code browser |
 | `plugins/examples/` | Example plugins |
 | `migrations/` | Postgres schema, applied in order on start |

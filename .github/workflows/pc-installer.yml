@@ -1,6 +1,6 @@
 name: Computer installer (x86_64)
 
-# Runs the headless Teknik Core installer (home-pc/install.sh, served by Core as /install/core.sh) on a real
+# Runs the headless Teknik Core installer (computer/install.sh, served by Core as /install/core.sh) on a real
 # x86_64 Ubuntu machine, exactly as a person would: a Core runs in Docker, the installer joins this machine to it
 # with a token, downloads llama.cpp + llama-swap + a tiny model, starts the systemd user services, and a chat goes
 # through Core to this machine. The runner has no GPU, so llama.cpp runs on the CPU; that is the one difference
@@ -11,7 +11,7 @@ on:
   push:
     branches: [main]
     paths:
-      - home-pc/**
+      - computer/**
       - node/**
       - packages/hf-models/**
       - packages/core-ops/**

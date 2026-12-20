@@ -46,7 +46,8 @@ test('start page connects to a Teknik Core, remembers it, and refuses others', {
     await page.evaluateOnNewDocument(SHIM);
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`http://127.0.0.1:${bPort}/connect.html`);
-    assert.equal(await page.$eval('#url', (el) => el.value), 'https://ai.teknik.sh', 'default address prefilled');
+    assert.equal(await page.$eval('#url', (el) => el.value), '', 'no address is filled in for the user');
+    assert.equal(await page.$eval('#url', (el) => el.placeholder), 'https://core.example.com');
     assert.equal(await page.evaluate(() => window.teknikNative && window.teknikNative.app), 'teknik', 'shim marks the page');
 
     // Public http is refused, local network http is allowed.

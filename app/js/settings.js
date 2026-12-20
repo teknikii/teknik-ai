@@ -10,7 +10,8 @@ import { auditPanel } from './audit.js';
 import { enginesPanel } from './engines.js';
 import { cloudPanel, backupsPanel } from './cloud-panel.js';
 
-const ORIGIN = location.origin.includes('localhost') || location.origin.includes('127.0.0.1') ? 'https://ai.teknik.sh' : location.origin;
+// This Core's own address, as the browser sees it (install commands and API base URLs use it).
+const ORIGIN = location.origin;
 
 function cmdBox(text) {
   const b = el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Copy command', title: 'Copy', html: ICONS.copy });
@@ -311,7 +312,7 @@ export class Settings {
       this.pairStep(),
       el('div', { class: 'install-step' },
         el('h4', { text: 'Teknik Core on another computer (runs the models)' }),
-        el('p', { text: 'Easiest: install the Teknik Core app on that computer (teknik.sh/download), choose "Join another Teknik Core" and pair it with the code above. On a Linux machine without a desktop, run this instead (the token comes from the server: node bin/teknik.js engine-token create home-pc).' }),
+        el('p', { text: 'Easiest: install the Teknik Core app on that computer (downloads at teknik.sh/download, or build it from the source), choose "Join another Teknik Core" and pair it with the code above. On a Linux machine without a desktop, run this instead (make the token on the server: node bin/teknik.js engine-token create my-computer).' }),
         cmdBox(`curl -fsSL ${ORIGIN}/install/core.sh | bash -s -- --token <computer token>`)),
       el('div', { class: 'install-step' },
         el('h4', { text: 'Teknik Code CLI (terminal agent)' }),
@@ -473,26 +474,6 @@ export class Settings {
   }
 
   async panel_data() {
-    const exp = el('button', { type: 'button', class: 'btn btn-primary', text: 'Export all chats' });
-    exp.addEventListener('click', async () => {
-      try {
-        const data = await localData.exportAll();
-        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-        const a = el('a', { href: URL.createObjectURL(blob), download: `teknik-chats-${new Date().toISOString().slice(0, 10)}.json` });
-        document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-        this.toast(`Exported ${data.conversations.length} chats`);
-      } catch (e) { this.toast(e.message, 'error'); }
-    });
-    const file = el('input', { type: 'file', accept: 'application/json,.json', hidden: true, 'aria-label': 'Import file' });
-    const imp = el('button', { type: 'button', class: 'btn', text: 'Import chats' });
-    imp.addEventListener('click', () => file.click());
-    file.addEventListener('change', async () => {
-      const f = file.files[0]; file.value = ''; if (!f) return;
-      try {
-        const r = await localData.importAll(JSON.parse(await f.text()));
-        this.toast(`Imported ${r.conversations} chats and ${r.memories} memories`); this.onLocalChanged();
-      } catch (e) { this.toast(e.message.includes('JSON') ? 'That file is not valid JSON.' : e.message, 'error'); }
-    });
     const clear = el('button', { type: 'button', class: 'btn btn-danger', text: 'Delete everything in this browser' });
     clear.addEventListener('click', async () => {
       if (!confirm('Delete all chats, memories, providers and keys stored in this browser? This cannot be undone.')) return;
@@ -501,9 +482,11 @@ export class Settings {
       try { localStorage.removeItem('teknik.local.v1'); } catch { /* ignore */ }
       this.dialog.close(); location.reload();
     });
+    const toBackup = el('button', { type: 'button', class: 'btn', text: 'Open Sync and backup' });
+    toBackup.addEventListener('click', () => { const t = document.querySelector('[role="tab"][data-tab="cloud"]'); if (t) t.click(); });
     return el('div', { class: 'panel' }, el('h3', { text: 'Your data' }),
-      el('p', { class: 'lead', text: 'In this mode everything lives in this browser: chats, memories, settings and keys. Nothing is stored on a Teknik server. Export a backup to move it to another browser.' }),
-      el('div', { class: 'panel-actions' }, exp, imp, file),
+      el('p', { class: 'lead', text: 'In this mode your chats, memories, settings and keys live in this browser. To keep a copy or move it to another device, download a backup file or pick a place to sync to in Sync and backup.' }),
+      el('div', { class: 'panel-actions' }, toBackup),
       el('h3', { text: 'Start over', style: 'margin-top:26px' }),
       el('div', { class: 'panel-actions' }, clear));
   }
@@ -527,6 +510,6 @@ Settings.prototype.panel_security = function panelSecurity() { return securityPa
 Settings.prototype.panel_connections = function panelConnections() { return connectionsPanel(this); };
 Settings.prototype.panel_activity = function panelActivity() { return auditPanel(this); };
 Settings.prototype.panel_engines = function panelEngines() { return enginesPanel(this); };
-// Teknik Cloud: sync (own-AI mode) and backups (Core) live in cloud-panel.js.
+// Sync and backup (own-AI mode) and Backups (Core) live in cloud-panel.js.
 Settings.prototype.panel_cloud = function panelCloud() { return cloudPanel(this); };
 Settings.prototype.panel_backups = function panelBackups() { return backupsPanel(this); };

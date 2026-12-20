@@ -82,3 +82,37 @@ test('latest.json lists every desktop install type with a verifiable signature',
   fs.rmSync(path.join(dir, 'Teknik-linux-amd64.deb.sig'));
   assert.throws(() => execFileSync(process.execPath, [path.join(ROOT, 'desktop/scripts/updater-manifest.mjs'), dir, 'v1.2.3'], { stdio: 'pipe' }));
 });
+
+// Every app checks for updates on its own only while the user allows it, and a fork can point it at its own feed.
+for (const app of ['desktop', 'core-app', 'editor']) {
+  test(`${app}: automatic update checks have an off switch, read before every check; the feed can be replaced`, () => {
+    const src = fs.readFileSync(path.join(ROOT, app, 'src-tauri/src/lib.rs'), 'utf8');
+    const autoCalls = [...src.matchAll(/updates::check\(&handle, false\)/g)];
+    assert.ok(autoCalls.length >= 1, 'has an automatic check');
+    for (const m of autoCalls) {
+      const before = src.slice(Math.max(0, m.index - 120), m.index);
+      assert.match(before, /if prefs::auto_check\(&handle\) \{\s*$/, 'the automatic check is guarded by the setting');
+    }
+    assert.match(src, /fn auto_check</);
+    assert.match(src, /TEKNIK_UPDATE_URL/);
+    assert.match(src, /updater_builder\(\)\.endpoints\(vec!\[url\]\)/);
+    assert.doesNotMatch(src, /6 \* 60 \* 60/, 'no 6-hour checks');
+    assert.match(src, /24 \* 60 \* 60/);
+  });
+}
+
+test('each app shows the switch and a manual check', () => {
+  const desk = fs.readFileSync(path.join(ROOT, 'desktop/src-tauri/src/lib.rs'), 'utf8');
+  assert.match(desk, /CheckMenuItemBuilder::with_id\("auto-updates", "Check for updates automatically"\)/);
+  assert.match(desk, /"check-updates", "Check for updates\.\.\."/);
+  const coreUi = fs.readFileSync(path.join(ROOT, 'core-app/ui/ui.js'), 'utf8');
+  assert.match(coreUi, /'Check for updates automatically'/); assert.match(coreUi, /invoke\('check_updates'\)/);
+  const coreLib = fs.readFileSync(path.join(ROOT, 'core-app/src-tauri/src/lib.rs'), 'utf8');
+  assert.match(coreLib, /generate_handler!\[[^\]]*check_updates/);
+  const ed = fs.readFileSync(path.join(ROOT, 'editor/web/src/settings.js'), 'utf8');
+  assert.match(ed, /'Check for updates automatically'/);
+  const edLib = fs.readFileSync(path.join(ROOT, 'editor/src-tauri/src/lib.rs'), 'utf8');
+  assert.match(edLib, /get_auto_updates, set_auto_updates/);
+  const settings = require('../core-app/runtime/settings.js');
+  assert.deepEqual(settings.defaults().updates, { auto: true });
+});

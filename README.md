@@ -8,12 +8,12 @@ Open-source AI tools you run with your own AI. One codebase, MIT licensed. Websi
 
 | Name | What it is | Where |
 |---|---|---|
-| **Teknik** | The app you open: chat, Crew, projects, tools. Web (chat.teknik.sh or your own Core), desktop and Android. | `app/`, `desktop/` |
-| **Teknik Core** | What you install on a computer. It is your brain (history, memory, Crew, tools, model routing, API) and runs your models, or it joins another Teknik Core and runs the models for it. Tray app for your computer, Docker for servers, and a headless install (`teknik-core`) for Linux machines without a desktop. | `core/`, `core-app/`, `node/`, `home-pc/`, `Dockerfile` |
+| **Teknik** | The app you open: chat, Crew, projects, tools. Web (on your own Core, or any Core you have an account on), desktop and Android. | `app/`, `desktop/` |
+| **Teknik Core** | What you install on a computer. It is your brain (history, memory, Crew, tools, model routing, API) and runs your models, or it joins another Teknik Core and runs the models for it. Tray app for your computer, Docker for servers, and a headless install (`teknik-core`) for Linux machines without a desktop. | `core/`, `core-app/`, `node/`, `computer/`, `Dockerfile` |
 | **Teknik for Chrome / Firefox** | Browser side panel with page context and screenshots. | `extension/` |
 | **Teknik Code** | Desktop code editor with an AI panel. | `editor/` |
-| **Teknik Code CLI** | Terminal coding agent (OpenCode + our plugin), sessions shared with your Core. | `packages/opencode-plugin/`, `home-pc/code.sh` |
-| **Teknik Cloud** | Free, end-to-end encrypted sync (own-AI mode) and Core backups. Self-hostable. | `cloud/`, `packages/cloud-client/` |
+| **Teknik Code CLI** | Terminal coding agent (OpenCode + our plugin), sessions shared with your Core. | `packages/opencode-plugin/`, `computer/code.sh` |
+| **Teknik Cloud** | Free, end-to-end encrypted sync (own-AI mode) and Core backups. Run your own or use any server you trust. Backups can also go to a WebDAV folder or a file. | `cloud/`, `packages/cloud-client/` |
 
 ```
  Teknik (web, desktop, phone)   Teknik for Chrome   Teknik Code / CLI   your scripts
@@ -57,5 +57,5 @@ node bin/teknik.js password set                 # web sign-in password
 
 ## Develop
 - `npm test` runs every test file one at a time (real Core + a real joined Teknik Core + mock model servers).
-- Self-host: `curl -fsSL https://teknik.sh/install/self-host.sh | bash` (see `docs/self-host.md`).
+- Self-host: `curl -fsSL https://teknik.sh/install/self-host.sh | bash`, or clone this repo and follow `docs/self-host.md`.
 - Contributing: `CONTRIBUTING.md`. Security: `SECURITY.md`, `docs/security.md`.

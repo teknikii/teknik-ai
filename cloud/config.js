@@ -24,7 +24,13 @@ function fromEnv(env = process.env) {
     port: num(env.CLOUD_PORT, 3430),
     databaseUrl: env.CLOUD_DATABASE_URL || 'postgres://localhost/teknik_cloud',
     dataDir: env.CLOUD_DATA_DIR || path.join(ROOT, 'data'),
-    publicUrl: (env.CLOUD_PUBLIC_URL || 'https://cloud.teknik.sh').replace(/\/$/, ''),
+    // The address apps use for this server. Empty: worked out from each request (Host, and X-Forwarded-Proto from a
+    // trusted proxy). Never another server's address.
+    publicUrl: String(env.CLOUD_PUBLIC_URL || '').trim().replace(/\/+$/, ''),
+    // GET / shows a small built-in page; set CLOUD_HOME_URL to redirect there instead.
+    homeUrl: String(env.CLOUD_HOME_URL || '').trim(),
+    // Where the built-in page says the source code is (forks can point at their own).
+    sourceUrl: String(env.CLOUD_SOURCE_URL || 'https://github.com/teknikii/teknik-ai').trim(),
     quotaBytes: num(env.CLOUD_QUOTA_MB, 100) * MB,          // per account, sync + backups together
     maxUploadBytes: num(env.CLOUD_MAX_UPLOAD_MB, 50) * MB,  // one backup, or one PUT /v1/items body
     maxItemBytes: num(env.CLOUD_MAX_ITEM_KB, 8192) * 1024,  // one encrypted sync item

@@ -289,7 +289,7 @@
     }
     out.push(el('div', { style: 'height:14px' }), remoteCard());
     out.push(el('div', { style: 'height:14px' }), el('div', { class: 'card' }, el('h3', { text: 'Local AI endpoint' }),
-      el('p', { class: 'muted', text: 'An OpenAI-compatible address for apps on this computer: chat.teknik.sh, the Teknik Code editor, scripts. Use the model names main, coder or quick.' }),
+      el('p', { class: 'muted', text: 'An OpenAI-compatible address for any app on this computer that speaks the OpenAI API: the Teknik app, Teknik Code, your scripts. Use the model names main, coder or quick.' }),
       el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: ep.enabled, onchange: act(() => api('POST', '/settings', { endpoint: { enabled: !ep.enabled } })) }), 'Turn on the local endpoint'),
       ep.url ? el('div', { class: 'row' }, el('div', { class: 'code', text: ep.url }), el('button', { class: 'btn', onclick: () => copy(ep.url) }, 'Copy')) : null,
       el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: ep.lan, disabled: !ep.enabled, onchange: act(() => api('POST', '/settings', { endpoint: { lan: !ep.lan } })) }), 'Also on my network (needs the key)'),
@@ -301,20 +301,23 @@
 
   let conn = null;
 
-  // Away from home: Tailscale on this computer (no server, nothing opened to the internet), or a server Core.
+  // Away from home: the user's own address (VPN, tunnel or reverse proxy), Tailscale when it is here, or a server Core.
   let remote = null;
   function remoteCard() {
     if (!remote) { api('GET', '/remote').then((r) => { remote = r; render(); }).catch((e) => { remote = { error: e.message, steps: [], tailscale: {} }; render(); }); return el('div', { class: 'card', 'data-action': 'remote.status' }, el('h3', { text: 'Away from home' }), el('p', { class: 'muted', text: 'Checking...' })); }
     const ts = remote.tailscale || {};
+    const own = el('input', { type: 'url', placeholder: 'https://core.example.com', value: remote.publicUrl || '', 'aria-label': 'Your address from outside' });
     return el('div', { class: 'card', 'data-action': 'remote.status' }, el('h3', { text: 'Away from home' }),
       remote.error ? el('p', { class: 'error', text: remote.error }) : null,
-      el('p', { class: 'muted', text: 'Use Teknik on your phone anywhere, with no server: Tailscale connects your own devices privately, and nothing is opened to the internet.' }),
-      el('div', { class: 'row small' }, el('span', { class: `badge ${ts.running ? 'ok' : 'warn'}`, text: ts.running ? 'Tailscale connected' : ts.installed ? 'Tailscale not connected' : 'Tailscale not installed' }),
+      el('p', { class: 'muted', text: 'To use Teknik on your phone away from home, reach this computer in any of these ways. Pick the one you already use.' }),
+      remote.options && remote.mode !== 'attach' ? el('ul', { class: 'small' }, remote.options.map((o) => el('li', {}, el('strong', { text: `${o.title}: ` }), o.detail))) : null,
+      el('div', { class: 'row small' }, el('span', { class: `badge ${ts.running ? 'ok' : 'warn'}`, text: ts.running ? 'Tailscale connected' : ts.installed ? 'Tailscale not connected' : 'Tailscale not found' }),
         ts.dnsName || ts.ip ? el('span', { class: 'muted', text: ts.dnsName || ts.ip }) : null),
       remote.url ? el('div', { class: 'row' }, el('div', { class: 'code', text: remote.url }), el('button', { class: 'btn', onclick: () => copy(remote.url) }, 'Copy')) : null,
       remote.steps && remote.steps.length ? el('ol', { class: 'small' }, remote.steps.map((x) => el('li', { text: x }))) : null,
       remote.serveCommand && ts.installed && !remote.https ? el('div', { class: 'row' }, el('div', { class: 'code', text: remote.serveCommand }), el('button', { class: 'btn', onclick: () => copy(remote.serveCommand) }, 'Copy')) : null,
-      remote.server ? el('p', { class: 'muted small', text: remote.server }) : null,
+      remote.mode !== 'attach' ? el('div', { class: 'field' }, el('span', { class: 'small muted', text: 'Your address from outside, if you set one up (shown here and used for links)' }),
+        el('div', { class: 'row' }, own, el('button', { class: 'btn', onclick: act(async () => { await api('POST', '/settings', { core: { publicUrl: own.value.trim() } }); remote = null; }, 'Saved') }, 'Save'))) : null,
       el('button', { class: 'btn', onclick: () => { remote = null; render(); } }, 'Check again'));
   }
 
@@ -416,6 +419,14 @@
           return el('label', { class: 'toggle' }, box, 'Open Teknik Core when I sign in to this computer');
         })() : null,
         el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Model runtime build' }), backend)),
+      el('div', { style: 'height:14px' }),
+      (() => {
+        const autoUpd = !st.updates || st.updates.auto !== false;
+        return el('div', { class: 'card', 'data-section': 'updates' }, el('h3', { text: 'Updates' }),
+          el('p', { class: 'muted small', text: 'Teknik Core only checks for a new version. It always asks before downloading or installing anything.' }),
+          el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: autoUpd, onchange: act(() => api('POST', '/settings', { updates: { auto: !autoUpd } }), 'Saved') }), 'Check for updates automatically'),
+          tauri ? el('button', { class: 'btn', onclick: () => tauri.invoke('check_updates').catch((e) => toast(String(e), true)) }, 'Check for updates') : null);
+      })(),
       el('h2', { text: 'Advanced: model tuning' }), el('p', { class: 'muted small', text: 'Leave empty for automatic. Lower the expert layers number for speed if you have spare GPU memory; raise it if a model runs out of GPU memory.' }),
       el('div', { class: 'grid' }, tuneRows.length ? tuneRows : el('p', { class: 'muted', text: 'Download a model first.' }))];
   }
@@ -482,7 +493,7 @@
       return [el('h1', { text: 'Welcome to Teknik Core' }), el('p', { class: 'muted', text: 'Teknik Core for your computer: run your own AI here. Nothing goes through anyone else.' }), steps,
         el('div', { class: 'grid' },
           el('button', { class: 'choice', onclick: act(async () => { await api('POST', '/setup/local'); await loadPlan(); wiz.step = 1; }) }, el('h3', { text: 'Use this computer as your Teknik Core' }), el('p', { class: 'muted', text: 'Your brain and your models both live here: chats, Crew, tools and the AI itself. Best for most people.' })),
-          el('button', { class: 'choice', onclick: () => { wiz.choice = 'attach'; render(); } }, el('h3', { text: 'Join another Teknik Core' }), el('p', { class: 'muted', text: 'You already run Teknik Core on a server (like ai.teknik.sh). This computer runs the models for it and lends it the GPU. Pair with a code.' }))),
+          el('button', { class: 'choice', onclick: () => { wiz.choice = 'attach'; render(); } }, el('h3', { text: 'Join another Teknik Core' }), el('p', { class: 'muted', text: 'You already have a Teknik Core on a server, yours or one you were given access to. This computer runs the models for it and lends it the GPU. Pair with a code.' }))),
         wiz.choice === 'attach' ? attachForm() : null];
     }
     if (!wiz.plan || !wiz.sel) { loadPlan().then(render).catch((e) => toast(e.message, true)); return [el('h1', { text: 'Checking this computer' }), steps, el('p', { class: 'muted', text: 'Looking for models already on this computer...' })]; }

@@ -63,7 +63,7 @@ warn() { printf '\033[1;31m!!\033[0m %s\n' "$*"; }
 for f in "$ENGINE_CFG" "$OLD_NODE_CFG"; do
   if [ -z "$TOKEN" ] && [ -f "$f" ]; then TOKEN="$(grep -o '"token": *"[^"]*"' "$f" | cut -d'"' -f4 || true)"; fi
 done
-[ -n "$TOKEN" ] || { echo "Missing --token (make one in Teknik: Settings > Install, or on the server: node bin/teknik.js engine-token create home-pc; or use the Teknik Core desktop app and a pairing code)"; exit 1; }
+[ -n "$TOKEN" ] || { echo "Missing --token (make one in Teknik: Settings > Install, or on the server: node bin/teknik.js engine-token create my-computer; or use the Teknik Core desktop app and a pairing code)"; exit 1; }
 [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || { echo "This installer is for x86_64 Linux."; exit 1; }
 mkdir -p "$TEKNIK_HOME" "$MODELS_DIR" "$HOME/.config/teknik" "$TEKNIK_HOME/bin"
 WORKSPACE="$(mkdir -p "$WORKSPACE" && cd "$WORKSPACE" && pwd)"

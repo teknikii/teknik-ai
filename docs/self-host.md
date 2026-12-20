@@ -103,10 +103,10 @@ Models the endpoint lists become available by name; to make the `teknik` alias u
 3. Create a database and a `.env`:
    ```bash
    DATABASE_URL=postgres://USER:PASS@127.0.0.1:5432/teknik_ai
-   TEKNIK_PUBLIC_URL=https://ai.example.com
+   TEKNIK_PUBLIC_URL=https://ai.example.com   # optional: without it Core uses the address each request came in on
    TEKNIK_PORT=3420
    ```
-4. `node bin/teknik.js password set`, `node bin/teknik.js key create laptop`, `node bin/teknik.js engine-token create home-pc`
+4. `node bin/teknik.js password set`, `node bin/teknik.js key create laptop`, `node bin/teknik.js engine-token create my-computer`
 5. Run `npm start` as a service (see `deploy/teknik-ai.service`) behind nginx or Caddy with response buffering off and
    WebSocket upgrades on (see `deploy/nginx-ai.teknik.sh`). Migrations run on start.
 6. Optional web search: run SearXNG with JSON output on and set `TEKNIK_SEARXNG_URL`.

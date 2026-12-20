@@ -48,7 +48,10 @@ function vapidPrivateKey() {
 
 function vapidHeader(endpoint) {
   const aud = new URL(endpoint).origin;
-  const sub = process.env.TEKNIK_VAPID_SUBJECT || config.publicUrl;
+  // The push service's contact for this sender: TEKNIK_VAPID_SUBJECT (mailto: or https:), else this Core's https
+  // address, else a neutral placeholder. Never another server's address.
+  const pub = config.publicUrl;
+  const sub = process.env.TEKNIK_VAPID_SUBJECT || (/^https:\/\//.test(pub) ? pub : 'mailto:teknik-core@localhost');
   const head = b64u(JSON.stringify({ typ: 'JWT', alg: 'ES256' }));
   const body = b64u(JSON.stringify({ aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub }));
   const sig = crypto.sign('sha256', Buffer.from(`${head}.${body}`), { key: vapidPrivateKey(), dsaEncoding: 'ieee-p1363' });

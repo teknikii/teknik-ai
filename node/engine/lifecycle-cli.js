@@ -35,8 +35,8 @@ async function waitJob(job) { // jobs run in this process for the CLI
 const COMMANDS = {
   async update(argv) {
     const { pos, flags } = parse(argv);
-    if (flags.help) return console.log('teknik-core update            update Teknik Core on this computer from the Core it joined (restarts; rolls back if it does not reconnect)\n  --check                        only say what is available (Engine and components)\n  --rollback                     go back to the previous Engine version\n  --components [name|all]        update llama.cpp, llama-swap, whisper.cpp, stable-diffusion.cpp\n  --force                        reinstall even when up to date');
-    if (flags.rollback) { const r = pos[0] && pos[0] !== 'engine' ? update.rollbackComponent(pos[0]) : update.rollbackEngine(); return print(flags, r, r.phase ? `Went back from ${r.from} to ${r.to}. The Engine restarts now.` : `${r.name}: previous version is back.`); }
+    if (flags.help) return console.log('teknik-core update            update Teknik Core on this computer from the Core it joined (restarts; rolls back if it does not reconnect)\n  --check                        only say what is available (Teknik Core and components)\n  --rollback                     go back to the previous Teknik Core version\n  --components [name|all]        update llama.cpp, llama-swap, whisper.cpp, stable-diffusion.cpp\n  --force                        reinstall even when up to date');
+    if (flags.rollback) { const r = pos[0] && pos[0] !== 'engine' ? update.rollbackComponent(pos[0]) : update.rollbackEngine(); return print(flags, r, r.phase ? `Went back from ${r.from} to ${r.to}. Teknik Core restarts now.` : `${r.name}: previous version is back.`); }
     if (flags.check) {
       const e = await update.checkEngine().catch((err) => ({ error: err.message, current: update.installedVersion() }));
       const c = await update.checkComponents();
