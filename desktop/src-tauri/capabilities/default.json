@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The bundled start page only. Remote Teknik Core pages get no native API access.",
+  "description": "The main window on the bundled origin (start page, own-AI chat). No remote URLs: a Teknik Core page shown in this window gets no native API access, and no app command is granted here (Code commands are only in code.json).",
   "windows": ["main"],
   "permissions": ["core:default"]
 }

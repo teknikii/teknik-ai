@@ -12,7 +12,13 @@ const { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const conf = JSON.parse(fs.readFileSync(path.join(ROOT, 'desktop/src-tauri/tauri.conf.json'), 'utf8'));
 const cargo = fs.readFileSync(path.join(ROOT, 'desktop/src-tauri/Cargo.toml'), 'utf8');
-const lib = fs.readFileSync(path.join(ROOT, 'desktop/src-tauri/src/lib.rs'), 'utf8');
+// The desktop crate keeps its updater in src/{prefs,updates}.rs since the Code view merge (WP-D2).
+const rustSrc = (app) => ['lib.rs', 'prefs.rs', 'updates.rs']
+  .map((f) => path.join(ROOT, app, 'src-tauri/src', f))
+  .filter((f) => fs.existsSync(f))
+  .map((f) => fs.readFileSync(f, 'utf8'))
+  .join('\n');
+const lib = rustSrc('desktop');
 
 // minisign helpers (legacy "Ed" algorithm: signs the file bytes directly)
 function makeKey() {
@@ -86,7 +92,7 @@ test('latest.json lists every desktop install type with a verifiable signature',
 // Every app checks for updates on its own only while the user allows it, and a fork can point it at its own feed.
 for (const app of ['desktop', 'core-app', 'editor']) {
   test(`${app}: automatic update checks have an off switch, read before every check; the feed can be replaced`, () => {
-    const src = fs.readFileSync(path.join(ROOT, app, 'src-tauri/src/lib.rs'), 'utf8');
+    const src = rustSrc(app);
     const autoCalls = [...src.matchAll(/updates::check\(&handle, false\)/g)];
     assert.ok(autoCalls.length >= 1, 'has an automatic check');
     for (const m of autoCalls) {
@@ -113,6 +119,8 @@ test('each app shows the switch and a manual check', () => {
   assert.match(ed, /'Check for updates automatically'/);
   const edLib = fs.readFileSync(path.join(ROOT, 'editor/src-tauri/src/lib.rs'), 'utf8');
   assert.match(edLib, /get_auto_updates, set_auto_updates/);
+  // The Code view's Settings > Updates now talks to the one desktop updater.
+  assert.match(desk, /updates::check_updates,\s*updates::get_auto_updates,\s*updates::set_auto_updates/);
   const settings = require('../packages/core-runtime/settings.js');
   assert.deepEqual(settings.defaults().updates, { auto: true });
 });
