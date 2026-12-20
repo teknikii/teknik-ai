@@ -43,7 +43,8 @@ test('shim v2: one placeholder for the app data, navigation only, no IPC', () =>
   assert.doesNotMatch(lib, /include_str!\("\.\.\/\.\.\/shim/, 'the raw shim (no version, no data) is not injected anymore');
   // The Code view opens the folder from its address, and its own Open folder goes through Rust (one window per folder).
   const codeMain = fs.readFileSync(path.join(ROOT, 'desktop', 'code', 'src', 'main.js'), 'utf8');
-  assert.match(codeMain, /new URLSearchParams\(location\.search\)\.get\('folder'\)/);
+  assert.match(codeMain, /const params = new URLSearchParams\(location\.search\)/);
+  assert.match(codeMain, /params\.get\('folder'\)/);
   const adapter = fs.readFileSync(path.join(ROOT, 'desktop', 'code', 'src', 'adapter-tauri.js'), 'utf8');
   assert.match(adapter, /openFolderWindow: \(folder, pick\) => invoke\('code_open_folder'/);
 });

@@ -1656,6 +1656,27 @@ building:
 - Text parts are `part_id = <assistantMessageID>:<ordinal>`; tool calls in subagent sessions carry `subagent` (the agent
   name). An app message is shown as `user_message {from:'app'}` when OpenCode enqueues it.
 
+**Built by WP-R5b (2026-12-20).** `teknik chat --share[=view]`, `/share [view]` and `/unshare` in the REPL
+(`packages/cli/commands/chat.js`; the host is `createChatShare` in `packages/cli/commands/live.js`, the same protocol as the
+plugin's `createLiveShare`), and `teknik live [list | watch <id> | send <id> <text> | interrupt <id> | stop <id>]`.
+Details fixed while building:
+- A chat is shared with `kind:'chat'`, `agent:{name:'teknik chat'}`, `host` (this computer's name) and its
+  `conversation_id`; sharing a new REPL creates the conversation first. `/new` while shared ends that session and
+  shares the new conversation the same way. Leaving the REPL ends sharing (`end {reason:'exit'}`).
+- Each REPL turn maps to events: `user_message {from}`, `status busy`, `text`/`reasoning` with `part_id = t<turn>:<n>`
+  (a new part after each tool call), `tool` running/ok/error, `status {state:'busy', step:'waiting for your OK: <tool>'}`
+  while a Hands-on call waits, then `text_end` and `status idle`.
+- Hands-on approvals are not sent as `permission` events (they stay conversation items in the inbox). While shared,
+  the REPL's own question checks the inbox (every `TEKNIK_POLL_MS`, default 1 s) and goes away with "answered in the
+  app" once the item is decided elsewhere.
+- An app `message` waits until the REPL is at its prompt (never mid-turn or mid-question), is shown as
+  `> <text>  (from the app)` and sent as if typed. `interrupt` stops the answer in progress like Ctrl+C. `stop` prints
+  "Sharing was stopped from the Teknik app. This chat keeps running here."
+- `teknik live watch` prints each event as it comes (`--json`: one JSON line each, then a summary), resumes with
+  `?after=<seq>` after a dropped stream, and ends on `ended`. Ids may be a unique start (4 or more characters).
+- `packages/cli/router.js` string flags may set `bare` (the value when given with no `=value`), so `--share` and
+  `--share=view` both parse.
+
 ## 36. Sessions on a linked computer (2026-12-20, remote plan R6)
 
 Plan: `docs/plans/remote.md` section 9. Built by WP-R6, after a spike that fixes how `teknik code --headless` runs

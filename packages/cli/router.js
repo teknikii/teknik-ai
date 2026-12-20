@@ -65,6 +65,7 @@ function parseArgs(argv, spec) {
         else throw usage(`--${name} is a switch: use --${name} or --no-${name}`);
         continue;
       }
+      if (val === undefined && def.bare !== undefined) { flags[name] = def.bare; continue; } // --share alone, --share=view
       if (val === undefined) {
         if (i + 1 >= argv.length) throw usage(`--${name} needs a value${def.value ? ` (${def.value})` : ''}`);
         val = argv[++i];

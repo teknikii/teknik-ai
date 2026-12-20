@@ -128,9 +128,9 @@ test('remote plan scopes: /api/computers needs computers, /api/live needs conver
     [adminKey, 'GET', '/api/computers/vps/roots', undefined, 403],
     [convKey, 'GET', '/api/computers', undefined, 200], // the chat picker reads the list with conversations
     [pcKey, 'GET', '/api/computers', undefined, 200],
-    [pcKey, 'GET', '/api/computers/vps/roots', undefined, 200],
-    [pcKey, 'POST', '/api/computers/vps/run', {}, 200],
-    [full, 'GET', '/api/computers/vps/roots', undefined, 200],
+    [pcKey, 'GET', '/api/computers/vps/roots', undefined, 404], // real route (WP-R4): scope passes, vps is not connected
+    [pcKey, 'POST', '/api/computers/vps/run', {}, 404], // real route (WP-R4): scope passes, vps is not connected
+    [full, 'GET', '/api/computers/vps/roots', undefined, 404], // real route (WP-R4): scope passes, vps is not connected
     [convKey, 'GET', '/api/live', undefined, 200],
     [convKey, 'POST', '/api/live/abc/input', {}, 404], // the real live route (WP-R5a): scope passes, no such session
     [chatKey, 'GET', '/api/live', undefined, 403],

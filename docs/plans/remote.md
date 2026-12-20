@@ -618,6 +618,7 @@ Every package works in its own worktree and branch, ends with `npm test` green, 
 **WP-R5b `teknik chat --share` and `teknik live`** (after R1 and R5a)
 - Files: `packages/cli/commands/{chat.js, live.js}`, `packages/cli/home.js`, `test/teknik-cli-live.test.js`
 - Done: a REPL shared to the phone shows the phone's messages and their replies live. `teknik live watch` mirrors a session in a second terminal.
+- Built (2026-12-20): `createChatShare` in `packages/cli/commands/live.js`, the REPL wiring in `chat.js`, `teknik live` (also `interrupt <id>`), home entries, `test/teknik-cli-live.test.js`. Details in `docs/contracts.md` section 35.
 
 **WP-R6 Start a session on a linked computer** (after R2, R4 and R5a; begins with the `--headless` spike)
 - Files:

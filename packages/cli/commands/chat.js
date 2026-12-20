@@ -8,12 +8,15 @@ const readline = require('readline');
 const { forProfile, CoreError } = require('../core');
 const { CliError, EXIT, usage, needsCore } = require('../errors');
 const { openUrl } = require('../open');
+const { createChatShare } = require('./live');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_TEXT_FILE = 200 * 1024;
 const MAX_UPLOAD = 25 * 1024 * 1024;
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp' };
 const COMPUTER_NAME = /^[\w.@-]{1,80}$/; // contracts section 31
+const ELSEWHERE = Symbol('answered elsewhere');
+const APP = Symbol('a message from the app');
 const DECISION_WORDS = { once: 'once', allow: 'once', yes: 'once', y: 'once', o: 'once', always: 'always', a: 'always', refuse: 'refuse', deny: 'refuse', no: 'refuse', n: 'refuse', r: 'refuse', d: 'refuse' };
 
 /* ---------------- shared helpers ---------------- */
@@ -130,7 +133,7 @@ function approvalWord(v) {
  * approve: 'ask' | 'once' | 'always' | 'refuse'; ask(call) -> decision is used for 'ask' (no ask -> refuse + note).
  * Returns {conversation_id, message_id, model, content, reasoning, tool_events, approvals, usage, partial, error}.
  */
-async function streamTurn({ core, convId, content, model, ctx, approve = 'ask', ask, signal, thinking, quiet = false }) {
+async function streamTurn({ core, convId, content, model, ctx, approve = 'ask', ask, signal, thinking, quiet = false, onEvent }) {
   const paint = ctx.paint; const render = ctx.render;
   const out = (s) => { if (!quiet) ctx.write(s); };
   const err = (s) => { if (!quiet && !ctx.json) ctx.stderr.write(s); };
@@ -143,6 +146,7 @@ async function streamTurn({ core, convId, content, model, ctx, approve = 'ask', 
   if (model) body.model = model;
   try {
     for await (const { event, data } of core.sse('POST', `/api/conversations/${convId}/messages`, body, { signal })) {
+      if (onEvent) { try { onEvent(event, data || {}); } catch { /* a shared copy never breaks the chat */ } }
       if (event === 'start') { res.model = data.model || null; continue; }
       if (event === 'reasoning') {
         res.reasoning += data.text || '';
@@ -161,6 +165,11 @@ async function streamTurn({ core, convId, content, model, ctx, approve = 'ask', 
         if (decision === 'ask') {
           if (ask) decision = await ask(data, signal);
           else { decision = 'refuse'; if (!ctx.json) ctx.note(paint.yellow(`Refused ${data.name}: there is no terminal to ask in. Pass --approve once (or always) to allow it.`)); }
+        }
+        if (decision === 'elsewhere') { // answered in the app (or the approvals inbox) while the terminal was asking
+          res.approvals.push({ call_id: data.call_id, name: data.name, decision: null, status: 'elsewhere', computer: data.computer || null });
+          err(`  ${paint.dim('answered in the app')}\n`);
+          continue;
         }
         let d;
         try { d = await decideCall(core, convId, data.call_id, decision); } catch (e) {
@@ -263,6 +272,14 @@ class Lines {
     if (tty) this.rl.on('SIGINT', () => onInterrupt && onInterrupt());
   }
 
+  // Hands the main prompt something from elsewhere (a message from the app) instead of a typed line. false when the
+  // main prompt is not the one waiting (an approval question, a /model pick, or a turn is running).
+  offer(item) {
+    if (!this.waiting || !this.main) return false;
+    const w = this.waiting; this.waiting = null; w(item);
+    return true;
+  }
+
   // Next line, or null at the end of input. prompt goes to stderr only when there is someone to read it.
   next(prompt = '', show = true) {
     if (this.queue.length) return Promise.resolve(this.queue.shift());
@@ -286,6 +303,8 @@ const HELP = `Type a message and press Enter. End a line with \\ to keep typing 
   /history [n]      show the last n messages (default 10)
   /approvals        what is waiting for your OK
   /open [browser]   open this conversation in the desktop app or the browser
+  /share [view]     share this chat with your Core: the app can watch, send messages and stop it (view: watch only)
+  /unshare          stop sharing (the chat goes on here)
   /thinking on|off  show or hide the model's thinking
   /id               print the conversation id
   /exit             leave (Ctrl+D also works)`;
@@ -298,12 +317,15 @@ async function modelList(core) {
 const chat = {
   name: 'chat',
   summary: 'Chat with Teknik in the terminal (streaming, models, Hands-on, attachments, approvals)',
-  usage: 'teknik chat [--model id] [--hands-on] [--computer name] [--continue id | --last] [--project id] [-f file]...',
+  usage: 'teknik chat [--model id] [--hands-on] [--computer name] [--continue id | --last] [--project id] [--share[=view]] [-f file]...',
   help: `Answers stream as they come. Tool calls show as cards; Hands-on actions ask for your OK right in the chat
 (o = allow once, a = always allow, r = refuse). Type /help inside for the commands.
 
 Without a terminal, each line on stdin is one message and --approve decides approvals (otherwise they are
-refused). With --json the replies come back as one JSON value at the end.`,
+refused). With --json the replies come back as one JSON value at the end.
+
+--share shares the chat with your Core while it runs: the app (and \`teknik live\`) shows it live, and its messages
+are answered here as if typed. --share=view lets the app watch only. /unshare or leaving stops sharing.`,
   flags: {
     model: { type: 'string', short: 'm', value: 'id', desc: 'model for this chat (see /models)' },
     'hands-on': { type: 'boolean', desc: 'Hands-on mode: Teknik can work on your computer, with your OK' },
@@ -316,13 +338,16 @@ refused). With --json the replies come back as one JSON value at the end.`,
     approve: { type: 'string', value: 'ask|once|always|refuse', desc: 'how to answer approvals (default: ask, or refuse without a terminal)' },
     thinking: { type: 'boolean', desc: 'show the model\'s thinking (default on a terminal)' },
     history: { type: 'string', value: 'n', desc: 'messages to show when continuing (default 6, 0 for none)' },
+    share: { type: 'string', value: 'view', bare: 'full', desc: 'share this chat with your Core: the app can watch and send messages (=view: watch only)' },
   },
-  features: ['chat.stream', 'chat.hands-on', 'chat.hands-on-computer', 'chat.tool-computer', 'chat.render', 'chat.attachments', 'prompts.quick', 'approvals.thread'],
+  features: ['chat.stream', 'chat.hands-on', 'chat.hands-on-computer', 'chat.tool-computer', 'chat.render', 'chat.attachments', 'prompts.quick', 'approvals.thread', 'live.chat-share'],
   complete(ctx, words) { return words[words.length - 1] === '--approve' ? ['ask', 'once', 'always', 'refuse'] : []; },
   async run(ctx) {
     const { flags, paint, render } = ctx;
     if (flags.computer !== undefined && !COMPUTER_NAME.test(flags.computer)) throw usage('--computer is a computer name, as `teknik computers` lists it.');
     if (flags.computer !== undefined && ctx.config.require(flags.profile).kind === 'local') throw needsCore('Hands-on');
+    if (flags.share !== undefined && !['full', 'view'].includes(flags.share)) throw usage('--share is --share or --share=view.');
+    if (flags.share !== undefined && ctx.config.require(flags.profile).kind === 'local') throw needsCore('Sharing a chat');
     const { core, profile } = await clientOf(ctx);
     if (flags.continue && flags.last) throw usage('Use --continue <id> or --last, not both.');
     let approve = approvalWord(flags.approve);
@@ -382,16 +407,76 @@ refused). With --json the replies come back as one JSON value at the end.`,
       ctx.stderr.write(paint.yellow(`Teknik wants to use ${call.name}${call.computer ? ` on ${call.computer}` : ''}. `));
       // Ctrl+C while the question is open stops the turn and refuses.
       const stopped = new Promise((resolve) => { if (signal) signal.addEventListener('abort', () => { lines.waiting = null; resolve(null); }, { once: true }); });
-      for (;;) {
-        const a = await Promise.race([lines.next('Allow? (o)nce, (a)lways, (r)efuse: '), stopped]);
-        if (a === null) return 'refuse';
-        const d = DECISION_WORDS[a.trim().toLowerCase()];
-        if (d) return d;
-        ctx.stderr.write('Type o, a or r.\n');
-      }
+      // While shared, the app can answer first: then this question goes away.
+      const elsewhere = share && share.active() && conv ? decidedElsewhere(conv.id, call.call_id) : null;
+      try {
+        for (;;) {
+          const a = await Promise.race([lines.next('Allow? (o)nce, (a)lways, (r)efuse: '), stopped, ...(elsewhere ? [elsewhere.promise] : [])]);
+          if (a === ELSEWHERE) { lines.waiting = null; ctx.stderr.write('\n'); return 'elsewhere'; }
+          if (a === null) return 'refuse';
+          const d = DECISION_WORDS[a.trim().toLowerCase()];
+          if (d) return d;
+          ctx.stderr.write('Type o, a or r.\n');
+        }
+      } finally { if (elsewhere) elsewhere.cancel(); }
     } : null;
 
-    const send = async (text) => {
+    // Resolves ELSEWHERE once the approval is no longer waiting in the inbox (answered in the app).
+    const pollMs = Math.max(50, Number(ctx.env.TEKNIK_POLL_MS) || 1000);
+    function decidedElsewhere(convId, callId) {
+      let done = false;
+      const promise = (async () => {
+        const itemId = `conv:${convId}:${callId}`;
+        while (!done) {
+          await new Promise((r) => setTimeout(r, pollMs));
+          if (done) return undefined;
+          try {
+            const l = (await core.get('/api/approvals')).data || [];
+            if (!l.some((a) => a.id === itemId)) return ELSEWHERE;
+          } catch { /* try again */ }
+        }
+        return undefined;
+      })();
+      return { promise: promise.then((v) => (v === ELSEWHERE ? v : new Promise(() => {}))), cancel() { done = true; } };
+    }
+
+    /* sharing (docs/contracts.md section 35): the app sees this chat live; its messages are answered here */
+    let share = null; let sharedId = null;
+    const appQueue = [];
+    const shareNote = (s) => ctx.stderr.write(`${paint.dim(s)}\n`);
+    const startShare = async (m) => {
+      if (profile.kind === 'local') throw needsCore('Sharing a chat');
+      const c = await ensureConv();
+      if (share && share.active()) {
+        if (share.mode() === m) { ctx.stderr.write(`Already shared${m === 'view' ? ' (view only)' : ''}. /unshare stops.\n`); return; }
+        await share.stop('mode_change');
+      }
+      share = createChatShare({
+        core,
+        info: { conversationId: c.id, title: c.title || flags.title || 'Terminal chat', model: model || c.model || '', version: ctx.version },
+        warn: shareNote,
+        onStopped: (reason) => {
+          lines.main = false;
+          ctx.stderr.write(`\n${reason === 'revoked' ? 'The Core refused this key; sharing stopped.' : 'Sharing was stopped from the Teknik app.'} This chat keeps running here.\n`);
+        },
+        onCommand: (cmd) => {
+          if (cmd.type === 'message') {
+            appQueue.push(cmd.text);
+            lines.offer(APP);
+          } else if (cmd.type === 'interrupt') {
+            if (turnCtrl) { turnCtrl.abort(); ctx.stderr.write(`\n${paint.dim('(stopped from the app)')}\n`); }
+          }
+          // permission_reply: Hands-on approvals stay conversation items (approvals inbox), not live ones.
+        },
+      });
+      const r = await share.start(m);
+      sharedId = r.id;
+      ctx.stderr.write(m === 'view'
+        ? `Shared with ${core.base} (your account). The app can watch. /unshare stops.\n`
+        : `Shared with ${core.base} (your account). The app can send messages and approve. /unshare stops.\n`);
+    };
+
+    const send = async (text, from = 'terminal') => {
       const parts = [];
       for (const f of attachments) parts.push(await filePart(core, f));
       const content = buildContent(text, parts);
@@ -403,7 +488,10 @@ refused). With --json the replies come back as one JSON value at the end.`,
       if (ctx.signal) ctx.signal.addEventListener('abort', onAbort, { once: true });
       if (!ctx.json && tty) ctx.stdout.write(paint.bold('Teknik') + '\n');
       let r;
-      try { r = await streamTurn({ core, convId: c.id, content, model, ctx, approve, ask, signal: turnCtrl.signal, thinking }); } finally {
+      const shared = share && share.active() ? share : null;
+      if (shared) shared.userMessage(text, from);
+      try { r = await streamTurn({ core, convId: c.id, content, model, ctx, approve, ask, signal: turnCtrl.signal, thinking, onEvent: shared ? shared.turnEvent : undefined }); } finally {
+        if (shared) shared.turnEnded();
         turnCtrl = null;
         if (ctx.signal) ctx.signal.removeEventListener('abort', onAbort);
       }
@@ -419,7 +507,25 @@ refused). With --json the replies come back as one JSON value at the end.`,
         case 'help': case '?': ctx.stderr.write(`${HELP}\n`); return;
         case 'exit': case 'quit': case 'q': return 'exit';
         case 'id': ctx.stderr.write(`${conv ? conv.id : '(no conversation yet: send a message first)'}\n`); return;
-        case 'new': conv = null; attachments = []; ctx.stderr.write('New conversation. It starts with your next message.\n'); return;
+        case 'new': {
+          const wasShared = share && share.active() ? share.mode() : null;
+          if (wasShared) await share.stop('new_chat');
+          conv = null; attachments = [];
+          if (wasShared) { await startShare(wasShared); ctx.stderr.write('New conversation, shared like the last one.\n'); return; }
+          ctx.stderr.write('New conversation. It starts with your next message.\n');
+          return;
+        }
+        case 'share': {
+          if (arg && !/^(view|full)$/i.test(arg)) { ctx.stderr.write('/share or /share view.\n'); return; }
+          await startShare(/^view$/i.test(arg) ? 'view' : 'full');
+          return;
+        }
+        case 'unshare': {
+          if (!share || !share.active()) { ctx.stderr.write('This chat is not shared.\n'); return; }
+          await share.stop('unshared');
+          ctx.stderr.write('Stopped sharing. The chat goes on here.\n');
+          return;
+        }
         case 'thinking': thinking = !/^off|no|false$/i.test(arg); ctx.stderr.write(`Thinking ${thinking ? 'shown' : 'hidden'}.\n`); return;
         case 'models': {
           const { models, def } = await modelList(core);
@@ -529,9 +635,26 @@ refused). With --json the replies come back as one JSON value at the end.`,
       if ((conv ? conv.mode : mode) === 'cowork') { const pc = conv ? conv.computer : computer; head.push(pc ? `Hands-on on ${pc}` : 'Hands-on'); }
       ctx.stderr.write(`${paint.dim(`${head.join(', ')}. /help for commands, /exit or Ctrl+D to leave.`)}\n`);
     }
+    if (flags.share !== undefined) await startShare(flags.share);
     try {
       for (;;) {
-        let line = await lines.next(paint.bold('> '), interactive);
+        let line;
+        if (appQueue.length) line = APP;
+        else {
+          lines.main = !!(share && share.active());
+          line = await lines.next(paint.bold('> '), interactive);
+          lines.main = false;
+        }
+        if (line === APP) {
+          const text = appQueue.shift();
+          if (text === undefined) continue;
+          ctx.stderr.write(`${tty ? '\n' : ''}${paint.bold('> ')}${text}  ${paint.dim('(from the app)')}\n`);
+          try { await send(text, 'app'); } catch (e) {
+            if (!(e instanceof CliError) || e.exit === EXIT.refused) throw e;
+            ctx.stderr.write(`${paint.red(e.message)}\n`);
+          }
+          continue;
+        }
         if (line === null) break;
         while (/\\$/.test(line)) {
           const more = await lines.next('. ', interactive);
@@ -550,11 +673,14 @@ refused). With --json the replies come back as one JSON value at the end.`,
           ctx.stderr.write(`${paint.red(e.message)}\n`);
         }
       }
-    } finally { lines.close(); }
+    } finally {
+      if (share && share.active()) await share.stop('exit').catch(() => {});
+      lines.close();
+    }
     if (ctx.signal && ctx.signal.aborted) ctx.exitCode = EXIT.interrupted;
     const failed = replies.find((r) => r.error && r.error !== 'stopped');
     if (failed && !interactive) ctx.exitCode = EXIT.failed;
-    if (ctx.json) return { conversation_id: conv ? conv.id : null, replies };
+    if (ctx.json) return { conversation_id: conv ? conv.id : null, replies, ...(sharedId ? { live_id: sharedId } : {}) };
     return undefined;
   },
 };

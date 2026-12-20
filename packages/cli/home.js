@@ -41,6 +41,11 @@ function sectionList(commands, state = {}) {
     { label: 'Search chats', argv: ['chats', 'search'], ask: [q('Search chats', { placeholder: 'words to find' })] },
     { label: 'Open a chat in the desktop app or browser', argv: ['open'], ask: [q('Which chat?', { placeholder: 'id or the start of one' })], core: true },
     { label: 'Hands-on on a chosen computer', hint: 'one of the computers joined to your Core', argv: ['chat', '--computer'], ask: [q('Which computer?', { placeholder: 'name, as teknik computers lists it' })], core: true },
+    { label: 'New chat, shared with the app', hint: 'watch it and send messages from your phone', argv: ['chat', '--share'], core: true },
+    { label: 'Shared sessions', hint: 'teknik code --share and teknik chat --share', argv: ['live'], core: true },
+    { label: 'Watch a shared session here', hint: 'Ctrl+C stops watching', argv: ['live', 'watch'], ask: [q('Which session?', { placeholder: 'id or the start of one' })], core: true },
+    { label: 'Send a message to a shared session', argv: ['live', 'send'], ask: [q('Which session?', { placeholder: 'id' }), q('Message')], core: true },
+    { label: 'Stop sharing a session', argv: ['live', 'stop'], ask: [q('Which session?', { placeholder: 'id' })], core: true },
     ...(recent.length ? [{ heading: true, label: 'Recent' }, ...recent] : []),
   ]);
 
