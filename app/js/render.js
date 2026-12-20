@@ -238,7 +238,7 @@ export class TurnView {
     this.curText = null;
   }
 
-  addToolCall({ call_id, name, arguments: args, needs_approval, source }) {
+  addToolCall({ call_id, name, arguments: args, needs_approval, source, computer }) {
     this.hideTyping();
     this.endThinking();
     this.curText = null;
@@ -248,6 +248,8 @@ export class TurnView {
     const head = el('button', { type: 'button', class: 'tool-head', 'aria-expanded': 'false' },
       el('span', { class: 'tool-icon', html: ICONS[info.icon] || ICONS.tool }),
       el('span', { class: 'tool-title' }, el('b', { text: info.label }), el('small', { text: info.sub ? `${info.sub}${argSummary(name, parsed) ? ` · ${argSummary(name, parsed)}` : ''}` : argSummary(name, parsed) })),
+      // Which computer a Hands-on call runs on (contracts section 31).
+      computer ? el('span', { class: 'tool-computer', title: `Runs on ${computer}`, text: `on ${computer}` }) : null,
       el('span', { class: 'tool-status', text: STATUS_TEXT[needs_approval ? 'waiting' : 'running'] }),
       el('span', { html: ICONS.chevDown }));
     const bodyEl = el('div', { class: 'tool-body' },
@@ -255,7 +257,7 @@ export class TurnView {
     head.addEventListener('click', () => { card.classList.toggle('open'); head.setAttribute('aria-expanded', card.classList.contains('open')); });
     card.append(head, bodyEl);
     this.body.append(card);
-    const t = { card, head, bodyEl, name, args: parsed, source };
+    const t = { card, head, bodyEl, name, args: parsed, source, computer: computer || null };
     this.tools.set(call_id, t);
     return t;
   }
@@ -265,13 +267,14 @@ export class TurnView {
     t.head.querySelector('.tool-status').textContent = STATUS_TEXT[state] || state;
   }
 
-  requireApproval({ call_id, name, arguments: args }) {
+  requireApproval({ call_id, name, arguments: args, computer }) {
     let t = this.tools.get(call_id);
-    if (!t) t = this.addToolCall({ call_id, name, arguments: args, needs_approval: true });
+    if (!t) t = this.addToolCall({ call_id, name, arguments: args, needs_approval: true, computer });
     this.setToolState(t, 'approval');
     const info = toolInfo(t.name, t.source);
+    const on = computer || t.computer;
     const box = el('div', { class: 'tool-approve' },
-      el('p', { text: `Teknik wants to ${info.ask || `use ${info.label}`}. Allow it?` }));
+      el('p', { text: `Teknik wants to ${info.ask || `use ${info.label}`}. ${on ? `Run on ${on}?` : 'Allow it?'}` }));
     const allow = el('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Allow' });
     const deny = el('button', { type: 'button', class: 'btn btn-sm', text: 'Deny' });
     const decide = async (approve) => {
@@ -369,7 +372,7 @@ export function renderStored(messages, makeTurn) {
       const text = contentText(m.content);
       if (text) v.setText(text);
       for (const tc of m.tool_calls || []) {
-        v.addToolCall({ call_id: tc.id, name: tc.name || (tc.function && tc.function.name), arguments: tc.arguments ?? (tc.function && tc.function.arguments), needs_approval: false });
+        v.addToolCall({ call_id: tc.id, name: tc.name || (tc.function && tc.function.name), arguments: tc.arguments ?? (tc.function && tc.function.arguments), needs_approval: false, computer: tc.computer || null });
       }
       if (m.partial) v.note('This reply was cut off.');
       if (m.model) turn.meta = m.model;

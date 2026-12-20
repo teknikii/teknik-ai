@@ -51,10 +51,12 @@ function short(v, n = 200) {
   return s.length > n ? `${s.slice(0, n - 3)}...` : s;
 }
 
-// A tool call as a small card: "[tool] name  args" and its result under it.
+// A tool call as a small card: "[tool] name [on computer]  args" and its result under it. call.computer is the
+// computer a Hands-on call runs on (contracts section 31).
 function toolCard(call, result, paint = painter(false)) {
   const args = call.arguments === undefined ? '' : short(call.arguments, 160);
-  const head = `${paint.cyan('[tool]')} ${paint.bold(call.name || 'tool')}${args ? `  ${paint.dim(args)}` : ''}`;
+  const on = call.computer ? ` ${paint.yellow(`[on ${call.computer}]`)}` : '';
+  const head = `${paint.cyan('[tool]')} ${paint.bold(call.name || 'tool')}${on}${args ? `  ${paint.dim(args)}` : ''}`;
   if (!result) return head;
   const mark = result.ok === false ? paint.red('failed') : paint.green('done');
   const body = short(result.content === undefined ? '' : result.content, 400).split('\n').map((l) => `  ${l}`).join('\n');

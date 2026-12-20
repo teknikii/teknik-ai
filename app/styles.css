@@ -201,6 +201,9 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .cowork-banner span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cowork-banner code { font-family: var(--mono); font-size: 12.5px; }
 .cowork-banner.offline { background: var(--warn-soft); color: var(--warn); }
+.cowork-pick { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.cowork-pick[hidden] { display: none; }
+.cowork-pick select { font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 8px; padding: 1px 6px; max-width: 12em; }
 
 /* Thread */
 .thread-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scroll-behavior: auto; overscroll-behavior: contain; }
@@ -271,6 +274,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .tool-title { flex: 1; min-width: 0; }
 .tool-title b { display: block; font-size: 14px; font-weight: 600; }
 .tool-title small { display: block; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); }
+.tool-computer { flex: none; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--panel-3); color: var(--text-2); max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-status { flex: none; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--panel-3); color: var(--muted); }
 .tool[data-state="running"] .tool-status { color: var(--accent); background: var(--accent-soft); }
 .tool[data-state="ok"] .tool-status { color: var(--accent); background: var(--accent-soft); }
@@ -429,7 +433,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   .chips { grid-template-columns: minmax(0, 1fr); }
   .chip:nth-child(n+4) { display: none; }
   .composer-hint { display: none; }
-  .cowork-banner { width: calc(100% - 24px); }
+  .cowork-banner { width: calc(100% - 24px); flex-wrap: wrap; row-gap: 4px; }
+  .cowork-banner #cowork-text { white-space: normal; flex: 1 1 100%; }
   .settings { width: 100vw; height: 100dvh; border-radius: 0; border: 0; }
   .settings-head { padding: max(12px, env(safe-area-inset-top)) 12px 10px 18px; }
   .settings-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }

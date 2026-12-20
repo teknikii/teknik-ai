@@ -1266,8 +1266,9 @@ app's `.tkbackup` (24.4); with a Core profile it is the Core's backup (24.5).
 
 ## 31. Which computer Hands-on uses (2026-12-20, remote plan R1)
 
-Plan: `docs/plans/remote.md` section 4. Built by WP-R1. Until then Hands-on uses the first connected computer that
-has the tool (`nodes.pickToolNode`), for every user.
+Plan: `docs/plans/remote.md` section 4. Built by WP-R1 (2026-12-20): migration 019, `nodes.resolveTarget`,
+`core/api/computers.js`, the app's banner picker and chips, `teknik chat --computer` and `teknik computers default`.
+Before it, Hands-on used the first connected computer that had the tool, for every user.
 
 **Ownership.** Migration `019_node_token_owner.sql`: `ALTER TABLE node_tokens ADD COLUMN IF NOT EXISTS user_id bigint
 NULL REFERENCES users(id) ON DELETE CASCADE`; existing rows get the owner (`TEKNIK_OWNER`, default `owner`).

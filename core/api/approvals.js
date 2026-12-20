@@ -45,6 +45,7 @@ async function conversationItems(user) {
     arguments: cutArgs(w.arguments),
     title: titles.get(w.conversation_id) || 'New chat',
     conversation_id: w.conversation_id, call_id: w.call_id, task_id: null,
+    computer: w.computer || null, // the computer the held call would run on (contracts section 31)
     member: null,
     live: true,
     created_at: w.created_at, expires_at: w.expires_at,
@@ -66,6 +67,7 @@ async function crewItems(user) {
       arguments: cutArgs(a.arguments || {}),
       title: t.title,
       conversation_id: a.conversation_id || null, call_id: a.call_id || null, task_id: Number(t.id),
+      computer: null,
       member: t.member_id ? { id: Number(t.member_id), name: t.member_name, face: t.member_face } : null,
       live: !!a.live && !!a.conversation_id && agent.isWaiting(a.conversation_id, a.call_id),
       created_at: new Date(t.created_at).toISOString(), expires_at: null,
@@ -99,8 +101,10 @@ async function decide(req, res, { id }) {
     if (decision === 'always') {
       if (!settings.APPROVABLE.includes(w.name)) return error(res, 400, `${w.name} cannot be approved automatically; allow it once instead`, 'always_not_available');
       const cur = await settings.get(req.user.userId);
-      if (!cur.auto_approve.includes(w.name)) {
-        await settings.patch(req.user.userId, { auto_approve: [...cur.auto_approve, w.name] });
+      // On a computer: always on that computer only (`pc_shell@vps`); a bare name still means every computer.
+      const entry = w.computer ? `${w.name}@${w.computer}` : w.name;
+      if (!cur.auto_approve.includes(entry)) {
+        await settings.patch(req.user.userId, { auto_approve: [...cur.auto_approve, entry] });
         audit.event(req, 'settings.update', null, { fields: ['auto_approve'], via: 'inbox' });
       }
     }

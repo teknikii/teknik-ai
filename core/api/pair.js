@@ -52,11 +52,11 @@ function register(router) {
     const name = String(b.name || '').trim().slice(0, 60) || 'computer';
     // Claim the code atomically: single use, not expired.
     const claim = await db.query(
-      `UPDATE node_pair_codes SET used_at = now() WHERE hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING id, name`,
+      `UPDATE node_pair_codes SET used_at = now() WHERE hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING id, name, user_id`,
       [hashCode(code)]);
     if (!claim.rowCount) { fails.get(ip).push(Date.now()); return error(res, 401, 'that code is wrong, used or expired', 'unauthorized'); }
     const nodeName = claim.rows[0].name || name;
-    const token = await auth.createNodeToken(nodeName);
+    const token = await auth.createNodeToken(nodeName, claim.rows[0].user_id); // the computer belongs to whoever made the code
     const t = await db.query('SELECT id FROM node_tokens WHERE hash = $1', [auth.sha256(token)]);
     await db.query('UPDATE node_pair_codes SET node_token_id = $2 WHERE id = $1', [claim.rows[0].id, t.rows[0].id]);
     json(res, 201, { token, core: config.publicUrl, name: nodeName });

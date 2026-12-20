@@ -4,10 +4,24 @@ const db = require('./db');
 // word for word (0 = all of them); summarize = older ones are replaced by a rolling summary made by the Quick
 // model (off: they are left out). Tool approvals are always sent word for word.
 const HISTORY_DEFAULTS = { recent: 0, summarize: false };
-const DEFAULTS = { instructions: '', auto_approve: [], default_model: 'main', aliases: {}, history: HISTORY_DEFAULTS };
+const DEFAULTS = { instructions: '', auto_approve: [], default_model: 'main', aliases: {}, history: HISTORY_DEFAULTS, default_computer: null };
 // Old role ids saved before the 2026-12 rename read as the new ones.
 const OLD_ROLE = { teknik: 'main', 'teknik-code': 'coder', 'teknik-fast': 'quick' };
 const APPROVABLE = ['pc_shell', 'pc_write_file'];
+// A computer name (contracts section 31): conversations.meta.computer, settings.default_computer, `<tool>@<name>`.
+const COMPUTER_NAME = /^[\w.@-]{1,80}$/;
+// An auto_approve entry: `pc_shell` (every computer) or `pc_shell@vps` (only that computer).
+function approvable(entry) {
+  if (typeof entry !== 'string') return false;
+  const at = entry.indexOf('@');
+  if (at < 0) return APPROVABLE.includes(entry);
+  return APPROVABLE.includes(entry.slice(0, at)) && COMPUTER_NAME.test(entry.slice(at + 1));
+}
+// Whether a call of `tool` on computer `computer` (or null) runs without asking.
+function autoApproved(s, tool, computer) {
+  const list = (s && s.auto_approve) || [];
+  return list.includes(tool) || (!!computer && list.includes(`${tool}@${computer}`));
+}
 
 async function get(userId) {
   const r = await db.query('SELECT settings FROM users WHERE id = $1', [userId]);
@@ -27,7 +41,12 @@ async function patch(userId, body) {
   const cur = await get(userId);
   const next = { ...cur };
   if (typeof body.instructions === 'string') next.instructions = body.instructions.slice(0, 8000);
-  if (Array.isArray(body.auto_approve)) next.auto_approve = body.auto_approve.filter((t) => APPROVABLE.includes(t));
+  if (Array.isArray(body.auto_approve)) next.auto_approve = [...new Set(body.auto_approve.filter(approvable))];
+  if ('default_computer' in body) {
+    const v = body.default_computer;
+    if (v !== null && (typeof v !== 'string' || !COMPUTER_NAME.test(v))) throw Object.assign(new Error('default_computer is a computer name (letters, numbers, . _ @ -, up to 80) or null'), { status: 400, type: 'invalid_request' });
+    next.default_computer = v; // a computer that is not connected now is fine: it may be offline
+  }
   if (typeof body.default_model === 'string' && body.default_model) next.default_model = (OLD_ROLE[body.default_model] || body.default_model).slice(0, 100);
   if (body.history && typeof body.history === 'object') {
     const h = { ...cur.history };
@@ -61,4 +80,4 @@ async function patch(userId, body) {
   return next;
 }
 
-module.exports = { get, patch, DEFAULTS, HISTORY_DEFAULTS, APPROVABLE };
+module.exports = { get, patch, DEFAULTS, HISTORY_DEFAULTS, APPROVABLE, COMPUTER_NAME, approvable, autoApproved };

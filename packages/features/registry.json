@@ -1305,8 +1305,8 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
-        "command": "teknik chat --computer <name>",
+        "status": "has",
+        "command": "teknik chat --computer",
         "note": "Also /computer in the chat REPL. The mode itself is chat.hands-on."
       }
     },
@@ -1318,7 +1318,7 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik chat",
         "note": "Tool lines print [on <computer>]."
       }
@@ -1331,8 +1331,8 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
-        "command": "teknik computers default [name]"
+        "status": "has",
+        "command": "teknik computers default"
       }
     },
     {

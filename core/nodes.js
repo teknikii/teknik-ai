@@ -65,7 +65,7 @@ function onConnect(ws, tok, req) {
   const old = nodes.get(key);
   if (old) { console.log(`[nodes] ${old.name} reconnected, closing old socket`); old.ws.close(4000, 'replaced'); dropNode(old, 'replaced'); }
   const node = {
-    key, tokenId: Number(tok.id), name: tok.name, ws, alive: true, version: null,
+    key, tokenId: Number(tok.id), name: tok.name, userId: tok.user_id == null ? null : String(tok.user_id), ws, alive: true, version: null,
     models: [], capabilities: { tools: [] }, connectedAt: new Date(), remote: req.headers['x-forwarded-for'] || req.socket.remoteAddress,
     inflight: new Map(), tools: new Map(), admin: new Map(), mcp: new Set(),
   };
@@ -235,8 +235,40 @@ function admin(node, op, args, timeoutS = 60) {
 }
 const byName = (name) => [...nodes.values()].find((n) => n.name === name) || null;
 
-function pickToolNode(name) {
-  for (const n of nodes.values()) if (n.capabilities.tools.includes(name)) return n;
+// ---- which computer Hands-on uses (contracts section 31) ----
+const COMPUTER_NAME = /^[\w.@-]{1,80}$/;
+const hasTools = (n) => !!(n && n.capabilities && n.capabilities.tools && n.capabilities.tools.length);
+// The connected computers of one user. userId undefined means every computer (the model routing and the owner's
+// /api/engines); null or a user without computers means none.
+function forUser(userId) {
+  const all = [...nodes.values()];
+  if (userId === undefined) return all;
+  if (userId === null) return [];
+  return all.filter((n) => n.userId !== null && n.userId === String(userId));
+}
+
+// Once per turn: {node|null, name|null, reason:'ok'|'offline'|'none'|'ambiguous'}. The chat's computer, else the
+// user's default; when one is chosen and it is not connected with tools, that is 'offline'. Never another computer.
+function resolveTarget({ userId, conv, settings } = {}) {
+  if (userId === undefined || userId === null) return { node: null, name: null, reason: 'none' };
+  const meta = (conv && conv.meta) || {};
+  const pick = (typeof meta.computer === 'string' && meta.computer) || (settings && typeof settings.default_computer === 'string' && settings.default_computer) || null;
+  const mine = forUser(userId);
+  if (pick) {
+    const n = mine.find((x) => x.name === pick && hasTools(x));
+    return n ? { node: n, name: n.name, reason: 'ok' } : { node: null, name: pick, reason: 'offline' };
+  }
+  const withTools = mine.filter(hasTools);
+  if (withTools.length === 1) return { node: withTools[0], name: withTools[0].name, reason: 'ok' };
+  if (!withTools.length) return { node: null, name: null, reason: 'none' };
+  return { node: null, name: null, reason: 'ambiguous' };
+}
+
+// A computer that has this tool. With target (a resolveTarget result): that computer or nothing. Otherwise the first
+// connected computer with the tool, only among userId's computers when userId is given (Crew templates).
+function pickToolNode(name, { userId, target } = {}) {
+  if (target) return target.node && target.node.capabilities.tools.includes(name) ? target.node : null;
+  for (const n of forUser(userId)) if (n.capabilities.tools.includes(name)) return n;
   return null;
 }
 
@@ -244,8 +276,9 @@ function send(node, msg) {
   try { node.ws.send(JSON.stringify(msg)); } catch (e) { console.error(`[nodes] send to ${node.name} failed`, e.message); }
 }
 
-function list() {
-  return [...nodes.values()].map((n) => ({
+// Connected computers; {userId} lists only that user's (/api/status, /api/computers).
+function list({ userId } = {}) {
+  return forUser(userId).map((n) => ({
     name: n.name, version: n.version, models: n.models, capabilities: n.capabilities, connected_at: n.connectedAt.toISOString(),
     busy: n.inflight.size,
   }));
@@ -263,4 +296,4 @@ function pickNode(model) {
 
 function closeAll() { for (const n of nodes.values()) n.ws.close(1001, 'core shutting down'); if (wss) wss.close(); auth.stopRevokeListener().catch(() => {}); }
 
-module.exports = { attach, request, list, pickNode, tool, admin, byName, pickToolNode, pickMcpNode, mcpStart, closeAll, revokeToken, recheckTokens };
+module.exports = { attach, request, list, pickNode, tool, admin, byName, pickToolNode, resolveTarget, forUser, hasTools, COMPUTER_NAME, pickMcpNode, mcpStart, closeAll, revokeToken, recheckTokens };
