@@ -35,7 +35,7 @@ function cors(req, res) {
   // No allow-credentials, so other sites can never use the web app's session cookie.
   res.setHeader('access-control-allow-origin', '*');
   res.setHeader('vary', 'origin');
-  res.setHeader('access-control-allow-headers', 'authorization, content-type, x-api-key, x-teknik-app');
+  res.setHeader('access-control-allow-headers', 'authorization, content-type, x-api-key, x-teknik-app, x-teknik-backup-passphrase');
   res.setHeader('access-control-allow-methods', 'GET, POST, PATCH, DELETE, OPTIONS');
   res.setHeader('access-control-expose-headers', 'x-teknik-via, x-teknik-model');
 }
@@ -66,7 +66,7 @@ function createServer() {
   const server = http.createServer((req, res) => {
     publicUrl.run(req, () => handle(req, res)).catch((e) => {
       if (!e.status || e.status >= 500) console.error('[core]', req.method, req.url, e);
-      if (!res.headersSent) error(res, e.status || 500, e.status ? e.message : 'internal error');
+      if (!res.headersSent) error(res, e.status || 500, e.status ? e.message : 'internal error', e.status && typeof e.type === 'string' ? e.type : undefined);
       else res.end();
     });
   });

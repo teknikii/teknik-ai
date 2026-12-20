@@ -1,5 +1,8 @@
 'use strict';
-// Back up a Teknik Core to Teknik Cloud (Settings > Backups), end-to-end encrypted, and restore it.
+// Back up a Teknik Core (Settings > Backups), end-to-end encrypted, and restore it. Where to: the owner picks a
+// Teknik Cloud server (any address: the project's public one, their own, a friend's), a WebDAV folder (Nextcloud, a
+// NAS, any WebDAV server; called from this server, so a folder on the home network works), or a file they download.
+// There is no default target.
 // What goes in: conversations + messages (+ summaries), memories, projects, Crew (members, routines, tasks),
 // schedules, settings and provider setups. Provider API keys only with include_secrets; uploaded files and Image
 // Studio pictures only with include_files. Never: passwords, API keys of this Core, sessions, 2FA, computers,
@@ -14,7 +17,6 @@ const files = require('./files');
 
 let LIB = null;
 const lib = () => LIB || (LIB = import('../packages/cloud-client/index.js'));
-const DEFAULT_URL = () => (process.env.TEKNIK_CLOUD_URL || 'https://cloud.teknik.sh').replace(/\/+$/, '');
 const bad = (msg, status = 400, type = 'invalid_request') => Object.assign(new Error(msg), { status, type });
 
 // Tables in insert order. serial = bigserial id that is renumbered on restore; refs = columns pointing at a
@@ -218,50 +220,125 @@ async function unpack(bytes, key) {
   return JSON.parse(zlib.gunzipSync(Buffer.from(plain)).toString('utf8'));
 }
 
+// A backup file the owner keeps: encrypted with a passphrase ("TKP1", see packages/cloud-client), or plain JSON.
+async function exportFile(userId, { passphrase = '', includeSecrets = false, includeFiles = false } = {}) {
+  const data = await exportData(userId, { includeSecrets, includeFiles });
+  const stamp = data.created_at.slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
+  if (!passphrase) {
+    return { bytes: Buffer.from(JSON.stringify(data, null, 1)), name: `teknik-core-backup-${stamp}.json`, type: 'application/json', counts: data.counts };
+  }
+  if (String(passphrase).length < 8) throw bad('Use a passphrase of at least 8 characters, or download without encryption.');
+  const { encryptWithPassphrase } = await lib();
+  const bytes = Buffer.from(await encryptWithPassphrase(String(passphrase), new Uint8Array(zlib.gzipSync(Buffer.from(JSON.stringify(data)))), 'teknik-core-backup'));
+  return { bytes, name: `teknik-core-backup-${stamp}.tkbackup`, type: 'application/octet-stream', counts: data.counts };
+}
+
+// Read a backup file: plain JSON, gzipped JSON, a passphrase file, or a raw Cloud/WebDAV backup (with the linked key).
+async function readFile(userId, bytes, { passphrase = '' } = {}) {
+  const C = await lib();
+  const u = new Uint8Array(bytes);
+  if (!u.length) throw bad('The file is empty.');
+  if (C.isPassphraseFile(u)) {
+    if (!passphrase) throw bad('This backup file is encrypted. Enter its passphrase.', 400, 'passphrase_required');
+    let plain;
+    try { plain = await C.decryptWithPassphrase(String(passphrase), u, 'teknik-core-backup'); } catch (e) { throw bad(e.message, 400, 'wrong_passphrase'); }
+    return JSON.parse(zlib.gunzipSync(Buffer.from(plain)).toString('utf8'));
+  }
+  if (u[0] === 0x54 && u[1] === 0x4b && u[2] === 0x43 && u[3] === 0x31) { // "TKC1": a backup copied out of a Cloud or WebDAV folder
+    const l = await getLink(userId);
+    if (!l) throw bad('This backup was made for a linked Cloud or WebDAV folder. Link the same place (same passphrase) first.');
+    const { key } = await targetFor(l);
+    try { return await unpack(Buffer.from(u), key); } catch { throw bad('This backup does not open with the linked passphrase.'); }
+  }
+  let text = Buffer.from(u);
+  if (u[0] === 0x1f && u[1] === 0x8b) { try { text = zlib.gunzipSync(text); } catch { throw bad('The file is damaged.'); } }
+  try { return JSON.parse(text.toString('utf8')); } catch { throw bad('This is not a Teknik Core backup file.'); }
+}
+
+async function restoreFile(userId, bytes, { passphrase = '', mode = 'merge' } = {}) {
+  const data = await readFile(userId, bytes, { passphrase });
+  return restoreData(userId, data, { mode });
+}
+
 async function getLink(userId) {
   return (await db.query('SELECT * FROM cloud_links WHERE user_id = $1', [userId])).rows[0] || null;
 }
-async function clientFor(link) {
-  const { CloudClient, importRawKey } = await lib();
-  const client = new CloudClient(link.url, { token: secrets.decrypt(link.token_enc) });
-  const key = await importRawKey(secrets.decrypt(link.key_enc));
-  return { client, key };
+
+// One shape for both kinds: {target: {listBackups, uploadBackup, downloadBackup, deleteBackup, usage?, maxUpload?}, key}.
+async function targetFor(link) {
+  const C = await lib();
+  const secret = secrets.decrypt(link.token_enc);
+  const key = await C.importRawKey(secrets.decrypt(link.key_enc));
+  if ((link.kind || 'cloud') === 'webdav') {
+    const dav = new C.WebDavTarget(link.url, { username: link.username, password: secret, keep: KEEP_WEBDAV() });
+    return { kind: 'webdav', key, target: {
+      listBackups: () => dav.listBackups(), downloadBackup: (id) => dav.downloadBackup(id), deleteBackup: (id) => dav.deleteBackup(id),
+      uploadBackup: (bytes, o) => dav.uploadBackup(bytes, { kind: o.kind, reason: o.reason }),
+      usage: async () => null, maxUpload: async () => null, logout: async () => {},
+    } };
+  }
+  const client = new C.CloudClient(link.url, { token: secret });
+  return { kind: 'cloud', key, client, target: {
+    listBackups: () => client.listBackups(), downloadBackup: (id) => client.downloadBackup(id), deleteBackup: (id) => client.deleteBackup(id),
+    uploadBackup: (bytes, o) => client.uploadBackup(bytes, { name: `${o.reason} ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`, kind: o.kind }),
+    usage: () => client.usage(), maxUpload: async () => (await client.info()).limits.max_upload_bytes, logout: () => client.logout(),
+  } };
 }
+const KEEP_WEBDAV = () => Math.max(1, Number(process.env.TEKNIK_WEBDAV_BACKUPS_KEEP) || 7);
+
 function linkView(link) {
-  if (!link) return { linked: false, default_url: DEFAULT_URL() };
-  return { linked: true, url: link.url, username: link.username, include_secrets: link.include_secrets, include_files: link.include_files,
+  if (!link) return { linked: false };
+  return { linked: true, kind: link.kind || 'cloud', url: link.url, username: link.username, include_secrets: link.include_secrets, include_files: link.include_files,
     schedule: link.schedule, last_backup_at: link.last_backup_at, last_status: link.last_status, next_run_at: link.next_run_at, running: link.running };
 }
 
-async function link(userId, { url, username, password, passphrase, create = false, deviceName = 'Teknik Core' }) {
-  const { connect, exportRawKey } = await lib();
-  url = String(url || DEFAULT_URL()).trim().replace(/\/+$/, '');
-  if (!/^https?:\/\/[^\s/]+/.test(url)) throw bad('Cloud address must start with https://');
-  if (!username || !password) throw bad('Enter your Teknik Cloud username and password.');
-  if (!passphrase || String(passphrase).length < 8) throw bad('The sync passphrase needs at least 8 characters.');
-  let r;
-  try {
-    r = await connect({ url, username, password, passphrase, create: !!create, device: deviceName, extractable: true });
-  } catch (e) { throw bad(e.message, e.status === 401 || e.code === 'wrong_passphrase' ? 400 : (e.status && e.status < 500 ? e.status : 502), e.type || e.code || 'cloud_error'); }
-  const tokenEnc = secrets.encrypt(r.client.token);
-  const keyEnc = secrets.encrypt(await exportRawKey(r.key));
-  await db.query(`INSERT INTO cloud_links (user_id, url, username, token_enc, key_enc, next_run_at) VALUES ($1,$2,$3,$4,$5, now() + interval '1 hour')
-    ON CONFLICT (user_id) DO UPDATE SET url = EXCLUDED.url, username = EXCLUDED.username, token_enc = EXCLUDED.token_enc, key_enc = EXCLUDED.key_enc, last_status = NULL`,
-  [userId, url, r.account.username, tokenEnc, keyEnc]);
+function cleanUrl(url, what) {
+  url = String(url || '').trim().replace(/\/+$/, '');
+  if (!url) throw bad(`Enter the ${what} address.`);
+  if (!/^https?:\/\/[^\s/]+/.test(url)) throw bad(`The ${what} address must start with https:// (or http:// on your own network).`);
+  return url;
+}
+
+// {kind:'cloud'|'webdav', url, username, password, passphrase, create?}. No default address: the owner picks one.
+async function link(userId, { kind = 'cloud', url, username, password, passphrase, create = false, deviceName = 'Teknik Core' }) {
+  const C = await lib();
+  if (!['cloud', 'webdav'].includes(kind)) throw bad('kind is cloud or webdav');
+  if (!passphrase || String(passphrase).length < 8) throw bad(kind === 'webdav' ? 'The backup passphrase needs at least 8 characters.' : 'The sync passphrase needs at least 8 characters.');
+  let token; let key; let user;
+  if (kind === 'webdav') {
+    url = cleanUrl(url, 'WebDAV folder');
+    // The folder may be on this Core's own network (a NAS): the owner chose it, so private addresses are allowed.
+    const dav = new C.WebDavTarget(url, { username: String(username || ''), password: String(password || '') });
+    try { key = await C.unlockWebDav(dav, String(passphrase), { extractable: true }); }
+    catch (e) { throw bad(e.message, e.code === 'wrong_passphrase' || e.status === 401 || e.status === 403 ? 400 : 502, e.code || e.type || 'webdav_error'); }
+    token = String(password || ''); user = String(username || '');
+  } else {
+    url = cleanUrl(url, 'Teknik Cloud server');
+    if (!username || !password) throw bad('Enter your Teknik Cloud username and password.');
+    let r;
+    try { r = await C.connect({ url, username, password, passphrase, create: !!create, device: deviceName, extractable: true }); }
+    catch (e) { throw bad(e.message, e.status === 401 || e.code === 'wrong_passphrase' ? 400 : (e.status && e.status < 500 ? e.status : 502), e.type || e.code || 'cloud_error'); }
+    token = r.client.token; key = r.key; user = r.account.username;
+  }
+  const tokenEnc = secrets.encrypt(token);
+  const keyEnc = secrets.encrypt(await C.exportRawKey(key));
+  await db.query(`INSERT INTO cloud_links (user_id, kind, url, username, token_enc, key_enc, next_run_at) VALUES ($1,$2,$3,$4,$5,$6, now() + interval '1 hour')
+    ON CONFLICT (user_id) DO UPDATE SET kind = EXCLUDED.kind, url = EXCLUDED.url, username = EXCLUDED.username, token_enc = EXCLUDED.token_enc, key_enc = EXCLUDED.key_enc, last_status = NULL`,
+  [userId, kind, url, user, tokenEnc, keyEnc]);
   return linkView(await getLink(userId));
 }
 
 async function unlink(userId) {
   const l = await getLink(userId);
   if (!l) return { linked: false };
-  try { const { client } = await clientFor(l); await client.logout(); } catch { /* offline: forget anyway */ }
+  try { const { target } = await targetFor(l); await target.logout(); } catch { /* offline: forget anyway */ }
   await db.query('DELETE FROM cloud_links WHERE user_id = $1', [userId]);
-  return { linked: false, default_url: DEFAULT_URL() };
+  return { linked: false };
 }
 
 async function patchLink(userId, b) {
   const l = await getLink(userId);
-  if (!l) throw bad('Connect a Teknik Cloud account first.', 409, 'not_linked');
+  if (!l) throw bad('Choose where backups go first.', 409, 'not_linked');
   const sets = []; const vals = [userId];
   if (typeof b.include_secrets === 'boolean') { vals.push(b.include_secrets); sets.push(`include_secrets = $${vals.length}`); }
   if (typeof b.include_files === 'boolean') { vals.push(b.include_files); sets.push(`include_files = $${vals.length}`); }
@@ -276,17 +353,17 @@ async function patchLink(userId, b) {
 
 async function backupNow(userId, { reason = 'manual' } = {}) {
   const l = await getLink(userId);
-  if (!l) throw bad('Connect a Teknik Cloud account first.', 409, 'not_linked');
+  if (!l) throw bad('Choose where backups go first.', 409, 'not_linked');
   const claim = await db.query('UPDATE cloud_links SET running = true WHERE user_id = $1 AND running = false RETURNING user_id', [userId]);
   if (!claim.rowCount) throw bad('A backup is already running.', 409, 'busy');
   let status = 'ok'; let result = null;
   try {
-    const { client, key } = await clientFor(l);
+    const { key, target } = await targetFor(l);
     const data = await exportData(userId, { includeSecrets: l.include_secrets, includeFiles: l.include_files });
     const blob = await pack(data, key);
-    let max = null; try { max = (await client.info()).limits.max_upload_bytes; } catch { /* the upload says */ }
+    let max = null; try { max = await target.maxUpload(); } catch { /* the upload says */ }
     if (max && blob.length > max) throw bad(`This backup is ${(blob.length / 1048576).toFixed(1)} MB, over the ${Math.round(max / 1048576)} MB limit. Turn off "Include files" or delete old files.`, 413, 'too_large');
-    const up = await client.uploadBackup(new Uint8Array(blob), { name: `${reason} ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`, kind: 'core' });
+    const up = await target.uploadBackup(new Uint8Array(blob), { reason, kind: 'core' });
     result = { ...up, counts: data.counts };
   } catch (e) {
     status = `error: ${e.message}`.slice(0, 300);
@@ -299,28 +376,28 @@ async function backupNow(userId, { reason = 'manual' } = {}) {
   return result;
 }
 
-async function listBackups(userId) {
+async function linked(userId) {
   const l = await getLink(userId);
-  if (!l) throw bad('Connect a Teknik Cloud account first.', 409, 'not_linked');
-  const { client } = await clientFor(l);
-  const [list, usage] = await Promise.all([client.listBackups(), client.usage().catch(() => null)]);
+  if (!l) throw bad('Choose where backups go first.', 409, 'not_linked');
+  return targetFor(l);
+}
+
+async function listBackups(userId) {
+  const { target } = await linked(userId);
+  const [list, usage] = await Promise.all([target.listBackups(), target.usage().catch(() => null)]);
   return { data: list.data, keep: list.keep, usage };
 }
 
 async function restoreBackup(userId, id, { mode }) {
-  const l = await getLink(userId);
-  if (!l) throw bad('Connect a Teknik Cloud account first.', 409, 'not_linked');
-  const { client, key } = await clientFor(l);
-  const bytes = await client.downloadBackup(id);
+  const { target, key } = await linked(userId);
+  const bytes = await target.downloadBackup(id);
   const data = await unpack(bytes, key);
   return restoreData(userId, data, { mode });
 }
 
 async function deleteBackup(userId, id) {
-  const l = await getLink(userId);
-  if (!l) throw bad('Connect a Teknik Cloud account first.', 409, 'not_linked');
-  const { client } = await clientFor(l);
-  return client.deleteBackup(id);
+  const { target } = await linked(userId);
+  return target.deleteBackup(id);
 }
 
 /* ---------- daily schedule ---------- */
@@ -337,4 +414,4 @@ async function start() {
 }
 function stop() { clearInterval(timer); timer = null; }
 
-module.exports = { exportData, restoreData, pack, unpack, link, unlink, patchLink, getLink, linkView, backupNow, listBackups, restoreBackup, deleteBackup, tick, start, stop, DEFAULT_URL };
+module.exports = { exportData, restoreData, exportFile, readFile, restoreFile, pack, unpack, link, unlink, patchLink, getLink, linkView, backupNow, listBackups, restoreBackup, deleteBackup, tick, start, stop };
