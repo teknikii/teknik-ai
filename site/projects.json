@@ -257,6 +257,11 @@
       "note": "synced copy of packages/cloud-client"
     },
     {
+      "path": "extension/lib/connect.js",
+      "project": "desktop",
+      "note": "synced copy of packages/connect/index.js"
+    },
+    {
       "path": "app/js/local-core",
       "project": "code-cli",
       "note": "synced copy of packages/local-core"
