@@ -72,13 +72,30 @@ jobs:
           curl -fsS -o /dev/null $B/install/teknik-chrome.zip
           curl -fsS -o /dev/null $B/
 
+      - name: HTTPS profile (Caddy) in front of Core
+        run: |
+          set -euo pipefail
+          DC="docker compose -f docker-compose.yml -f deploy/compose.ci.yml"
+          # TEKNIK_DOMAIN=localhost makes Caddy issue a certificate from its own local CA (no public DNS in CI).
+          TEKNIK_DOMAIN=localhost $DC --profile https up -d caddy
+          H=https://localhost
+          for i in $(seq 1 30); do curl -ksfS -o /dev/null $H/health && break; sleep 2; done
+          curl -ksfS $H/health | grep -q '"teknik-core"'
+          curl -ksfS -o /dev/null -w '%{http_code}\n' http://localhost/health | grep -Eq '^(200|30[178])$'
+          curl -ksfS $H/api/auth/login -H 'content-type: application/json' -d '{"password":"ci-password-123"}' | grep -q owner
+          # Streaming must pass through Caddy unbuffered.
+          KEY=$($DC exec -T core node bin/teknik.js key create ci-https | tail -1)
+          curl -ksfSN -H "authorization: Bearer $KEY" -H 'content-type: application/json' $H/v1/chat/completions \
+            -d '{"model":"mock-llama","stream":true,"messages":[{"role":"user","content":"Hello over HTTPS"}]}' | tee sse.txt
+          grep -q '^data: ' sse.txt
+
       - name: Logs on failure
         if: failure()
-        run: docker compose -f docker-compose.yml -f deploy/compose.ci.yml logs --tail 200
+        run: docker compose -f docker-compose.yml -f deploy/compose.ci.yml --profile https logs --tail 200
 
       - name: Clean up
         if: always()
-        run: docker compose -f docker-compose.yml -f deploy/compose.ci.yml down -v
+        run: docker compose -f docker-compose.yml -f deploy/compose.ci.yml --profile https down -v
 
   installer:
     name: install/self-host.sh, install then upgrade
