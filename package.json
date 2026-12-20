@@ -4,6 +4,9 @@
   "private": true,
   "description": "Teknik AI: one core (models, history, tools) that every Teknik app talks to",
   "main": "core/server.js",
+  "bin": {
+    "teknik": "packages/cli/bin/teknik.js"
+  },
   "scripts": {
     "start": "node core/server.js",
     "migrate": "node bin/teknik.js migrate",
