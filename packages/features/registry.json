@@ -1,0 +1,1298 @@
+{
+  "$comment": "Every user-facing feature from docs/plans/one-app.md section 2. lives: where it is after the merge. terminal.status: has (works today), gains (the plan adds it), n/a (reason given). terminal.command: the planned `teknik` subcommand. app: the app tabs (Settings data-tab), pages (route prefixes) and modes (chat mode switch) that show it. Checked by test/parity-surfaces.test.js.",
+  "version": 1,
+  "enums": {
+    "lives": [
+      "chat",
+      "code",
+      "computer",
+      "terminal",
+      "extension",
+      "core"
+    ],
+    "status": [
+      "has",
+      "gains",
+      "n/a"
+    ]
+  },
+  "features": [
+    {
+      "id": "setup.first-run",
+      "ref": "A1",
+      "name": "First-run choice: Teknik Core or your own AI",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik setup"
+      }
+    },
+    {
+      "id": "account.sign-in",
+      "ref": "A2",
+      "name": "Sign in: password, 2FA codes, passkeys, recovery codes",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik login",
+        "note": "Device link: the user approves in the app, so 2FA happens there. Passkeys need a browser (WebAuthn) and are covered by the device link."
+      }
+    },
+    {
+      "id": "chats.manage",
+      "ref": "A3",
+      "name": "Conversations: list, search, new, rename, delete",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "pages": [
+          "c"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik chats"
+      }
+    },
+    {
+      "id": "chat.stream",
+      "ref": "A4",
+      "name": "Streaming chat with model picker",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "modes": [
+          "chat"
+        ]
+      },
+      "terminal": {
+        "status": "has",
+        "command": "teknik chat",
+        "today": "teknik-code (inside OpenCode)",
+        "note": "Gains a chat REPL and `teknik ask` one-shot with --model."
+      }
+    },
+    {
+      "id": "chat.hands-on",
+      "ref": "A5",
+      "name": "Chat / Hands-on mode switch",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "modes": [
+          "cowork"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik chat --hands-on"
+      }
+    },
+    {
+      "id": "chat.render",
+      "ref": "A6",
+      "name": "Tool cards, thinking, markdown",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik chat",
+        "today": "teknik-code (inside OpenCode)"
+      }
+    },
+    {
+      "id": "approvals.thread",
+      "ref": "A7",
+      "name": "Approvals in the thread (Refuse / Allow once / Always allow)",
+      "lives": [
+        "chat",
+        "terminal"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik approvals",
+        "note": "Inline prompt in `teknik chat`; inbox uses GET /api/approvals."
+      }
+    },
+    {
+      "id": "chat.attachments",
+      "ref": "A8",
+      "name": "Attachments, images (vision), drag and drop",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik ask -f",
+        "note": "Also stdin pipes."
+      }
+    },
+    {
+      "id": "voice.input",
+      "ref": "A9",
+      "name": "Voice input (mic)",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik listen"
+      }
+    },
+    {
+      "id": "voice.output",
+      "ref": "A10",
+      "name": "Spoken replies",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik say",
+        "note": "Also `teknik chat --speak`."
+      }
+    },
+    {
+      "id": "prompts.quick",
+      "ref": "A11",
+      "name": "Quick prompts from plugins",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik chat",
+        "note": "`/prompt <name>` in the REPL; OpenCode slash commands through the plugin."
+      }
+    },
+    {
+      "id": "projects.manage",
+      "ref": "A12",
+      "name": "Projects: instructions, files, grouped chats",
+      "lives": [
+        "chat",
+        "code"
+      ],
+      "app": {
+        "pages": [
+          "p"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik projects"
+      }
+    },
+    {
+      "id": "crew.members",
+      "ref": "A13",
+      "name": "Crew: members, faces, threads, crew room, hand-offs",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "pages": [
+          "crew",
+          "crew/room",
+          "crew/new"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik crew",
+        "note": "Faces shown as initials."
+      }
+    },
+    {
+      "id": "crew.routines-tasks",
+      "ref": "A14",
+      "name": "Crew routines and task board with approvals",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "pages": [
+          "crew/tasks"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik crew tasks"
+      }
+    },
+    {
+      "id": "crew.brief",
+      "ref": "A15",
+      "name": "Morning brief, watchers",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik crew brief"
+      }
+    },
+    {
+      "id": "images.studio",
+      "ref": "A16",
+      "name": "Image Studio: create, edit, queue, gallery, to-chat",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "pages": [
+          "images"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik images"
+      }
+    },
+    {
+      "id": "settings.general",
+      "ref": "A17",
+      "name": "Settings > General (instructions, default model)",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "general"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik settings"
+      }
+    },
+    {
+      "id": "settings.providers",
+      "ref": "A18",
+      "name": "Settings > Providers (bring your own keys, test, models)",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "providers"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik providers"
+      }
+    },
+    {
+      "id": "settings.permissions",
+      "ref": "A19",
+      "name": "Settings > Permissions (auto-approve rules)",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "permissions"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik settings permissions"
+      }
+    },
+    {
+      "id": "settings.computers",
+      "ref": "A20",
+      "name": "Settings > Computers: models per computer, swap, tune, update, logs, doctor, bench, restart",
+      "lives": [
+        "chat",
+        "computer"
+      ],
+      "app": {
+        "tabs": [
+          "engines"
+        ]
+      },
+      "terminal": {
+        "status": "has",
+        "command": "teknik computers",
+        "today": "teknik-core (this computer only)",
+        "note": "Gains any computer joined to the Core."
+      }
+    },
+    {
+      "id": "settings.tools",
+      "ref": "A21",
+      "name": "Settings > Tools: MCP servers, plugins",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "tools"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik tools"
+      }
+    },
+    {
+      "id": "settings.connections",
+      "ref": "A22",
+      "name": "Settings > Connections: mail, calendar, OAuth, watchers, push",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "connections"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik connectors",
+        "note": "OAuth prints the URL to open. Web push is a browser feature; `teknik watch` and OS notifications replace it."
+      }
+    },
+    {
+      "id": "settings.memory",
+      "ref": "A23",
+      "name": "Settings > Memory: view, search, add, edit, forget",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "memory"
+        ]
+      },
+      "terminal": {
+        "status": "has",
+        "command": "teknik memory",
+        "today": "teknik_remember/recall in teknik-code, Memory in teknik-core ui",
+        "note": "Partly today."
+      }
+    },
+    {
+      "id": "settings.schedules",
+      "ref": "A24",
+      "name": "Settings > Schedules",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "schedules"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik schedules"
+      }
+    },
+    {
+      "id": "settings.keys",
+      "ref": "A25",
+      "name": "Settings > API keys (and the Link a device list)",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "keys"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik keys"
+      }
+    },
+    {
+      "id": "settings.security",
+      "ref": "A26",
+      "name": "Settings > Security: 2FA, passkeys, signed-in devices",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "security"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik security",
+        "note": "Turning 2FA on prints the QR code as text; passkeys stay in the app."
+      }
+    },
+    {
+      "id": "settings.activity",
+      "ref": "A27",
+      "name": "Settings > Activity: audit log, storage, cleanup",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "activity"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik activity",
+        "note": "Also `teknik storage [cleanup]`."
+      }
+    },
+    {
+      "id": "settings.data",
+      "ref": "A28",
+      "name": "Settings > Your data (own-AI export and import)",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "data"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik export",
+        "note": "And `teknik import`."
+      }
+    },
+    {
+      "id": "settings.sync",
+      "ref": "A29",
+      "name": "Settings > Sync and backup (own AI): Teknik Cloud server, WebDAV, file",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "cloud"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik sync",
+        "note": "And `teknik backup` (packages/cloud-client in Node)."
+      }
+    },
+    {
+      "id": "settings.backups",
+      "ref": "A30",
+      "name": "Settings > Backups (Core)",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "backups"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik backup"
+      }
+    },
+    {
+      "id": "settings.install",
+      "ref": "A31",
+      "name": "Settings > Install (installers, terminal command)",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "install"
+        ]
+      },
+      "terminal": {
+        "status": "n/a",
+        "reason": "It is the installer itself; the terminal already has the command it installs."
+      }
+    },
+    {
+      "id": "settings.account",
+      "ref": "A32",
+      "name": "Settings > Account",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "account"
+        ]
+      },
+      "terminal": {
+        "status": "gains",
+        "command": "teknik whoami",
+        "note": "And `teknik password`."
+      }
+    },
+    {
+      "id": "mode.own-ai",
+      "ref": "A33",
+      "name": "Own-AI mode (no Core)",
+      "lives": [
+        "chat",
+        "code",
+        "terminal"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik setup",
+        "note": "Local mode for every command that does not need a Core."
+      }
+    },
+    {
+      "id": "web.pwa",
+      "ref": "A34",
+      "name": "Installed web app, service worker, web push",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "n/a",
+        "reason": "Browser features with no terminal equivalent."
+      }
+    },
+    {
+      "id": "chat.terminal-badge",
+      "ref": "A35",
+      "name": "Terminal and Code badges on conversations",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "n/a",
+        "reason": "A label in the app UI for conversations that came from the terminal."
+      }
+    },
+    {
+      "id": "status.sandbox-warning",
+      "ref": "A36",
+      "name": "Computer sandbox warning banner",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik status"
+      }
+    },
+    {
+      "id": "desktop.first-run",
+      "ref": "S1",
+      "name": "Start page: Core address, your own AI, or Core on this computer",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik setup"
+      }
+    },
+    {
+      "id": "desktop.change-server",
+      "ref": "S2",
+      "name": "Change server",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik use",
+        "note": "And `teknik login --core <url>`; several profiles."
+      }
+    },
+    {
+      "id": "desktop.menu",
+      "ref": "S3",
+      "name": "Reload, Edit menu",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "n/a",
+        "reason": "Window menu items; a terminal has no window menu."
+      }
+    },
+    {
+      "id": "desktop.updates",
+      "ref": "S4",
+      "name": "Auto-update with switch, manual check, feed override",
+      "lives": [
+        "chat",
+        "code",
+        "computer"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik update",
+        "note": "`teknik update --check`; feed override as in the app."
+      }
+    },
+    {
+      "id": "desktop.single-instance",
+      "ref": "S5",
+      "name": "Single instance, focus on second launch, --code and --open",
+      "lives": [
+        "chat",
+        "code"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik open",
+        "note": "`teknik code --desktop <dir>` hands off to the desktop app."
+      }
+    },
+    {
+      "id": "desktop.android",
+      "ref": "S6",
+      "name": "Android build",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "n/a",
+        "reason": "A phone app build target, not a feature."
+      }
+    },
+    {
+      "id": "desktop.native-marker",
+      "ref": "S7",
+      "name": "window.teknikNative marker and v2 actions",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "n/a",
+        "reason": "A bridge for pages inside the desktop app."
+      }
+    },
+    {
+      "id": "code.open-folder",
+      "ref": "E1",
+      "name": "Open folder, recent folders, welcome page",
+      "lives": [
+        "code"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "teknik-code in the folder",
+        "note": "Gains `teknik code --recent`."
+      }
+    },
+    {
+      "id": "code.file-tree",
+      "ref": "E2",
+      "name": "File tree: new file/folder, rename, delete",
+      "lives": [
+        "code"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "OpenCode tools and your shell"
+      }
+    },
+    {
+      "id": "code.editor",
+      "ref": "E3",
+      "name": "Tabs, CodeMirror editor, languages, wrap, theme, font, tab size, autosave",
+      "lives": [
+        "code"
+      ],
+      "terminal": {
+        "status": "n/a",
+        "reason": "A graphical editor. `teknik code --desktop` opens the Code view and $EDITOR covers editing.",
+        "instead": "teknik code --desktop"
+      }
+    },
+    {
+      "id": "code.search",
+      "ref": "E4",
+      "name": "Project search (respects .gitignore)",
+      "lives": [
+        "code"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "OpenCode grep tools, rg"
+      }
+    },
+    {
+      "id": "code.palette",
+      "ref": "E5",
+      "name": "Quick open, command palette, shortcuts",
+      "lives": [
+        "code"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "OpenCode palette"
+      }
+    },
+    {
+      "id": "code.lsp",
+      "ref": "E6",
+      "name": "LSP: completion, hover, diagnostics, definition, rename, format",
+      "lives": [
+        "code"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "OpenCode's own LSP integration",
+        "note": "Interactive hover is n/a."
+      }
+    },
+    {
+      "id": "code.terminal",
+      "ref": "E7",
+      "name": "Integrated terminal (PTY)",
+      "lives": [
+        "code"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "it is the terminal"
+      }
+    },
+    {
+      "id": "code.git",
+      "ref": "E8",
+      "name": "Git: status, diff gutter, stage, commit, branches, file diff",
+      "lives": [
+        "code"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik commit",
+        "today": "git and OpenCode",
+        "note": "Gains an AI-written commit message from the staged diff, confirmed before committing."
+      }
+    },
+    {
+      "id": "code.ai-panel",
+      "ref": "E9",
+      "name": "AI panel: chat about the open file, apply code block",
+      "lives": [
+        "code",
+        "chat"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "OpenCode",
+        "note": "Code conversations are saved in Teknik history (source editor)."
+      }
+    },
+    {
+      "id": "code.ai-review",
+      "ref": "E10",
+      "name": "AI project mode with per-change review",
+      "lives": [
+        "code"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code --review",
+        "today": "OpenCode permission prompts"
+      }
+    },
+    {
+      "id": "code.ai-backend",
+      "ref": "E11",
+      "name": "AI with own provider or Teknik Core; Core tools",
+      "lives": [
+        "code",
+        "terminal"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "teknik-code with a Core",
+        "note": "Gains own provider without a Core."
+      }
+    },
+    {
+      "id": "code.settings",
+      "ref": "E12",
+      "name": "Code settings (AI, editor, LSP servers, updates)",
+      "lives": [
+        "code"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik settings code"
+      }
+    },
+    {
+      "id": "code.updates",
+      "ref": "E13",
+      "name": "Editor update checks",
+      "lives": [
+        "code"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik update",
+        "note": "Replaced by the one app updater."
+      }
+    },
+    {
+      "id": "computer.tray",
+      "ref": "K1",
+      "name": "Tray: open, start/stop/restart AI, status, updates, quit",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core status",
+        "today": "teknik-core start|stop|restart|status"
+      }
+    },
+    {
+      "id": "computer.autostart",
+      "ref": "K2",
+      "name": "Start with my computer",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core autostart",
+        "today": "teknik-core autostart"
+      }
+    },
+    {
+      "id": "computer.setup",
+      "ref": "K3",
+      "name": "First-run setup: roles, extras, folder, name, review",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core models setup",
+        "today": "teknik-core models setup"
+      }
+    },
+    {
+      "id": "computer.local-core",
+      "ref": "K4",
+      "name": "Local Core on PGlite",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik core serve",
+        "note": "Wave 3 (WP-X2)."
+      }
+    },
+    {
+      "id": "computer.attach",
+      "ref": "K5",
+      "name": "Attach to a server Core by pairing code",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core pair",
+        "today": "teknik-core pair"
+      }
+    },
+    {
+      "id": "computer.models",
+      "ref": "K6",
+      "name": "Models: catalog, fit, HF search and links, downloads, roles",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core models",
+        "today": "teknik-core models"
+      }
+    },
+    {
+      "id": "computer.context",
+      "ref": "K7",
+      "name": "Context per model, history policy",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core",
+        "today": "teknik-core dashboard Context"
+      }
+    },
+    {
+      "id": "computer.health",
+      "ref": "K8",
+      "name": "Memory, Health, Logs",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core logs",
+        "today": "teknik-core logs, doctor, dashboard"
+      }
+    },
+    {
+      "id": "computer.gpu",
+      "ref": "K9",
+      "name": "GPU detection, live VRAM/temp/load, measured GPU memory",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core status",
+        "today": "teknik-core status, dashboard"
+      }
+    },
+    {
+      "id": "computer.extras",
+      "ref": "K10",
+      "name": "Voice and images extras per OS with reasons",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core components",
+        "today": "teknik-core components"
+      }
+    },
+    {
+      "id": "computer.endpoint",
+      "ref": "K11",
+      "name": "Local AI endpoint (OpenAI-compatible)",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik status",
+        "today": "teknik-core serves models to its Core",
+        "note": "Gains the endpoint in `teknik status`."
+      }
+    },
+    {
+      "id": "computer.remote",
+      "ref": "K12",
+      "name": "Phone access and Away from home",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core settings",
+        "today": "teknik-core settings, remote.status"
+      }
+    },
+    {
+      "id": "computer.kokoro",
+      "ref": "K13",
+      "name": "Kokoro voice via fetched and checked npm",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core components",
+        "today": "teknik-core components"
+      }
+    },
+    {
+      "id": "computer.updates",
+      "ref": "K14",
+      "name": "Update checks with switch and feed override",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core update",
+        "today": "teknik-core update"
+      }
+    },
+    {
+      "id": "cli.opencode",
+      "ref": "C1",
+      "name": "All of OpenCode (agent, tools, permissions, MCP, subagents, models, TUI)",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "teknik-code"
+      }
+    },
+    {
+      "id": "cli.provider",
+      "ref": "C2",
+      "name": "Teknik provider: coder/main/quick",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "teknik-code",
+        "note": "Gains own provider."
+      }
+    },
+    {
+      "id": "cli.key-file",
+      "ref": "C3",
+      "name": "Key in ~/.config/teknik/code.key so plain opencode works",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik login",
+        "today": "code.sh",
+        "note": "The device link writes it."
+      }
+    },
+    {
+      "id": "cli.mirror",
+      "ref": "C4",
+      "name": "Session mirror into Core, subagents as tool cards",
+      "lives": [
+        "terminal",
+        "chat"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "teknik-code",
+        "note": "Gains a persistent retry queue and local-mode mirror."
+      }
+    },
+    {
+      "id": "cli.context",
+      "ref": "C5",
+      "name": "Instructions, memories and continued history in context",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "teknik-code"
+      }
+    },
+    {
+      "id": "cli.tools",
+      "ref": "C6",
+      "name": "Teknik tools in OpenCode (web search, fetch, remember, recall, images)",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "teknik-code",
+        "note": "Gains crew, project files and schedule tools."
+      }
+    },
+    {
+      "id": "cli.continue",
+      "ref": "C7",
+      "name": "Continue a conversation by id",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code --continue",
+        "today": "teknik-code --continue"
+      }
+    },
+    {
+      "id": "cli.plugin-optional",
+      "ref": "C8",
+      "name": "Works without the plugin",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "teknik-code"
+      }
+    },
+    {
+      "id": "cli.overrides",
+      "ref": "C9",
+      "name": "Overrides TEKNIK_OPENCODE_VERSION, TEKNIK_PLUGIN",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "code.sh"
+      }
+    },
+    {
+      "id": "cli.nightly",
+      "ref": "C10",
+      "name": "Nightly test against the latest OpenCode",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik code",
+        "today": "opencode-nightly.yml"
+      }
+    },
+    {
+      "id": "cli.slash-commands",
+      "ref": "C11",
+      "name": "Slash commands in OpenCode (/teknik, /memory, /chats, /crew, /image, /approvals)",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik code"
+      }
+    },
+    {
+      "id": "cli.web-search",
+      "ref": "C12",
+      "name": "OpenCode web search backed by Teknik",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik code"
+      }
+    },
+    {
+      "id": "tui.dashboard",
+      "ref": "T1",
+      "name": "Dashboard: Home, Models, Memory, Context, Connections, Logs, Health, Settings",
+      "lives": [
+        "terminal",
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik",
+        "today": "teknik-core (no arguments)"
+      }
+    },
+    {
+      "id": "tui.picker",
+      "ref": "T2",
+      "name": "Picker setup in the installer",
+      "lives": [
+        "terminal",
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core models setup",
+        "today": "teknik-core models setup"
+      }
+    },
+    {
+      "id": "tui.lifecycle",
+      "ref": "T3",
+      "name": "Lifecycle commands (update, status, doctor, logs, bench, autostart, start/stop, pair, settings, uninstall)",
+      "lives": [
+        "terminal",
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core",
+        "today": "teknik-core <cmd>"
+      }
+    },
+    {
+      "id": "tui.ops",
+      "ref": "T4",
+      "name": "ops registry for the joined Core",
+      "lives": [
+        "terminal",
+        "computer"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik core",
+        "today": "teknik-core ops"
+      }
+    },
+    {
+      "id": "tui.terminal-rules",
+      "ref": "T5",
+      "name": "NO_COLOR, TERM=dumb, TEKNIK_NO_TUI, /dev/tty keys",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik",
+        "today": "teknik-core"
+      }
+    },
+    {
+      "id": "admin.server",
+      "ref": "M1",
+      "name": "Core admin: migrate, keys, scopes, computer tokens, password, 2FA",
+      "lives": [
+        "core",
+        "terminal"
+      ],
+      "terminal": {
+        "status": "has",
+        "command": "teknik server",
+        "today": "node bin/teknik.js"
+      }
+    },
+    {
+      "id": "extension.side-panel",
+      "ref": "X1",
+      "name": "Browser side panel: chat, page context, screenshots, approvals",
+      "lives": [
+        "extension"
+      ],
+      "terminal": {
+        "status": "n/a",
+        "reason": "Needs the browser page itself (page context, screenshots).",
+        "instead": "teknik ask --url"
+      }
+    }
+  ]
+}

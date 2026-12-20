@@ -68,10 +68,12 @@ In message content, images are OpenAI content parts. To reference an upload use
 
 Conversation object:
 ```json
-{ "id":"uuid","title":"..","model":"teknik","system_prompt":null,"source":"app|cli|chrome|schedule|api",
+{ "id":"uuid","title":"..","model":"teknik","system_prompt":null,"source":"app|cli|editor|chrome|schedule|api",
   "mode":"chat"|"cowork","tools":["web_search","fetch_url","remember","recall","generate_image"],
+  "meta":{"folder":"/home/u/src/site"},
   "created_at":"..","updated_at":".." }
 ```
+`source: "editor"` (the Code view) and `meta` (only key so far: `folder`) are defined in section 27.
 | Method | Path | Body |
 |---|---|---|
 | GET | `/api/conversations?limit=50&before=<updated_at>&q=<search>` | |
@@ -469,7 +471,9 @@ have full access. Each route needs one scope, decided by path (`core/auth.js` `s
 | `crew` | `/api/crew*` |
 | `connectors` | `/api/connectors*`, `/api/push*` |
 | `admin` | everything else under `/api` (`/api/keys`, `/api/settings`, `/api/providers`, `/api/admin/*`, new routes until mapped) |
+| `conversations` | `/api/approvals*` (crew items inside it also need `crew`, section 26) |
 | none | `/api/me`, `/api/status` (any signed-in caller) |
+| public | `/api/device/start`, `/api/device/token` (section 25). The rest of `/api/device/*` needs a browser session |
 
 A key without the scope gets `403 {error:{type:'insufficient_scope'}}`. `/api/security/*` always needs a browser session.
 
@@ -857,3 +861,314 @@ the passphrase, is in the file. Core's import also accepts a TKC1 blob from its 
 Daily schedule (Cloud and WebDAV): `core/cloud-backup.js` checks every 10 minutes and backs up links with `schedule='daily'` that are due
 (next run 24 h after a success, 6 h after a failure). Not in backups: Core passwords, API keys of this Core, sessions,
 2FA, computers and their tokens, connector logins, MCP servers, plugins, push subscriptions.
+
+## 25. Device link: sign a program in by approving it in the app (2026-12-20, one-app plan)
+
+Replaces copying a `tk_` key into the terminal, the Code view and the browser extension. The program shows a short
+code; the owner approves it in Teknik (signed in with a browser session); the program then receives an ordinary scoped
+API key (section 17). Shaped like OAuth device authorization (RFC 8628), in this file's error format. Built by WP-D5
+(`core/api/device.js`, migration `017_device_links.sql`).
+
+The program always talks to the Core address the user typed or chose. Nothing here has a default server.
+
+| Method | Path | Auth | Body | Result |
+|---|---|---|---|---|
+| POST | `/api/device/start` | public | `{name, client, host?, scopes?}` | 201 `{device_code, user_code, verify_url, verify_url_complete, interval, expires_in}` |
+| POST | `/api/device/token` | public | `{device_code}` | 200 `{api_key, key_id, name, scopes, core, user:{name}}` once approved; otherwise one of the errors below |
+| GET | `/api/device/pending` | session | `?user_code=ABCD-EFGH` (optional filter) | `{data:[link]}` waiting links of the last 10 minutes, newest first |
+| POST | `/api/device/:id/approve` | session | `{scopes?, name?}` | `{id, status:'approved', name, scopes}` |
+| POST | `/api/device/:id/deny` | session | | `{id, status:'denied'}` |
+
+**Start.**
+- `name`: 1-80 printable characters, what the key will be called, for example `teknik CLI (laptop)` or
+  `Teknik Code view (laptop)`. 400 `invalid_request` otherwise.
+- `client`: `cli` | `code` | `extension` | `desktop` | `other`. Shown to the approver; it does not change rights.
+- `host`: optional, up to 120 characters (the program's machine name), shown to the approver.
+- `scopes`: an array of section 17 scope names, or `null` for full access. Unknown names: 400 `invalid_scope`.
+  Omitted means `["chat","conversations","files","tools"]`. Recommended requests: the terminal (`teknik login`) asks
+  for `null` and lets `--scopes` narrow it; the Code view and the extension ask for
+  `["chat","conversations","files","tools"]`. (`memories` and `projects` are not scopes: both are inside
+  `conversations`.)
+- `device_code`: `tkd_` + 43 base64url characters (32 random bytes). Secret; Core stores only its sha256.
+- `user_code`: 8 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (no I, O, 0, 1), shown as `ABCD-EFGH`. Case and
+  dashes are ignored on input.
+- `verify_url` = `<core>/link`, `verify_url_complete` = `<core>/link?code=ABCD-EFGH`, where `<core>` is this Core's
+  public address (top of this file).
+- `interval` = 5 (seconds between polls), `expires_in` = 600 (10 minutes).
+- Limits: 10 starts per address per 15 minutes, and at most 20 waiting links per Core; past either, 429
+  `rate_limited` with `retry_after` (seconds) in the error object.
+
+**Token (polling).** The program polls every `interval` seconds until it gets a key or a final error.
+
+| Status | `error.type` | Meaning | Program does |
+|---|---|---|---|
+| 400 | `authorization_pending` | not decided yet | keep polling |
+| 429 | `slow_down` | polled sooner than `interval` | add 5 s to its interval, keep polling |
+| 403 | `access_denied` | the owner denied it | stop, say so |
+| 410 | `expired_token` | 10 minutes passed with no key delivered | stop, offer to start again |
+| 400 | `invalid_grant` | unknown, malformed or already used `device_code` | stop |
+| 429 | `rate_limited` | 30 `invalid_grant` answers from one address in 15 minutes | stop |
+
+On approval nothing secret is stored. The key is created at the first successful `/api/device/token` call (the row
+moves to `delivered` in the same transaction, so a second call gets `invalid_grant`). A link approved but never
+collected expires without a key ever existing. `core` in the answer is the Core's public address; the program keeps
+using the address it already has when they differ (it may be reaching the Core through a VPN name).
+
+**Approve and deny** need a browser session (a key, even a full one, gets 403 `session_required`), so a key can never
+mint another key this way. `scopes` on approve must be a subset of what was asked for (or any list, when full access
+was asked); omitted keeps the request. `name` may be edited (1-80 characters). Deciding a link that is not `pending`:
+409 `already_decided`; an expired one: 410 `expired_token`; unknown id: 404. Five wrong `user_code` filters in a row
+from one session: 429 `rate_limited` for 15 minutes.
+
+Link object (pending list): `{id, user_code, name, client, host, scopes, ip, user_agent, created_at, expires_at}`.
+`scopes` is the request (`null` = full access, shown to the approver as "Full access").
+
+**The app.** Core's SPA fallback serves `/link`; the app routes it (WP-D5) to a page that shows the program's name,
+client, host, address and requested scopes, lets the owner untick scopes, and has Approve and Deny. Settings > API keys
+lists waiting links at the top ("Link a device"). The desktop app may open `verify_url_complete` in its main window
+for one click. Signed out, `/link` keeps the code through sign-in.
+
+**Audit:** `device.approve`, `device.deny`, and `key.create` with details `{via:'device_link', link_id, client}`.
+Revoking works as for any key (section 17).
+
+**Database** (`017_device_links.sql`): `device_links(id uuid pk, user_id null, device_hash text unique, user_code text,
+name, client, host, requested_scopes text[] null, granted_scopes text[] null, full_access bool, status
+'pending'|'approved'|'denied'|'delivered'|'expired', key_id null, ip, user_agent, created_at, expires_at, decided_at,
+last_poll_at)`. An hourly sweep deletes rows older than 1 day.
+
+## 26. Approvals inbox (2026-12-20, one-app plan)
+
+One list of everything waiting for the owner's yes or no: Hands-on tool calls held by a live stream (section 4) and
+Crew tasks with `status:'waiting_approval'` (section 15). Used by `teknik approvals`, `teknik decide` and the `teknik`
+home screen; the app may use it for a badge. Built by WP-T2a (`core/api/approvals.js`).
+
+| Method | Path | Scope | Body / query | Result |
+|---|---|---|---|---|
+| GET | `/api/approvals` | conversations | `?kind=conversation|crew_task` (optional) | `{data:[approval], count}` oldest first |
+| POST | `/api/approvals/:id/decide` | conversations (+ crew for crew items) | `{decision:'refuse'|'once'|'always'}` | see below |
+
+Approval object:
+```json
+{ "id":"conv:<conversation_id>:<call_id>" | "task:<task_id>",
+  "kind":"conversation"|"crew_task",
+  "tool":"pc_shell", "arguments":{...}, "title":"conversation title or task title",
+  "conversation_id":"uuid"|null, "call_id":"call_1"|null, "task_id":12|null,
+  "member":{"id":3,"name":"Ava","face":"fox"}|null,
+  "live":true, "created_at":"..", "expires_at":".."|null,
+  "decisions":["refuse","once","always"] }
+```
+- `arguments` is cut to 4000 characters of JSON (`{"truncated":true,"preview":"..."}` past that).
+- Conversation items exist only while the stream that asked is waiting (they live in Core's memory; `expires_at` is
+  10 minutes after the request, then the call is refused). To list them Core keeps, next to each waiting call,
+  `{conversation_id, call_id, name, arguments, created_at}`. Non-stream sends never wait (section 4), so they never
+  appear. A Core restart drops them (the streams are gone too).
+- Crew items follow section 15: `live:false` after 10 minutes, `expires_at:null`, and still decidable.
+- A key without `crew` sees only conversation items (no error). `decisions` leaves out `always` when it is not
+  possible (a conversation tool that is not in the auto-approve list Core allows, for example MCP tools).
+
+Decide:
+- Conversation item: `once` = approve, `refuse` = deny, `always` = add the tool to `settings.auto_approve` (same rules
+  as `PATCH /api/settings`) and approve. 200 `{id, decision, status:'allowed'|'refused'}`.
+  400 `always_not_available` when the tool cannot be auto-approved.
+- Crew item: same as `POST /api/crew/tasks/:id/decide`. 200 `{id, decision, status, live, result?}`. A key without
+  `crew`: 403 `insufficient_scope`.
+- 404 `not_found` when the item is gone (decided elsewhere, timed out, stream closed). 400 `invalid_request` for
+  another decision word or a malformed id.
+- Audit `approval.decided` with details `{decision, id, via:'inbox'}`.
+
+The existing per-place routes (`POST /api/conversations/:id/approvals`, `/api/crew/tasks/:id/decide`,
+`/api/crew/approvals`) stay unchanged. Polling: clients poll `GET /api/approvals` no more than every 5 s. A later
+`GET /api/events` (SSE) may replace polling; it is not part of this contract yet.
+
+## 27. Conversations from the Code view: `source: "editor"` and `meta.folder` (2026-12-20, one-app plan)
+
+Code view conversations join chat history the same way terminal sessions do (section 14). Built by WP-D4
+(`core/api/cli.js`, migration `018_conversation_meta.sql`).
+
+- Migration `018_conversation_meta.sql`: `ALTER TABLE conversations ADD COLUMN IF NOT EXISTS meta jsonb NOT NULL
+  DEFAULT '{}'`. Every conversation answer (list, get, create, patch, external) includes `meta`.
+- `meta` keys: only `folder` for now: the project folder on the user's computer as an absolute path, 1-1024
+  characters, no NUL or control characters (400 `invalid_request` otherwise). Core never opens it; it is shown in the
+  app ("Open in Code" on the desktop, the folder name elsewhere). Unknown keys are ignored. Updates merge key by key;
+  `null` removes a key.
+- `PUT /api/conversations/external/:external_id` body gains `source?: 'cli'|'editor'` (default `cli`, anything else 400)
+  and `meta?: {folder}`. `source` applies only when the call creates the conversation; an existing one keeps its
+  source. `meta` is merged on every call (find, link or create). The title rule of section 14 covers both `cli` and
+  `editor` conversations.
+- `PATCH /api/conversations/:id` accepts `meta` with the same rules. `POST /api/conversations` accepts `source:'editor'`
+  and `meta`.
+- External ids from the Code view: conversation `editor:<uuid of the Code view's conversation>`; messages
+  `ed:<that uuid>:<message id>` (and `ed:<uuid>:<message id>:<call id>` for tool results). The terminal plugin sends
+  `meta.folder` = OpenCode's working directory with its conversation PUT.
+- Own-AI mode (`app/js/backend-local.js`) stores the same `source` and `meta` fields on its conversation records.
+- The app shows a "Terminal" badge for `cli` and a "Code" badge for `editor`.
+
+## 28. `window.teknikNative` v2 (desktop shim, 2026-12-20, one-app plan)
+
+`desktop/shim/teknik-native.js` is injected into every page the desktop app shows, including a Core's own web app on
+a remote origin. It still grants no native powers: remote pages get no IPC capability. v2 adds actions that work by
+**navigating** to fixed internal addresses, which Rust intercepts in the main window's `on_navigation`, cancels, and
+handles itself. The page gets nothing back. Built by WP-D3.
+
+```js
+window.teknikNative = Object.freeze({
+  app: 'teknik', apiVersion: 2,
+  version: '0.8.0',                // the real app version, injected by Rust (v1 hard-coded 0.2.0)
+  platform: 'linux'|'macos'|'windows'|'android',
+  features: Object.freeze({ code: bool, coreHere: bool, coreHereOn: bool }),
+  recentFolders: Object.freeze([ Object.freeze({ name: 'site', opened_at: '..' }) ]),   // max 10, newest first
+  changeServer(),                  // unchanged: start page with ?change=1
+  openCode(folder?),               // folder: string path suggestion, optional
+  openRecent(index),               // index into recentFolders
+  openComputer(section?),          // 'home'|'models'|'context'|'extras'|'connections'|'memory'|'health'|'logs'|'settings'
+});
+```
+- `features.code`: the Code view exists (desktop builds; false on Android). `features.coreHere`: this build can run
+  Teknik Core on this computer (desktop builds). `features.coreHereOn`: it is turned on now. Pages show the Code item
+  and the "This computer" button only when the matching flag is true. A page without `teknikNative` (browser, phone
+  web app) or with `apiVersion` missing (v1 app) shows neither.
+- `recentFolders` carries folder **names only** (the last path part). Full paths stay in Rust
+  (`<app config>/code-recent.json`, `[{path, opened_at}]`, max 10), so a remote page never learns local paths.
+- Internal addresses (`<local>` = `tauri://localhost/` on Linux/macOS, `http://tauri.localhost/` on Windows/Android):
+  - `openCode(folder)` -> `<local>__native/code?folder=<encodeURIComponent(folder)>` (no folder: `<local>__native/code`)
+  - `openRecent(i)` -> `<local>__native/code?recent=<i>`
+  - `openComputer(s)` -> `<local>__native/computer#<s>` (unknown or missing section: `home`)
+- Rust rules: any `__native/*` navigation is cancelled. `code?folder=` always opens the native folder picker starting
+  in that folder; nothing opens without the user choosing. `code?recent=<i>` opens that recent folder directly (the
+  path came from Rust's own list); an index out of range does nothing. A folder already open focuses its window
+  (label `code-<first 8 hex of sha256(path)>`). At most one picker at a time; extra requests while one is open are
+  dropped. `computer` opens or focuses the `computer` window, only when `coreHereOn`; otherwise it opens the
+  "Run Teknik Core on this computer" first-run choice. Unknown `__native` paths do nothing.
+- Single-instance arguments on a second launch: `--code <dir>` (opens a Code window for that folder, no picker: the
+  user typed it), `--open <conversation id>` (main window shows that conversation), `--minimized` (autostart; no
+  window, tray only).
+- Code windows talk to Rust through their own capability (`capabilities/code.json`) and are not covered by this shim.
+  Their "Continue in chat" navigates the main window to `<core>/c/<id>` (Core mode) or `index.html#/c/<id>` (own AI).
+
+## 29. Core pack: Teknik Core for the desktop app, downloaded on demand (2026-12-20, one-app plan)
+
+The desktop app downloads the Core runtime only when the owner picks "Run Teknik Core on this computer". Built by
+WP-D6a (CI, `desktop/scripts/prepare-core-pack.mjs`, `desktop/src-tauri/src/core_here/pack.rs`); WP-D6b runs it.
+
+**Where.** The manifest sits next to the app's update feed: the feed URL (built-in from `tauri.conf.json`, or
+`TEKNIK_UPDATE_URL`, or `updates.url` in the app's `updates.json`) with its last path part replaced by
+`core-pack.json`, and the signature at the same URL + `.sig`. Forks and mirrors that override the feed get their own
+packs with no other setting.
+
+**Files in a release.**
+- `TeknikCorePack-<target>.tar.gz` for each target: `linux-x86_64`, `linux-aarch64`, `windows-x86_64`,
+  `windows-aarch64`, `darwin-aarch64`, `darwin-x86_64` (Tauri updater target names).
+- `core-pack.json` and `core-pack.json.sig`.
+
+**Manifest** (`core-pack.json`):
+```json
+{ "format":"teknik-core-pack", "schema":1, "version":"0.8.0", "pub_date":"2026-12-20T00:00:00Z",
+  "node":"20.20.2",
+  "files":{ "linux-x86_64":{"url":"TeknikCorePack-linux-x86_64.tar.gz",
+                            "sha256":"<64 lowercase hex>","size":58123456} } }
+```
+- `url` is relative to the manifest URL (the normal case, so mirrors work), or an absolute `https://` URL. Anything
+  else: refused.
+- `version` must equal the app's own version (version lock). A manifest for another version is refused with "This
+  Teknik Core pack is for version X; this app is Y". `schema` other than 1: refused (newer app needed).
+- `size` is the exact byte count of the `.tar.gz`; `sha256` is of the `.tar.gz` bytes.
+
+**Signature.** `core-pack.json.sig` is made by `tauri signer sign` with the updater key (the same key as the app's
+updater artifacts): base64 of a minisign signature file. The app verifies it in Rust (`minisign-verify`) against the
+public key in `tauri.conf.json` `plugins.updater.pubkey`, over the exact manifest bytes, **before** parsing any field.
+Bad or missing signature: nothing is downloaded. The manifest signature covers every `sha256`, so the tarballs are not
+signed one by one.
+
+**Download and unpack.**
+- Download to `<app data>/core-pack/<version>.partial/pack.tar.gz` with HTTP Range resume; abort past `size`; check
+  `size` and `sha256` at the end (mismatch: delete and say so).
+- Unpack into `<version>.partial/`, then rename to `<app data>/core-pack/<version>/`.
+- Entries with absolute paths, `..`, links, or device files are refused (the whole pack is rejected).
+- Keep the two newest versions; delete older ones only after the new one has started once.
+
+**Tarball layout.**
+```
+pack.json            {"format":"teknik-core-pack","version":"0.8.0","target":"linux-x86_64","node":"20.20.2"}
+node/bin/node        (node/node.exe on Windows; a universal binary is not needed: one pack per macOS arch)
+teknik/              the Core runtime bundle (same contents as core-app's bundle/teknik today)
+```
+`pack.json` must match the manifest's `version` and the target, else the pack is rejected.
+
+**Running.** Rust starts `node/bin/node teknik/runtime/main.js` with `std::process::Command` (no shell plugin) and the
+same environment the Core app sets today (`TEKNIK_DB=pglite`, `TEKNIK_PGLITE_DIR`, `TEKNIK_ENV_FILE`,
+`TEKNIK_DESKTOP_SECRET`, port, data dir). After an app update the old pack keeps running until the new one is verified,
+then restarts it at a quiet moment or next start. No pack is ever downloaded unless the owner turned the choice on.
+
+## 30. The `teknik` command: config files and conventions (2026-12-20, one-app plan)
+
+`packages/cli` (WP-T1 and later). Node 20+, no dependencies. Nothing here has a built-in Core or provider address:
+`teknik setup` and `teknik login --core <url>` ask, and own-AI mode starts empty.
+
+**Folders.**
+
+| What | Linux / macOS | Windows | Override |
+|---|---|---|---|
+| Config | `~/.config/teknik/` | `%USERPROFILE%\.config\teknik\` | `TEKNIK_CONFIG_DIR` |
+| Data (local store, CLI files, Node) | `~/.local/share/teknik/` | `%LOCALAPPDATA%\Teknik\` | `TEKNIK_HOME` |
+
+The config folder is the same on every OS on purpose: the OpenCode plugin and `opencode.json` read
+`~/.config/teknik/code.env` and `code.key` there. With `TEKNIK_CONFIG_DIR` set (tests), the compatibility files below
+are written there too, and plain `opencode` will not see them.
+
+**Files in the config folder.**
+
+| File | Mode | Written by | Contents |
+|---|---|---|---|
+| `cli.json` | 644 | `teknik` | profiles and preferences, never secrets (below) |
+| `credentials.json` | 600 | `teknik` | secrets per profile (below) |
+| `code.env` | 600 | `teknik`, old `code.sh` | `TEKNIK_API_KEY=tk_...` and `TEKNIK_CORE=<url>` lines (compatibility, read by the plugin) |
+| `code.key` | 600 | `teknik`, old `code.sh` | the current Core profile's key alone (`opencode.json` uses `{file:~/.config/teknik/code.key}`) |
+| `provider.key` | 600 | `teknik` | the current own-AI profile's provider key alone (for the OpenCode provider entry in own-AI mode) |
+
+`cli.json`:
+```json
+{ "version":1, "current":"home",
+  "profiles":{
+    "home":{"kind":"core","core":"https://core.example.net","user":"owner","key_id":7,"scopes":null,"added_at":".."},
+    "mine":{"kind":"local","provider":{"preset":"openai","base_url":"https://api.example.com/v1","model":"gpt-x"},"added_at":".."} },
+  "prefs":{"color":"auto","updates":{"auto":true,"url":null},"opencode":{"version":null}} }
+```
+Profile names `[a-z0-9][a-z0-9_-]{0,31}`. `kind` is `core` or `local`. `scopes` copies what the device link granted
+(`null` = full). `prefs.updates.url` replaces the release feed for `teknik update` (also `TEKNIK_UPDATE_URL`);
+with neither set, `teknik update` uses the feed the CLI was installed from (recorded by the installer in
+`$TEKNIK_HOME/cli/source.json` `{url}`), and says so when there is none, never guessing. `prefs.opencode.version`
+overrides the pinned OpenCode (also `TEKNIK_OPENCODE_VERSION`).
+
+`credentials.json`: `{"version":1, "profiles":{"home":{"api_key":"tk_..."}, "mine":{"provider_key":"sk-..."}}}`. On
+POSIX, if its mode allows group or other access, `teknik` sets it back to 600 and warns. Writes are atomic
+(temp file + rename) for every file here.
+
+**Reading the old setup.** When `cli.json` does not exist and `code.env` does, the first run imports it: a profile
+`default` of kind `core` with `core = TEKNIK_CORE` and the key `TEKNIK_API_KEY` (if `code.key` exists and differs, the
+`code.key` value wins: that is what OpenCode used). `code.env` and `code.key` are never deleted.
+
+**Keeping old readers working.** Whenever the current profile is a Core profile, `teknik` rewrites `code.env` (those two
+lines) and `code.key`. Switching to an own-AI profile leaves them alone and writes `provider.key`.
+
+**Environment** (each wins over the files for one run): `TEKNIK_PROFILE`, `TEKNIK_CORE` + `TEKNIK_API_KEY` (a one-off
+Core without a profile; both needed), `TEKNIK_CONFIG_DIR`, `TEKNIK_HOME`, `TEKNIK_UPDATE_URL`,
+`TEKNIK_OPENCODE_VERSION`, `TEKNIK_PLUGIN`, `NO_COLOR`, `TERM=dumb`, `TEKNIK_NO_TUI=1` (same meanings as section 23).
+
+**Data folder.** `cli/` (the command's files, `source.json`), `node/` (Node fetched by an installer, when the system
+has none), `local/` (own-AI store: `index.json`, `conversations/<id>.json`, `memories.json`, `projects.json`,
+`settings.json`; atomic writes), `queue/` (messages waiting to be mirrored to a Core).
+
+**Command conventions.**
+- Every command takes `--help` and `--json`. With `--json`, the result goes to stdout as one JSON value (lists as
+  `{data:[...]}`), errors go to stdout as `{error:{message,type,code}}`, and nothing else is printed to stdout.
+- Exit codes: 0 ok, 1 failed, 2 bad usage, 3 not set up or signed in (run `teknik setup` / `teknik login`),
+  4 needs a Teknik Core (own-AI profile; the message names the feature), 5 the Core refused (401/403), 130 interrupted.
+- `teknik --features --json` prints `{version, commands:[{name:'teknik chats', features:['chats.manage', ...]}]}`,
+  the ids from `packages/features/registry.json`. `test/parity-surfaces.test.js` compares the two (wave 3).
+- `teknik login` uses section 25 with `client:'cli'`, `name:'teknik CLI (<hostname>)'`. It prints the code and
+  `verify_url_complete`, opens it in the browser only when asked (`--open`), and polls.
+
+**The desktop app's own files** (Rust, `<app config dir>` of `sh.teknik.app`): `credentials.json` (mode 600,
+`{"version":1,"core":{"url":"..","api_key":"tk_..","key_id":7,"name":".."}}`, read by the Code view through
+`code_credentials_get/set/clear`, never localStorage), `code-recent.json` (section 28), `updates.json` (section 23),
+`imported.json` (one-time imports from the old editor and Core app, WP-D7).
