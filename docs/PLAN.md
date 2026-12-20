@@ -156,6 +156,7 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
 | G13 | ~~Chrome local network prompt confuses first run~~ DONE: setup note in the app + teknik.sh/help/local-ai (linked from the provider form) | | |
 | G14 | ~~CLI history not shared~~ DONE: plugin mirrors sessions, subagent sessions as tool cards, Terminal badge in the chat list, nightly CI vs latest OpenCode | | |
 | G15 | iOS native needs an Apple Developer account ($99/yr) | iPhone = installed web app for now | Phase 7 |
+| G16 | llama.cpp stopped publishing an Intel macOS build (only macos-arm64, seen 2026-12-20) | Teknik Core for your computer cannot set up models on Intel Macs | Options: build llama.cpp for x86_64-apple-darwin in our CI, or tell Intel Mac users to join another Core / use a provider. Undecided |
 
 ---
 
