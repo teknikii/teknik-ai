@@ -1197,3 +1197,27 @@ or `%LOCALAPPDATA%\Teknik\bin\teknik.cmd`. Node: `TEKNIK_NODE`, else the system'
 `{"version":1,"core":{"url":"..","api_key":"tk_..","key_id":7,"name":".."}}`, read by the Code view through
 `code_credentials_get/set/clear`, never localStorage), `code-recent.json` (section 28), `updates.json` (section 23),
 `imported.json` (one-time imports from the old editor and Core app, WP-D7).
+
+**Own-AI mode (WP-T4).** `packages/local-core` (ES module, no imports) is the own-AI backend of both the app and
+`teknik`: the Core-shaped `/api/*` answers, the turn loop with `remember`/`recall`, export/import and the Teknik
+Cloud sync adapter. The app's copy `app/js/local-core/index.js` is synced by `bin/sync-providers.sh` and checked by
+`test/local-core.test.js`. `packages/local-store` keeps the `local/` folder:
+
+| File | Contents |
+|---|---|
+| `index.json` | `{version, next_message_id, conversations:[conversation without messages]}` |
+| `conversations/<id>.json` | `{version, conversation, messages}`; ids outside `[A-Za-z0-9_-]` use `h-<sha256[:40]>.json` |
+| `memories.json` | `{version, next_id, data:[{id, text, created_at}]}` |
+| `projects.json` | `{version, data:[project with files]}` |
+| `settings.json` | `{version, settings:{instructions, default_model, tools}, providers_item?}` (`providers_item`: the app's synced provider list, kept as it came) |
+| `sync-state.json` | `{cloud:{cursor, items}, core:{"<core url>":{"<conversation id>":"<updated_at>"}}}` |
+
+Files are mode 600 and written atomically; writers take a `.lock` folder (stale after 10 s). Records are the same as
+the app's IndexedDB records. Own-AI settings are shared by all own-AI profiles; each profile is one provider
+(model ids `<profile>::<model>`). Conversations mirrored by the OpenCode plugin have `source:'cli'`, `external_id`
+and `meta.folder`, as on a Core (section 27). Sync settings: `cli.json` `"sync":{cloud:{url, username, last_sync_at,
+last_error}, webdav:{url, username, last_backup_at, last_error}}`, `credentials.json` `"sync":{cloud:{token, key},
+webdav:{password, key}}` (key = the raw AES key; never the passphrase). `teknik sync core` sends each conversation
+as `external_id` `teknik-local:<id>` and each message as `teknik-local:<message id>` (section 27's import, so pushing
+again updates in place). `teknik export` writes the app's export (`format: teknik-local-export`) or, encrypted, the
+app's `.tkbackup` (24.4); with a Core profile it is the Core's backup (24.5).
