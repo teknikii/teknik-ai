@@ -146,13 +146,14 @@ test('remote command: sh -lc, teknik or ~/.local/bin/teknik, every word quoted f
   if (!WIN) {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-q-'));
     fs.writeFileSync(path.join(d, 'teknik'), '#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done\n', { mode: 0o755 });
+    fakeSh(d);
     const r = spawnSync('/bin/sh', ['-c', c], { env: { PATH: `${d}:/usr/bin:/bin`, HOME: d }, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(r.stdout.split('\n').slice(0, -1), ['code', '--tunnel', '0123456789abcdef', "~/it's here", '--', 'run', 'fix $(rm -rf ~)']);
     // Without teknik on the PATH, ~/.local/bin/teknik is used.
     fs.mkdirSync(path.join(d, '.local', 'bin'), { recursive: true });
     fs.renameSync(path.join(d, 'teknik'), path.join(d, '.local', 'bin', 'teknik'));
-    const r2 = spawnSync('/bin/sh', ['-c', c], { env: { PATH: '/usr/bin:/bin', HOME: d }, encoding: 'utf8' });
+    const r2 = spawnSync('/bin/sh', ['-c', c], { env: { PATH: `${d}:/usr/bin:/bin`, HOME: d }, encoding: 'utf8' });
     assert.equal(r2.stdout.split('\n')[0], 'code');
   }
   assert.equal(ssh.afterSentinel('motd banner\n\x1eTEKNIK VERSION 1\n{"a":1}\n', 'VERSION'), '{"a":1}\n');
@@ -379,9 +380,15 @@ test('probe output: banners before the sentinel are dropped; missing teknik and 
 
 // ---------- end to end over the fake ssh ----------
 
-const TOOLS = ['sh', 'uname', 'tar', 'mkdir', 'mv', 'rm', 'cat', 'chmod', 'cp', 'ls', 'cut', 'grep', 'head', 'dirname', 'env', 'sleep', 'gzip'];
+// The fake remote's `sh`: its login shells read no system profile (macOS /etc/profile runs path_helper, which would
+// put the runner's own Node and tools first on the PATH).
+function fakeSh(dir) {
+  fs.writeFileSync(path.join(dir, 'sh'), '#!/bin/sh\nif [ "$1" = -lc ]; then shift; exec /bin/sh -c "$@"; fi\nexec /bin/sh "$@"\n', { mode: 0o755 });
+}
+const TOOLS = ['uname', 'tar', 'mkdir', 'mv', 'rm', 'cat', 'chmod', 'cp', 'ls', 'cut', 'grep', 'head', 'dirname', 'env', 'sleep', 'gzip'];
 function remoteBin(dir, { node = true } = {}) {
   fs.mkdirSync(dir, { recursive: true });
+  fakeSh(dir);
   for (const t of TOOLS) {
     const f = ['/bin', '/usr/bin'].map((d) => path.join(d, t)).find((p) => fs.existsSync(p));
     if (f && !fs.existsSync(path.join(dir, t))) fs.symlinkSync(f, path.join(dir, t));
