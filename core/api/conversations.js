@@ -33,6 +33,30 @@ function cleanTools(t) {
   return JSON.stringify(t.filter((x) => tools.DEFS[x]));
 }
 
+// meta (contracts section 27): only `folder` for now, an absolute path on the user's computer that Core never opens.
+// Returns {ok:true, patch} where patch is an object to merge (a null value removes that key; patch null = no change),
+// or {ok:false, message}. Unknown keys are ignored.
+const META_KEYS = ['folder'];
+const CONTROL = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex
+const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
+function cleanMeta(m) {
+  if (m === undefined || m === null) return { ok: true, patch: null };
+  if (typeof m !== 'object' || Array.isArray(m)) return { ok: false, message: 'meta must be an object' };
+  const patch = {};
+  for (const k of META_KEYS) {
+    if (!(k in m)) continue;
+    const v = m[k];
+    if (v === null) { patch[k] = null; continue; }
+    if (typeof v !== 'string' || v.length < 1 || v.length > 1024 || CONTROL.test(v)) return { ok: false, message: 'meta.folder must be a path of 1 to 1024 characters without control characters' };
+    if (!ABSOLUTE.test(v)) return { ok: false, message: 'meta.folder must be an absolute path' };
+    patch[k] = v;
+  }
+  return { ok: true, patch: Object.keys(patch).length ? patch : null };
+}
+const metaParam = (meta) => (meta.patch ? JSON.stringify(meta.patch) : null);
+// SQL: merge parameter $n (jsonb or null) into meta key by key, dropping keys set to null.
+const mergeMeta = (n) => `jsonb_strip_nulls(COALESCE(meta, '{}'::jsonb) || COALESCE($${n}::jsonb, '{}'::jsonb))`;
+
 function withTools(c) { return { ...c, tools: Array.isArray(c.tools) ? c.tools : tools.defaultTools(c.mode) }; }
 
 function validContent(c) {
@@ -48,7 +72,7 @@ async function list(req, res, params, url) {
   const pf = (url.searchParams.get('project_id') || '').trim();
   const projectFilter = pf === 'none' ? 'none' : (UUID.test(pf) ? pf : '');
   const r = await db.query(
-    `SELECT c.id, c.title, c.model, c.source, c.mode, c.project_id, c.created_at, c.updated_at FROM conversations c
+    `SELECT c.id, c.title, c.model, c.source, c.mode, c.project_id, c.meta, c.created_at, c.updated_at FROM conversations c
      WHERE c.user_id = $1 AND ($2::timestamptz IS NULL OR c.updated_at < $2) AND c.crew_id IS NULL AND NOT c.crew_room
        AND ($5 = '' OR ($5 = 'none' AND c.project_id IS NULL) OR c.project_id::text = $5)
        AND ($4 = '' OR c.title ILIKE '%' || $4 || '%' OR EXISTS (
@@ -67,13 +91,15 @@ async function projectFor(user, id) {
 
 async function create(req, res) {
   const b = await readJson(req);
+  const meta = cleanMeta(b.meta);
+  if (!meta.ok) return error(res, 400, meta.message, 'invalid_request');
   const s = await settings.get(req.user.userId);
   const projectId = await projectFor(req.user, b.project_id);
   const r = await db.query(
-    `INSERT INTO conversations (user_id, title, model, system_prompt, source, mode, tools, project_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+    `INSERT INTO conversations (user_id, title, model, system_prompt, source, mode, tools, project_id, meta)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, jsonb_strip_nulls(COALESCE($9::jsonb, '{}'::jsonb))) RETURNING *`,
     [req.user.userId, b.title || null, b.model || s.default_model || 'main', b.system_prompt || null, String(b.source || 'api').slice(0, 32),
-      modeOf(b.mode) || 'chat', cleanTools(b.tools), projectId]);
+      modeOf(b.mode) || 'chat', cleanTools(b.tools), projectId, metaParam(meta)]);
   if (projectId) await db.query('UPDATE projects SET updated_at = now() WHERE id = $1', [projectId]);
   json(res, 201, withTools(r.rows[0]));
 }
@@ -90,16 +116,19 @@ async function update(req, res, { id }) {
   const c = await getConv(req.user, id);
   if (!c) return error(res, 404, 'conversation not found', 'not_found');
   const b = await readJson(req);
+  const meta = cleanMeta(b.meta);
+  if (!meta.ok) return error(res, 400, meta.message, 'invalid_request');
   const moveProject = 'project_id' in b;
   const projectId = moveProject ? await projectFor(req.user, b.project_id) : null;
   const r = await db.query(
     `UPDATE conversations SET title = COALESCE($2, title), model = COALESCE($3, model),
        project_id = CASE WHEN $9::boolean THEN $10::uuid ELSE project_id END,
        system_prompt = CASE WHEN $4::boolean THEN $5 ELSE system_prompt END,
-       mode = COALESCE($6, mode), tools = CASE WHEN $7::boolean THEN $8::jsonb ELSE tools END, updated_at = now()
+       mode = COALESCE($6, mode), tools = CASE WHEN $7::boolean THEN $8::jsonb ELSE tools END,
+       meta = ${mergeMeta(11)}, updated_at = now()
      WHERE id = $1 RETURNING *`,
     [id, b.title ?? null, b.model ?? null, 'system_prompt' in b, b.system_prompt ?? null,
-      modeOf(b.mode), 'tools' in b, cleanTools(b.tools), moveProject, projectId]);
+      modeOf(b.mode), 'tools' in b, cleanTools(b.tools), moveProject, projectId, metaParam(meta)]);
   json(res, 200, withTools(r.rows[0]));
 }
 
@@ -160,4 +189,4 @@ function register(router) {
   router.add('POST', '/api/conversations/:id/approvals', approve);
 }
 
-module.exports = { register, titleFrom };
+module.exports = { register, titleFrom, cleanMeta, metaParam, mergeMeta };

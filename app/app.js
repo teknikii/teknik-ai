@@ -248,7 +248,7 @@ function groupLabel(d) {
   return 'Older';
 }
 
-const SOURCE_LABEL = { cli: 'Terminal', chrome: 'Chrome', schedule: 'Scheduled' };
+const SOURCE_LABEL = { cli: 'Terminal', editor: 'Code', chrome: 'Chrome', schedule: 'Scheduled' };
 
 function renderConversations() {
   ui.convList.replaceChildren();

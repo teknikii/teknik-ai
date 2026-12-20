@@ -1,12 +1,13 @@
 'use strict';
-// Teknik Code CLI support: OpenCode sessions mirrored into Core conversations.
-//   PUT  /api/conversations/external/:external_id   find, link (conversation_id) or create the conversation for a terminal session
+// Terminal and Code view support: OpenCode sessions and Code view conversations mirrored into Core conversations.
+//   PUT  /api/conversations/external/:external_id   find, link (conversation_id) or create the conversation for a terminal
+//                                                   session (source 'cli') or a Code view conversation (source 'editor')
 //   GET  /api/conversations/external/:external_id   look it up (?messages=1 adds user/assistant messages with their external_id)
 //   POST /api/conversations/:id/import              save finished messages without calling the model (idempotent)
 //   POST /api/tools/:name/run                       run one Core tool directly (web_search, fetch_url, remember, recall, generate_image)
 const db = require('../db');
 const tools = require('../tools');
-const { titleFrom } = require('./conversations');
+const { titleFrom, cleanMeta, metaParam, mergeMeta } = require('./conversations');
 const { json, error, readJson, clientGone } = require('../http');
 
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -17,7 +18,9 @@ const ROLES = new Set(['user', 'assistant', 'tool']);
 const MAX_IMPORT = 200;
 const MAX_TEXT = 200000;
 
-const COLS = 'id, title, model, system_prompt, source, mode, tools, external_id, created_at, updated_at';
+const COLS = 'id, title, model, system_prompt, source, mode, tools, external_id, meta, created_at, updated_at';
+// Sources an external conversation may be created with (contracts section 27). Both follow the client's title.
+const EXTERNAL_SOURCES = new Set(['cli', 'editor']);
 
 async function ownConv(user, id) {
   if (!UUID.test(id)) return null;
@@ -47,36 +50,49 @@ function cleanToolCalls(tc) {
   });
 }
 
-// PUT: body {title?, model?, conversation_id?}. With conversation_id (an app conversation being continued in the
-// terminal) it links that conversation to the external id if it has none. Otherwise returns the linked conversation
-// or creates one with source 'cli'. 200 = existing/linked, 201 = created.
+// PUT: body {title?, model?, conversation_id?, source?: 'cli'|'editor', meta?: {folder}}. With conversation_id (an app
+// conversation being continued in the terminal or the Code view) it links that conversation to the external id.
+// Otherwise returns the linked conversation or creates one with `source` (default 'cli'; it applies only on create).
+// `meta` is merged on every call (find, link or create). 200 = existing/linked, 201 = created.
 async function putExternal(req, res, { external_id: ext }) {
   if (!EXT.test(ext)) return error(res, 400, 'external_id may only use letters, digits and . : _ -', 'invalid_request');
   const b = await readJson(req);
+  const source = b.source === undefined || b.source === null ? 'cli' : b.source;
+  if (!EXTERNAL_SOURCES.has(source)) return error(res, 400, "source must be 'cli' or 'editor'", 'invalid_request');
+  const meta = cleanMeta(b.meta);
+  if (!meta.ok) return error(res, 400, meta.message, 'invalid_request');
+  const mp = metaParam(meta);
   const found = await byExternal(req.user, ext);
   if (b.conversation_id) {
     const conv = await ownConv(req.user, String(b.conversation_id));
     if (!conv) return error(res, 404, 'conversation not found', 'not_found');
     if (found && found.id !== conv.id) return error(res, 409, 'that terminal session is already linked to another conversation', 'conflict');
     // Re-link: the conversation now follows this terminal session (the newest place it is being continued).
-    const r = await db.query(`UPDATE conversations SET external_id = $2, updated_at = now() WHERE id = $1 RETURNING ${COLS}`, [conv.id, ext]);
+    const r = await db.query(`UPDATE conversations SET external_id = $2, meta = ${mergeMeta(3)}, updated_at = now() WHERE id = $1 RETURNING ${COLS}`, [conv.id, ext, mp]);
     return json(res, 200, r.rows[0]);
   }
   if (found) {
     // Terminal-made conversations follow OpenCode's title; app conversations keep theirs unless they have none.
-    if (b.title && (found.source === 'cli' || !found.title) && b.title !== found.title) {
-      const r = await db.query(`UPDATE conversations SET title = $2 WHERE id = $1 RETURNING ${COLS}`, [found.id, String(b.title).slice(0, 200)]);
+    const retitle = b.title && (EXTERNAL_SOURCES.has(found.source) || !found.title) && b.title !== found.title;
+    if (retitle || mp) {
+      const r = await db.query(`UPDATE conversations SET title = CASE WHEN $2::boolean THEN $3 ELSE title END, meta = ${mergeMeta(4)} WHERE id = $1 RETURNING ${COLS}`,
+        [found.id, !!retitle, retitle ? String(b.title).slice(0, 200) : null, mp]);
       return json(res, 200, r.rows[0]);
     }
     return json(res, 200, found);
   }
   try {
     const r = await db.query(
-      `INSERT INTO conversations (user_id, title, model, source, external_id) VALUES ($1, $2, $3, 'cli', $4) RETURNING ${COLS}`,
-      [req.user.userId, b.title ? String(b.title).slice(0, 200) : null, String(b.model || 'coder').slice(0, 100), ext]);
+      `INSERT INTO conversations (user_id, title, model, source, external_id, meta)
+       VALUES ($1, $2, $3, $4, $5, jsonb_strip_nulls(COALESCE($6::jsonb, '{}'::jsonb))) RETURNING ${COLS}`,
+      [req.user.userId, b.title ? String(b.title).slice(0, 200) : null, String(b.model || 'coder').slice(0, 100), source, ext, mp]);
     return json(res, 201, r.rows[0]);
   } catch (e) {
-    if (e.code === '23505') return json(res, 200, await byExternal(req.user, ext)); // created by a parallel call
+    if (e.code === '23505') { // created by a parallel call: still merge this call's meta
+      const again = await byExternal(req.user, ext);
+      if (again && mp) return json(res, 200, (await db.query(`UPDATE conversations SET meta = ${mergeMeta(2)} WHERE id = $1 RETURNING ${COLS}`, [again.id, mp])).rows[0]);
+      return json(res, 200, again);
+    }
     throw e;
   }
 }

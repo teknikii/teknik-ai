@@ -16,6 +16,13 @@ export function createTauriAdapter() {
     checkUpdates: () => invoke('check_updates'),
     getAutoUpdates: () => invoke('get_auto_updates'),
     setAutoUpdates: (enabled) => invoke('set_auto_updates', { enabled }),
+    // Teknik Core sign-in, kept by the app in its credentials file (src-tauri/src/code/credentials.rs), never in localStorage.
+    credentials: {
+      get: () => invoke('code_credentials_get'),
+      set: (c) => invoke('code_credentials_set', { core: c.core, apiKey: c.api_key, keyId: c.key_id || null, name: c.name || null, user: c.user || null }),
+      clear: () => invoke('code_credentials_clear'),
+    },
+    hostName: () => invoke('code_host_name'),
     listDir: (dir) => invoke('list_dir', { dir }),
     readFile: (path) => invoke('read_file', { path }),
     writeFile: (path, text) => invoke('write_file', { path, text }),

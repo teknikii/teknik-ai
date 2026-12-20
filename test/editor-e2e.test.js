@@ -2,7 +2,8 @@
 // The Code view (desktop/code, formerly the Teknik Code editor), end to end in Chromium with the in-browser adapter (demo project, fake terminal):
 // open folder, tree create/rename/delete, tabs, edit + save, search, terminal, AI edit with inline
 // Accept/Reject per change (OpenAI-compatible and Anthropic), Ask mode, settings persistence.
-// Also checks the LSP client against a fake language server over the same Transport the app uses.
+// Also checks the LSP client against a fake language server over the same Transport the app uses, and the Teknik
+// Core sign-in by device link with the conversation mirrored into a fake Core (one-app plan WP-D4).
 // Skips if playwright-core or Chromium is missing.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -28,10 +29,32 @@ const PROPOSED = ORIGINAL.replace("const port = Number(process.env.PORT || 3000)
 
 // Minimal OpenAI-compatible + Anthropic streaming provider for the edit flow (CORS open).
 const seen = [];
+// A fake Teknik Core next to the provider: device link, status, and the external conversation endpoints.
+// It approves on the first poll: a pending answer is a 400, which the browser logs as a console error (the waiting
+// path is covered in test/code-ai-history.test.js against a real Core).
+const coreSeen = [];
+function fakeCore(req, res, cors) {
+  let body = ''; req.on('data', (c) => { body += c; });
+  req.on('end', () => {
+    const j = body ? JSON.parse(body) : null; coreSeen.push({ method: req.method, url: req.url, body: j, auth: req.headers.authorization || null });
+    const send = (status, o) => { res.writeHead(status, { ...cors, 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+    const here = `http://${req.headers.host}`;
+    if (req.url === '/api/device/start') return send(201, { device_code: `tkd_${'a'.repeat(43)}`, user_code: 'WXYZ-2345', verify_url: `${here}/link`, verify_url_complete: `${here}/link?code=WXYZ-2345`, interval: 1, expires_in: 600 });
+    if (req.url === '/api/device/token') {
+      return send(200, { api_key: 'tk_linked', key_id: 'k1', name: j && 'Teknik Code view', scopes: ['chat', 'conversations', 'files', 'tools'], core: here, user: { name: 'owner' } });
+    }
+    if (req.headers.authorization !== 'Bearer tk_linked') return send(401, { error: { type: 'unauthorized', message: 'bad key', code: 401 } });
+    if (req.url === '/api/status') return send(200, { version: 'test', features: { web_search: false } });
+    if (req.method === 'PUT' && req.url.startsWith('/api/conversations/external/')) return send(201, { id: '0c0ffee0-0000-4000-8000-000000000001', source: j.source, meta: j.meta || {} });
+    if (req.method === 'POST' && /^\/api\/conversations\/[^/]+\/import$/.test(req.url)) return send(200, { imported: j.messages.length });
+    return send(404, { error: { type: 'not_found', message: 'not found', code: 404 } });
+  });
+}
 function provider() {
-  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, PUT, OPTIONS' };
   return http.createServer((req, res) => {
     if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+    if (req.url.startsWith('/api/')) return fakeCore(req, res, cors);
     if (req.url.endsWith('/models')) { res.writeHead(200, { ...cors, 'content-type': 'application/json' }); return res.end(JSON.stringify({ data: [{ id: 'edit-model' }] })); }
     let body = ''; req.on('data', (c) => { body += c; });
     req.on('end', () => {
@@ -416,13 +439,47 @@ test('settings dialog saves the theme and AI connection', { skip }, async () => 
   await page.click('.seg:has-text("Teknik Core")');
   assert.equal(await page.inputValue('input[name="coreUrl"]'), '', 'no Core address is filled in for the user');
   await page.fill('input[name="coreUrl"]', 'https://core.example.com');
+  await page.click('.key-box summary'); // pasting a key is the fallback for a Core that cannot link devices
   await page.fill('input[name="coreKey"]', 'tk_test');
   await page.click('.dlg .btn.primary:has-text("Save")');
   assert.equal(await page.getAttribute('html', 'data-theme'), 'light');
   const s = await page.evaluate(() => JSON.parse(localStorage.getItem('teknik.code.settings')));
-  assert.equal(s.ai.mode, 'core'); assert.equal(s.ai.coreKey, 'tk_test');
+  assert.equal(s.ai.mode, 'core'); assert.equal(s.ai.coreKey, undefined, 'a pasted key is kept by the app, not in localStorage');
+  assert.ok(!(await page.evaluate(() => Object.values(localStorage).some((v) => v.includes('tk_test')))), 'no key anywhere in localStorage');
   assert.match(await page.textContent('#st-ai'), /Teknik Core, coder/);
   await shot('05-light');
+});
+
+test('Teknik Core: sign in by device link, then the conversation is saved to the Core as a Code conversation', { skip }, async () => {
+  await page.click('#btn-settings');
+  await page.waitForSelector('.dlg.settings');
+  await page.fill('input[name="coreUrl"]', provUrl);
+  assert.match(await page.textContent('.core-status'), /not to this address/);
+  await page.click('.dlg button:has-text("Sign in")');
+  await page.waitForFunction(() => document.querySelector('.link-code').textContent === 'WXYZ-2345');
+  assert.equal(await page.getAttribute('.link-box a', 'href'), `${provUrl}/link?code=WXYZ-2345`);
+  await shot('06-device-link');
+  await page.waitForFunction(() => /Signed in as owner/.test(document.querySelector('.core-status').textContent), null, { timeout: 15000 });
+  const start = coreSeen.find((r) => r.url === '/api/device/start');
+  assert.equal(start.body.client, 'code'); assert.deepEqual(start.body.scopes, ['chat', 'conversations', 'files', 'tools']); assert.match(start.body.name, /^Teknik Code view/);
+  await page.click('.dlg .btn.primary:has-text("Save")');
+  assert.match(await page.textContent('#st-ai'), /Teknik Core, coder/);
+  assert.ok(!(await page.evaluate(() => Object.values(localStorage).some((v) => v.includes('tk_linked')))), 'the linked key is not in localStorage');
+  await page.click('.seg:has-text("Ask")');
+  await page.click('button[aria-label="New conversation"]');
+  const n = await page.locator('.ai-msg.assistant').count();
+  await page.fill('.ai-input', 'What does this file do?');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction((k) => document.querySelectorAll('.ai-msg.assistant:not(.streaming)').length > k, n);
+  assert.equal(seen.at(-1).headers.authorization, 'Bearer tk_linked');
+  assert.match(seen.at(-1).url, /^\/v1\/chat\/completions/);
+  const put = await (async () => { for (let i = 0; i < 50; i++) { const r = coreSeen.find((x) => x.method === 'PUT'); if (r && coreSeen.some((x) => x.url.endsWith('/import'))) return r; await page.waitForTimeout(50); } return null; })();
+  assert.ok(put, 'the conversation was sent to the Core');
+  assert.match(decodeURIComponent(put.url), /\/api\/conversations\/external\/editor:[0-9a-f-]{36}$/);
+  assert.equal(put.body.source, 'editor'); assert.deepEqual(put.body.meta, { folder: '/demo' }); assert.equal(put.body.title, 'What does this file do?');
+  const imp = coreSeen.find((x) => x.url.endsWith('/import'));
+  const conv = decodeURIComponent(put.url).split('editor:')[1];
+  assert.deepEqual(imp.body.messages.map((m) => [m.external_id, m.role]), [[`ed:${conv}:1`, 'user'], [`ed:${conv}:2`, 'assistant']]);
 });
 
 test('no console or page errors', { skip }, async () => {
