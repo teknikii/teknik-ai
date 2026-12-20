@@ -48,6 +48,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run icons
       - run: npm run build:web
+      # Unit tests of the native side (farewell hand-off, WP-D7).
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
       # The bundler downloads helper tools; retry once if a download drops.
       - name: Build
         env:

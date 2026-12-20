@@ -1,0 +1,14 @@
+{
+  "format": "teknik-handoff",
+  "schema": 1,
+  "from": "sh.teknik.core",
+  "app_version": "0.8.0",
+  "written_at": "2026-12-20T10:00:00Z",
+  "data_dir": "/home/me/.local/share/sh.teknik.core",
+  "mode": "local",
+  "port": 47320,
+  "autostart": true,
+  "updates": { "auto": true, "url": null },
+  "moved": true,
+  "moved_at": "2026-12-20T10:00:00Z"
+}

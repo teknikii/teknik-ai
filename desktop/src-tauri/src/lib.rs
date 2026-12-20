@@ -13,6 +13,8 @@ use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(desktop)]
 mod code;
+#[cfg(desktop)]
+mod migrate; // one-time import from the old Teknik Code and Teknik Core apps (WP-D7)
 mod native; // window.teknikNative v2 and the main window's __native/* navigation handler (WP-D3)
 #[cfg(desktop)]
 mod prefs;
@@ -95,6 +97,8 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            #[cfg(desktop)]
+            migrate::run(app.handle()); // before any window: recent folders, sign-in, Core folder (once)
             // The shim (with the real version, features and recent folder names) and the __native/* handler:
             // pages ask for native actions by navigating, never by IPC (contracts section 28).
             let main = native::main_window(app.handle(), WebviewWindowBuilder::new(app, "main", WebviewUrl::App("connect.html".into())))
