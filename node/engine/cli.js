@@ -10,6 +10,8 @@ registerCommand('ui', 'the full-screen dashboard: Home, Models, Memory, Context,
   if (!T.canTui()) { console.error('teknik-core ui needs a terminal. Use the commands instead (teknik-core help).'); process.exitCode = 1; return; }
   await require('./dashboard').start();
 });
+// Teknik Core itself on this computer (embedded PGlite database, no Docker): the desktop Core pack's runtime, headless.
+registerCommand('serve', 'run Teknik Core (the server and web app) on this computer, no Docker needed', (argv) => require('./serve').main(argv));
 registerCommand('models', 'install, swap, edit, replace and delete models', (argv) => require('./models-cli').main(argv));
 registerCommand('ops', 'list the admin operations this computer supports (used by the Teknik Core it joined)', async (argv) => {
   const ops = require('./admin').listOps();

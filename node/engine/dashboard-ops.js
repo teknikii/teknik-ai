@@ -68,19 +68,19 @@ R('settings.set', async (a) => {
 }, { destructive: true, describe: 'change the name, Hugging Face token, Teknik API key or your own address from outside' });
 
 // ---------- Models folders ----------
-R('models.folders', async (a, c) => {
-  const cfg = common.readConfig(); const primary = path.resolve(common.paths().models);
-  const folders = new Set((cfg.modelFolders || []).map((x) => path.resolve(x)));
+R('models.folders', async (a) => {
+  // The one model manager (model-manager.js) keeps the folders, the same way the desktop runtime does: a new
+  // primary folder keeps the models already downloaded where they are (with their roles and tuning).
+  const mm = admin.modelManager(common.store());
+  let adopted = [];
   if (a.action === 'add' || a.action === 'remove' || a.action === 'primary') {
     if (a.confirm !== true) throw Object.assign(new Error('models.folders changes things: send confirm:true'), { code: 'confirm' });
     const d = path.resolve(String(a.path || '').replace(/^~/, require('os').homedir()));
-    if (a.action === 'add') { if (!fs.existsSync(d)) throw new Error('that folder does not exist'); folders.add(d); }
-    if (a.action === 'remove') { if (d === primary) throw new Error('that is where new models go; pick another models folder first'); folders.delete(d); }
-    if (a.action === 'primary') { fs.mkdirSync(d, { recursive: true }); folders.add(primary); folders.delete(d); common.writeConfig({ modelsDir: d }); }
-    common.writeConfig({ modelFolders: [...folders] });
+    if (a.action === 'add') adopted = mm.addFolder(d).adopted;
+    if (a.action === 'remove') mm.removeFolder(d);
+    if (a.action === 'primary') { const before = new Set(mm.list().map((e) => e.id)); mm.setModelsDir(d); adopted = mm.list().map((e) => e.id).filter((id) => !before.has(id)); }
   }
-  const st = common.store(); const adopted = a.action === 'add' || a.action === 'primary' ? st.rescan() : [];
-  return { modelsDir: path.resolve(common.paths().models), folders: st.folders().map((d) => { let free = null; try { const s = fs.statfsSync(d); free = s.bavail * s.bsize; } catch { /* unknown */ } return { path: d, primary: d === path.resolve(common.paths().models), added: folders.has(d), free }; }), adopted };
+  return { modelsDir: path.resolve(mm.modelsDir), folders: mm.folders(), adopted };
 }, { describe: 'models folders: list, or action add|remove|primary with a path (new downloads go to the primary one)' });
 
 // GPU memory the loaded models really use (llama-server processes found by their model file; the model server
@@ -149,18 +149,7 @@ R('extras.set', async (a) => {
   return { job: { id: job.id, status: job.status }, extras: want };
 }, { destructive: true, describe: 'turn voice or images on (downloads what is missing; files already on this computer are used)' });
 
-// The llama-swap extras (voice and image servers) from what is installed now.
-function writeExtrasConfig(want) {
-  const ex = common.requireHf('extras'); const p = common.paths(); const update = require('./update');
-  const { knownFolders } = common.requireHf('folders');
-  const inst = ex.installed([p.models, ...knownFolders({ extra: common.readConfig().modelFolders || [] })]);
-  const sd = common.findFile(path.join(p.home, 'sd'), 'sd-server'); const whisper = common.findFile(path.join(p.home, 'whisper'), 'whisper-server');
-  const tts = fs.existsSync(path.join(p.home, 'tts', 'teknik-tts.js')) && fs.existsSync(path.join(p.home, 'tts', 'node_modules', 'kokoro-js')) ? path.join(p.home, 'tts', 'teknik-tts.js') : null;
-  const e = ex.swapEntries(want, { sd, whisper, tts, node: process.execPath, models: p.models, threads: Math.max(1, Math.floor(require('os').cpus().length / 2)) }, inst.files);
-  fs.mkdirSync(path.dirname(p.extrasYaml), { recursive: true });
-  fs.writeFileSync(p.extrasYaml, e.yaml ? `${e.yaml}\n` : '');
-  fs.writeFileSync(p.extrasJson, JSON.stringify({ gpu: e.gpu, cpu: e.cpu }));
-  void update;
-}
+// The llama-swap extras (voice and image servers) from what is installed now: the one writer in local.js.
+function writeExtrasConfig(want) { require('./local').writeExtras({ want }); }
 
 module.exports = { writeExtrasConfig, measureLoaded };

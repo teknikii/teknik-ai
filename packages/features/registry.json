@@ -906,9 +906,9 @@
         "computer"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik core serve",
-        "note": "Wave 3 (WP-X2)."
+        "today": "teknik-core serve"
       }
     },
     {
