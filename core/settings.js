@@ -61,4 +61,4 @@ async function patch(userId, body) {
   return next;
 }
 
-module.exports = { get, patch, DEFAULTS, HISTORY_DEFAULTS };
+module.exports = { get, patch, DEFAULTS, HISTORY_DEFAULTS, APPROVABLE };

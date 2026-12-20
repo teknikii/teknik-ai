@@ -28,6 +28,7 @@ require('./api/desktop').register(router);
 require('./api/images').register(router);
 require('./api/cloud').register(router);
 require('./api/device').register(router);
+require('./api/approvals').register(router);
 const staticApp = require('./static');
 const schedules = require('./schedules');
 

@@ -14,24 +14,36 @@ const { parseSSE } = require('./sse');
 const MAX_ROUNDS = 8;
 const APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
 const pending = new Map(); // `${convId}:${callId}` -> resolve(bool)
+// What each waiting call is, for the approvals inbox (GET /api/approvals, docs/contracts.md section 26).
+const waitingInfo = new Map(); // same key -> {conversation_id, call_id, name, arguments, created_at, expires_at}
 
 function resolveApproval(convId, callId, approve) {
   const k = `${convId}:${callId}`;
   const r = pending.get(k);
   if (!r) return false;
-  pending.delete(k); r(!!approve);
+  pending.delete(k); waitingInfo.delete(k); r(!!approve);
   return true;
 }
 
-function waitApproval(convId, callId, signal) {
+function waitApproval(convId, callId, signal, info = {}) {
   const k = `${convId}:${callId}`;
   return new Promise((resolve) => {
-    const done = (v) => { clearTimeout(t); pending.delete(k); resolve(v); };
+    const done = (v) => { clearTimeout(t); pending.delete(k); waitingInfo.delete(k); resolve(v); };
     const t = setTimeout(() => done(false), APPROVAL_TIMEOUT_MS);
     pending.set(k, done);
+    const now = Date.now();
+    waitingInfo.set(k, { conversation_id: convId, call_id: callId, name: info.name || null, arguments: info.arguments === undefined ? {} : info.arguments,
+      created_at: new Date(now).toISOString(), expires_at: new Date(now + APPROVAL_TIMEOUT_MS).toISOString() });
     if (signal) signal.addEventListener('abort', () => done(false), { once: true });
   });
 }
+
+// Calls waiting for the owner right now, oldest first. Optionally one conversation's.
+function waitingApprovals(convId) {
+  const out = [...waitingInfo.values()].filter((w) => !convId || w.conversation_id === convId);
+  return out.sort((a, b) => a.created_at.localeCompare(b.created_at));
+}
+function isWaiting(convId, callId) { return pending.has(`${convId}:${callId}`); }
 
 function partsText(c) {
   if (typeof c === 'string') return c;
@@ -248,7 +260,7 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
         let approved = true;
         if (needs) {
           emit('approval_required', { call_id: call.id, name: call.name, arguments: call.arguments });
-          approved = await waitApproval(conv.id, call.id, signal);
+          approved = await waitApproval(conv.id, call.id, signal, { name: call.name, arguments: call.arguments });
           if (onApprovalResult) await onApprovalResult(call, approved);
         }
         const run = extra ? () => extra.run(call.arguments, { userId: user.userId, signal, conv }) : () => tools.run(call.name, call.arguments, { userId: user.userId, signal, convId: conv.id });
@@ -269,4 +281,4 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
   return { ...last, tool_events: toolEvents };
 }
 
-module.exports = { runTurn, resolveApproval, waitApproval, buildMessages, partsText, rollingSummary };
+module.exports = { runTurn, resolveApproval, waitApproval, waitingApprovals, isWaiting, buildMessages, partsText, rollingSummary, APPROVAL_TIMEOUT_MS };

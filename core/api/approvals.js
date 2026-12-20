@@ -1,0 +1,125 @@
+'use strict';
+// Approvals inbox (docs/contracts.md section 26): one list of everything waiting for the owner's yes or no.
+//   GET  /api/approvals?kind=conversation|crew_task   Hands-on tool calls held by a live stream + Crew tasks waiting
+//   POST /api/approvals/:id/decide {decision}          refuse | once | always
+// Ids: conv:<conversation_id>:<call_id> and task:<task_id>. Conversation items live in Core's memory (core/agent.js)
+// only while the stream that asked is waiting; crew items are rows in crew_tasks.
+const db = require('../db');
+const auth = require('../auth');
+const audit = require('../audit');
+const agent = require('../agent');
+const settings = require('../settings');
+const { json, error, readJson } = require('../http');
+
+const DECISIONS = ['refuse', 'once', 'always'];
+const UUID = /^[0-9a-f-]{36}$/i;
+const MAX_ARGS = 4000;
+
+function cutArgs(a) {
+  const s = JSON.stringify(a === undefined ? {} : a);
+  if (s.length <= MAX_ARGS) return a === undefined ? {} : a;
+  return { truncated: true, preview: s.slice(0, MAX_ARGS) };
+}
+
+function parseId(id) {
+  let m = /^conv:([0-9a-f-]{36}):(.{1,200})$/i.exec(String(id || ''));
+  if (m) return { kind: 'conversation', conversation_id: m[1].toLowerCase(), call_id: m[2] };
+  m = /^task:(\d{1,15})$/.exec(String(id || ''));
+  if (m) return { kind: 'crew_task', task_id: Number(m[1]) };
+  return null;
+}
+
+// Waiting Hands-on calls in the user's own (non-crew) conversations. Crew conversations show up as crew tasks instead.
+async function conversationItems(user) {
+  const waiting = agent.waitingApprovals();
+  if (!waiting.length) return [];
+  const ids = [...new Set(waiting.map((w) => w.conversation_id))].filter((x) => UUID.test(x));
+  if (!ids.length) return [];
+  const r = await db.query(
+    `SELECT id, title FROM conversations WHERE id = ANY($1::uuid[]) AND user_id = $2 AND crew_id IS NULL AND NOT crew_room`, [ids, user.userId]);
+  const titles = new Map(r.rows.map((c) => [String(c.id), c.title]));
+  return waiting.filter((w) => titles.has(w.conversation_id)).map((w) => ({
+    id: `conv:${w.conversation_id}:${w.call_id}`,
+    kind: 'conversation',
+    tool: w.name,
+    arguments: cutArgs(w.arguments),
+    title: titles.get(w.conversation_id) || 'New chat',
+    conversation_id: w.conversation_id, call_id: w.call_id, task_id: null,
+    member: null,
+    live: true,
+    created_at: w.created_at, expires_at: w.expires_at,
+    decisions: settings.APPROVABLE.includes(w.name) ? [...DECISIONS] : ['refuse', 'once'],
+  }));
+}
+
+async function crewItems(user) {
+  const r = await db.query(
+    `SELECT t.id, t.title, t.approval, t.created_at, t.member_id, m.name AS member_name, m.face AS member_face
+       FROM crew_tasks t LEFT JOIN crew_members m ON m.id = t.member_id
+      WHERE t.user_id = $1 AND t.status = 'waiting_approval' AND t.approval IS NOT NULL ORDER BY t.created_at, t.id`, [user.userId]);
+  return r.rows.map((t) => {
+    const a = t.approval || {};
+    return {
+      id: `task:${t.id}`,
+      kind: 'crew_task',
+      tool: a.tool || null,
+      arguments: cutArgs(a.arguments || {}),
+      title: t.title,
+      conversation_id: a.conversation_id || null, call_id: a.call_id || null, task_id: Number(t.id),
+      member: t.member_id ? { id: Number(t.member_id), name: t.member_name, face: t.member_face } : null,
+      live: !!a.live && !!a.conversation_id && agent.isWaiting(a.conversation_id, a.call_id),
+      created_at: new Date(t.created_at).toISOString(), expires_at: null,
+      decisions: [...DECISIONS],
+    };
+  });
+}
+
+async function list(req, res, params, url) {
+  const kind = url.searchParams.get('kind');
+  if (kind && !['conversation', 'crew_task'].includes(kind)) return error(res, 400, 'kind is conversation or crew_task', 'invalid_request');
+  const items = [];
+  if (kind !== 'crew_task') items.push(...await conversationItems(req.user));
+  // A key without the crew scope sees only conversation items (no error).
+  if (kind !== 'conversation' && auth.hasScope(req.user, 'crew')) items.push(...await crewItems(req.user));
+  items.sort((a, b) => a.created_at.localeCompare(b.created_at));
+  json(res, 200, { data: items, count: items.length });
+}
+
+async function decide(req, res, { id }) {
+  const ref = parseId(id);
+  if (!ref) return error(res, 400, 'approval ids look like conv:<conversation id>:<call id> or task:<task id>', 'invalid_request');
+  const b = await readJson(req);
+  const decision = String((b && b.decision) || '');
+  if (!DECISIONS.includes(decision)) return error(res, 400, 'decision must be refuse, once or always', 'invalid_request');
+
+  if (ref.kind === 'conversation') {
+    const c = await db.query('SELECT id FROM conversations WHERE id = $1 AND user_id = $2 AND crew_id IS NULL AND NOT crew_room', [ref.conversation_id, req.user.userId]);
+    const w = c.rowCount ? agent.waitingApprovals(ref.conversation_id).find((x) => x.call_id === ref.call_id) : null;
+    if (!w) return error(res, 404, 'nothing is waiting with that id (decided elsewhere, timed out, or the chat closed)', 'not_found');
+    if (decision === 'always') {
+      if (!settings.APPROVABLE.includes(w.name)) return error(res, 400, `${w.name} cannot be approved automatically; allow it once instead`, 'always_not_available');
+      const cur = await settings.get(req.user.userId);
+      if (!cur.auto_approve.includes(w.name)) {
+        await settings.patch(req.user.userId, { auto_approve: [...cur.auto_approve, w.name] });
+        audit.event(req, 'settings.update', null, { fields: ['auto_approve'], via: 'inbox' });
+      }
+    }
+    if (!agent.resolveApproval(ref.conversation_id, ref.call_id, decision !== 'refuse')) return error(res, 404, 'nothing is waiting with that id any more', 'not_found');
+    audit.event(req, 'approval.decided', `conversation:${ref.conversation_id}`, { decision, id: `conv:${ref.conversation_id}:${ref.call_id}`, via: 'inbox' });
+    return json(res, 200, { id: `conv:${ref.conversation_id}:${ref.call_id}`, decision, status: decision === 'refuse' ? 'refused' : 'allowed' });
+  }
+
+  if (!auth.hasScope(req.user, 'crew')) return error(res, 403, 'this API key lacks the "crew" scope', 'insufficient_scope');
+  const t = (await db.query('SELECT * FROM crew_tasks WHERE id = $1 AND user_id = $2', [ref.task_id, req.user.userId])).rows[0];
+  if (!t || t.status !== 'waiting_approval' || !t.approval) return error(res, 404, 'nothing is waiting with that id (decided elsewhere or removed)', 'not_found');
+  const out = await require('../crew').decideTask(req.user, t, decision);
+  audit.event(req, 'approval.decided', `task:${t.id}`, { decision, id: `task:${t.id}`, via: 'inbox', tool: t.approval.tool });
+  json(res, 200, { id: `task:${t.id}`, decision, ...out });
+}
+
+function register(router) {
+  router.add('GET', '/api/approvals', list, { scope: 'conversations' });
+  router.add('POST', '/api/approvals/:id/decide', decide, { scope: 'conversations' });
+}
+
+module.exports = { register, parseId };
