@@ -12,6 +12,14 @@ const TeknikApi = {
     return s.mode === 'local' ? 'local' : 'core';
   },
 
+  // The choice the person made in setup: 'core', 'local', or null when they have not chosen yet.
+  // A key saved before modes existed counts as 'core'.
+  async savedMode() {
+    const s = await chrome.storage.local.get(['mode', 'apiKey']);
+    if (s.mode === 'local' || s.mode === 'core') return s.mode;
+    return s.apiKey ? 'core' : null;
+  },
+
   async configured() {
     if (await this.mode() === 'local') return !!(await TeknikLocal.config());
     return !!(await this.settings()).apiKey;
@@ -59,6 +67,19 @@ const TeknikApi = {
   // Check a core URL + key pair without saving them.
   async check(coreUrl, apiKey) {
     return this.json('GET', '/api/me', { settings: { coreUrl: coreUrl.replace(/\/+$/, ''), apiKey } });
+  },
+
+  // Sign in to the Teknik Core at coreUrl (as the user typed it) by approval in Teknik: the device link from
+  // packages/connect (docs/contracts.md section 25). onCode({user_code, ...}) shows the code; resolves with the
+  // token answer once approved and the key is saved in this browser. The address kept is the typed one.
+  async signIn(coreUrl, { onCode, signal } = {}) {
+    const core = coreUrl.replace(/\/+$/, '');
+    let name = 'Teknik browser extension';
+    try { name = chrome.runtime.getManifest().name || name; } catch { /* not running as an extension */ }
+    const got = await TeknikConnect.deviceLink({ core, name, client: 'extension', scopes: TeknikConnect.DEFAULT_SCOPES, onCode, signal });
+    await this.saveSettings(core, got.api_key);
+    await chrome.storage.local.set({ mode: 'core' });
+    return got;
   },
 
   // POST a message and call onEvent(name, data) for each SSE event. Resolves when the stream ends.

@@ -1,13 +1,22 @@
 'use strict';
 // Loads the real unpacked Chrome extension in headless Chromium against the mock core
 // (extension/dev/mock-core.js) and drives the side panel like a person would.
+// A second run signs in by device link (docs/contracts.md section 25) against a real Teknik Core on PGlite in memory.
 // Skips itself when Chromium or puppeteer-core is not available.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { createMockCore } = require('../extension/dev/mock-core');
+
+// The real Core for the device link run: PGlite in memory, never this machine's .env or databases.
+process.env.TEKNIK_DB = 'pglite'; process.env.TEKNIK_PGLITE_DIR = 'memory://'; process.env.NODE_ENV = 'test';
+process.env.TEKNIK_FILES_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'teknik-files-ext-'));
+process.env.TEKNIK_SECRET_KEY = crypto.randomBytes(32).toString('base64');
+process.env.TEKNIK_ENV_FILE = path.join(os.tmpdir(), `teknik-ext-no-env-${process.pid}`);
+delete process.env.TEKNIK_PUBLIC_URL;
 
 const CHROME = process.env.CHROME || '/usr/lib/chromium/chromium';
 const PUPPETEER = process.env.PUPPETEER_CORE || '/srv/apps/luna/node_modules/puppeteer-core';
@@ -72,14 +81,26 @@ test('Chrome extension end to end against the mock core', { skip: !canRun && 'no
       },
     };
 
-    // 1. Options page: wrong key is refused, right key is saved.
+    // 1. Options page: the equal first-run choices with nothing picked. The mock is a Teknik Core from before the
+    //    device link, so Connect falls back to pasting a key: a wrong key is refused, the right one is saved.
     const opts = await browser.newPage();
     watch(opts, 'options');
     await opts.setViewport({ width: 760, height: 560, deviceScaleFactor: 2 });
     await opts.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
     await opts.goto(`chrome-extension://${extId}/options.html`);
+    await opts.waitForSelector('#choice-core');
+    assert.deepEqual(await opts.$$eval('.choice', (b) => b.map((x) => [x.id, x.getAttribute('aria-checked')])),
+      [['choice-chat', 'false'], ['choice-core', 'false']], 'two choices, none preselected, no "run it here" in a browser');
+    assert.equal(await opts.$eval('#mode-body', (n) => n.children.length), 0, 'no form until the person picks');
+    await opts.click('#choice-core');
     await opts.waitForSelector('#setup-url');
+    assert.equal(await opts.$eval('#setup-url', (n) => n.value), '', 'no Teknik Core address is built in');
+    await opts.click('#setup-connect');
+    await opts.waitForFunction(() => /Type the address/.test(document.querySelector('#setup-msg').textContent));
     await opts.evaluate((u) => { document.querySelector('#setup-url').value = u; }, core);
+    await opts.click('#setup-connect');
+    await opts.waitForFunction(() => /too old for sign-in by approval/.test(document.querySelector('#setup-msg').textContent));
+    assert.equal(await opts.$eval('#key-box', (n) => n.classList.contains('hidden')), false, 'falls back to an API key');
     await opts.type('#setup-key', 'tk_wrong');
     await opts.click('#setup-save');
     await opts.waitForFunction(() => /not accepted/.test(document.querySelector('#setup-msg').textContent));
@@ -230,12 +251,127 @@ test('Chrome extension end to end against the mock core', { skip: !canRun && 'no
     await sleep(200);
     await shot(panel, '07-light');
 
-    const realErrors = errors.filter((e) => !/Failed to load resource: the server responded with a status of 401/.test(e));
+    const realErrors = errors.filter((e) => !/Failed to load resource: the server responded with a status of (401|404)/.test(e));
     assert.deepEqual(realErrors, [], 'no console errors');
   } finally {
     await browser.close();
     server.close();
     fs.rmSync(extDir, { recursive: true, force: true });
     fs.rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+// Launches Chromium with a fresh staged copy of the extension; returns its id and a service worker helper.
+async function launchExtension() {
+  const extDir = stageExtension();
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'teknik-prof-'));
+  const browser = await puppeteer.launch({
+    executablePath: CHROME, headless: true, userDataDir: profile, pipe: true, enableExtensions: [extDir],
+    args: ['--no-sandbox', `--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`],
+  });
+  const swTarget = await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('/background.js'), { timeout: 15000 });
+  const extId = new URL(swTarget.url()).host;
+  const sw = async (fn, ...args) => {
+    for (let i = 0; ; i++) {
+      try {
+        const t = await browser.waitForTarget((x) => x.type() === 'service_worker' && x.url().endsWith('/background.js'), { timeout: 10000 });
+        return await (await t.worker()).evaluate(fn, ...args);
+      } catch (e) {
+        if (i >= 4 || !/target|detached|closed|context/i.test(e.message)) throw e;
+        await sleep(300);
+      }
+    }
+  };
+  const close = async () => { await browser.close(); fs.rmSync(extDir, { recursive: true, force: true }); fs.rmSync(profile, { recursive: true, force: true }); };
+  return { browser, extId, sw, close };
+}
+
+test('Chrome extension signs in to a real Teknik Core by device link', { skip: !canRun && 'no Chromium/puppeteer-core', timeout: 120000 }, async () => {
+  const db = require('../core/db');
+  const auth = require('../core/auth');
+  const { createServer } = require('../core/server');
+  await db.migrate();
+  await auth.createApiKey('owner', 'setup'); // makes the owner account
+  const uid = (await db.query("SELECT id FROM users WHERE name = 'owner'")).rows[0].id;
+  const cookie = (await auth.createSession(uid, 'test-browser')).secret;
+  const core = createServer();
+  await new Promise((r) => core.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${core.address().port}`;
+  const asOwner = async (method, p, body) => {
+    const r = await fetch(base + p, { method, headers: { 'content-type': 'application/json', cookie: `tk_session=${cookie}`, 'x-teknik-app': '1' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: r.status, json: await r.json().catch(() => null) };
+  };
+  const ext = await launchExtension();
+  const errors = [];
+  try {
+    const opts = await ext.browser.newPage();
+    opts.on('pageerror', (e) => errors.push(e.message));
+    opts.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    await opts.goto(`chrome-extension://${ext.extId}/options.html`);
+    await opts.waitForSelector('#choice-chat');
+    assert.equal(await opts.$$eval('.choice[aria-checked="true"]', (b) => b.length), 0, 'nothing preselected');
+    const shot = async (name) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await opts.screenshot({ path: path.join(SHOTS, `${name}.png`) }); } };
+    await shot('10-first-run');
+    // The own-provider choice is a full equal: its form opens with no hosted address in it.
+    await opts.click('#choice-chat');
+    await opts.waitForSelector('#loc-preset');
+    assert.doesNotMatch(await opts.$eval('#loc-url', (n) => n.value), /teknik\.sh/);
+    await opts.click('#choice-core');
+    await opts.waitForSelector('#setup-url');
+    await opts.evaluate((u) => { document.querySelector('#setup-url').value = u; }, base);
+
+    const showCode = async () => {
+      await opts.click('#setup-connect');
+      await opts.waitForFunction(() => document.querySelector('#link-code').textContent.length === 9 && !document.querySelector('#link-box').classList.contains('hidden'), { timeout: 10000 });
+      return opts.$eval('#link-code', (n) => n.textContent);
+    };
+    const pendingFor = async (code) => (await asOwner('GET', `/api/device/pending?user_code=${code}`)).json.data;
+
+    // a. Cancel while waiting: nothing is saved and the waiting link stays undecided.
+    let code = await showCode();
+    await opts.click('#link-cancel');
+    await opts.waitForFunction(() => /Sign-in stopped/.test(document.querySelector('#setup-msg').textContent));
+    assert.equal((await ext.sw(() => chrome.storage.local.get('apiKey'))).apiKey, undefined);
+
+    // b. Denied in Teknik: the extension says so and saves nothing.
+    code = await showCode();
+    let [link] = await pendingFor(code);
+    assert.equal((await asOwner('POST', `/api/device/${link.id}/deny`)).status, 200);
+    await opts.waitForFunction(() => /turned down/.test(document.querySelector('#setup-msg').textContent), { timeout: 15000 });
+    assert.equal((await ext.sw(() => chrome.storage.local.get('apiKey'))).apiKey, undefined);
+
+    // c. Approved in Teknik: the extension collects a scoped key and keeps the address as typed.
+    code = await showCode();
+    assert.match(code, /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    assert.equal(await opts.$eval('#link-open', (a) => a.getAttribute('href')), `${base}/link?code=${code}`);
+    await shot('11-device-link-code');
+    [link] = await pendingFor(code);
+    assert.equal(link.client, 'extension');
+    assert.equal(link.name, 'Teknik for Chrome');
+    assert.deepEqual(link.scopes, ['chat', 'conversations', 'files', 'tools']);
+    assert.equal((await asOwner('POST', `/api/device/${link.id}/approve`, {})).status, 200);
+    await opts.waitForFunction(() => /Connected as owner/.test(document.querySelector('#setup-msg').textContent), { timeout: 15000 });
+    await shot('12-connected');
+    const stored = await ext.sw(() => chrome.storage.local.get(['coreUrl', 'apiKey', 'mode']));
+    assert.equal(stored.coreUrl, base);
+    assert.equal(stored.mode, 'core');
+    assert.match(stored.apiKey, /^tk_/);
+    const me = await fetch(`${base}/api/me`, { headers: { authorization: `Bearer ${stored.apiKey}` } });
+    assert.equal(me.status, 200, 'the collected key works');
+
+    // d. The side panel now starts connected, and the settings remember the choice.
+    const panel = await ext.browser.newPage();
+    await panel.goto(`chrome-extension://${ext.extId}/sidepanel.html`);
+    await panel.waitForSelector('#composer:not(.hidden)', { timeout: 10000 });
+    assert.equal(await panel.$eval('#setup', (n) => n.classList.contains('hidden')), true);
+    await opts.reload();
+    await opts.waitForSelector('#choice-core[aria-checked="true"]');
+    await opts.waitForFunction((u) => document.querySelector('#setup-url').value === u, {}, base);
+    assert.deepEqual(errors.filter((e) => !/status of (400|403|404|429)/.test(e)), [], 'no console errors');
+  } finally {
+    await ext.close();
+    core.closeAllConnections?.(); core.close();
+    await auth.stopRevokeListener().catch(() => {});
+    await db.pool.end();
   }
 });

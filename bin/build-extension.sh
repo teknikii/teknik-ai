@@ -14,8 +14,11 @@ FF_OUT="$ROOT/dist/teknik-firefox.zip"
 mkdir -p "$ROOT/dist"
 rm -f "$OUT" "$FF_OUT"
 node -e "JSON.parse(require('fs').readFileSync('$SRC/manifest.json','utf8'))"
-for f in "$SRC"/*.js "$SRC"/lib/*.js; do node --check "$f"; done
 "$ROOT/bin/sync-providers.sh" >/dev/null
+# The shared first-run choices and device link sign-in (packages/connect); test/extension-firefox.test.js
+# fails if the committed copy drifts.
+cp "$ROOT/packages/connect/index.js" "$SRC/lib/connect.js"
+for f in "$SRC"/*.js "$SRC"/lib/*.js; do node --check "$f"; done
 (cd "$SRC" && zip -q -r -X "$OUT" . -x 'dev/*' -x '*.map' -x '.*' -x '*/.*' -x '*.test.js')
 echo "built $OUT ($(du -h "$OUT" | cut -f1), $(unzip -Z1 "$OUT" | wc -l) files)"
 
