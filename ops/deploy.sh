@@ -13,8 +13,13 @@ git -C "$LIVE" checkout -q --detach "$SHA"
 if ! git -C "$LIVE" diff --quiet "$OLD" "$SHA" -- package.json package-lock.json; then (cd "$LIVE" && npm ci --omit=dev --silent); fi
 (cd "$LIVE" && bash bin/build-extension.sh | tail -2)
 sudo systemctl restart teknik-ai teknik-site
+if systemctl is-enabled -q teknik-cloud 2>/dev/null; then sudo systemctl restart teknik-cloud; fi
 for i in $(seq 1 20); do curl -fsS -o /dev/null http://127.0.0.1:3420/health && break; sleep 1; done
 curl -fsS http://127.0.0.1:3420/health && echo
+if systemctl is-enabled -q teknik-cloud 2>/dev/null; then
+  for i in $(seq 1 10); do curl -fsS -o /dev/null http://127.0.0.1:3430/health && break; sleep 1; done
+  curl -fsS http://127.0.0.1:3430/health && echo
+fi
 "$DEV/site/bin/sync-repos.sh" >/dev/null 2>&1 || true
 echo "live = $(git -C "$LIVE" log --oneline -1)"
 echo "roll back with: ops/deploy.sh $OLD"
