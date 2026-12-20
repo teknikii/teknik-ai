@@ -1,0 +1,27 @@
+/* Link a device (/link, core mode only). One narrow column, like a sign-in page. */
+body.link-view .composer-wrap, body.link-view .topbar-controls, body.link-view #cowork-banner { display: none !important; }
+.link-page { max-width: 560px; margin: 32px auto; padding: 0 16px; }
+.link-page h2 { margin: 0 0 6px; font-size: 22px; }
+.link-page .lead { color: var(--text-2); margin: 0 0 18px; }
+.link-find { display: flex; gap: 8px; margin-bottom: 18px; }
+.link-find .input { flex: 1; min-width: 0; font-family: var(--mono, ui-monospace, monospace); letter-spacing: .12em; text-transform: uppercase; }
+.link-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); padding: 18px; margin-bottom: 14px; }
+.link-code { font-family: var(--mono, ui-monospace, monospace); font-size: 28px; font-weight: 650; letter-spacing: .16em; color: var(--accent); }
+.link-hint { margin: 2px 0 12px; color: var(--muted); font-size: 13px; }
+.link-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 14px; font-size: 14px; }
+.link-fact { display: contents; }
+.link-fact dt { color: var(--muted); }
+.link-fact dd { margin: 0; overflow-wrap: anywhere; }
+.link-label { display: block; font-size: 13px; color: var(--text-2); margin: 10px 0 4px; font-weight: 550; }
+.link-card > .input { width: 100%; box-sizing: border-box; }
+.link-scopes { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 14px; }
+.link-full + .link-scopes { margin: 4px 0 0 24px; }
+.link-scope { display: flex; align-items: center; gap: 8px; font-size: 14px; padding: 3px 0; cursor: pointer; }
+.link-actions { display: flex; gap: 8px; margin-top: 16px; }
+.link-error { color: var(--danger); font-size: 14px; margin: 10px 0 0; }
+.link-done { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); padding: 18px; }
+.link-done h3 { margin: 0 0 6px; }
+.link-done.approved h3 { color: var(--accent); }
+.link-waiting { margin: 0 0 18px; }
+.link-waiting h4 { margin: 0 0 6px; font-size: 15px; }
+.link-waiting a.btn { text-decoration: none; }

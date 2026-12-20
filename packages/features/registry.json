@@ -409,6 +409,9 @@
       "app": {
         "tabs": [
           "keys"
+        ],
+        "pages": [
+          "link"
         ]
       },
       "terminal": {

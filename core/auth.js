@@ -58,10 +58,15 @@ function hasScope(user, scope) {
 
 async function createApiKey(userName, keyName, scopes = null) {
   const user = await ensureUser(userName);
+  return (await insertApiKey(db, user.id, keyName, scopes)).key;
+}
+
+// Same as createApiKey for a known user id, on any client (a transaction's client works). Returns {id, key}.
+async function insertApiKey(client, userId, keyName, scopes = null) {
   const secret = newSecret('tk');
-  await db.query('INSERT INTO api_keys (user_id, name, prefix, hash, scopes) VALUES ($1,$2,$3,$4,$5)',
-    [user.id, keyName, secret.slice(0, 10), sha256(secret), normalizeScopes(scopes)]);
-  return secret;
+  const r = await client.query('INSERT INTO api_keys (user_id, name, prefix, hash, scopes) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+    [userId, keyName, secret.slice(0, 10), sha256(secret), normalizeScopes(scopes)]);
+  return { id: r.rows[0].id, key: secret };
 }
 
 async function createNodeToken(name) {
@@ -168,7 +173,7 @@ async function stopRevokeListener() {
   if (c) await c.end().catch(() => {});
 }
 
-module.exports = { createApiKey, createNodeToken, checkApiKey, checkNodeToken, ensureUser, sha256,
+module.exports = { createApiKey, insertApiKey, createNodeToken, checkApiKey, checkNodeToken, ensureUser, sha256,
   SCOPES, scopeFor, normalizeScopes, hasScope, onRevoke, emitRevoke, trackKeyRequest, startRevokeListener, stopRevokeListener };
 
 // ---------- passwords + web sessions (v0.2) ----------

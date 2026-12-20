@@ -10,11 +10,13 @@ import { attachPrompts } from './js/prompts.js';
 import { secondStepForm } from './js/security.js';
 import { createCrew } from './js/crew.js';
 import { createStudio } from './js/studio.js';
+import { createLinkPage } from './js/link.js';
 
 const $ = (sel) => document.querySelector(sel);
 let projectsUI = null; // set once the projects module is wired (below)
 let crewUI = null;     // Teknik Crew pages under /crew (core mode only)
 let studioUI = null;   // Image Studio under /images (core mode only)
+let linkUI = null;     // Link a device under /link (core mode only)
 const coarse = matchMedia('(pointer: coarse)').matches;
 
 const state = {
@@ -388,6 +390,7 @@ new ResizeObserver(() => scrollToBottom()).observe(ui.thread);
 async function openConversation(id, { push = true } = {}) {
   if (crewUI) crewUI.leave();
   if (studioUI) studioUI.leave();
+  if (linkUI) linkUI.leave();
   stopStreaming();
   setDrawer(false);
   if (push && location.pathname !== `/c/${id}`) history.pushState({ id }, '', `/c/${id}`);
@@ -411,6 +414,7 @@ async function openConversation(id, { push = true } = {}) {
 function newChat({ push = true, project = null } = {}) {
   if (crewUI) crewUI.leave();
   if (studioUI) studioUI.leave();
+  if (linkUI) linkUI.leave();
   stopStreaming();
   state.conv = null; state.draftModel = null; state.draftMode = 'chat';
   state.projectPage = null; state.draftProject = project || null;
@@ -428,8 +432,9 @@ function routeFromLocation(push) {
   const m = location.pathname.match(/^\/c\/([0-9a-f-]{36})\/?$/i);
   const p = location.pathname.match(/^\/p\/([0-9a-f-]{36})\/?$/i);
   if (m) openConversation(m[1], { push });
-  else if (p && projectsUI) { if (crewUI) crewUI.leave(); if (studioUI) studioUI.leave(); projectsUI.open(p[1], { push }); }
+  else if (p && projectsUI) { if (crewUI) crewUI.leave(); if (studioUI) studioUI.leave(); if (linkUI) linkUI.leave(); projectsUI.open(p[1], { push }); }
   else if (/^\/images(\/|$)/.test(location.pathname) && studioUI && backendKind() !== 'local') { if (crewUI) crewUI.leave(); studioUI.open(location.pathname + location.search, { push }); }
+  else if (/^\/link(\/|$)/.test(location.pathname) && linkUI && backendKind() !== 'local') linkUI.open(location.pathname + location.search, { push });
   else if (/^\/crew(\/|$)/.test(location.pathname) && crewUI && backendKind() !== 'local') crewUI.open(location.pathname + location.search, { push });
   else newChat({ push: false });
 }
@@ -690,14 +695,20 @@ projectsUI = createProjects({
 crewUI = createCrew({
   toast, thread: ui.thread, scroll: ui.scroll, setTitle, setDrawer, navEl: $('#crew-nav'), onSpeak: speak,
   // Entering a crew page: no regular chat is open; the crew page has its own composer.
-  onEnter: () => { if (studioUI) studioUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
+  onEnter: () => { if (studioUI) studioUI.leave(); if (linkUI) linkUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
   onLeave: () => {},
 });
 studioUI = createStudio({
   toast, thread: ui.thread, scroll: ui.scroll, setTitle, setDrawer, navEl: $('#studio-nav'),
   // Entering the studio: no regular chat is open; the studio has its own form.
-  onEnter: () => { if (crewUI) crewUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
+  onEnter: () => { if (crewUI) crewUI.leave(); if (linkUI) linkUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
   openChat: (id) => { loadConversations(); openConversation(id); },
+});
+linkUI = createLinkPage({
+  toast, thread: ui.thread, setTitle, setDrawer,
+  // Entering the link page: no regular chat is open.
+  onEnter: () => { if (crewUI) crewUI.leave(); if (studioUI) studioUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
+  onDone: () => newChat(),
 });
 attachPrompts({ input: ui.input, composer: ui.composer, onChange: () => { autosize(); updateSend(); }, enabled: () => backendKind() !== 'local' });
 
@@ -706,6 +717,7 @@ async function startApp() {
   ui.boot.hidden = true; ui.login.hidden = true; ui.setup.hidden = true; ui.shell.hidden = false;
   crewUI.setEnabled(backendKind() !== 'local');
   studioUI.setEnabled(backendKind() !== 'local');
+  linkUI.setEnabled(backendKind() !== 'local');
   routeFromLocation(false);
   await Promise.all([
     refreshStatus(),
@@ -726,7 +738,8 @@ async function boot() {
   const det = await detect();
   state.coreAvailable = det.core;
   // A Teknik Core serves this page: its sign-in is the default, unless this browser chose its own AI.
-  if (det.core && savedMode() !== 'local') {
+  // /link (approving a device) always needs the Core sign-in, even in a browser that chose its own AI.
+  if (det.core && (savedMode() !== 'local' || /^\/link(\/|$)/.test(location.pathname))) {
     setBackend('core');
     if (det.signedIn) { await startApp(); return; }
     showLogin();
