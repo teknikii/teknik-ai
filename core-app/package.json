@@ -1,6 +1,6 @@
 {
   "name": "teknik-core-app",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "Teknik Core for your computer: the brain (history, Crew, tools) and the engine that runs your models, in one tray app",
   "license": "MIT",

@@ -1,6 +1,6 @@
 [package]
 name = "teknik-code"
-version = "0.6.0"
+version = "0.7.0"
 description = "Teknik Code: the Teknik desktop editor"
 authors = ["Teknik"]
 license = "MIT"
