@@ -22,6 +22,7 @@ Run it from a checkout with `node packages/cli/bin/teknik.js`, or `npm link` in 
 | `providers.js` | loads `packages/providers` (or `vendor/providers/index.js` in an installed copy) |
 | `passthrough.js` | finding and running another program with this terminal and its exit code (`teknik core`, `teknik server`) |
 | `commands/*.js` | one file per area |
+| `subcommands.js` | shared pieces for commands with subcommands: the backend for a feature (Core, or the own-AI store from `local/` when it offers `client(profile, env)` answering the same `/api` paths), dispatch, `--yes` confirmations, stdin text, lookups by id or name |
 
 ## Adding a command
 
