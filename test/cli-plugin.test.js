@@ -700,3 +700,20 @@ test('live: own-AI mode has no sharing; /share says it needs a Core', async () =
   const r = await lib.runCommand('share', '', { local: true }).catch((e) => e);
   assert.match(r.message, /needs a Teknik Core/);
 });
+
+test('live: teknik code --share passes share to this run\'s plugin only, on a private server', () => {
+  const code = require('../packages/cli/commands/code');
+  assert.equal(code.parseArgs(['--share']).share, 'full');
+  assert.equal(code.parseArgs(['--share=view', 'src']).share, 'view');
+  assert.deepEqual(code.parseArgs(['--share=view', 'src']).opencode, ['src']);
+  assert.throws(() => code.parseArgs(['--share=everyone']), /--share is --share or --share=view/);
+  assert.equal(code.parseArgs([]).share, undefined, 'not shared unless asked');
+  const profile = { kind: 'core', core: 'https://core.example/', api_key: 'tk_x' };
+  const p = code.launchPlan(code.parseArgs(['--share']), profile, { TEKNIK_PLUGIN_OPTIONS: '{"core":"http://127.0.0.1:3421"}' });
+  assert.deepEqual(JSON.parse(p.env.TEKNIK_PLUGIN_OPTIONS), { core: 'http://127.0.0.1:3421', share: { mode: 'full' } });
+  assert.equal(p.args[0], '--standalone');
+  const plain = code.launchPlan(code.parseArgs([]), profile, {});
+  assert.equal(plain.env.TEKNIK_PLUGIN_OPTIONS, undefined);
+  // The plugin inside OpenCode reads it from there.
+  assert.equal(lib.resolveConfig({}, p.env, fs.mkdtempSync(path.join(os.tmpdir(), 'tkcli-'))).share, 'full');
+});

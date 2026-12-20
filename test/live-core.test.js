@@ -201,6 +201,7 @@ test('permission requests are approvals of kind live; decide sends permission_re
   assert.equal(item.expires_at, null); assert.deepEqual(item.decisions, ['refuse', 'once', 'always']);
   assert.equal((await call('GET', '/api/approvals?kind=live', undefined, viewKey)).json.count, 1);
   assert.equal((await call('GET', '/api/approvals?kind=conversation', undefined, viewKey)).json.count, 0);
+  assert.equal((await call('GET', '/api/approvals?kind=crew_task', undefined, viewKey)).json.count, 0);
   assert.equal((await call('GET', '/api/approvals', undefined, strangerKey)).json.count, 0);
   assert.equal((await call('GET', `/api/live/${id}`, undefined, viewKey)).json.waiting, 1);
 

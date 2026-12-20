@@ -4,7 +4,8 @@
 //   node test/cli-mock-model.js [port]     model id: mock-coder
 // Also a module for in-process tests: require('./cli-mock-model').start(0) -> {server, base, seen}.
 //   "please run <command>" asks for pc_shell (whether or not a computer offers it), "please write <path>" for pc_write_file,
-//   "please think" streams reasoning first, and text is streamed in small pieces.
+//   "please think" streams reasoning first, "please list schedules" calls teknik_schedule (an outward tool OpenCode asks
+//   about first: the live-session nightly check answers that from the API), and text is streamed in small pieces.
 const http = require('http');
 const text = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => p.text || '').join(' ') : '');
 function reply(b) {
@@ -14,6 +15,7 @@ function reply(b) {
   const u = [...msgs].reverse().find((m) => m.role === 'user');
   const t = text(u && u.content);
   if (/please remember/i.test(t) && names.includes('teknik_remember')) return { tool: { name: 'teknik_remember', args: { text: 'The nightly check ran.' } } };
+  if (/please list schedules/i.test(t) && names.includes('teknik_schedule')) return { tool: { name: 'teknik_schedule', args: { action: 'list' } } };
   let m;
   if ((m = t.match(/please run (.+)$/im))) return { tool: { name: 'pc_shell', args: { command: m[1].trim() } } };
   if ((m = t.match(/please write (\S+)/i))) return { tool: { name: 'pc_write_file', args: { path: m[1], content: 'hi' } } };
