@@ -123,6 +123,8 @@ function sectionList(commands, state = {}) {
     { label: 'Its models', argv: ['computers', 'models'], ask: [q('Which computer?')], core: true },
     { label: 'Join a new computer', hint: 'a code to type on it', argv: ['computers', 'pair'], core: true },
     { label: 'Default computer for Hands-on', argv: ['computers', 'default'], ask: [q('Which computer? (Enter shows the current one)', { optional: true })], core: true },
+    { label: 'Files on a computer', hint: 'the folders it lets you open', argv: ['computers', 'files'], ask: [q('Which computer?'), q('Which folder? (root:path, Enter lists the roots)', { optional: true, placeholder: 'workspace:' })], core: true },
+    { label: 'Run a command on a computer', hint: 'asks before it runs', argv: ['computers', 'run', '--'], ask: [q('Which computer?'), q('Command')], core: true },
   ]);
 
   add('computer', 'This computer', 'Teknik Core on this computer (teknik-core): models, status, health and the dashboard.', [
@@ -136,6 +138,7 @@ function sectionList(commands, state = {}) {
     { label: 'Start with the computer', argv: ['core', 'autostart'] },
     { label: 'Join a Teknik Core', argv: ['core', 'pair'] },
     { label: 'Settings and remote access', argv: ['core', 'settings'] },
+    { label: 'Folders the app may open', hint: 'only set here, on this computer', argv: ['core', 'settings', 'folders'] },
     { label: 'Update', argv: ['core', 'update'] },
     { label: 'Run a Core here', hint: 'needs a teknik-core that has serve', argv: ['core', 'serve'] },
   ]);

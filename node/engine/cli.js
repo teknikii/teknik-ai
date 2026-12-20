@@ -18,6 +18,8 @@ registerCommand('ops', 'list the admin operations this computer supports (used b
   if (argv.includes('--json')) console.log(JSON.stringify(ops, null, 2)); else for (const o of ops) console.log(`  ${o.name.padEnd(18)}${o.destructive ? '(confirm) ' : ''}${o.describe}`);
 });
 
+// Folders the Teknik app may open on this computer (same as `teknik-core settings folders`).
+registerCommand('folders', 'the folders the Teknik app may open here: list, add <path> [--read-only], rm <path>', (argv) => require('./lifecycle-cli').COMMANDS.settings(['folders', ...argv]).catch((e) => { console.error(e.message); process.exitCode = 1; }));
 // Lifecycle: update, status, doctor, logs, bench, bugreport, autostart, start/stop/restart, backend, components, pair, settings, uninstall
 require('./lifecycle-cli').register(registerCommand);
 

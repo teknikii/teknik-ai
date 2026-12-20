@@ -117,6 +117,36 @@ async function streamReply(req, res, conv, body) {
   res.end();
 }
 
+// ---- a computer's folders (section 34), in memory ----
+const MOCK_ROOTS = [{ id: 'workspace', label: 'Workspace', write: true }, { id: 'f1', label: 'app', write: true }];
+const mockTree = { workspace: { 'notes.md': '# Notes\n', 'site/index.html': '<h1>Hello</h1>\n' }, f1: { 'package.json': '{ "name": "app" }\n', 'src/main.js': 'console.log("app")\n' } };
+const mockSha = (t) => crypto.createHash('sha256').update(t).digest('hex');
+async function mockFiles(req, res, url, name, what) {
+  const m = req.method; const q = (k) => url.searchParams.get(k) || '';
+  if (name !== 'my-computer') return err(res, 404, `${name} is not connected`, 'not_found');
+  if (what === 'roots') return send(res, 200, { data: MOCK_ROOTS });
+  const b = m === 'GET' ? {} : await readJson(req);
+  const root = q('root') || b.root; const tree = mockTree[root];
+  if (!tree) return err(res, 404, 'no such folder', 'no_root');
+  if (what === 'files') {
+    const dir = q('path').replace(/^\/+|\/+$/g, ''); const pre = dir ? `${dir}/` : ''; const seen = new Map();
+    for (const [f, t] of Object.entries(tree)) if (f.startsWith(pre)) { const rest = f.slice(pre.length); const i = rest.indexOf('/'); seen.set(i < 0 ? rest : rest.slice(0, i), i < 0 ? { name: rest, dir: false, size: Buffer.byteLength(t), mtime_ms: Date.now() } : { name: rest.slice(0, i), dir: true, size: 0, mtime_ms: Date.now() }); }
+    return send(res, 200, { path: dir, entries: [...seen.values()].sort((a, c) => (a.dir !== c.dir ? (a.dir ? -1 : 1) : a.name.localeCompare(c.name))), truncated: false });
+  }
+  if (what === 'file' && m === 'GET') { const t = tree[q('path')]; if (t === undefined) return err(res, 404, 'no such file', 'not_found'); return send(res, 200, { path: q('path'), text: t, binary: false, size: Buffer.byteLength(t), mtime_ms: Date.now(), sha256: mockSha(t) }); }
+  if (what === 'file' && m === 'PUT') {
+    const cur = tree[b.path];
+    if (cur !== undefined && b.create) return err(res, 409, 'exists', 'exists');
+    if (cur !== undefined && !b.confirm && b.base_sha256 !== mockSha(cur)) return err(res, 409, 'the file changed on the computer', 'changed');
+    tree[b.path] = b.text; return send(res, 200, { path: b.path, size: Buffer.byteLength(b.text), mtime_ms: Date.now(), sha256: mockSha(b.text) });
+  }
+  if (what === 'search') return send(res, 200, { data: [] });
+  if (what === 'git') return send(res, 200, { branch: 'main', upstream: 'origin/main', ahead: 1, behind: 0, files: [{ path: 'src/main.js', index: '.', work: 'M' }] });
+  if (what === 'git/diff') return send(res, 200, { text: '--- a/src/main.js\n+++ b/src/main.js\n@@ -1 +1 @@\n-console.log("hi")\n+console.log("app")\n', truncated: false });
+  if (what === 'run') { if (b.confirm !== true) return err(res, 400, 'needs confirm:true', 'confirm_required'); return send(res, 200, { code: 0, output: `$ ${b.command}\nok\n`, truncated: false, timed_out: false }); }
+  return err(res, 404, 'no route', 'not_found');
+}
+
 async function api(req, res, url) {
   const p = url.pathname; const m = req.method;
   if (p === '/api/auth/login' && m === 'POST') {
@@ -132,7 +162,10 @@ async function api(req, res, url) {
   if (p === '/api/me') return send(res, 200, { user: 'owner', via: 'session' });
   if (p === '/api/status') return send(res, 200, status(!process.env.OFFLINE));
   // Which computer Hands-on uses (contracts section 31).
-  if (p === '/api/computers' && m === 'GET') return send(res, 200, { default: db.settings.default_computer || null, data: status(!process.env.OFFLINE).nodes.map((n) => ({ name: n.name, online: true, version: n.version, workspace: n.capabilities.workspace, sandbox: n.capabilities.sandbox, tools: true, files: false, roots: [], sessions: false, connected_at: n.connected_at })) });
+  if (p === '/api/computers' && m === 'GET') return send(res, 200, { default: db.settings.default_computer || null, data: status(!process.env.OFFLINE).nodes.map((n) => ({ name: n.name, online: true, version: n.version, workspace: n.capabilities.workspace, sandbox: n.capabilities.sandbox, tools: true, files: true, roots: MOCK_ROOTS, sessions: false, connected_at: n.connected_at })) });
+  // A computer's folders (contracts section 34): a tiny in-memory tree on my-computer.
+  const pcm = p.match(/^\/api\/computers\/([^/]+)\/(roots|files|file|search|git|git\/diff|run)$/);
+  if (pcm) return mockFiles(req, res, url, decodeURIComponent(pcm[1]), pcm[2]);
   if (p === '/api/computers/default' && m === 'PUT') { db.settings.default_computer = (await readJson(req)).name || null; return send(res, 200, { default: db.settings.default_computer }); }
   if (p === '/api/live' && m === 'GET') return send(res, 200, { data: [] });
   if (p === '/api/settings' && m === 'GET') return send(res, 200, db.settings);

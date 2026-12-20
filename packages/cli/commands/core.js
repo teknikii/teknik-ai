@@ -103,7 +103,7 @@ teknik core finds teknik-core on the PATH (also as teknik-engine or teknik-node)
   features: [
     'computer.tray', 'computer.autostart', 'computer.setup', 'computer.local-core', 'computer.attach', 'computer.models',
     'computer.context', 'computer.health', 'computer.gpu', 'computer.extras', 'computer.remote', 'computer.kokoro',
-    'computer.updates', 'tui.picker', 'tui.lifecycle', 'tui.ops',
+    'computer.updates', 'tui.picker', 'tui.lifecycle', 'tui.ops', 'computer.folders',
   ],
   complete(ctx, words) { return words.length ? [] : SUBCOMMANDS.map(([n]) => n).filter((n) => !n.startsWith('(')); },
   async run(ctx) {

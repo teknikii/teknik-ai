@@ -1550,6 +1550,18 @@ Run box with a confirm dialog. Entry points: Settings > Computers "Open files" a
 <root:path>` (`$EDITOR` on a temp copy, then PUT with `base_sha256`), `teknik computers run <pc> [--root r] [--cwd p]
 -- <cmd>`.
 
+Built by WP-R4 (2026-12-20). Details settled while building: the page is the path `/computers/<name>` (like
+`/live/<id>`; `?root=&path=` keeps the place, and an old `#/computers/<name>` link is rewritten to it); the sidebar
+lists the owner's computers with `files` under "Your computers"; the "Open files" entry is on Settings > Computers. The
+`computer.run` audit detail carries the exit code as `exit` (the audit log drops any key matching `code`), plus
+`failed: <code>` when the node refused. `run` in a read-only root only runs inside bwrap (the root bound read-only);
+without the sandbox it is refused with `read_only`. Without `confirm` or `base_sha256` the Core sends the write as
+`create`, and the node's `exists` becomes 400 `confirm_required`. `list` shows hidden files. `git_status` only lists
+files under `path` (`-- .`), with paths relative to the root; `git_diff` of an untracked file shows it as all new.
+Roots are read from `engine.json` on every op and re-announced (a second `hello`) within 30 s of a change, so
+`teknik-core settings folders add|rm|list` (also `teknik-core folders ...`) needs no restart. The desktop app's
+in-process engine passes `cfg.folders` (none today), so it shares its workspace only.
+
 ## 35. Live sessions: watch and steer a terminal session from the app (2026-12-20, remote plan R5)
 
 Plan: `docs/plans/remote.md` section 8. Built by WP-R5a (`core/live.js`, `core/api/live.js`, the OpenCode plugin,

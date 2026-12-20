@@ -67,7 +67,7 @@ function onConnect(ws, tok, req) {
   const node = {
     key, tokenId: Number(tok.id), name: tok.name, userId: tok.user_id == null ? null : String(tok.user_id), ws, alive: true, version: null,
     models: [], capabilities: { tools: [] }, connectedAt: new Date(), remote: req.headers['x-forwarded-for'] || req.socket.remoteAddress,
-    inflight: new Map(), tools: new Map(), admin: new Map(), mcp: new Set(),
+    inflight: new Map(), tools: new Map(), admin: new Map(), mcp: new Set(), files: new Map(),
   };
   nodes.set(key, node);
   console.log(`[nodes] ${node.name} connected from ${node.remote}`);
@@ -91,6 +91,7 @@ function dropNode(node, why) {
   for (const sid of node.mcp) { const fn = mcpListeners.get(sid); if (fn) fn({ t: 'mcp_exit', id: sid, code: null, error: `the computer ${why}` }); }
   node.mcp.clear();
   for (const [id, t] of node.admin) { clearTimeout(t.timer); t.resolve({ ok: false, error: `the computer ${why}` }); node.admin.delete(id); }
+  for (const [id, t] of node.files) { clearTimeout(t.timer); t.resolve({ ok: false, result: null, error: `the computer ${why}`, code: 'failed' }); node.files.delete(id); }
   for (const [id, t] of node.tools) { clearTimeout(t.timer); t.resolve({ ok: false, result: '', error: `the computer ${why} before the tool finished` }); node.tools.delete(id); }
   console.log(`[nodes] ${node.name} ${why}`);
 }
@@ -115,6 +116,13 @@ function onMessage(node, msg) {
       if (!t) return;
       node.admin.delete(msg.id); clearTimeout(t.timer);
       t.resolve({ ok: !!msg.ok, result: msg.result, error: msg.error ? String(msg.error) : undefined, code: msg.code || null });
+      return;
+    }
+    case 'files_result': { // section 34
+      const t = node.files.get(msg.id);
+      if (!t) return;
+      node.files.delete(msg.id); clearTimeout(t.timer);
+      t.resolve({ ok: !!msg.ok, result: msg.result === undefined ? null : msg.result, error: msg.error ? String(msg.error) : undefined, code: typeof msg.code === 'string' ? msg.code.slice(0, 40) : null });
       return;
     }
     case 'models':
@@ -186,6 +194,10 @@ function sanitizeCaps(c) {
   // Model manager: the Engine accepts engine_admin frames for these ops (node/engine/admin.js).
   out.models_admin = c.models_admin === true;
   out.admin_ops = Array.isArray(c.admin_ops) ? c.admin_ops.filter((x) => typeof x === 'string' && /^[\w.]+$/.test(x)).slice(0, 100) : [];
+  // Files from the app (section 34): only with tools, and the roots the computer itself allows.
+  out.files = c.files === true && out.tools.length > 0;
+  out.roots = out.files && Array.isArray(c.roots) ? c.roots.filter((r) => r && typeof r.id === 'string' && /^[\w-]{1,40}$/.test(r.id)).slice(0, 50)
+    .map((r) => ({ id: r.id, label: String(r.label || r.id).slice(0, 80), write: r.write !== false })) : [];
   // Outcome of the Engine's last self-update (reported on every hello; see node/engine/update.js).
   if (c.update && typeof c.update === 'object') {
     const u = c.update; const str = (v, n = 40) => (typeof v === 'string' ? v.slice(0, n) : null);
@@ -234,6 +246,17 @@ function admin(node, op, args, timeoutS = 60) {
     const timer = setTimeout(() => { node.admin.delete(id); resolve({ ok: false, error: `the computer did not answer ${op} in time` }); }, timeoutS * 1000);
     node.admin.set(id, { resolve, timer });
     send(node, { t: 'engine_admin', id, op, args: args || {} });
+  });
+}
+// A files op on a computer (section 34). Resolves {ok, result, error?, code?}; never rejects. The limit is the op's
+// timeout_s for run (1-600), else 30 s, plus 10 s; past it the result is {ok:false, code:'timeout'}.
+function files(node, op, args, timeoutS) {
+  const id = crypto.randomUUID();
+  const limit = (Math.min(Math.max(Number(timeoutS) || 30, 1), 600) + 10) * 1000;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { node.files.delete(id); resolve({ ok: false, result: null, error: `the computer did not answer ${op} in time`, code: 'timeout' }); }, limit);
+    node.files.set(id, { resolve, timer });
+    send(node, { t: 'files', id, op, args: args || {} });
   });
 }
 // A connected computer by name; with {userId}, only among that user's computers (/api/engines).
@@ -300,4 +323,4 @@ function pickNode(model) {
 
 function closeAll() { for (const n of nodes.values()) n.ws.close(1001, 'core shutting down'); if (wss) wss.close(); auth.stopRevokeListener().catch(() => {}); }
 
-module.exports = { attach, request, list, pickNode, tool, admin, byName, pickToolNode, resolveTarget, forUser, hasTools, COMPUTER_NAME, pickMcpNode, mcpStart, closeAll, revokeToken, recheckTokens };
+module.exports = { attach, request, list, pickNode, tool, admin, files, byName, pickToolNode, resolveTarget, forUser, hasTools, COMPUTER_NAME, pickMcpNode, mcpStart, closeAll, revokeToken, recheckTokens };

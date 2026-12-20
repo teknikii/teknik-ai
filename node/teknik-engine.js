@@ -8,7 +8,8 @@
 //
 // Config: ~/.config/teknik/engine.json (old name node.json is still read)
 //   {"core":"https://core.example.com","token":"tn_...","backend":"http://127.0.0.1:8080",
-//    "name":"my-computer","workspace":"~/TeknikWork","tools":true}
+//    "name":"my-computer","workspace":"~/TeknikWork","tools":true,
+//    "folders":[{"path":"~/src/app","label":"app","write":true}]}   (more folders the app may open, section 34)
 // There is no default Core: until this computer joins one, its models run locally only and nothing is dialed.
 // or env TEKNIK_CORE / TEKNIK_ENGINE_TOKEN (or TEKNIK_NODE_TOKEN) / TEKNIK_BACKEND / TEKNIK_ENGINE_NAME (or TEKNIK_NODE_NAME)
 //   / TEKNIK_WORKSPACE / TEKNIK_TOOLS; TEKNIK_ENGINE_CONFIG (or TEKNIK_NODE_CONFIG) points at a config file.
@@ -59,6 +60,9 @@ function loadConfig() {
     mcp: process.env.TEKNIK_MCP !== undefined ? !/^(0|false|no|off)$/i.test(process.env.TEKNIK_MCP) : fileCfg.mcp !== false,
     // Let Teknik Core manage models on this computer (owner only, confirm for changes). "admin": false turns it off.
     admin: process.env.TEKNIK_ENGINE_ADMIN !== undefined ? !/^(0|false|no|off)$/i.test(process.env.TEKNIK_ENGINE_ADMIN) : fileCfg.admin !== false,
+    // Folders besides the workspace that the owner may open from the app (contracts section 34). Only this computer
+    // edits the list (teknik-core settings folders add|rm|list); it is read again while running.
+    folders: Array.isArray(fileCfg.folders) ? fileCfg.folders : [],
   };
 }
 
@@ -335,8 +339,16 @@ function startNode(cfg, opts = {}) {
   fs.mkdirSync(cfg.workspace, { recursive: true });
   const wsReal = fs.realpathSync(cfg.workspace);
   const state = { wsReal, tools: cfg.tools, sandbox: cfg.tools ? detectSandbox(cfg.sandbox, wsReal) : { kind: 'none' }, running: new Set() };
+  // Files from the app (contracts section 34): the workspace plus the folders in engine.json, read again on each use so
+  // a change on this computer applies without a restart. The desktop app passes cfg.folders (or opts.folders()).
+  const folderSource = typeof opts.folders === 'function' ? opts.folders
+    : cfg.cfgFile ? () => { try { const j = JSON.parse(fs.readFileSync(cfg.cfgFile, 'utf8')); return Array.isArray(j.folders) ? j.folders : []; } catch { return cfg.folders || []; } }
+      : () => cfg.folders || [];
+  const files = require('./engine/files').createFiles({ wsReal, getFolders: folderSource, sandbox: () => state.sandbox, running: state.running });
   const capabilities = {
     tools: cfg.tools ? TOOL_NAMES : [],
+    files: !!cfg.tools,
+    roots: cfg.tools ? files.roots() : [],
     workspace: wsReal,
     sandbox: state.sandbox.kind === 'bwrap' ? 'bwrap' : 'none',
     mcp: cfg.mcp,
@@ -406,6 +418,16 @@ function startNode(cfg, opts = {}) {
     }
   }
 
+  // Files from the app (contracts section 34): {t:'files', id, op, args} -> {t:'files_result', id, ok, result, error?, code?}
+  async function handleFiles(msg) {
+    if (!cfg.tools) { send({ t: 'files_result', id: msg.id, ok: false, result: null, error: 'tools are turned off on this computer', code: 'failed' }); return; }
+    const t0 = Date.now();
+    await files.onFrame(msg, (out) => {
+      log(`files ${msg.op} ${out.ok ? 'ok' : `failed (${out.code})`} (${Date.now() - t0} ms)`);
+      send(out);
+    });
+  }
+
   // Engine admin over the node protocol: {t:'engine_admin', id, op, args} -> {t:'engine_admin_result', id, ok, result|error}
   async function handleAdmin(msg) {
     if (cfg.admin === false) { send({ t: 'engine_admin_result', id: msg.id, ok: false, error: 'managing this computer from Teknik is turned off' }); return; }
@@ -432,9 +454,14 @@ function startNode(cfg, opts = {}) {
       // An update that was just swapped in becomes "healthy" now that this version reached Core; report the outcome.
       let upd = null; try { upd = require('./engine/update').markConnected(VERSION); } catch { /* no update module */ }
       if (upd) { capabilities.update = { phase: upd.phase, from: upd.from, to: upd.to, error: upd.error || null, at: upd.finished_at || upd.at || null, kind: upd.kind || 'engine' }; if (upd.phase === 'healthy' || upd.phase === 'rolled_back') log(`update ${upd.from} -> ${upd.to}: ${upd.phase}${upd.error ? ` (${upd.error})` : ''}`); }
+      if (cfg.tools) capabilities.roots = files.roots();
       send({ t: 'hello', name: cfg.name, version: VERSION, models, capabilities });
       clearInterval(modelTimer);
-      modelTimer = setInterval(async () => send({ t: 'models', models: await localModels() }), 30000);
+      modelTimer = setInterval(async () => {
+        send({ t: 'models', models: await localModels() });
+        // A folder added or removed on this computer: announce the new list (hello again replaces the old one).
+        if (cfg.tools) { const now = files.roots(); if (JSON.stringify(now) !== JSON.stringify(capabilities.roots)) { capabilities.roots = now; send({ t: 'hello', name: cfg.name, version: VERSION, models: await localModels(), capabilities }); } }
+      }, 30000);
     });
     ws.on('message', (raw) => {
       let msg; try { msg = JSON.parse(raw); } catch { return; }
@@ -445,6 +472,7 @@ function startNode(cfg, opts = {}) {
       else if (msg.t === 'mcp_msg') mcpHost.message(msg);
       else if (msg.t === 'mcp_stop') mcpHost.stop(msg.id);
       else if (msg.t === 'engine_admin') handleAdmin(msg);
+      else if (msg.t === 'files') handleFiles(msg);
     });
     ws.on('unexpected-response', (req, res) => {
       const why = `core refused the connection: HTTP ${res.statusCode}${res.statusCode === 401 ? ' (bad or revoked node token)' : ''}`;

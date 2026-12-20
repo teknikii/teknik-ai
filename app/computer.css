@@ -1,0 +1,88 @@
+/* A linked computer's folders (/computers/<name>, core mode, owner only). Built for a phone first: 390x844, thumbs,
+   no hover. The chat composer and mode controls are hidden; the page has its own controls. */
+body.computer-view .composer-wrap, body.computer-view .topbar-controls, body.computer-view #cowork-banner { display: none !important; }
+
+/* Sidebar: "Your computers" */
+.pc-nav { margin: 2px 0 6px; }
+.pc-nav-head { padding: 6px 10px 4px; font-size: 12px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.pc-nav-link { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--radius-sm); color: var(--text-2); text-decoration: none; }
+.pc-nav-link:hover { background: var(--panel-2); color: var(--text); }
+.pc-nav-link.active { background: var(--panel-3); color: var(--text); }
+.pc-nav-link svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pc-nav-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The page */
+.pc-page { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 24px; }
+.pc-head { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 10px 0 0; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.pc-head-row { display: flex; align-items: center; gap: 10px; }
+.pc-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; min-width: 0; flex: 0 1 auto; }
+.pc-name > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-name svg, .pc-icon svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pc-root { margin-left: auto; min-width: 0; max-width: 60%; min-height: 40px; padding: 6px 30px 6px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--panel); color: var(--text); font: inherit; }
+
+.pc-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 8px 0 4px; font-size: 14px; min-width: 0; }
+.pc-crumb { border: 0; background: none; color: var(--accent); font: inherit; padding: 6px 4px; min-height: 36px; border-radius: 8px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-crumb:hover { background: var(--panel-2); }
+.pc-crumb.current { color: var(--text); cursor: default; display: inline-flex; align-items: center; }
+.pc-sep { color: var(--muted); }
+.pc-ro { margin-left: 6px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+
+.pc-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; margin: 4px 0 10px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.pc-tab { min-height: 40px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: inherit; font-weight: 600; cursor: pointer; }
+.pc-tab[aria-selected="true"] { background: var(--seg-on); color: var(--text); }
+
+.pc-body { min-width: 0; }
+.pc-muted { color: var(--muted); font-size: 14px; }
+.pc-problem { border: 1px solid var(--danger); background: var(--danger-soft); border-radius: var(--radius-sm); padding: 12px 14px; overflow-wrap: anywhere; }
+.pc-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* File and change lists: full-width rows, at least 48px tall for thumbs */
+.pc-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; background: var(--panel); }
+.pc-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 48px; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; width: 100%; }
+.pc-list > .pc-row:last-of-type { border-bottom: 0; }
+.pc-row:hover, .pc-row:focus-visible { background: var(--panel-2); }
+.pc-row.dir .pc-icon { color: var(--accent); }
+.pc-row.up .pc-icon { color: var(--muted); font-weight: 700; text-align: center; }
+.pc-icon { display: inline-grid; place-items: center; color: var(--muted); }
+.pc-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-row-meta { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.pc-new { margin-top: 12px; }
+
+/* Viewer and editor */
+.pc-file-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+.pc-file-name { font-family: var(--mono); font-size: 13px; color: var(--text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 140px; }
+.pc-editor { display: block; box-sizing: border-box; width: 100%; min-height: 58vh; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--code-bg); color: var(--text); font: 13px/1.5 var(--mono); tab-size: 2; resize: vertical; white-space: pre; overflow: auto; }
+.pc-editor:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.pc-editor[readonly] { color: var(--text-2); }
+.pc-note:not(:empty) { margin-bottom: 8px; }
+.pc-conflict { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius-sm); padding: 10px 12px; }
+.pc-conflict p { margin: 0 0 8px; overflow-wrap: anywhere; }
+
+/* Changes */
+.pc-branch { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin-bottom: 10px; }
+.pc-badge { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; font: 700 12px/1 var(--mono); background: var(--panel-3); color: var(--text-2); }
+.pc-badge[data-code="M"] { background: var(--warn-soft); color: var(--warn); }
+.pc-badge[data-code="A"], .pc-badge[data-code="?"] { background: var(--accent-soft); color: var(--accent); }
+.pc-badge[data-code="D"], .pc-badge[data-code="U"] { background: var(--danger-soft); color: var(--danger); }
+.pc-diff { margin: 0; padding: 10px 12px; max-height: 60vh; overflow: auto; background: var(--code-bg); border-bottom: 1px solid var(--border); font: 12px/1.45 var(--mono); white-space: pre; }
+.pc-diff .add { color: var(--accent); }
+.pc-diff .del { color: var(--danger); }
+.pc-diff .hunk { color: var(--muted); }
+
+/* Run */
+.pc-run { display: flex; flex-direction: column; gap: 8px; }
+.pc-run-label { font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
+.pc-run-label code { font-family: var(--mono); font-size: 13px; }
+.pc-cmd { box-sizing: border-box; width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--code-bg); color: var(--text); font: 14px/1.4 var(--mono); resize: vertical; }
+.pc-run .btn, .pc-confirm .btn { min-height: 44px; }
+.pc-confirm { margin-top: 10px; border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius-sm); padding: 12px 14px; }
+.pc-confirm p { margin: 0 0 10px; overflow-wrap: anywhere; }
+.pc-confirm code { font-family: var(--mono); }
+.pc-run-out { margin-top: 12px; }
+.pc-exit { display: inline-block; margin-bottom: 6px; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--danger-soft); color: var(--danger); }
+.pc-exit[data-ok="true"] { background: var(--accent-soft); color: var(--accent); }
+.pc-output { margin: 0; padding: 10px 12px; max-height: 55vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--code-bg); font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* The Hands-on banner's "Browse" link */
+.cowork-browse { margin-left: auto; flex: none; color: var(--accent); font-weight: 600; text-decoration: none; padding: 4px 6px; }
+.cowork-browse:hover { text-decoration: underline; }

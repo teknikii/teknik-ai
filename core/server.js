@@ -31,6 +31,7 @@ require('./api/device').register(router);
 require('./api/approvals').register(router);
 require('./api/live').register(router);
 require('./api/computers').register(router);
+require('./api/computer-files').register(router); // WP-R4: a computer's folders (contracts section 34)
 const staticApp = require('./static');
 const schedules = require('./schedules');
 
