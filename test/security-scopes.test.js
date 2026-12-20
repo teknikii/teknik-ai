@@ -132,7 +132,7 @@ test('remote plan scopes: /api/computers needs computers, /api/live needs conver
     [pcKey, 'POST', '/api/computers/vps/run', {}, 200],
     [full, 'GET', '/api/computers/vps/roots', undefined, 200],
     [convKey, 'GET', '/api/live', undefined, 200],
-    [convKey, 'POST', '/api/live/abc/input', {}, 200],
+    [convKey, 'POST', '/api/live/abc/input', {}, 404], // the real live route (WP-R5a): scope passes, no such session
     [chatKey, 'GET', '/api/live', undefined, 403],
     [pcKey, 'GET', '/api/live', undefined, 403],
   ];
