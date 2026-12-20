@@ -105,6 +105,10 @@ jobs:
           journalctl --user -u teknik-core -u teknik-llama-swap --no-pager -n 200 || true
           docker compose logs --tail 100 core || true
           tail -n 100 install.log reinstall.log 2>/dev/null || true
+          # Also as annotations: those are readable without signing in to GitHub (job logs are not).
+          note() { [ -s "$2" ] || return 0; printf '::error title=%s::%s\n' "$1" "$(tail -n 45 "$2" | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-220 | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')"; }
+          note install.log install.log; note reinstall.log reinstall.log
+          journalctl --user -u teknik-core -u teknik-llama-swap --no-pager -n 45 > svc.log 2>&1 || true; note services svc.log
 
       - name: Clean up
         if: always()
