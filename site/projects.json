@@ -101,7 +101,8 @@
       "name": "Teknik Code CLI",
       "description": "Teknik Code CLI: an OpenCode plugin that mirrors terminal sessions into your Core and brings its memory and tools to the terminal.",
       "roots": [
-        "packages/opencode-plugin"
+        "packages/opencode-plugin",
+        "packages/cli"
       ],
       "uses": [
         "core"
