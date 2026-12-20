@@ -6,7 +6,7 @@ import { FileTree, SearchPanel } from './tree.js';
 import { TerminalPanel } from './terminal.js';
 import { AiPanel } from './ai.js';
 import { LspManager } from './lsp.js';
-import { loadSettings, saveSettings, openSettings, providerFrom, aiConfigured } from './settings.js';
+import { loadSettings, saveSettings, openSettings, providerFrom, aiConfigured, initAi } from './settings.js';
 import { el, icon, dialog, toast, relPath, baseName } from './ui.js';
 import { GitPanel } from './git-panel.js';
 import { commandPalette, picker, listProjectFiles, shortcutsDialog } from './palette.js';
@@ -245,6 +245,8 @@ renderRecent();
 if (adapter.kind === 'mock') $('welcome-note').textContent = 'You are running Teknik Code in a browser, so it opens a demo project. The desktop app opens real folders.';
 document.body.classList.toggle('ai-open', !$('ai').hidden);
 renderTabs(); updateStatus();
+// The Teknik Core sign-in is read from the app (not localStorage), so the AI label settles a moment after start.
+initAi(adapter, settings).then(() => { ai.refresh(); updateStatus(); }).catch(() => {});
 
 // test and debugging hook
 window.__teknik = { adapter, editor, openFolder, openFile, toggleTerminal, ai, git, commands: COMMANDS, showSide, settings: () => settings };
