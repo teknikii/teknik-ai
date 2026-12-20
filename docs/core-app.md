@@ -13,7 +13,7 @@ instead **attach** to a server Core and lend it this computer's GPU.
 | `packages/core-runtime/engine/` | `hardware.js` (GPU: AMD/Intel Vulkan, NVIDIA CUDA, Apple Metal, CPU; live VRAM/temp/load), `catalog.js` (models, "does it fit", llama.cpp tuning incl. `--n-cpu-moe`), `releases.js` (llama.cpp + llama-swap builds with sha256 digests, Hugging Face sizes + sha256), `download.js` (resume + verify), `manager.js` (install, model store, llama-swap config, start/stop/restart, logs). |
 | `packages/core-runtime/proxy.js` | Local AI endpoint (OpenAI-compatible, role names, speed from llama-server timings, optional LAN with key). |
 | `packages/core-runtime/control.js` | Control API for the dashboard (127.0.0.1, per-run token): state, models, download/cancel/delete/default, engine, logs, settings, setup, pairing, events (SSE). |
-| `core-app/ui/` | Dashboard: first-run wizard, Home (status, speed, GPU/RAM), Models, Connections (phone access, local endpoint, server), Logs, Settings (autostart, engine build, tuning). |
+| `desktop/computer/` (was `core-app/ui/`) | Dashboard: first-run wizard, Home (status, speed, GPU/RAM), Models, Connections (phone access, local endpoint, server), Logs, Settings (autostart, engine build, tuning). |
 | `core-app/scripts/` | `fetch-node.mjs` (sidecar per target triple), `prepare-bundle.mjs` (core, app, packages, migrations, node link, runtime + production node_modules into `bundle/teknik`, about 30 MB). |
 | `.github/workflows/core-app.yml` | Builds Linux (deb, AppImage), Windows (msi, nsis), macOS (universal dmg, universal Node via lipo); on `v*` tags adds `TeknikCore-*` + `latest-core.json` to the release. |
 

@@ -1,7 +1,13 @@
 'use strict';
-// Teknik Core dashboard. Talks to the runtime's control API (127.0.0.1 + per-run token).
+// "This computer" pages: the Teknik Core dashboard. Talks to the runtime's control API (127.0.0.1 + per-run token).
 // In the app the shell provides {control, token} via Tauri's runtime_info command; in a browser
 // (development and tests) they come from ?control=...&token=... in the URL.
+// Two hosts load this same folder:
+//   - Teknik (desktop/, the one app): served as computer/index.html in the `computer` window. Titled "This computer";
+//     opened at #<section> (docs/contracts.md section 28) and with ?use=local|attach after the start page's
+//     "Run Teknik Core on this computer" choice.
+//   - the old Teknik Core tray app (core-app/, until the cleanup release): served as index.html at the root.
+// Native calls go through NATIVE below, the only place command names appear.
 (() => {
   const $ = (s, r = document) => r.querySelector(s);
   const el = (tag, attrs = {}, ...kids) => {
@@ -14,8 +20,37 @@
     return n;
   };
   const tauri = window.__TAURI__ && window.__TAURI__.core;
+  const inTeknik = /\/computer\/(index\.html)?$/.test(location.pathname);
+  const params = new URLSearchParams(location.search);
+  // Commands this window asks the shell for: the old tray app's names, and Teknik's core_here_* commands
+  // (desktop/src-tauri/src/core_here, capabilities/computer.json).
+  const NATIVE = inTeknik ? {
+    runtimeInfo: 'core_here_info', // -> {control, token}; Err('off' | 'starting' | 'fatal: <reason>')
+    runtimeLog: 'core_here_log', // -> [line]
+    openTeknik: 'core_here_open_teknik', // chat on this Core in the main window, signed in through /api/auth/desktop
+    getAutostart: 'core_here_get_autostart', setAutostart: 'core_here_set_autostart', // {enabled}
+    checkUpdates: 'check_updates',
+    status: 'core_here_status', // -> {supported, on, phase, message, progress:{done,total}, ...}
+    enable: 'core_here_enable', // turn on: download the pack if needed, start it
+    disable: 'core_here_disable', // turn off: Teknik asks about the data itself (keep is the default)
+  } : {
+    runtimeInfo: 'runtime_info', // -> {control, token}; Err('fatal: <reason>') when the runtime cannot start
+    runtimeLog: 'runtime_log', // -> [line]
+    openTeknik: 'open_teknik',
+    getAutostart: 'get_autostart', setAutostart: 'set_autostart', // {enabled}
+    checkUpdates: 'check_updates',
+  };
+  const native = (name, args) => tauri.invoke(NATIVE[name], args);
+  const SECTIONS = ['home', 'models', 'memory', 'context', 'connections', 'logs', 'health', 'settings'];
+  // #extras is a part of Models; any other unknown section opens Home.
+  function sectionFromHash() {
+    const h = decodeURIComponent((location.hash || '').slice(1)).toLowerCase();
+    if (h === 'extras') return { page: 'models', anchor: 'extras' };
+    return { page: SECTIONS.includes(h) ? h : 'home', anchor: null };
+  }
+  if (inTeknik) { document.title = 'This computer'; const b = document.getElementById('brand'); if (b) b.textContent = 'This computer'; }
   let C = null; // {control, token}
-  let state = null; let page = 'home'; let models = null; const progress = {}; let logs = [];
+  let state = null; let page = sectionFromHash().page; let scrollTo = sectionFromHash().anchor; let models = null; const progress = {}; let logs = [];
 
   const fmtBytes = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
   const pct = (a, b) => (a && b ? Math.min(100, Math.round((a / b) * 100)) : 0);
@@ -33,7 +68,7 @@
   async function copy(text) { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Could not copy', true); } }
 
   async function openTeknik() {
-    if (tauri) return tauri.invoke('open_teknik');
+    if (tauri) return native('openTeknik');
     const r = await api('GET', '/open'); if (r.url) window.open(r.url, '_blank', 'noopener');
   }
 
@@ -196,7 +231,7 @@
     const v = el('input', { type: 'checkbox', checked: !!sel.voice && av.voice.ok, disabled: !av.voice.ok }); const im = el('input', { type: 'checkbox', checked: !!sel.images && av.images.ok, disabled: !av.images.ok });
     const why = (r) => (r ? el('p', { class: 'muted small', 'data-unavailable': '1', text: r }) : null);
     const radio = (k, t) => el('label', { class: 'toggle' }, el('input', { type: 'radio', name: 'm-img', checked: sel.imageModel === k, onchange: () => { extras.imageModel = k; } }), `${t} (${inst[k] ? 'installed' : fmtBytes(extras.sizes[k])})`);
-    return el('div', {}, el('h2', { text: 'Voice and Images' }), el('div', { class: 'card' },
+    return el('div', { id: 'extras', 'data-section': 'extras' }, el('h2', { text: 'Voice and Images' }), el('div', { class: 'card' },
       el('label', { class: 'toggle' }, v, `Voice: talk and listen, on the CPU (${inst.voice ? 'installed' : fmtBytes(extras.sizes.voice)})`), why(av.voice.reason),
       el('label', { class: 'toggle' }, im, av.images.ok ? 'Images: make pictures' : 'Images: not available on this computer'), why(av.images.reason),
       av.images.ok ? el('div', { class: 'indent' }, radio('zimage', 'Z-Image Turbo, fast'), radio('chroma', 'Chroma1-HD, uncensored, better people')) : null,
@@ -387,6 +422,14 @@
       el('div', { class: 'row' }, el('button', { class: 'btn', 'data-action': 'logs.get', onclick: () => copy(logs.map((l) => `${l.t} ${l.src} ${l.line}`).join('\n')) }, 'Copy logs')), el('div', { style: 'height:10px' }), box];
   }
 
+  // Teknik only: the start page's third choice, turned off again. Teknik itself asks whether to keep the chats and
+  // models (keep is the default) before anything stops.
+  function turnOffCard() {
+    return el('div', { class: 'card', style: 'margin-top:14px', 'data-section': 'turn-off' }, el('h3', { text: 'Teknik Core on this computer' }),
+      el('p', { class: 'muted small', text: 'Turning it off stops the AI and the models here and stops it starting with your computer. You choose whether to keep your chats and models here.' }),
+      el('button', { class: 'btn danger', onclick: act(() => native('disable')) }, 'Turn off Teknik Core here'));
+  }
+
   let coreSettings = null;
   function pageSettings() {
     const s = state; const st = s.settings;
@@ -414,19 +457,20 @@
       el('div', { class: 'card' },
         el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: st.autoStart, onchange: act(() => api('POST', '/settings', { engine: { autoStart: !st.autoStart } })) }), 'Start the AI when Teknik Core starts'),
         tauri ? (() => {
-          const box = el('input', { type: 'checkbox', onchange: (ev) => tauri.invoke('set_autostart', { enabled: ev.target.checked }).catch((e) => toast(String(e), true)) });
-          tauri.invoke('get_autostart').then((on) => { box.checked = !!on; }).catch(() => {});
-          return el('label', { class: 'toggle' }, box, 'Open Teknik Core when I sign in to this computer');
+          const box = el('input', { type: 'checkbox', 'data-autostart': '1', onchange: (ev) => native('setAutostart', { enabled: ev.target.checked }).catch((e) => toast(String(e), true)) });
+          native('getAutostart').then((on) => { box.checked = !!on; }).catch(() => {});
+          return el('label', { class: 'toggle' }, box, inTeknik ? 'Start with my computer' : 'Open Teknik Core when I sign in to this computer');
         })() : null,
         el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Model runtime build' }), backend)),
       el('div', { style: 'height:14px' }),
       (() => {
         const autoUpd = !st.updates || st.updates.auto !== false;
         return el('div', { class: 'card', 'data-section': 'updates' }, el('h3', { text: 'Updates' }),
-          el('p', { class: 'muted small', text: 'Teknik Core only checks for a new version. It always asks before downloading or installing anything.' }),
+          el('p', { class: 'muted small', text: `${inTeknik ? 'Teknik' : 'Teknik Core'} only checks for a new version. It always asks before downloading or installing anything.` }),
           el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: autoUpd, onchange: act(() => api('POST', '/settings', { updates: { auto: !autoUpd } }), 'Saved') }), 'Check for updates automatically'),
-          tauri ? el('button', { class: 'btn', onclick: () => tauri.invoke('check_updates').catch((e) => toast(String(e), true)) }, 'Check for updates') : null);
+          tauri ? el('button', { class: 'btn', onclick: () => native('checkUpdates').catch((e) => toast(String(e), true)) }, 'Check for updates') : null);
       })(),
+      inTeknik ? turnOffCard() : null,
       el('h2', { text: 'Advanced: model tuning' }), el('p', { class: 'muted small', text: 'Leave empty for automatic. Lower the expert layers number for speed if you have spare GPU memory; raise it if a model runs out of GPU memory.' }),
       el('div', { class: 'grid' }, tuneRows.length ? tuneRows : el('p', { class: 'muted', text: 'Download a model first.' }))];
   }
@@ -489,6 +533,12 @@
   }
   function wizard() {
     const steps = el('div', { class: 'steps' }, [0, 1, 2, 3].map((i) => el('span', { class: i <= wiz.step ? 'on' : '' })));
+    if (wiz.step === 0 && wiz.only === 'attach') {
+      // Teknik's start page already asked: only the pairing form, with a way back to the other setup.
+      return [el('h1', { text: "Use this computer's GPU for another Teknik Core" }), el('p', { class: 'muted', text: 'Your chats stay on that Teknik Core. This computer runs its models.' }), steps,
+        attachForm(),
+        el('button', { class: 'btn', style: 'margin-top:14px', onclick: () => { wiz.only = null; wiz.choice = null; render(); } }, 'Keep my chats on this computer instead')];
+    }
     if (wiz.step === 0) {
       return [el('h1', { text: 'Welcome to Teknik Core' }), el('p', { class: 'muted', text: 'Teknik Core for your computer: run your own AI here. Nothing goes through anyone else.' }), steps,
         el('div', { class: 'grid' },
@@ -550,11 +600,13 @@
       done && tauri && !state.settings.autostartAsked ? (() => {
         const box = el('input', { type: 'checkbox', checked: true });
         wiz.autostartBox = box;
-        return el('label', { class: 'toggle' }, box, 'Open Teknik Core when I sign in to this computer (recommended, so your AI is always ready)');
+        return el('label', { class: 'toggle' }, box, inTeknik ? 'Start with my computer, so your AI is always ready' : 'Open Teknik Core when I sign in to this computer (recommended, so your AI is always ready)');
       })() : null,
       done ? el('div', { class: 'row' }, el('button', { class: 'btn primary', onclick: act(async () => {
-        if (wiz.autostartBox) { await tauri.invoke('set_autostart', { enabled: wiz.autostartBox.checked }).catch(() => {}); await api('POST', '/settings', { autostartAsked: true }); }
+        if (wiz.autostartBox) { await native('setAutostart', { enabled: wiz.autostartBox.checked }).catch(() => {}); await api('POST', '/settings', { autostartAsked: true }); }
         await api('POST', '/engine/start'); wiz.step = 4; page = 'home';
+        // In Teknik the last step of "Run Teknik Core on this computer" is chat on this Core, signed in.
+        if (inTeknik && tauri && state.mode === 'local') await openTeknik().catch(() => {});
       }) }, 'Start my AI')) : null];
   }
   function attachForm() {
@@ -577,6 +629,8 @@
     for (const b of nav.querySelectorAll('button')) b.setAttribute('aria-current', b.dataset.page === page ? 'page' : 'false');
     const content = inWizard ? wizard() : ({ home: pageHome, models: pageModels, memory: pageMemory, context: pageContext, connections: pageConnections, logs: pageLogs, health: pageHealth, settings: pageSettings }[page] || pageHome)();
     main.replaceChildren(...[content].flat().filter(Boolean));
+    // #extras: scroll once its card has loaded.
+    if (scrollTo && !inWizard) { const t = document.getElementById(scrollTo); if (t) { t.scrollIntoView(); scrollTo = null; } }
   }
   async function refresh() {
     try { [state, models] = await Promise.all([api('GET', '/state'), api('GET', '/models')]); if (page === 'logs') logs = (await api('GET', '/logs')).data; render(); }
@@ -602,13 +656,51 @@
 
   // The runtime needs a moment on first start (and longer while it sets up its database), so keep
   // asking instead of giving up; show the real error and a copy button if it truly failed.
+  // In Teknik, Teknik Core may be off (this window offers to turn it on; ?use= means the start page already did
+  // ask), or its pack may still be downloading (first time, or after an app update): show that, and start the
+  // 2-minute clock only once it is starting.
+  let enabling = false;
+  async function teknikStatus() {
+    if (!inTeknik) return null;
+    try { return await native('status'); } catch { return null; }
+  }
+  function offScreen(st) {
+    if (st && st.supported === false) {
+      return el('div', { class: 'center' }, el('h2', { text: 'Teknik Core cannot run on this computer' }),
+        el('p', { class: 'muted', text: 'There is no Teknik Core download for this kind of computer. Use a Teknik Core on another computer, or just chat with your own AI.' }));
+    }
+    return el('div', { class: 'center', 'data-core-here': 'off' }, el('h2', { text: 'Run Teknik Core on this computer' }),
+      el('p', { class: 'muted', text: 'Teknik downloads Teknik Core (about 60 MB), then only the models you pick. Your chats, Crew and tools are kept on this computer.' }),
+      el('button', { class: 'btn primary', onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; try { await native('enable'); } catch (e) { toast(String(e), true); b.disabled = false; } } }, 'Turn on'));
+  }
   async function waitForRuntime() {
-    const started = Date.now();
+    let started = Date.now();
     for (;;) {
-      try { const info = await tauri.invoke('runtime_info'); if (info && info.control) return info; }
+      try { const info = await native('runtimeInfo'); if (info && info.control) return info; }
       catch (e) {
         const msg = String((e && e.message) || e || '');
         if (msg.startsWith('fatal:')) { showStartError(msg.slice(6).trim()); return null; }
+      }
+      const st = await teknikStatus();
+      if (st && !st.on) {
+        // The start page's "Run Teknik Core on this computer" sends ?use=: that was the owner's yes.
+        if (params.get('use') && !enabling && st.supported !== false) { enabling = true; await native('enable').catch((e) => toast(String(e), true)); continue; }
+        $('#main').replaceChildren(offScreen(st));
+        await new Promise((r) => setTimeout(r, 1000));
+        started = Date.now();
+        continue;
+      }
+      if (st && st.phase === 'error') { showStartError(st.message || 'Teknik Core stopped.'); return null; }
+      if (st && st.phase === 'downloading') {
+        started = Date.now();
+        const p = st.progress || {};
+        $('#main').replaceChildren(el('div', { class: 'center', 'data-pack': 'downloading' },
+          el('p', { text: 'Downloading Teknik Core...' }),
+          p.total ? el('div', { class: 'meter' }, el('span', { style: `width:${pct(p.done, p.total)}%` })) : null,
+          p.total ? el('p', { class: 'muted small', text: `${fmtBytes(p.done || 0)} of ${fmtBytes(p.total)}` }) : null,
+          el('p', { class: 'muted small', text: 'Models come after this, and only the ones you pick.' })));
+        await new Promise((r) => setTimeout(r, 500));
+        continue;
       }
       const secs = Math.round((Date.now() - started) / 1000);
       if (secs >= 120) { showStartError('It is taking longer than 2 minutes to start.'); return null; }
@@ -620,7 +712,7 @@
 
   async function showStartError(reason) {
     let lines = [];
-    try { lines = await tauri.invoke('runtime_log'); } catch { /* older shell */ }
+    try { lines = await native('runtimeLog'); } catch { /* older shell */ }
     const details = [`Teknik Core ${(window.__TEKNIK_VERSION__ || '')}`.trim(), `Reason: ${reason}`, '', ...lines.slice(-60)].join('\n');
     const copy = el('button', { class: 'btn', type: 'button', text: 'Copy details' });
     copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(details); copy.textContent = 'Copied'; } catch { copy.textContent = 'Select the text below and copy it'; } });
@@ -639,7 +731,14 @@
     if (!C || !C.control) return; // waitForRuntime already showed why
     await refresh();
     if (state && state.mode) wiz.step = 4;
+    else if (state && inTeknik) {
+      // The start page already asked which way: go straight to it instead of asking again.
+      const use = params.get('use');
+      if (use === 'local') { try { await api('POST', '/setup/local'); await refresh(); await loadPlan(); wiz.step = 1; } catch (e) { toast(e.message, true); } }
+      else if (use === 'attach') { wiz.choice = 'attach'; wiz.only = 'attach'; }
+    }
     render(); events();
+    window.addEventListener('hashchange', () => { const s = sectionFromHash(); page = s.page; scrollTo = s.anchor; if (state) render(); });
     setInterval(() => { if (!document.hidden && page === 'home') refresh(); }, 4000);
   }
   boot();

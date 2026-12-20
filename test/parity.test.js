@@ -15,8 +15,8 @@ const admin = require('../node/engine/admin');
 const dashboard = require('../node/engine/dashboard');
 const picker = require('../node/engine/picker');
 const { createControl } = require('../packages/core-runtime/control');
-const UI = fs.readFileSync(path.join(ROOT, 'core-app', 'ui', 'ui.js'), 'utf8');
-const HTML = fs.readFileSync(path.join(ROOT, 'core-app', 'ui', 'index.html'), 'utf8');
+const UI = fs.readFileSync(path.join(ROOT, 'desktop', 'computer', 'ui.js'), 'utf8');
+const HTML = fs.readFileSync(path.join(ROOT, 'desktop', 'computer', 'index.html'), 'utf8');
 
 const sorted = (x) => [...new Set(x)].sort();
 const tuiActions = () => sorted(Object.values(dashboard.BINDINGS).flat().map((b) => b.action));

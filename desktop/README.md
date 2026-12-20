@@ -3,9 +3,13 @@
 One small native shell for **Windows, macOS, Linux and Android**. iPhone/iPad: see [IOS.md](IOS.md).
 
 ## How it works
-- The window opens a bundled start page (`connect/connect.html`). It asks once for your Teknik Core
-  address (no default: type yours, e.g. `https://core.example.com`), checks `/health` says `teknik-core`, remembers it, and then
-  loads **that core's own web app** in the window. Later launches open the saved core straight away.
+- The window opens a bundled start page (`connect/connect.html`) with three equal choices, none preselected:
+  **Just chat** (the bundled app with your own provider key or local model server), **Connect to a Teknik Core**
+  (no default: type yours, e.g. `https://core.example.com`; it checks `/health` says `teknik-core`, remembers it,
+  and loads **that core's own web app** in the window) and **Run Teknik Core on this computer** (hands over to
+  Rust at `__native/core-here?use=local|attach`; the "This computer" pages in `computer/` open in their own
+  window). Later launches go straight to the saved choice. The address check and choice texts are shared with the
+  Code view and the browser extension in `packages/connect/`.
 - Running the app from the core's own origin means the login cookie, `/api/files` images, streaming and the
   microphone all work exactly like in a browser, with no CORS problems and no app changes. The app updates
   when the core updates: no reinstall needed.

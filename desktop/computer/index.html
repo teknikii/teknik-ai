@@ -3,13 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:*">
   <title>Teknik Core</title>
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="ui.css">
 </head>
 <body>
   <header class="top">
-    <span class="logo-mark" aria-hidden="true"></span><strong>Teknik Core</strong>
+    <span class="logo-mark" aria-hidden="true"></span><strong id="brand">Teknik Core</strong>
     <span class="pill" id="pill" data-state="stopped"><span class="dot"></span><span id="pill-text">Starting</span></span>
     <nav id="nav" hidden>
       <button data-page="home" aria-current="page">Home</button>
