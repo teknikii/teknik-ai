@@ -31,6 +31,7 @@ const emit = (obj) => { try { process.stdout.write(`${JSON.stringify(obj)}\n`); 
 class App extends EventEmitter {
   constructor(opts = {}) {
     super();
+    this.o = opts;
     this.data = opts.data || DATA;
     this.res = opts.resources || RES;
     this.settings = createSettings(this.data);
@@ -40,6 +41,8 @@ class App extends EventEmitter {
       swapPort: opts.swapPort || this.settings.get().swapPort, binDir: opts.binDir, releases: opts.releases });
     this.proxy = createProxy({ engine: this.engine, settings: () => this.settings.get(), stats: this.stats });
     this.workspace = opts.workspace || path.join(os.homedir(), 'TeknikWork');
+    // GPU numbers that need a slow probe (Windows, macOS) are refreshed in the background.
+    this.gpuSampler = opts.gpuSampler || hardware.createLiveSampler(this.hw);
     this.core = null; this.node = null; this.coreUrl = null;
     this.engine.on('state', (st) => {
       this.pushStatus();
@@ -52,6 +55,7 @@ class App extends EventEmitter {
   log(m) { this.engine.log(m); }
 
   async init() {
+    this.gpuSampler.start();
     this.internalPort = await this.proxy.listenInternal();
     this.endpoint = await this.proxy.applyPublic().catch((e) => { this.log(`local AI endpoint not started: ${e.message}`); return null; });
     const s = this.settings.get();
@@ -214,7 +218,7 @@ class App extends EventEmitter {
   snapshot() {
     const s = this.settings.get();
     const roles = this.engine.roles();
-    const live = hardware.live(hardware.realSys, this.hw);
+    const live = hardware.merged(hardware.live(hardware.realSys, this.hw), this.gpuSampler.get());
     const ep = this.endpoint;
     const lanIp = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
     return {
@@ -298,6 +302,21 @@ class App extends EventEmitter {
     const s = this.settings.get();
     return { mode: s.mode, core: s.mode === 'attach' ? s.attach.core : this.coreUrl || null, name: s.attach.name, connected: s.mode === 'attach' ? !!(this.node && this.node.connected) : !!this.core, apiKey: s.mode === 'local' ? true : !!s.attach.apiKey };
   }
+  // Reach this Core from a phone away from home: Tailscale when it is on this computer (no server, no relay),
+  // or pair with a Teknik Core on a server. Same-network address when "Allow devices on my network" is on.
+  async remoteAccess() {
+    const remote = require(path.join(this.res, 'node', 'engine', 'remote.js'));
+    const s = this.settings.get();
+    const ts = await (this.o && this.o.tailscale ? this.o.tailscale() : remote.tailscaleStatus());
+    if (s.mode === 'attach') {
+      return { mode: 'attach', core: s.attach.core, url: s.attach.core, tailscale: ts, ready: !!s.attach.core,
+        steps: [`Your phone uses the Teknik Core this computer joined: open ${s.attach.core} in its browser and sign in.`] };
+    }
+    const lanIp = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
+    const p = remote.plan(ts, { port: s.core.port, lan: !!s.core.lan });
+    return { mode: s.mode || null, ...p, lanUrl: s.core.lan && lanIp ? `http://${lanIp.address}:${s.core.port}` : null,
+      server: 'Or run Teknik Core for servers (teknik.sh/docs/self-host) and pair this computer with it (Settings: join a Core): the server is always reachable and this computer lends it the GPU.' };
+  }
   coreSettings() {
     const s = this.settings.get(); const mask = (v) => (v ? `${String(v).slice(0, 6)}...${String(v).slice(-4)}` : null);
     return { name: s.attach.name, core: this.connection().core, modelsDir: this.engine.modelsDir, modelFolders: s.modelFolders || [], hfToken: mask(s.hfToken), coreApiKey: mask(s.attach.apiKey) };
@@ -311,6 +330,7 @@ class App extends EventEmitter {
   }
 
   async shutdown() {
+    this.gpuSampler.stop();
     if (this.node) this.node.stop();
     await this.engine.stop().catch(() => {});
     await this.stopLocalCore().catch(() => {});

@@ -15,10 +15,10 @@ const BINDINGS = {
   Home: [{ action: 'status', key: 'auto', label: 'status' }, { action: 'server.start', key: 's', label: 'start' }, { action: 'server.stop', key: 'x', label: 'stop' }, { action: 'server.restart', key: 'r', label: 'restart' }],
   Models: [{ action: 'models.list', key: 'auto', label: 'list' }, { action: 'models.role', key: 'enter', label: 'give a role' }, { action: 'models.add', key: 'a', label: 'add' },
     { action: 'models.search', key: '/', label: 'search Hugging Face' }, { action: 'models.delete', key: 'd', label: 'delete' }, { action: 'models.rescan', key: 'c', label: 'find on this computer' },
-    { action: 'models.folders', key: 'f', label: 'folders' }, { action: 'extras.set', key: 'v', label: 'voice and images' }],
+    { action: 'models.folders', key: 'f', label: 'folders' }, { action: 'extras.set', key: 'v', label: 'voice and images' }, { action: 'models.link', key: 'l', label: 'paste a link' }],
   Memory: [{ action: 'memory.list', key: 'auto', label: 'list' }, { action: 'memory.add', key: 'a', label: 'add' }, { action: 'memory.edit', key: 'e', label: 'edit' }, { action: 'memory.forget', key: 'd', label: 'forget' }],
   Context: [{ action: 'context.get', key: 'auto', label: 'list' }, { action: 'context.set', key: 'enter', label: 'change' }, { action: 'history.get', key: 'auto', label: 'history policy' }, { action: 'history.set', key: 'h', label: 'change history policy' }],
-  Connections: [{ action: 'connection.status', key: 'auto', label: 'status' }],
+  Connections: [{ action: 'connection.status', key: 'auto', label: 'status' }, { action: 'remote.status', key: 'auto', label: 'away from home' }],
   Logs: [{ action: 'logs.get', key: 'auto', label: 'logs' }],
   Health: [{ action: 'health.check', key: 'auto', label: 'checks' }],
   Settings: [{ action: 'settings.get', key: 'auto', label: 'settings' }, { action: 'settings.set', key: 'enter', label: 'change' }],
@@ -59,7 +59,7 @@ async function start({ term: givenTerm, initial } = {}) {
         list('Context').setItems(data.Context.models.map((m) => ({ label: m.id, value: m })));
         try { data.History = await act('history.get'); errors.History = null; } catch (e) { errors.History = e.message; }
       }
-      if (section === 'Connections') data.Connections = await act('connection.status');
+      if (section === 'Connections') { data.Connections = await act('connection.status'); data.Remote = await act('remote.status').catch((e) => ({ error: e.message })); }
       if (section === 'Logs') data.Logs = await admin.run('logs.get', { lines: 400 });
       if (section === 'Health') data.Health = await act('health.check');
       if (section === 'Settings') { data.Settings = await act('settings.get'); list('Settings').setItems(SETTINGS_FIELDS.map((f) => ({ label: f.label, value: f }))); }
@@ -95,7 +95,7 @@ async function start({ term: givenTerm, initial } = {}) {
     if (section === 'Models' && d) {
       out.push(`Main ${S.bold(d.roles.main || 'none')}   Coder ${S.bold(d.roles.coder || 'none')}   Quick ${S.bold(d.roles.fast || 'none')}${d.freeDisk != null ? `   ${gb(d.freeDisk)} free` : ''}`, '');
       out.push(...T.table([], [{ key: 'a', title: '  Model', width: 36 }, { key: 'b', title: 'Size', width: 9 }, { key: 'c', title: 'Roles', width: 14 }, { key: 'd', title: 'Fit' }], W, S).slice(0, 1));
-      out.push(...rowsOf('Models', W, H - out.length - 1, focused, (m) => `${T.padTo(m.name, 34)} ${T.padTo(gb(m.size), 9)} ${T.padTo(m.roles.map((r) => ROLE[r]).join(', ') || '-', 14)} ${m.present ? m.fitLabel || '' : S.bad('files missing')}`));
+      out.push(...rowsOf('Models', W, H - out.length - 1, focused, (m) => `${T.padTo(m.name, 34)} ${T.padTo(gb(m.size), 9)} ${T.padTo(m.roles.map((r) => ROLE[r]).join(', ') || '-', 14)} ${m.present ? (m.measured ? `uses ${gb(m.measured.bytes)} (measured)` : m.fitLabel || '') : S.bad('files missing')}`));
       if (!list('Models').items.length) out.push(S.muted('No models yet. Press a to add one.'));
     }
     if (section === 'Memory' && d) {
@@ -117,6 +117,13 @@ async function start({ term: givenTerm, initial } = {}) {
     }
     if (section === 'Connections' && d) {
       out.push(`Your Core   ${d.core || 'not linked (pair with: teknik-core pair <code>)'}`, `Status      ${d.connected ? S.good('connected') : d.connected === false ? S.warn(`not connected${d.lastError ? `: ${d.lastError}` : ''}`) : 'unknown'}`, `Name        ${d.name || '-'}`, `API key     ${d.apiKey ? 'saved' : 'none (Settings: needed for Memory and chat history)'}`);
+      const r = data.Remote;
+      if (r) {
+        const ts = r.tailscale || {};
+        out.push('', S.bold('Away from home'), r.error ? S.warn(`  ${r.error}`) : `  Tailscale   ${ts.running ? S.good(`connected as ${ts.dnsName || ts.ip}`) : ts.installed ? S.warn('installed, not connected') : 'not installed'}`);
+        if (r.url) out.push(`  Address     ${r.url}`);
+        for (const x of r.steps || []) out.push(...T.wrap(`- ${x}`, Math.max(20, W - 4)).map((l) => `  ${l}`));
+      }
     }
     if (section === 'Logs' && d) { const lines = d.lines.slice(-(H - out.length)); out.push(...lines.map((l) => S.muted(l))); if (!lines.length) out.push(S.muted('No log lines yet.')); }
     if (section === 'Health' && d) {
@@ -173,6 +180,7 @@ async function start({ term: givenTerm, initial } = {}) {
       if (k.name === 'c') { await run('Looking for models on this computer', async () => { const r = await act('models.rescan'); term.toast(r.adopted.length ? `Found: ${r.adopted.join(', ')}` : 'Nothing new found.', 'good'); }); return load('Models'); }
       if (k.name === 'f') return folders();
       if (k.name === 'v') return extrasScreen();
+      if (k.name === 'l') return linkScreen();
     }
     if (section === 'Memory') {
       if (k.name === 'a') { const t = await T.input(term, { title: 'Remember', message: 'Something Teknik should remember about you.' }); if (t && t.trim()) await run('Saving', () => act('memory.add', { text: t }), 'Remembered'); return load('Memory'); }
@@ -232,10 +240,11 @@ async function start({ term: givenTerm, initial } = {}) {
 
   async function extrasScreen() {
     let cur; try { cur = await term.work('Checking', () => admin.run('extras.get')); } catch (e) { term.toast(e.message, 'error'); return; }
-    const inst = cur.installed;
-    const picked = await T.multiselect(term, { title: 'Voice and Images', help: 'Installed ones are checked. Files already on this computer are used, not downloaded again.', items: [
-      { label: `Voice (Whisper + Kokoro)  ${inst.voice ? 'installed' : gb(cur.sizes.voice)}`, value: 'voice', checked: inst.voice },
-      { label: `Images  ${inst.images ? 'installed' : ''}`, value: 'images', checked: inst.images },
+    const inst = cur.installed; const av = cur.available || { voice: { ok: true }, images: { ok: true } };
+    const notes = [av.voice.reason, av.images.ok ? null : `Images: ${av.images.reason}`].filter(Boolean);
+    const picked = await T.multiselect(term, { title: 'Voice and Images', help: ['Installed ones are checked. Files already on this computer are used, not downloaded again.', ...notes].join('\n'), items: [
+      { label: `Voice (Whisper + Kokoro)  ${inst.voice ? 'installed' : av.voice.ok ? gb(cur.sizes.voice) : 'not available here'}`, value: 'voice', checked: inst.voice && av.voice.ok, disabled: !av.voice.ok },
+      { label: `Images  ${inst.images ? 'installed' : av.images.ok ? '' : 'not available here'}`, value: 'images', checked: inst.images && av.images.ok, disabled: !av.images.ok },
     ] });
     if (!picked) return;
     let imageModel = inst.imageModel || 'zimage';
@@ -247,6 +256,20 @@ async function start({ term: givenTerm, initial } = {}) {
     }
     const r = await act('extras.set', { voice: picked.includes('voice'), images: picked.includes('images'), imageModel }).catch((e) => { term.toast(e.message, 'error'); return null; });
     if (r) await watchJob(r.job.id, 'Voice and Images');
+  }
+
+  // Any Hugging Face link: check it (quants with fit from the GGUF header), pick a quant and a role, download.
+  async function linkScreen() {
+    const ref = await T.input(term, { title: 'Download from a link', message: 'Paste a Hugging Face link, owner/repo, or owner/repo:Q4_K_M', validate: (x) => (x.trim() ? null : 'Paste a link') });
+    if (!ref) return;
+    let d; try { d = await term.work('Reading the model', () => act('models.link', { ref: ref.trim() })); } catch (e) { term.toast(e.message, 'error', 6000); return; }
+    const quant = await T.select(term, { title: d.ref.repo, filter: false, initial: d.pick.quant, help: d.info ? `${d.info.arch}, ${d.info.blockCount} layers` : '', items: d.quants.map((q) => ({ label: `${T.padTo(q.quant, 10)} ${T.padTo(gb(q.size), 9)} ${q.plan.label}${q.recommended ? '  (recommended)' : ''}`, value: q.quant })) });
+    if (!quant) return;
+    const role = await T.select(term, { title: 'Use it as', overlay: true, width: 50, filter: false, items: [...['main', 'coder', 'fast'].map((r) => ({ label: ROLE[r], value: r })), { label: 'No role, just download it', value: 'none' }] });
+    if (!role) return;
+    const r = await act('models.link', { ref: ref.trim(), quant, role: role === 'none' ? undefined : role, download: true }).catch((e) => { term.toast(e.message, 'error', 6000); return null; });
+    if (r) await watchJob(r.job.id, `${d.ref.repo} ${quant}`);
+    return load('Models');
   }
 
   async function contextEdit(m) {

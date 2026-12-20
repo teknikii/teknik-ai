@@ -68,21 +68,63 @@ function plan({ voice, images, imageModel }, folders) {
 }
 const missingBytes = (choice, folders) => plan(choice, folders).filter((f) => !f.have).reduce((a, f) => a + f.size, 0);
 
-// GitHub release assets for the voice and image servers on this platform.
+// GitHub release assets for the voice and image servers on this platform (names as published by
+// ggml-org/whisper.cpp and leejet/stable-diffusion.cpp; checked against the release listings 2026-12-20).
+// null = no official build for this platform (availability() says why).
 function whisperAssetRe(platform = process.platform, arch = process.arch) {
-  if (platform === 'win32') return /^whisper-bin-x64\.zip$/;
-  if (platform === 'darwin') return null; // no macOS server build is published; voice runs on the Core instead
-  return arch === 'arm64' ? null : /^whisper-bin-ubuntu-x64\.tar\.gz$/;
+  if (platform === 'win32') return arch === 'arm64' ? /^whisper-bin-win-cpu-arm64\.zip$/ : /^whisper-bin-x64\.zip$/;
+  if (platform === 'darwin') return null; // only an xcframework is published, no server
+  if (platform === 'linux') return arch === 'arm64' ? /^whisper-bin-ubuntu-arm64\.tar\.gz$/ : /^whisper-bin-ubuntu-x64\.tar\.gz$/;
+  return null;
 }
+// The image server uses Vulkan on Windows and Linux for every GPU maker (NVIDIA too: the CUDA builds need a
+// separate 560 MB runtime), Metal on Apple Silicon, ROCm when that backend is chosen, and the CPU build otherwise.
 function sdAssetRe(platform = process.platform, arch = process.arch, backend = 'vulkan') {
-  if (platform === 'win32') return backend === 'cuda' ? /-bin-win-cuda12-x64\.zip$/ : /-bin-win-vulkan-x64\.zip$/;
-  if (platform === 'darwin') return arch === 'arm64' ? /-bin-Darwin-macOS-.*-arm64\.zip$/ : null;
-  return /Linux-Ubuntu-24\.04-x86_64-vulkan\.zip$/;
+  if (platform === 'win32') {
+    if (arch === 'arm64') return null;
+    if (backend === 'rocm') return /-bin-win-rocm-[\d.]+-x64\.zip$/;
+    if (backend === 'cpu') return /-bin-win-cpu-x64\.zip$/;
+    return /-bin-win-vulkan-x64\.zip$/;
+  }
+  if (platform === 'darwin') return arch === 'arm64' ? /-bin-Darwin-macOS-[\d.]+-arm64\.zip$/ : null;
+  if (platform === 'linux') {
+    if (arch === 'arm64') return null;
+    if (backend === 'rocm') return /-bin-Linux-Ubuntu-24\.04-x86_64-rocm-[\d.]+\.zip$/;
+    if (backend === 'cpu') return /-bin-Linux-Ubuntu-24\.04-x86_64\.zip$/;
+    return /Linux-Ubuntu-24\.04-x86_64-vulkan\.zip$/;
+  }
+  return null;
+}
+// Kokoro runs in Node on ONNX Runtime (onnxruntime-node ships builds for these).
+const TTS_PLATFORMS = ['win32-x64', 'win32-arm64', 'darwin-x64', 'darwin-arm64', 'linux-x64', 'linux-arm64'];
+
+// What this computer can run, with a reason for anything it cannot. Never throws.
+// opts: {systemWhisper: path of a whisper-server already installed (e.g. Homebrew), or null}
+// -> {whisper:{ok, source:'release'|'system'|null, reason}, images:{ok, reason}, tts:{ok, reason}, voice:{ok, reason}}
+function availability(platform = process.platform, arch = process.arch, backend = 'vulkan', opts = {}) {
+  const os = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[platform] || platform;
+  const cpu = arch === 'arm64' ? 'ARM' : 'x64';
+  const whisper = whisperAssetRe(platform, arch)
+    ? { ok: true, source: 'release', reason: null }
+    : opts.systemWhisper ? { ok: true, source: 'system', reason: null, path: opts.systemWhisper }
+      : { ok: false, source: null, reason: platform === 'darwin'
+        ? 'whisper.cpp publishes no macOS server build. Install it with Homebrew (brew install whisper-cpp) and Teknik Core uses it.'
+        : `whisper.cpp publishes no ${os} ${cpu} build.` };
+  const images = sdAssetRe(platform, arch, backend)
+    ? { ok: true, reason: null }
+    : { ok: false, reason: platform === 'darwin' ? 'stable-diffusion.cpp publishes builds for Apple Silicon Macs only, not Intel Macs.' : `stable-diffusion.cpp publishes no ${os} build for ${cpu} computers.` };
+  const tts = TTS_PLATFORMS.includes(`${platform}-${arch}`) ? { ok: true, reason: null } : { ok: false, reason: `Kokoro (ONNX Runtime) has no ${os} ${cpu} build.` };
+  const voice = whisper.ok || tts.ok ? { ok: true, reason: !whisper.ok ? `Spoken replies only: ${whisper.reason}` : !tts.ok ? `Speech to text only: ${tts.reason}` : null }
+    : { ok: false, reason: `${whisper.reason} ${tts.reason}` };
+  return { whisper, images, tts, voice };
 }
 
 // llama-swap entries for the extras (same shape the installer writes). paths: {sd, whisper, tts, node, models, threads}
 function swapEntries({ voice, images, imageModel }, p, files) {
   const q = (s) => JSON.stringify(String(s));
+  // Shared libraries next to the server: Linux needs LD_LIBRARY_PATH, macOS DYLD_LIBRARY_PATH; Windows finds DLLs beside the .exe.
+  const platform = p.platform || process.platform;
+  const libEnv = (bin) => (platform === 'win32' ? [] : ['    env:', `      - ${q(`${platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH'}=${path.dirname(bin)}`)}`]);
   const f = (dest) => files[dest] || path.join(p.models, dest);
   const lines = []; const gpu = []; const cpu = [];
   if (images && p.sd) {
@@ -93,13 +135,13 @@ function swapEntries({ voice, images, imageModel }, p, files) {
       const args = m === 'chroma'
         ? [`--diffusion-model ${q(need[0])}`, `--t5xxl ${q(need[1])}`, `--vae ${q(need[2])}`, '--cfg-scale 4.0 --steps 26 --sampling-method euler --vae-tiling --clip-on-cpu', p.chromaFlag || '']
         : [`--diffusion-model ${q(need[0])}`, `--llm ${q(need[1])}`, `--vae ${q(need[2])}`, '--cfg-scale 1.0 --steps 9 --sampling-method euler --vae-tiling'];
-      lines.push('  "image":', '    proxy: http://127.0.0.1:${PORT}', '    checkEndpoint: /v1/models', '    env:', `      - ${q(`LD_LIBRARY_PATH=${path.dirname(p.sd)}`)}`,
+      lines.push('  "image":', '    proxy: http://127.0.0.1:${PORT}', '    checkEndpoint: /v1/models', ...libEnv(p.sd),
         `    cmd: ${q([q(p.sd), '--listen-ip 127.0.0.1 --listen-port ${PORT}', ...args].filter(Boolean).join(' '))}`);
     }
   }
   if (voice && p.whisper && fs.existsSync(f(VOICE.files[0].dest))) {
     cpu.push('whisper');
-    lines.push('  "whisper":', '    proxy: http://127.0.0.1:${PORT}', '    env:', `      - ${q(`LD_LIBRARY_PATH=${path.dirname(p.whisper)}`)}`,
+    lines.push('  "whisper":', '    proxy: http://127.0.0.1:${PORT}', ...libEnv(p.whisper),
       `    cmd: ${q(`${q(p.whisper)} --host 127.0.0.1 --port \${PORT} -m ${q(f(VOICE.files[0].dest))} --inference-path /v1/audio/transcriptions -t ${p.threads || 4}`)}`);
   }
   if (voice && p.tts && p.node) {
@@ -109,4 +151,4 @@ function swapEntries({ voice, images, imageModel }, p, files) {
   return { yaml: lines.join('\n'), gpu, cpu };
 }
 
-module.exports = { VOICE, IMAGE_MODELS, locate, installed, plan, missingBytes, whisperAssetRe, sdAssetRe, swapEntries };
+module.exports = { VOICE, IMAGE_MODELS, locate, installed, plan, missingBytes, whisperAssetRe, sdAssetRe, availability, TTS_PLATFORMS, swapEntries };

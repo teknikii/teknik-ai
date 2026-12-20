@@ -129,3 +129,49 @@ test('edit tuning, swap a role, and the phone layout has no sideways scroll', { 
   await shot(phone.p, 'models-phone');
   assert.deepEqual([...errors, ...phone.errors], []);
 });
+
+test('paste a Hugging Face link: the linked quant is preselected with fit, a bad link explains itself, download as Quick', { skip }, async () => {
+  const { p, errors } = await open();
+  const card = p.locator('[data-action="models.link"]');
+  await card.getByPlaceholder(/huggingface\.co/).fill('https://evil.example/owner/repo');
+  await card.getByRole('button', { name: 'Check' }).click();
+  await card.getByText('only huggingface.co links are supported').waitFor();
+  await card.getByPlaceholder(/huggingface\.co/).fill('https://huggingface.co/ggml-org/Qwen3-0.6B-GGUF/blob/main/Qwen3-0.6B-Q4_0.gguf');
+  await card.getByRole('button', { name: 'Check' }).click();
+  await card.locator('.quant').first().waitFor();
+  assert.match(await card.innerText(), /ggml-org\/Qwen3-0\.6B-GGUF\s+qwen3, 28 layers/);
+  assert.equal(await card.locator('.quant input:checked').getAttribute('value'), 'Q4_0', 'the linked file is preselected');
+  assert.ok(await card.locator('.quant .badge', { hasText: 'Fits on your GPU' }).count() >= 1);
+  await shot(p, 'models-link');
+  await card.locator('select').selectOption('fast');
+  await card.getByRole('button', { name: 'Download' }).click();
+  const r = await (async () => { for (let i = 0; i < 100; i++) { const x = await roles(); if (x.fast && /q4-0/.test(x.fast)) return x; await new Promise((res) => setTimeout(res, 100)); } return roles(); })();
+  assert.match(r.fast, /qwen3-0\.6b-gguf-q4-0/);
+  assert.deepEqual(errors.filter((e) => !/status of 400/.test(e)), [], 'only the bad link answered 400');
+});
+
+test('M2 screens: Voice and Images says why a part is not available, Away from home shows Tailscale and the joined Core, GPU says not available instead of 0', { skip }, async () => {
+  const hw = app.engine.o.hw;
+  app.engine.o.hw = { ...hw, arch: 'arm64' }; // an ARM Linux computer: no image server build
+  app.o.tailscale = async () => ({ installed: true, running: true, state: 'Running', dnsName: 'desk.tail1.ts.net', ip: '100.64.0.1', serving: [{ url: 'https://desk.tail1.ts.net', target: `http://127.0.0.1:${app.settings.get().core.port}` }] });
+  try {
+    const { p, errors } = await open();
+    const extras = p.locator('.card', { hasText: 'Voice: talk and listen' });
+    await extras.getByText('Images: not available on this computer').waitFor();
+    assert.match(await extras.locator('[data-unavailable]').allInnerTexts().then((x) => x.join(' ')), /no Linux build for ARM computers/);
+    assert.equal(await extras.locator('input[type=checkbox]').nth(1).isDisabled(), true);
+    await p.locator('#nav button[data-page="connections"]').click();
+    const card = p.locator('[data-action="remote.status"]');
+    await card.getByText('Tailscale connected').waitFor();
+    // This app joined a server Core: the phone uses that Core; Tailscale on this computer is shown too.
+    assert.match(await card.innerText(), /desk\.tail1\.ts\.net/);
+    assert.match(await card.innerText(), /Your phone uses the Teknik Core this computer joined: open http:\/\/127\.0\.0\.1:9/);
+    await shot(p, 'connections-away');
+    await p.locator('#nav button[data-page="home"]').click();
+    const gpu = p.locator('[data-gpu]');
+    await gpu.waitFor();
+    assert.match(await gpu.innerText(), /use not available|in use|of /);
+    assert.doesNotMatch(await gpu.innerText(), /^0 MB/m);
+    assert.deepEqual(errors, []);
+  } finally { app.engine.o.hw = hw; delete app.o.tailscale; }
+});

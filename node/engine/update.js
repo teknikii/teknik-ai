@@ -174,6 +174,7 @@ const BACKENDS = {
 };
 async function releases(repo, n = 15) { return getJson(`${GH()}/${repo}/releases?per_page=${n}`); }
 async function findAsset(repo, re, { tagRe } = {}) {
+  if (!re) return null; // no build of it for this computer
   for (const r of await releases(repo)) {
     if (r.draft || (tagRe && !tagRe.test(r.tag_name))) continue;
     const a = (r.assets || []).find((x) => re.test(x.name));
@@ -211,14 +212,14 @@ const COMPONENTS = {
     dir: () => path.join(home(), 'whisper'),
     installed: () => fs.existsSync(path.join(home(), 'whisper', 'whisper-server')),
     current: () => tagFromUrlFile(path.join(home(), 'whisper', '.url')),
-    latest: async () => findAsset('ggml-org/whisper.cpp', /whisper-bin-ubuntu-x64\.tar\.gz$/),
+    latest: async () => findAsset('ggml-org/whisper.cpp', common.requireHf('extras').whisperAssetRe('linux', ARCH())),
     extract: 'tar-strip', marker: '.url', binary: 'whisper-server',
   },
   'stable-diffusion.cpp': {
     dir: () => path.join(home(), 'sd'),
     installed: () => !!common.findFile(path.join(home(), 'sd'), 'sd-server'),
     current: () => tagFromUrlFile(path.join(home(), 'sd', '.url')),
-    latest: async () => findAsset('leejet/stable-diffusion.cpp', /Linux-Ubuntu-24\.04-x86_64-vulkan\.zip$/),
+    latest: async () => findAsset('leejet/stable-diffusion.cpp', common.requireHf('extras').sdAssetRe('linux', ARCH(), backend())),
     extract: 'zip', marker: '.url', binary: 'sd-server',
   },
 };

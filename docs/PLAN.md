@@ -60,6 +60,7 @@ opposite: one repo, one API, one install, one set of apps that share history, me
 | 2026-12-18 | **The computer-side app is "Teknik Core"** (owner): an Ollama-like tray app that IS Core (brain: history, Crew, tools) plus the model engine (start/stop/restart, model catalog, GPU monitor, pairing). Server/Docker Core remains for always-on hosting; a desktop Core can also attach to a server Core as its GPU. |
 | 2026-12-18 | **Teknik Crew** (owner's name idea): the "Grokbot" is NOT a chat-platform bot; it lives in the Teknik app/desktop as a crew of persistent named AI agents (Luna Crew concepts: names, faces, memory, routines, hand-offs, approvals; but in Teknik style: original geometric faces from the logomark language, teal on dark, no Luna look). **Duet** = what the crew does proactively: daily briefs, watching email + calendar (Gmail + Google Calendar, any IMAP + CalDAV, Microsoft 365), drafting (never sending without OK), push notifications. |
 | 2026-12-18 | **Logo = the original Teknik logomark** (two interlocking hooks, from the old site's `teknik.svg`), used as a single-color SVG tinted with CSS (`brand/teknik-logo.svg`, `fill="currentColor"`). No white-circle version. App icons: teal mark on the dark Teknik background. Never invent a new mark. |
+| 2026-12-20 | **Teknik Core desktop M2 (Claude, owner said "make executive decisions"):** (1) Away from home without a server = **Tailscale detection, no relay** on Teknik's server; the app shows the tailnet address and the one `tailscale serve --bg <port>` command, never changes Tailscale itself; pairing with a server Core stays the other option. (2) **Kokoro stays on `teknik-tts.js` + kokoro-js** (ONNX Runtime for Node has Windows/macOS/Linux x64+ARM builds) in the app's bundled Node; npm 10.9.2 is fetched on first use and checked against a pinned sha512 (the bundle ships no npm). (3) Image server uses the **Vulkan build for NVIDIA too** (CUDA build needs a 560 MB runtime). (4) No whisper.cpp macOS build exists: macOS uses a Homebrew `whisper-server` if present, else voice is spoken replies only, with the reason shown. (5) Measured GPU memory per model corrects later estimates by at most half the estimate. (6) Code signing out (owner declined paid certificates). |
 
 ---
 
@@ -228,9 +229,9 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Push notifications: Web Push to the installed app (iPhone/Android/desktop) and native notifications in the desktop app.
 - **Done when:** a crew member sends a morning brief to the owner's phone, drafts replies to new mail for approval, and answers in a group chat with hand-offs.
 
-### Phase 12: Teknik Core desktop app [M1 BUILT 2026-12-19, see docs/core-app.md]
+### Phase 12: Teknik Core desktop app [M1 BUILT 2026-12-19, M2 BUILT 2026-12-20, see docs/core-app.md]
 - M1: tray app, embedded Core on PGlite (`TEKNIK_DB=pglite`), engine with catalog + fit + downloads, local endpoint, pairing (`/api/nodes/pair-codes`, `/api/nodes/pair`, migration 011), dashboard, `core-app.yml` (TeknikCore-* + latest-core.json).
-- M2: voice + image models in the engine, remote access without a server, any-GGUF downloads, measured VRAM per model, signing.
+- M2: BUILT 2026-12-20 (docs/core-app.md M2): voice + image servers per OS with reasons where there is no build, Kokoro via fetched+checked npm, any Hugging Face link (`models.link`), measured GPU memory per model (NVIDIA, Linux DRM fdinfo, Windows counters, macOS memory), GPU live stats on Windows/macOS, Away from home (Tailscale, `remote.status`). Not run on real GPUs or Windows/macOS yet. Signing out (owner declined).
 - **Done when:** a new user installs one app on Windows, macOS or Linux, picks a model, and chats, with no terminal.
 
 ### Phase 13: Teknik Core (headless) as a full installer + manager (owner 2026-12-19) [DONE: models + lifecycle live; real-PC run pending (Phase 0)]
