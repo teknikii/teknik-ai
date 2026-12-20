@@ -1,7 +1,7 @@
 'use strict';
-// Settings > Teknik Cloud in "your own AI" mode, in Chromium: device A creates an account and syncs a chat;
-// device B signs in with the same passphrase and gets it; a wrong passphrase is refused; the Cloud database
-// never holds the chat text. Real Cloud server (teknik_cloud_test). Skips if playwright-core or Chromium is missing.
+// Settings > Sync and backup in "your own AI" mode, in Chromium: no target is preselected; device A picks a Teknik
+// Cloud server, creates an account and syncs a chat; device B signs in with the same passphrase and gets it; a wrong
+// passphrase is refused; the Cloud database never holds the chat text; device D backs up to a WebDAV folder. Real Cloud server (teknik_cloud_test). Skips if playwright-core or Chromium is missing.
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
@@ -14,6 +14,7 @@ process.env.TEKNIK_DB = 'pglite'; process.env.TEKNIK_PGLITE_DIR = 'memory://'; p
 process.env.TEKNIK_FILES_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'teknik-files-cloudui-'));
 process.env.TEKNIK_SECRET_KEY = crypto.randomBytes(32).toString('base64');
 const { startCloud } = require('./cloud-helpers');
+const { startWebDav } = require('./webdav-mock');
 
 const PW = process.env.PLAYWRIGHT_CORE || '/tmp/claude-1001/-srv/3a895e85-f957-5a6e-a91d-0afd13916c91/scratchpad/appvendor/node_modules/playwright-core';
 const CHROME = process.env.CHROMIUM || '/usr/bin/chromium';
@@ -47,9 +48,18 @@ test('Teknik Cloud sync between two browsers', { skip: !have && 'playwright-core
     await page.click('#open-settings');
     await page.click('[role="tab"][data-tab="cloud"]');
   }
+  // Nothing is chosen for the user: three equal targets, none checked; then pick "A Teknik Cloud server".
+  async function pickCloud(page) {
+    await page.waitForSelector('[data-choices="target"]');
+    assert.equal(await page.$$eval('#settings-panels input[type=radio]:checked', (r) => r.length), 0, 'no target is preselected');
+    assert.deepEqual(await page.$$eval('[data-choices="target"] input', (r) => r.map((x) => x.value)), ['cloud', 'webdav', 'file']);
+    await page.check('#target-cloud');
+    await page.waitForSelector('#cl-submit');
+    assert.equal(await page.$$eval('[data-choices="cl-server"] input:checked', (r) => r.length), 0, 'no server is preselected');
+  }
   async function fillForm(page, { create, passphrase }) {
     if (!create) await page.click('.cl-tabs button:has-text("I have an account")');
-    await page.click('details summary:has-text("self-hosted")');
+    await page.check('#cl-server-other');
     await page.fill('#cl-url', cloud.url);
     await page.fill('#cl-user', 'browseruser');
     await page.fill('#cl-pass', 'a long password 1');
@@ -68,7 +78,11 @@ test('Teknik Cloud sync between two browsers', { skip: !have && 'playwright-core
       await store.addMemory('Prefers dark mode');
     }, MARK);
     await openCloud(A);
-    await A.waitForSelector('#cl-submit');
+    await pickCloud(A);
+    // Without a server chosen, nothing is sent.
+    await A.click('#cl-submit');
+    await A.waitForSelector('.cl-err:not([hidden])');
+    assert.match(await A.textContent('.cl-err'), /Choose a Teknik Cloud server/);
     const tabText = await A.textContent('.panel');
     assert.match(tabText, /cannot be recovered/);
     assert.match(tabText, /100 MB/);
@@ -87,6 +101,7 @@ test('Teknik Cloud sync between two browsers', { skip: !have && 'playwright-core
   await t.test('device C: the wrong passphrase is refused', async () => {
     const Cp = await device('C');
     await openCloud(Cp);
+    await pickCloud(Cp);
     await fillForm(Cp, { create: false, passphrase: 'not the phrase' });
     await Cp.waitForSelector('.cl-err:not([hidden])', { timeout: 20000 });
     assert.match(await Cp.textContent('.cl-err'), /does not match/);
@@ -96,6 +111,7 @@ test('Teknik Cloud sync between two browsers', { skip: !have && 'playwright-core
   await t.test('device B: sign in with the same passphrase and get the chat and memory', async () => {
     const B = await device('B');
     await openCloud(B);
+    await pickCloud(B);
     await fillForm(B, { create: false, passphrase: 'shared phrase 123' });
     await B.waitForSelector('#cl-sync-now', { timeout: 20000 });
     await B.waitForFunction(async () => {
@@ -146,7 +162,7 @@ test('Teknik Cloud sync between two browsers', { skip: !have && 'playwright-core
     await page.click('#open-settings');
     assert.equal(await page.isVisible('[role="tab"][data-tab="cloud"]'), false, 'the sync tab is for own-AI mode');
     await page.click('[role="tab"][data-tab="backups"]');
-    await page.waitForSelector('#cl-submit');
+    await pickCloud(page);
     // The same Cloud account as the browsers above (one account can hold browser sync and Core backups).
     await fillForm(page, { create: false, passphrase: 'shared phrase 123' });
     await page.waitForSelector('#bk-now', { timeout: 20000 });
@@ -163,6 +179,35 @@ test('Teknik Cloud sync between two browsers', { skip: !have && 'playwright-core
     assert.ok(!/\bnull\b|undefined/.test(await page.textContent('.panel')));
     const blobs = (await cloud.pool.query("SELECT COUNT(*)::int AS n FROM backups WHERE kind = 'core'")).rows[0].n;
     assert.equal(blobs, 1);
+  });
+
+  await t.test('device D: back up this browser to a WebDAV folder, then restore', async () => {
+    const dav = await startWebDav();
+    try {
+      const D = await device('D');
+      await D.evaluate(async () => {
+        const { store } = await import('/js/local/store.js');
+        const now = new Date().toISOString();
+        await store.putConversation({ id: '21111111-2222-4333-8444-555555555555', title: 'WebDAV chat', model: 'pD::m', source: 'local', mode: 'chat', tools: [], project_id: null, created_at: now, updated_at: now });
+      });
+      await openCloud(D);
+      await D.waitForSelector('[data-choices="target"]');
+      await D.check('#target-webdav');
+      assert.match(await D.textContent('#dav-form'), /CORS/);
+      await D.fill('#dav-url', dav.folder); await D.fill('#dav-user', dav.user); await D.fill('#dav-pass', dav.pass); await D.fill('#dav-phrase', 'folder phrase 1');
+      await D.click('#dav-submit');
+      await D.waitForSelector('#dav-now', { timeout: 20000 });
+      await D.click('#dav-now');
+      await D.waitForFunction(() => /Backed up just now/.test(document.querySelector('#dav-status').textContent), null, { timeout: 15000 });
+      await D.waitForSelector('#dav-list .cl-row button:has-text("Restore")');
+      const stored = [...dav.files.entries()].filter(([k]) => k.endsWith('.tkc'));
+      assert.equal(stored.length, 1); assert.ok(!stored[0][1].includes('WebDAV chat'), 'only ciphertext in the folder');
+      assert.equal(await D.evaluate(() => JSON.parse(localStorage.getItem('teknik.webdav.v1')).passphrase), undefined, 'the passphrase is not stored');
+      await D.evaluate(async () => { const { store } = await import('/js/local/store.js'); await store.deleteConversation('21111111-2222-4333-8444-555555555555'); });
+      await D.click('#dav-list .cl-row button:has-text("Restore")');
+      await D.waitForSelector('.toast:has-text("Restored 1 chats")');
+      assert.equal(await D.evaluate(async () => { const { store } = await import('/js/local/store.js'); return (await store.listConversations()).length; }), 1);
+    } finally { await dav.stop(); }
   });
 
   assert.deepEqual(errors, []);

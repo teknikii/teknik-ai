@@ -214,10 +214,15 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
     await page.waitForFunction(() => document.querySelectorAll('.conv-item').length === 2);
   });
 
-  await t.test('export, wipe, import', async () => {
+  await t.test('Sync and backup: nothing preselected; file backup (plain and encrypted), wipe, restore', async () => {
     await page.click('#open-settings');
-    await page.click('[role="tab"][data-tab="data"]');
-    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#settings-panels button:has-text("Export all chats")')]);
+    await page.click('[role="tab"][data-tab="cloud"]');
+    await page.waitForSelector('[data-choices="target"]');
+    assert.equal(await page.$$eval('[data-choices="target"] input[type=radio]', (r) => r.length), 3, 'three equal choices');
+    assert.equal(await page.$$eval('#settings-panels input[type=radio]:checked', (r) => r.length), 0, 'no target is preselected');
+    await page.check('#target-file');
+    await page.uncheck('#file-encrypt');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#file-download')]);
     const file = await dl.path();
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(data.format, 'teknik-local-export');
@@ -225,12 +230,25 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
     assert.equal(n, 2);
     assert.ok(data.memories.length >= 2);
     assert.ok(!JSON.stringify(data).includes('sk-ant-test'), 'keys are never exported');
+    await page.check('#file-encrypt');
+    await page.fill('#file-phrase', 'file passphrase 1'); await page.fill('#file-phrase2', 'file passphrase 1');
+    const [dl2] = await Promise.all([page.waitForEvent('download'), page.click('#file-download')]);
+    const encFile = await dl2.path();
+    const encBytes = fs.readFileSync(encFile);
+    assert.equal(encBytes.subarray(0, 4).toString(), 'TKP1');
+    assert.ok(!encBytes.includes(data.conversations[0].title), 'the encrypted file holds no plain text');
     await page.evaluate(async () => { const { store } = await import('/js/local/store.js'); await store.clearAll(); });
     await page.reload(); await page.waitForSelector('#shell:not([hidden])');
     await page.waitForSelector('.conv-empty');
-    await page.click('#open-settings'); await page.click('[role="tab"][data-tab="data"]');
-    await page.setInputFiles('#settings-panels input[type=file]', file);
-    await page.waitForSelector('.toast:has-text("Imported")');
+    await page.click('#open-settings'); await page.click('[role="tab"][data-tab="cloud"]');
+    await page.check('#target-file');
+    // An encrypted file without its passphrase is refused; with it, it restores.
+    await page.setInputFiles('#bk-file-input', encFile);
+    await page.waitForSelector('#file-card .cl-err:not([hidden])');
+    assert.match(await page.textContent('#file-card .cl-err'), /encrypted/);
+    await page.fill('#file-restore-phrase', 'file passphrase 1');
+    await page.setInputFiles('#bk-file-input', encFile);
+    await page.waitForSelector('.toast:has-text("Restored")');
     await page.click('#settings [data-close]');
     await page.waitForFunction((k) => document.querySelectorAll('.conv-item').length === k, n);
   });
