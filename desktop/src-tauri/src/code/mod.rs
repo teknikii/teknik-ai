@@ -5,6 +5,7 @@
 //! they had in editor/src-tauri, so the web side (`adapter-tauri.js`) is unchanged. Only `code-*` windows may call
 //! them (capabilities/code.json and the app manifest in build.rs). The main window, which may show a remote Teknik
 //! Core page, gets none of them.
+pub mod credentials;
 pub mod fs;
 pub mod git;
 pub mod lsp;
@@ -142,6 +143,18 @@ pub fn pick_and_open<R: Runtime>(app: &AppHandle<R>, start: Option<PathBuf>) {
             open_window(&handle, &path);
         }
     });
+}
+
+/// The Code view's own "Open folder" and its welcome list: the folder opens in its own window (one window per
+/// folder), so every window's label keeps matching its folder. `pick`: show the picker, starting in `folder`.
+/// Granted to `code-*` windows only (capabilities/code.json).
+#[tauri::command]
+pub fn code_open_folder(app: AppHandle, folder: Option<String>, pick: bool) {
+    if pick {
+        pick_and_open(&app, folder.map(PathBuf::from));
+    } else if let Some(f) = folder.filter(|f| !f.trim().is_empty()) {
+        open_window(&app, Path::new(&f));
+    }
 }
 
 /// `--code <dir>` or `--code=<dir>` from the command line, resolved against `cwd` when relative.

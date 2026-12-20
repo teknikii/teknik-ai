@@ -1,0 +1,527 @@
+'use strict';
+// teknik chat: an interactive chat in the terminal with streaming answers, model pick, Hands-on mode, attachments,
+// quick prompts, and approvals answered inline. Also the shared conversation helpers that ask, chats, open and
+// approvals use (exported as properties of this module; the router only reads the command).
+const fs = require('fs');
+const path = require('path');
+const readline = require('readline');
+const { forProfile, CoreError } = require('../core');
+const { CliError, EXIT, usage, needsCore } = require('../errors');
+const { openUrl } = require('../open');
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_TEXT_FILE = 200 * 1024;
+const MAX_UPLOAD = 25 * 1024 * 1024;
+const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp' };
+const DECISION_WORDS = { once: 'once', allow: 'once', yes: 'once', y: 'once', o: 'once', always: 'always', a: 'always', refuse: 'refuse', deny: 'refuse', no: 'refuse', n: 'refuse', r: 'refuse', d: 'refuse' };
+
+/* ---------------- shared helpers ---------------- */
+
+// The Core client for this run. Own-AI profiles get exit 4 naming the feature (local mode arrives with WP-T4).
+function coreFor(ctx, feature) {
+  const p = ctx.config.require(ctx.flags.profile);
+  if (p.kind !== 'core') throw needsCore(feature);
+  return { core: forProfile(p), profile: p };
+}
+
+function partsText(c) {
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c)) return c.map((p) => (p && p.type === 'text' ? p.text : p && p.type === 'image_url' ? '[image]' : '')).filter(Boolean).join('\n');
+  return c === null || c === undefined ? '' : String(c);
+}
+
+const modeName = (m) => (m === 'cowork' ? 'Hands-on' : 'Chat');
+const sourceName = (s) => ({ cli: 'Terminal', editor: 'Code' }[s] || '');
+
+// A conversation id, or a unique start of one (at least 4 characters) among the newest 200.
+async function resolveConversation(core, ref) {
+  const r = String(ref || '').trim().toLowerCase();
+  if (!r) throw usage('Which conversation? Pass its id (see `teknik chats`).');
+  if (UUID.test(r)) return r;
+  if (!/^[0-9a-f-]{4,36}$/.test(r)) throw usage(`"${ref}" is not a conversation id. \`teknik chats\` lists them.`);
+  const list = (await core.get('/api/conversations?limit=200')).data || [];
+  const hits = list.filter((c) => String(c.id).startsWith(r));
+  if (hits.length === 1) return hits[0].id;
+  if (hits.length > 1) throw usage(`"${ref}" matches ${hits.length} conversations. Type more of the id.`);
+  throw new CliError(`No conversation starts with "${ref}". \`teknik chats\` lists them.`, { type: 'not_found' });
+}
+
+async function latestConversation(core) {
+  const list = (await core.get('/api/conversations?limit=1')).data || [];
+  if (!list.length) throw new CliError('There are no conversations yet.', { type: 'not_found' });
+  return list[0].id;
+}
+
+// Attachments: images are uploaded to the Core (/api/files) and sent as image parts; text files go in as text.
+async function filePart(core, file, { cwd = process.cwd(), signal } = {}) {
+  const abs = path.resolve(cwd, file);
+  let st;
+  try { st = fs.statSync(abs); } catch { throw usage(`There is no file ${file}.`); }
+  if (!st.isFile()) throw usage(`${file} is not a file.`);
+  const ext = path.extname(abs).toLowerCase();
+  const name = path.basename(abs);
+  if (IMAGE_TYPES[ext]) {
+    if (st.size > MAX_UPLOAD) throw usage(`${file} is over 25 MB.`);
+    const r = await core.fetch(`${core.base}/api/files?name=${encodeURIComponent(name)}`, {
+      method: 'POST', headers: core.headers({ 'content-type': IMAGE_TYPES[ext] }), body: fs.readFileSync(abs), signal,
+    });
+    const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch { /* not json */ }
+    if (!r.ok) throw new CoreError(`Could not upload ${name}: ${(j && j.error && j.error.message) || r.status}`, { status: r.status, type: j && j.error && j.error.type });
+    return { type: 'image_url', image_url: { url: j.url || `/api/files/${j.id}` } };
+  }
+  const buf = fs.readFileSync(abs);
+  if (buf.subarray(0, 8000).includes(0)) throw usage(`${file} is not a text file or an image (png, jpg, gif, webp, bmp).`);
+  let body = buf.toString('utf8');
+  let note = '';
+  if (buf.length > MAX_TEXT_FILE) { body = buf.subarray(0, MAX_TEXT_FILE).toString('utf8'); note = `\n[cut at ${MAX_TEXT_FILE / 1024} KB of ${Math.round(buf.length / 1024)} KB]`; }
+  return { type: 'text', text: `File ${name}:\n\`\`\`${ext.slice(1)}\n${body.replace(/\n$/, '')}\n\`\`\`${note}` };
+}
+
+// A web page through the Core's fetch_url tool, as a text part.
+async function urlPart(core, url, { signal } = {}) {
+  if (!/^https?:\/\//i.test(url)) throw usage(`--url takes a web address starting with http:// or https://, not ${url}`);
+  const r = await core.post('/api/tools/fetch_url/run', { args: { url } }, { signal, timeoutMs: 120000 });
+  if (!r.ok) throw new CliError(`Could not read ${url}: ${String(r.result).slice(0, 300)}`, { type: 'fetch_failed' });
+  return { type: 'text', text: `Web page ${url}:\n${r.result}` };
+}
+
+// Message content from text plus extra parts: a plain string when it is only text.
+function buildContent(text, parts = []) {
+  const t = String(text || '').trim();
+  if (!parts.length) return t;
+  if (parts.every((p) => p.type === 'text')) return [t, ...parts.map((p) => p.text)].filter(Boolean).join('\n\n');
+  return [...(t ? [{ type: 'text', text: t }] : []), ...parts];
+}
+
+// Answers a waiting Hands-on call. Uses the approvals inbox; an older Core without it gets the per-chat route.
+async function decideCall(core, convId, callId, decision) {
+  try {
+    return await core.post(`/api/approvals/${encodeURIComponent(`conv:${convId}:${callId}`)}/decide`, { decision });
+  } catch (e) {
+    if (!(e instanceof CoreError) || e.status !== 404 || !/^no route/.test(e.message)) throw e;
+    if (decision === 'always') throw new CliError('This Core is too old for "always" from the terminal. Allow it once, or turn on auto-approve in Settings.', { type: 'always_not_available' });
+    await core.post(`/api/conversations/${convId}/approvals`, { call_id: callId, approve: decision === 'once' });
+    return { decision, status: decision === 'once' ? 'allowed' : 'refused' };
+  }
+}
+
+function approvalWord(v) {
+  if (v === undefined || v === null || v === '' || v === 'ask') return 'ask';
+  const d = DECISION_WORDS[String(v).toLowerCase()];
+  if (!d) throw usage('--approve is ask, once, always or refuse.');
+  return d;
+}
+
+/**
+ * Streams one turn. Text goes to `out` as it arrives (human mode), thinking and tool cards to `err`.
+ * approve: 'ask' | 'once' | 'always' | 'refuse'; ask(call) -> decision is used for 'ask' (no ask -> refuse + note).
+ * Returns {conversation_id, message_id, model, content, reasoning, tool_events, approvals, usage, partial, error}.
+ */
+async function streamTurn({ core, convId, content, model, ctx, approve = 'ask', ask, signal, thinking, quiet = false }) {
+  const paint = ctx.paint; const render = ctx.render;
+  const out = (s) => { if (!quiet) ctx.write(s); };
+  const err = (s) => { if (!quiet && !ctx.json) ctx.stderr.write(s); };
+  const res = { conversation_id: convId, message_id: null, model: null, content: '', reasoning: '', tool_events: [], approvals: [], usage: null, partial: false, error: null };
+  const calls = new Map();
+  let atLineStart = true; let inThinking = false;
+  const endText = () => { if (!atLineStart) { out('\n'); atLineStart = true; } };
+  const endThinking = () => { if (inThinking) { err('\n'); inThinking = false; } };
+  const body = { content, stream: true };
+  if (model) body.model = model;
+  try {
+    for await (const { event, data } of core.sse('POST', `/api/conversations/${convId}/messages`, body, { signal })) {
+      if (event === 'start') { res.model = data.model || null; continue; }
+      if (event === 'reasoning') {
+        res.reasoning += data.text || '';
+        if (thinking) { if (!inThinking) { endText(); err(paint.dim('thinking: ')); inThinking = true; } err(paint.dim(data.text || '')); }
+        continue;
+      }
+      if (event === 'delta') { endThinking(); res.content += data.text || ''; out(data.text || ''); if (data.text) atLineStart = /\n$/.test(data.text); continue; }
+      if (event === 'tool_call') {
+        endThinking(); endText();
+        calls.set(data.call_id, data);
+        err(`${render.toolCard({ name: data.name, arguments: data.arguments }, null, paint)}\n`);
+        continue;
+      }
+      if (event === 'approval_required') {
+        let decision = approve;
+        if (decision === 'ask') {
+          if (ask) decision = await ask(data, signal);
+          else { decision = 'refuse'; if (!ctx.json) ctx.note(paint.yellow(`Refused ${data.name}: there is no terminal to ask in. Pass --approve once (or always) to allow it.`)); }
+        }
+        let d;
+        try { d = await decideCall(core, convId, data.call_id, decision); } catch (e) {
+          // Gone meanwhile: the turn was stopped, it timed out, or someone decided it elsewhere (the app, the inbox).
+          if (!(e instanceof CoreError) || e.status !== 404) throw e;
+          res.approvals.push({ call_id: data.call_id, name: data.name, decision, status: 'gone' });
+          if (!(signal && signal.aborted)) err(`  ${paint.dim('already decided elsewhere or no longer waiting')}\n`);
+          continue;
+        }
+        res.approvals.push({ call_id: data.call_id, name: data.name, decision, status: d.status || null });
+        err(`  ${decision === 'refuse' ? paint.red('refused') : paint.green(decision === 'always' ? 'allowed (always)' : 'allowed once')}\n`);
+        continue;
+      }
+      if (event === 'tool_result') {
+        const call = calls.get(data.call_id) || { name: data.name };
+        res.tool_events.push({ call_id: data.call_id, name: data.name, arguments: call.arguments, ok: data.ok, result: data.result, ...(data.file ? { file: data.file } : {}) });
+        const mark = data.ok === false ? paint.red('failed') : paint.green('done');
+        const body2 = render.short(data.result || '', 400).split('\n').map((l) => `    ${l}`).join('\n');
+        err(`  ${mark}${body2.trim() ? `\n${body2}` : ''}\n`);
+        continue;
+      }
+      if (event === 'done') { if (data) { res.message_id = data.message_id || null; res.model = data.model || res.model; res.usage = data.usage || null; res.partial = !!data.partial; } continue; }
+      if (event === 'error') { res.error = (data && data.message) || 'the model stopped with an error'; res.partial = true; if (data && data.message_id) res.message_id = data.message_id; }
+    }
+  } catch (e) {
+    if (signal && signal.aborted) { res.partial = true; res.error = 'stopped'; } else throw e;
+  }
+  endThinking(); endText();
+  return res;
+}
+
+// Shows a conversation's messages (Core shape) as text.
+function renderConversation(conv, paint, render, { last } = {}) {
+  const results = {};
+  for (const m of conv.messages || []) if (m.role === 'tool') results[m.tool_call_id] = { ok: m.ok, content: partsText(m.content) };
+  let msgs = (conv.messages || []).filter((m) => m.role !== 'tool' && !(m.role === 'assistant' && !partsText(m.content) && !(m.tool_calls || []).length));
+  if (last) msgs = msgs.slice(-last);
+  return msgs.map((m) => render.message({ role: m.role, content: partsText(m.content), thinking: m.reasoning, tool_calls: m.tool_calls }, paint, results)).join('\n\n');
+}
+
+/* ---------------- desktop app ---------------- */
+
+const isElf = (f) => { try { const fd = fs.openSync(f, 'r'); const b = Buffer.alloc(4); fs.readSync(fd, b, 0, 4, 0); fs.closeSync(fd); return b.toString('latin1') === '\x7fELF'; } catch { return false; } };
+
+// The installed desktop app, or null. TEKNIK_DESKTOP_BIN wins. On Linux /usr/bin/teknik may be this command's own
+// wrapper, so only a real program (ELF) counts there.
+function findDesktop(env = process.env, platform = process.platform) {
+  if (env.TEKNIK_DESKTOP_BIN) return fs.existsSync(env.TEKNIK_DESKTOP_BIN) ? env.TEKNIK_DESKTOP_BIN : null;
+  const home = env.HOME || env.USERPROFILE || require('os').homedir();
+  let list = [];
+  if (platform === 'darwin') {
+    for (const root of ['/Applications', path.join(home, 'Applications')]) list.push(path.join(root, 'Teknik.app', 'Contents', 'MacOS', 'Teknik'), path.join(root, 'Teknik.app', 'Contents', 'MacOS', 'teknik'));
+    return list.find((f) => fs.existsSync(f)) || null;
+  }
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+    list = [path.join(local, 'Teknik', 'teknik.exe'), path.join(local, 'Programs', 'Teknik', 'teknik.exe'), path.join(env.ProgramFiles || 'C:\\Program Files', 'Teknik', 'teknik.exe')];
+    return list.find((f) => fs.existsSync(f)) || null;
+  }
+  list = ['/usr/bin/teknik', '/opt/Teknik/teknik', '/opt/teknik/teknik'].filter(isElf);
+  for (const dir of [path.join(home, 'Applications'), path.join(home, '.local', 'bin')]) {
+    try { for (const n of fs.readdirSync(dir)) if (/^teknik.*\.appimage$/i.test(n)) list.push(path.join(dir, n)); } catch { /* no folder */ }
+  }
+  return list.find((f) => fs.existsSync(f)) || null;
+}
+
+function launchDesktop(bin, args, { spawnFn = require('child_process').spawn } = {}) {
+  try {
+    const child = spawnFn(bin, args, { stdio: 'ignore', detached: true });
+    child.on('error', () => {});
+    child.unref();
+    return true;
+  } catch { return false; }
+}
+
+// Opens a conversation in the desktop app or the browser. how: 'auto' | 'desktop' | 'browser' | 'print'.
+function openConversation(ctx, profile, id, how = 'auto') {
+  const url = `${profile.core}/c/${id}`;
+  if (how === 'print') return { id, url, opened: null };
+  if (how !== 'browser') {
+    const bin = findDesktop(ctx.env);
+    if (bin && launchDesktop(bin, ['--open', id])) return { id, url, opened: 'desktop', app: bin };
+    if (how === 'desktop') throw new CliError('The Teknik desktop app is not installed here (or set TEKNIK_DESKTOP_BIN to it). Use --browser to open the chat in your browser.', { type: 'no_desktop' });
+  }
+  if (openUrl(url)) return { id, url, opened: 'browser' };
+  throw new CliError(`Could not open a browser. The chat is at ${url}`, { type: 'no_browser' });
+}
+
+/* ---------------- the REPL ---------------- */
+
+// Lines from stdin: a readline with editing and history on a terminal, plain lines from a pipe.
+class Lines {
+  constructor(input, output, { tty, onInterrupt }) {
+    this.rl = readline.createInterface({ input, output: tty ? output : undefined, terminal: !!tty, historySize: 200 });
+    this.output = output; this.tty = tty;
+    this.queue = []; this.waiting = null; this.closed = false;
+    this.rl.on('line', (l) => { if (this.waiting) { const w = this.waiting; this.waiting = null; w(l); } else this.queue.push(l); });
+    this.rl.on('close', () => { this.closed = true; if (this.waiting) { const w = this.waiting; this.waiting = null; w(null); } });
+    if (tty) this.rl.on('SIGINT', () => onInterrupt && onInterrupt());
+  }
+
+  // Next line, or null at the end of input. prompt goes to stderr only when there is someone to read it.
+  next(prompt = '', show = true) {
+    if (this.queue.length) return Promise.resolve(this.queue.shift());
+    if (this.closed) return Promise.resolve(null);
+    if (show && prompt) { if (this.tty) { this.rl.setPrompt(prompt); this.rl.prompt(); } else this.output.write(prompt); }
+    return new Promise((resolve) => { this.waiting = resolve; });
+  }
+
+  close() { this.rl.close(); }
+}
+
+const HELP = `Type a message and press Enter. End a line with \\ to keep typing on the next line.
+  /model [id]       show or change the model (no id: pick from a list)
+  /models           list the models
+  /mode [chat|hands-on]  show or switch Chat / Hands-on mode
+  /attach <file>    attach an image or text file to the next message (/detach clears)
+  /prompts          list quick prompts from plugins; /prompt <name> [more text] sends one
+  /title <text>     rename this conversation
+  /new              start a new conversation
+  /history [n]      show the last n messages (default 10)
+  /approvals        what is waiting for your OK
+  /open [browser]   open this conversation in the desktop app or the browser
+  /thinking on|off  show or hide the model's thinking
+  /id               print the conversation id
+  /exit             leave (Ctrl+D also works)`;
+
+async function modelList(core) {
+  const st = await core.get('/api/status');
+  return { models: (st.models || []).filter((m) => m.available !== false && !m.deprecated), def: st.default_model || null };
+}
+
+const chat = {
+  name: 'chat',
+  summary: 'Chat with Teknik in the terminal (streaming, models, Hands-on, attachments, approvals)',
+  usage: 'teknik chat [--model id] [--hands-on] [--continue id | --last] [--project id] [-f file]...',
+  help: `Answers stream as they come. Tool calls show as cards; Hands-on actions ask for your OK right in the chat
+(o = allow once, a = always allow, r = refuse). Type /help inside for the commands.
+
+Without a terminal, each line on stdin is one message and --approve decides approvals (otherwise they are
+refused). With --json the replies come back as one JSON value at the end.`,
+  flags: {
+    model: { type: 'string', short: 'm', value: 'id', desc: 'model for this chat (see /models)' },
+    'hands-on': { type: 'boolean', desc: 'Hands-on mode: Teknik can work on your computer, with your OK' },
+    continue: { type: 'string', short: 'c', value: 'id', desc: 'continue a conversation (id or the start of one)' },
+    last: { type: 'boolean', desc: 'continue the most recent conversation' },
+    project: { type: 'string', value: 'id', desc: 'start the chat in a project' },
+    title: { type: 'string', value: 'text', desc: 'title for a new conversation' },
+    file: { type: 'string', short: 'f', value: 'path', multiple: true, desc: 'attach to the first message (repeatable)' },
+    approve: { type: 'string', value: 'ask|once|always|refuse', desc: 'how to answer approvals (default: ask, or refuse without a terminal)' },
+    thinking: { type: 'boolean', desc: 'show the model\'s thinking (default on a terminal)' },
+    history: { type: 'string', value: 'n', desc: 'messages to show when continuing (default 6, 0 for none)' },
+  },
+  features: ['chat.stream', 'chat.hands-on', 'chat.render', 'chat.attachments', 'prompts.quick', 'approvals.thread'],
+  complete(ctx, words) { return words[words.length - 1] === '--approve' ? ['ask', 'once', 'always', 'refuse'] : []; },
+  async run(ctx) {
+    const { flags, paint, render } = ctx;
+    const { core, profile } = coreFor(ctx, 'Chat');
+    if (flags.continue && flags.last) throw usage('Use --continue <id> or --last, not both.');
+    let approve = approvalWord(flags.approve);
+    const interactive = ctx.interactive !== undefined ? !!ctx.interactive : !!(ctx.stdin.isTTY && ctx.stderr.isTTY);
+    const tty = !!(ctx.stdin.isTTY && ctx.stderr.isTTY);
+    let thinking = flags.thinking === undefined ? !!ctx.stderr.isTTY : flags.thinking;
+    const showN = flags.history === undefined ? 6 : Number(flags.history);
+    if (!Number.isInteger(showN) || showN < 0) throw usage('--history is a number of messages.');
+    const note = (s) => { if (!ctx.json) ctx.note(s); };
+
+    let conv = null; // {id, model, mode, title}
+    let model = flags.model || null;
+    let mode = flags['hands-on'] ? 'cowork' : null;
+    let attachments = [...(flags.file || [])];
+    const replies = [];
+
+    const loadConv = async (id) => {
+      const c = await core.get(`/api/conversations/${id}`);
+      conv = { id: c.id, model: c.model, mode: c.mode, title: c.title };
+      if (mode && mode !== c.mode) { await core.patch(`/api/conversations/${id}`, { mode }); conv.mode = mode; }
+      if (flags.model) await core.patch(`/api/conversations/${id}`, { model: flags.model });
+      if (showN && !ctx.json) { const text = renderConversation(c, paint, render, { last: showN }); if (text) ctx.write(`${text}\n\n`); }
+      return c;
+    };
+    if (flags.continue) await loadConv(await resolveConversation(core, flags.continue));
+    else if (flags.last) await loadConv(await latestConversation(core));
+
+    const ensureConv = async () => {
+      if (conv) return conv;
+      const body = { source: 'cli', mode: mode || 'chat' };
+      if (model) body.model = model;
+      if (flags.project) body.project_id = flags.project;
+      if (flags.title) body.title = flags.title;
+      const c = await core.post('/api/conversations', body);
+      conv = { id: c.id, model: c.model, mode: c.mode, title: c.title };
+      return conv;
+    };
+
+    // Ctrl+C on a terminal: stop the answer in progress; with nothing running, a second press leaves.
+    let turnCtrl = null; let lastIdleInterrupt = 0;
+    const lines = new Lines(ctx.stdin, ctx.stderr, {
+      tty,
+      onInterrupt: () => {
+        if (turnCtrl) { turnCtrl.abort(); return; }
+        if (Date.now() - lastIdleInterrupt < 2000) { lines.close(); return; }
+        lastIdleInterrupt = Date.now();
+        ctx.stderr.write('\n(Ctrl+C again or /exit to leave)\n');
+        lines.rl.prompt();
+      },
+    });
+    if (ctx.signal) ctx.signal.addEventListener('abort', () => { if (turnCtrl) turnCtrl.abort(); lines.close(); }, { once: true });
+
+    const ask = interactive ? async (call, signal) => {
+      ctx.stderr.write(paint.yellow(`Teknik wants to use ${call.name}. `));
+      // Ctrl+C while the question is open stops the turn and refuses.
+      const stopped = new Promise((resolve) => { if (signal) signal.addEventListener('abort', () => { lines.waiting = null; resolve(null); }, { once: true }); });
+      for (;;) {
+        const a = await Promise.race([lines.next('Allow? (o)nce, (a)lways, (r)efuse: '), stopped]);
+        if (a === null) return 'refuse';
+        const d = DECISION_WORDS[a.trim().toLowerCase()];
+        if (d) return d;
+        ctx.stderr.write('Type o, a or r.\n');
+      }
+    } : null;
+
+    const send = async (text) => {
+      const parts = [];
+      for (const f of attachments) parts.push(await filePart(core, f));
+      const content = buildContent(text, parts);
+      if (!content || (Array.isArray(content) && !content.length)) return;
+      attachments = [];
+      const c = await ensureConv();
+      turnCtrl = new AbortController();
+      const onAbort = () => turnCtrl && turnCtrl.abort();
+      if (ctx.signal) ctx.signal.addEventListener('abort', onAbort, { once: true });
+      if (!ctx.json && tty) ctx.stdout.write(paint.bold('Teknik') + '\n');
+      let r;
+      try { r = await streamTurn({ core, convId: c.id, content, model, ctx, approve, ask, signal: turnCtrl.signal, thinking }); } finally {
+        turnCtrl = null;
+        if (ctx.signal) ctx.signal.removeEventListener('abort', onAbort);
+      }
+      replies.push(r);
+      if (r.error === 'stopped') note(paint.dim('(stopped)'));
+      else if (r.error) note(paint.red(`Error: ${r.error}`));
+    };
+
+    const command = async (line) => {
+      const [cmd, ...restWords] = line.slice(1).split(/\s+/);
+      const arg = line.slice(1 + cmd.length).trim();
+      switch (cmd) {
+        case 'help': case '?': ctx.stderr.write(`${HELP}\n`); return;
+        case 'exit': case 'quit': case 'q': return 'exit';
+        case 'id': ctx.stderr.write(`${conv ? conv.id : '(no conversation yet: send a message first)'}\n`); return;
+        case 'new': conv = null; attachments = []; ctx.stderr.write('New conversation. It starts with your next message.\n'); return;
+        case 'thinking': thinking = !/^off|no|false$/i.test(arg); ctx.stderr.write(`Thinking ${thinking ? 'shown' : 'hidden'}.\n`); return;
+        case 'models': {
+          const { models, def } = await modelList(core);
+          ctx.stderr.write(`${render.table(models.map((m) => [m.id === (model || (conv && conv.model) || def) ? '*' : ' ', m.id, m.label || '', m.description || '']), null, paint)}\n`);
+          return;
+        }
+        case 'model': {
+          if (!arg) {
+            const { models, def } = await modelList(core);
+            const cur = model || (conv && conv.model) || def;
+            if (!interactive || !models.length) { ctx.stderr.write(`Model: ${cur || 'default'}\n`); return; }
+            ctx.stderr.write(`Model now: ${cur || 'default'}\n`);
+            models.forEach((m, i) => ctx.stderr.write(`  ${i + 1}. ${m.id}${m.label && m.label !== m.id ? `  (${m.label})` : ''}\n`));
+            const a = (await lines.next(`Choose 1-${models.length} (Enter keeps it): `)) || '';
+            const n = Number(a.trim());
+            if (!a.trim()) return;
+            const pick = Number.isInteger(n) && n >= 1 && n <= models.length ? models[n - 1].id : models.find((m) => m.id === a.trim()) ? a.trim() : null;
+            if (!pick) { ctx.stderr.write('No such model.\n'); return; }
+            model = pick;
+          } else model = arg;
+          if (conv) await core.patch(`/api/conversations/${conv.id}`, { model });
+          ctx.stderr.write(`Model: ${model}\n`);
+          return;
+        }
+        case 'mode': {
+          if (!arg) { ctx.stderr.write(`Mode: ${modeName(conv ? conv.mode : mode || 'chat')}\n`); return; }
+          const m = /^hands[-_ ]?on|cowork$/i.test(arg) ? 'cowork' : /^chat$/i.test(arg) ? 'chat' : null;
+          if (!m) { ctx.stderr.write('Mode is chat or hands-on.\n'); return; }
+          mode = m;
+          if (conv) { await core.patch(`/api/conversations/${conv.id}`, { mode: m }); conv.mode = m; }
+          ctx.stderr.write(`Mode: ${modeName(m)}\n`);
+          return;
+        }
+        case 'attach': {
+          if (!arg) { ctx.stderr.write(attachments.length ? `Attached: ${attachments.join(', ')}\n` : 'Nothing attached.\n'); return; }
+          const abs = path.resolve(arg);
+          if (!fs.existsSync(abs)) { ctx.stderr.write(`There is no file ${arg}.\n`); return; }
+          attachments.push(abs);
+          ctx.stderr.write(`Attached ${path.basename(abs)} to your next message.\n`);
+          return;
+        }
+        case 'detach': attachments = []; ctx.stderr.write('Attachments cleared.\n'); return;
+        case 'prompts': {
+          const ps = (await core.get('/api/plugins/prompts')).data || [];
+          ctx.stderr.write(ps.length ? `${render.table(ps.map((p) => [`/prompt ${p.name}`, p.title || '', p.plugin_name || '']), null, paint)}\n` : 'No quick prompts. Plugins can add them (Settings > Tools).\n');
+          return;
+        }
+        case 'prompt': {
+          const name = restWords[0];
+          if (!name) { ctx.stderr.write('Which one? /prompts lists them.\n'); return; }
+          const ps = (await core.get('/api/plugins/prompts')).data || [];
+          const p = ps.find((x) => x.name === name);
+          if (!p) { ctx.stderr.write(`No quick prompt "${name}". /prompts lists them.\n`); return; }
+          const extra = arg.slice(name.length).trim();
+          await send(extra ? `${p.prompt}\n\n${extra}` : p.prompt);
+          return;
+        }
+        case 'title': {
+          if (!conv) { ctx.stderr.write('Send a message first.\n'); return; }
+          if (!arg) { ctx.stderr.write(`${conv.title || 'New chat'}\n`); return; }
+          await core.patch(`/api/conversations/${conv.id}`, { title: arg }); conv.title = arg;
+          ctx.stderr.write(`Renamed to ${arg}\n`);
+          return;
+        }
+        case 'history': {
+          if (!conv) { ctx.stderr.write('Nothing yet.\n'); return; }
+          const n = Number(arg) || 10;
+          (ctx.json ? ctx.stderr : ctx.stdout).write(`${renderConversation(await core.get(`/api/conversations/${conv.id}`), paint, render, { last: n })}\n`);
+          return;
+        }
+        case 'approvals': {
+          const l = (await core.get('/api/approvals')).data || [];
+          ctx.stderr.write(l.length ? `${l.map((a) => `${a.id}  ${a.tool}  ${render.short(a.arguments, 80)}`).join('\n')}\n` : 'Nothing is waiting for your OK.\n');
+          return;
+        }
+        case 'open': {
+          if (!conv) { ctx.stderr.write('Send a message first.\n'); return; }
+          const r = openConversation(ctx, profile, conv.id, /browser/i.test(arg) ? 'browser' : 'auto');
+          ctx.stderr.write(`Opened in the ${r.opened === 'desktop' ? 'desktop app' : 'browser'}: ${r.url}\n`);
+          return;
+        }
+        default: ctx.stderr.write(`Unknown command /${cmd}. /help lists them.\n`);
+      }
+    };
+
+    if (!ctx.json && interactive) {
+      const head = [`Teknik chat${conv ? ` (continuing "${conv.title || 'New chat'}")` : ''}`];
+      if (model || (conv && conv.model)) head.push(`model ${model || conv.model}`);
+      if ((conv ? conv.mode : mode) === 'cowork') head.push('Hands-on');
+      ctx.stderr.write(`${paint.dim(`${head.join(', ')}. /help for commands, /exit or Ctrl+D to leave.`)}\n`);
+    }
+    try {
+      for (;;) {
+        let line = await lines.next(paint.bold('> '), interactive);
+        if (line === null) break;
+        while (/\\$/.test(line)) {
+          const more = await lines.next('. ', interactive);
+          if (more === null) break;
+          line = `${line.slice(0, -1)}\n${more}`;
+        }
+        if (!line.trim()) continue;
+        if (line.startsWith('/') && !line.startsWith('//')) {
+          try { if ((await command(line.trim())) === 'exit') break; } catch (e) {
+            if (e instanceof CliError) ctx.stderr.write(`${paint.red(e.message)}\n`); else throw e;
+          }
+          continue;
+        }
+        try { await send(line.startsWith('//') ? line.slice(1) : line); } catch (e) {
+          if (!interactive || !(e instanceof CliError) || e.exit === EXIT.refused) throw e;
+          ctx.stderr.write(`${paint.red(e.message)}\n`);
+        }
+      }
+    } finally { lines.close(); }
+    if (ctx.signal && ctx.signal.aborted) ctx.exitCode = EXIT.interrupted;
+    const failed = replies.find((r) => r.error && r.error !== 'stopped');
+    if (failed && !interactive) ctx.exitCode = EXIT.failed;
+    if (ctx.json) return { conversation_id: conv ? conv.id : null, replies };
+    return undefined;
+  },
+};
+
+module.exports = chat;
+Object.assign(module.exports, {
+  coreFor, partsText, modeName, sourceName, resolveConversation, latestConversation, filePart, urlPart, buildContent,
+  decideCall, approvalWord, streamTurn, renderConversation, findDesktop, launchDesktop, openConversation, DECISION_WORDS, UUID,
+});

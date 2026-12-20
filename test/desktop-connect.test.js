@@ -1,6 +1,7 @@
 'use strict';
-// The native app's bundled start page (desktop/connect): validates the address, checks /health,
-// remembers the core and opens it; refuses things that are not a Teknik Core.
+// The native app's bundled start page (desktop/connect), "Connect to a Teknik Core" choice: validates the address,
+// checks /health, remembers the core and opens it; refuses things that are not a Teknik Core.
+// The three choices themselves are covered by test/desktop-first-run.test.js.
 // Skips itself when Chromium or puppeteer-core is not available.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -14,6 +15,7 @@ let puppeteer = null;
 try { puppeteer = require(PUPPETEER); } catch { /* skip */ }
 const canRun = puppeteer && fs.existsSync(CHROME);
 const CONNECT = path.join(__dirname, '..', 'desktop', 'connect');
+const FORM = path.join(__dirname, '..', 'packages', 'connect', 'index.js'); // copied as connect-form.js by copy-app.mjs
 const SHIM = fs.readFileSync(path.join(__dirname, '..', 'desktop', 'shim', 'teknik-native.js'), 'utf8');
 
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
@@ -22,7 +24,7 @@ const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(sr
 function bundle() {
   return http.createServer((req, res) => {
     const name = new URL(req.url, 'http://x').pathname.replace(/^\//, '') || 'connect.html';
-    const file = path.join(CONNECT, path.basename(name));
+    const file = name === 'connect-form.js' ? FORM : path.join(CONNECT, path.basename(name));
     if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'content-type': name.endsWith('.js') ? 'text/javascript' : 'text/html' });
     fs.createReadStream(file).pipe(res);
@@ -47,8 +49,14 @@ test('start page connects to a Teknik Core, remembers it, and refuses others', {
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`http://127.0.0.1:${bPort}/connect.html`);
     assert.equal(await page.$eval('#url', (el) => el.value), '', 'no address is filled in for the user');
+    assert.equal(await page.$eval('#panel-core', (el) => el.hidden), true, 'the address form waits for the choice');
+    await page.click('#choice-core');
+    assert.equal(await page.$eval('#panel-core', (el) => el.hidden), false);
     assert.equal(await page.$eval('#url', (el) => el.placeholder), 'https://core.example.com');
     assert.equal(await page.evaluate(() => window.teknikNative && window.teknikNative.app), 'teknik', 'shim marks the page');
+    // v2 shim as the start page sees it in a plain browser (no app data filled in): marker only, every feature off.
+    assert.deepEqual(await page.evaluate(() => ({ v: window.teknikNative.apiVersion, f: { ...window.teknikNative.features }, r: window.teknikNative.recentFolders.length })),
+      { v: 2, f: { code: false, coreHere: false, coreHereOn: false }, r: 0 });
 
     // Public http is refused, local network http is allowed.
     await page.$eval('#url', (el) => { el.value = 'http://example.com'; });

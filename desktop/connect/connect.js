@@ -1,69 +1,108 @@
-// Native start page: remembers the Teknik Core address and opens that core's web app. No address is filled in:
-// the user types their own Core, or one someone gave them access to.
+// Native start page (first run and Teknik menu > Change server): three equal choices, none preselected.
+//   Just chat ........................ the bundled app in own-AI mode (index.html asks for the provider)
+//   Connect to a Teknik Core ......... any address the user types, checked at /health, then that Core's web app
+//   Run Teknik Core on this computer . hands over to Rust through the internal address __native/core-here
+// The address check and the choice texts come from packages/connect (copied here as connect-form.js).
+// No address is filled in for the user, and nothing here points at a hosted service.
 (function () {
   'use strict';
-  var KEY = 'teknik.coreUrl';
-  var form = document.getElementById('form');
-  var input = document.getElementById('url');
-  var btn = document.getElementById('go');
-  var msg = document.getElementById('msg');
+  var TC = window.TeknikConnect;
+  var KEY = 'teknik.coreUrl'; // a Core address, 'local' (just chat) or 'here' (Teknik Core on this computer)
+  var $ = function (id) { return document.getElementById(id); };
+  var input = $('url');
+  var btn = $('go');
+  var msg = $('msg');
+  var native = window.teknikNative;
+  var canRunHere = !!(native && native.features && native.features.coreHere);
 
   function saved() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
   function save(v) { try { localStorage.setItem(KEY, v); } catch (e) { /* storage off */ } }
   function say(text, bad) { msg.textContent = text; msg.className = bad ? 'msg bad' : 'msg'; }
+  // Internal addresses next to this page (<local>__native/...). Rust cancels the navigation and acts itself.
+  function nativeGo(path) { window.location.href = '__native/' + path; }
 
-  function normalize(v) {
-    v = String(v || '').trim();
-    if (!v) return null;
-    if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
-    try {
-      var u = new URL(v);
-      if (u.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname) && !/^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(u.hostname) && !/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(u.hostname)) {
-        return { error: 'Use https, unless the core is on your own network.' };
-      }
-      return { url: u.origin };
-    } catch (e) { return { error: 'That is not a valid address.' }; }
+  var params = new URLSearchParams(location.search);
+  var changing = params.get('change') === '1';
+  var last = saved();
+  var current = last === 'local' ? 'chat' : last === 'here' ? 'here' : last ? 'core' : null;
+
+  // Choice texts from the shared list.
+  TC.CHOICES.forEach(function (c) {
+    var b = $('choice-' + c.id);
+    if (b) b.querySelector('.blurb').textContent = c.blurb;
+  });
+
+  var buttons = Array.prototype.slice.call(document.querySelectorAll('.choice'));
+  function pick(id) {
+    buttons.forEach(function (b) {
+      var on = b.getAttribute('data-choice') === id;
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      $('panel-' + b.getAttribute('data-choice')).hidden = !on;
+    });
+    $('here-still').hidden = !(current === 'here' && id && id !== 'here');
+    if (id === 'core') input.focus();
   }
+  buttons.forEach(function (b) { b.addEventListener('click', function () { pick(b.getAttribute('data-choice')); }); });
 
-  function check(url) {
-    var ctrl = new AbortController();
-    var t = setTimeout(function () { ctrl.abort(); }, 6000);
-    return fetch(url + '/health', { signal: ctrl.signal, cache: 'no-store' })
-      .then(function (r) { return r.json(); })
-      .then(function (j) { clearTimeout(t); if (!j || j.service !== 'teknik-core') throw new Error('not a Teknik Core'); return j; })
-      .catch(function (e) { clearTimeout(t); throw e; });
-  }
+  $('here-ok').hidden = !canRunHere;
+  $('here-no').hidden = canRunHere;
 
+  // ---- Just chat ----
+  $('local').addEventListener('click', function () {
+    save('local');
+    window.location.replace('index.html');
+  });
+
+  // ---- Connect to a Teknik Core ----
   function open(url) {
     btn.disabled = true;
     say('Connecting to ' + url + '...');
-    check(url).then(function () {
+    TC.checkCore(url).then(function () {
       save(url);
       window.location.replace(url + '/');
     }).catch(function (e) {
       btn.disabled = false;
-      say(e && e.message === 'not a Teknik Core' ? 'That address answered, but it is not a Teknik Core.' : 'Could not reach ' + url + '. Check the address and your connection.', true);
+      say(TC.checkMessage(e, url), true);
     });
   }
-
-  form.addEventListener('submit', function (ev) {
+  $('panel-core').addEventListener('submit', function (ev) {
     ev.preventDefault();
-    var n = normalize(input.value);
+    var n = TC.normalizeAddress(input.value);
     if (!n) return;
     if (n.error) { say(n.error, true); return; }
     open(n.url);
   });
 
-  // "Your own AI": the bundled app runs in local mode (no core), talking straight to the provider.
-  document.getElementById('local').addEventListener('click', function () {
-    save('local');
-    window.location.replace('index.html');
-  });
+  // ---- Run Teknik Core on this computer ----
+  function runHere(use) {
+    if (!canRunHere) return;
+    save('here');
+    $('here-msg').textContent = 'Getting Teknik Core ready...';
+    nativeGo('core-here?use=' + use);
+  }
+  $('here-local').addEventListener('click', function () { runHere('local'); });
+  $('here-attach').addEventListener('click', function () { runHere('attach'); });
+  $('open-computer').addEventListener('click', function (ev) { ev.preventDefault(); nativeGo('computer#settings'); });
 
-  var changing = /[?&]change=1/.test(location.search);
-  var last = saved();
-  if (last === 'local' && !changing) { window.location.replace('index.html'); return; }
-  input.value = (last && last !== 'local') ? last : '';
-  if (last && last !== 'local' && !changing) open(last);
-  else input.focus();
+  // ---- start ----
+  if (!changing) {
+    if (last === 'local') { window.location.replace('index.html'); return; }
+    if (last === 'here') { nativeGo('core-here?open=1'); return; }
+  }
+  input.value = current === 'core' ? last : '';
+  if (current === 'core' && !changing) { pick('core'); open(last); return; }
+
+  if (changing) {
+    $('lead').textContent = 'Pick how this app should work from now on.';
+    if (current) {
+      var now = document.createElement('span');
+      now.className = 'now'; now.textContent = 'Now';
+      $('choice-' + current).querySelector('strong').appendChild(now);
+      $('keep').hidden = false;
+      $('keep-link').addEventListener('click', function (ev) { ev.preventDefault(); window.location.replace('connect.html'); });
+    }
+    // Opened on purpose for one choice (Teknik menu > This computer... while it is off).
+    var asked = params.get('choice');
+    if (asked === 'chat' || asked === 'core' || asked === 'here') pick(asked);
+  }
 })();

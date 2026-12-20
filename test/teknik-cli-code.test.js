@@ -196,15 +196,6 @@ test('merge: the Core provider is what code.sh wrote; the rest of the config, th
   assert.equal(local.plugins[1].options.mode, 'local'); assert.equal(local.plugins[1].options.core, undefined); assert.equal(local.plugins[1].options.mirror, false);
 });
 
-test('own-AI provider: the user\'s provider and model, provider.key, Anthropic package for Anthropic', () => {
-  const p = code.ownProvider({ preset: 'openai', kind: 'openai', base_url: 'https://api.example.com/v1/', model: 'gpt-x' }, '{file:/k}');
-  assert.equal(p.package, '@opencode/ai/providers/openai-compatible');
-  assert.deepEqual(p.settings, { baseURL: 'https://api.example.com/v1', headerTimeout: 600000, apiKey: '{file:/k}' });
-  assert.deepEqual(Object.keys(p.models), ['gpt-x']);
-  assert.equal(code.ownProvider({ preset: 'anthropic', kind: 'anthropic', base_url: 'https://a.example/v1', model: 'm' }).package, '@opencode/ai/providers/anthropic');
-  assert.equal(code.ownProvider({ preset: 'ollama', base_url: 'http://localhost:11434/v1' }).settings.apiKey, undefined, 'no key, no apiKey');
-});
-
 // ---------- syncConfig (files) ----------
 
 test('syncConfig: JSONC file merged, the old file backed up, mode kept, nothing written when nothing changes', () => {
@@ -265,21 +256,32 @@ test('syncConfig: an unreadable config is left alone on a run, saved aside and r
   assert.ok(!fs.existsSync(e.ocCfg));
 });
 
-test('own AI: provider from the profile; the plugin runs in local mode over the local store, or is left out without one', () => {
+test('own AI: the entries from packages/cli/local/opencode.js; plugin in local mode over the store, or left out without one', () => {
   const d = tmp();
   const store = path.join(d.root, 'store.js');
   fs.writeFileSync(store, 'module.exports.createStore = () => ({});\n');
   const profile = { name: 'mine', kind: 'local', provider: { preset: 'openai', kind: 'openai', base_url: 'https://api.example.com/v1', model: 'gpt-x' }, provider_key: 'sk-x' };
+  fs.mkdirSync(path.dirname(d.ocCfg), { recursive: true });
+  fs.writeFileSync(d.ocCfg, JSON.stringify({ model: 'teknik/coder', providers: { teknik: { name: 'Teknik' } }, plugins: [{ package: PLUGIN_DIR, options: { mirror: false, core: 'https://c.example' } }] }));
   const r = code.syncConfig(profile, { env: envFor(d, { TEKNIK_LOCAL_STORE: store }), plugin: 'add' });
   const cfg = JSON.parse(fs.readFileSync(d.ocCfg, 'utf8'));
-  assert.equal(cfg.model, 'teknik/gpt-x');
-  assert.equal(cfg.providers.teknik.settings.apiKey, '{file:~/.config/teknik/provider.key}');
-  assert.deepEqual(cfg.plugins[0].options, { mirror: true, tools: true, context: true, commands: true, websearch: 'auto', mode: 'local', store, dir: path.join(d.home, '.local', 'share', 'teknik', 'local') });
+  assert.equal(cfg.model, 'teknik-own/gpt-x', 'the Core model gives way to the own-AI one');
+  assert.ok(cfg.providers.teknik, 'the Core provider stays for switching back');
+  const own = cfg.providers['teknik-own'];
+  assert.equal(own.package, '@opencode/ai/providers/openai-compatible');
+  assert.equal(own.settings.baseURL, 'https://api.example.com/v1');
+  assert.equal(own.settings.apiKey, `{file:${path.join(d.tk, 'provider.key')}}`, 'key by file, never inline');
+  assert.ok(!JSON.stringify(cfg).includes('sk-x'));
+  const o = cfg.plugins[0].options;
+  assert.equal(o.mode, 'local'); assert.equal(o.store, store); assert.ok(o.dir);
+  assert.equal(o.mirror, false, 'the user\'s own option stays'); assert.equal(o.core, undefined, 'no Core address in local mode');
   assert.equal(r.store, store);
-  // no store in this install: no plugin entry (the plugin would only say it is off)
+  // Anthropic: OpenCode 2.6.4's own package name
+  const a = code.profileConfig({ ...profile, provider: { preset: 'anthropic', kind: 'anthropic', base_url: 'https://a.example/v1', model: 'm' } }, envFor(d, { TEKNIK_LOCAL_STORE: store }));
+  assert.equal(a.provider.package, '@opencode/ai/providers/anthropic');
+  // no store: no plugin entry (the plugin would only say it is off)
   code.syncConfig(profile, { env: envFor(d), plugin: 'add' });
   assert.equal(JSON.parse(fs.readFileSync(d.ocCfg, 'utf8')).plugins, undefined);
-  assert.equal(code.findLocalStore(envFor(d)), null);
   assert.throws(() => code.profileConfig({ name: 'x', kind: 'local', provider: {} }, envFor(d)), (e) => e.exit === 3);
 });
 
@@ -393,7 +395,7 @@ test('run: arguments, key and Core in the environment, exit code passed through,
   reset(d);
   await cli(['code'], { env: envFor(d) });
   const cfg = JSON.parse(fs.readFileSync(d.ocCfg, 'utf8'));
-  assert.equal(cfg.providers.teknik.settings.baseURL, 'http://127.0.0.1:9/v1'); assert.equal(cfg.model, 'teknik/m1');
+  assert.equal(cfg.providers['teknik-own'].settings.baseURL, 'http://127.0.0.1:9/v1'); assert.equal(cfg.model, 'teknik-own/m1');
   assert.equal(calls(d)[0].env.TEKNIK_API_KEY, undefined);
   // and back
   new Config(envFor(d)).use('default');

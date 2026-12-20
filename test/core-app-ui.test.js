@@ -24,7 +24,8 @@ process.env.TEKNIK_NO_SHARED_FOLDERS = '1'; // only the folders this test sets u
 function serve(dir) {
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
   return http.createServer((req, res) => {
-    const f = path.join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html');
+    // /index.html is how the old Teknik Core tray app loads it, /computer/index.html how Teknik's computer window does.
+    const f = path.join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+(computer\/)?/, '') || 'index.html');
     if (!f.startsWith(dir) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res);
   });
@@ -52,7 +53,7 @@ test.before(async () => {
   ctl = createControl(app);
   control = `http://127.0.0.1:${await ctl.listen(0)}`;
   await app.init();
-  ui = serve(path.join(ROOT, 'core-app', 'ui'));
+  ui = serve(path.join(ROOT, 'desktop', 'computer'));
   await new Promise((r) => ui.listen(0, '127.0.0.1', r));
   const { chromium } = require(PW);
   browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
@@ -65,14 +66,16 @@ test.after(async () => {
 
 async function page(opts = {}) {
   const ctx = await browser.newContext({ viewport: opts.phone ? { width: 390, height: 844 } : { width: 1180, height: 820 }, deviceScaleFactor: SHOTS ? 2 : 1, isMobile: !!opts.phone, hasTouch: !!opts.phone, colorScheme: 'dark' });
-  const normal = (cmd) => (cmd === 'runtime_info' ? { control, token: ctl.token } : cmd === 'get_autostart' ? false : null);
+  const c = opts.control || { control, token: ctl.token };
+  // The old tray app's command names, and Teknik's (computer window, core_here_*).
+  const normal = (cmd) => (cmd === 'runtime_info' || cmd === 'core_here_info' ? c : cmd === 'get_autostart' || cmd === 'core_here_get_autostart' ? false : null);
   await ctx.exposeFunction('__tauriInvoke', (cmd, args) => { calls.push([cmd, args]); return (opts.invoke || normal)(cmd, args, normal); });
   // Errors cross the exposeFunction bridge as rejected promises; the shell's Err(String) arrives the same way.
   await ctx.addInitScript(() => { window.__tauriWrap = (r) => (r && r.__error ? Promise.reject(r.__error) : r); });
   await ctx.addInitScript(() => { window.__TAURI__ = { core: { invoke: (cmd, args) => window.__tauriInvoke(cmd, args || null).then(window.__tauriWrap) } }; });
   const p = await ctx.newPage();
   const errors = []; p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await p.goto(`http://127.0.0.1:${ui.address().port}/index.html`);
+  await p.goto(`http://127.0.0.1:${ui.address().port}${opts.path || '/index.html'}`);
   return { p, errors, ctx };
 }
 const shot = async (p, name) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await p.screenshot({ path: path.join(SHOTS, `${name}.png`) }); } };
@@ -204,4 +207,100 @@ test('start: a fatal runtime error shows the reason, Try again, Copy details and
   assert.match(copied, /Reason: the database did not start/); assert.match(copied, /EADDRINUSE/);
   await shot(p, '10-start-error');
   assert.deepEqual(errors, []);
+});
+
+// ---------- the same pages inside Teknik (desktop/, computer window at computer/index.html) ----------
+
+test('in Teknik: titled This computer, opens at the asked section (#extras is part of Models)', { skip }, async () => {
+  const { p, errors } = await page({ path: '/computer/index.html#connections' });
+  await p.getByText('Local AI endpoint').waitFor();
+  assert.equal(await p.title(), 'This computer');
+  assert.equal(await p.locator('#brand').innerText(), 'This computer');
+  assert.equal(await p.locator('#nav button[aria-current="page"]').innerText(), 'Connections');
+  // Remote access with a custom address is there as before.
+  await p.getByRole('heading', { name: 'Away from home' }).waitFor();
+  await p.getByLabel('Your address from outside').waitFor();
+  await p.evaluate(() => { location.hash = 'extras'; });
+  await p.locator('#extras').waitFor();
+  assert.equal(await p.locator('#nav button[aria-current="page"]').innerText(), 'Models');
+  await p.waitForFunction(() => { const r = document.getElementById('extras').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; });
+  await p.evaluate(() => { location.hash = 'nonsense'; });
+  await p.getByText(/Your AI is (running|stopped)/).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('in Teknik: Start with my computer, and Turn off hands over to Teknik (which asks about the data)', { skip }, async () => {
+  const before = calls.length;
+  const { p, errors } = await page({ path: '/computer/index.html#settings' });
+  await p.getByText('Start with my computer').waitFor();
+  assert.equal(await p.getByText('Open Teknik Core when I sign in').count(), 0);
+  await waitFor(() => calls.slice(before).some(([c]) => c === 'core_here_get_autostart')); // Teknik's command names
+  await p.getByRole('button', { name: 'Turn off Teknik Core here' }).click();
+  await waitFor(() => calls.slice(before).some(([c]) => c === 'core_here_disable'));
+  assert.ok(!calls.slice(before).some(([c]) => c === 'get_autostart'), 'no old command names in Teknik');
+  // Not offered in the old tray app.
+  const old = await page({ path: '/index.html#settings' });
+  await old.p.getByText('Open Teknik Core when I sign in to this computer').waitFor();
+  assert.equal(await old.p.getByRole('button', { name: 'Turn off Teknik Core here' }).count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('in Teknik: while the Core pack downloads the window shows its progress, then loads', { skip }, async () => {
+  const t0 = Date.now();
+  const { p, errors } = await page({ path: '/computer/index.html', invoke: (cmd, args, normal) => {
+    const downloading = Date.now() - t0 < 1500;
+    if (cmd === 'core_here_status') return { supported: true, on: true, phase: downloading ? 'downloading' : 'starting', progress: downloading ? { done: 30e6, total: 60e6 } : null };
+    if (cmd === 'core_here_info' && downloading) return { __error: 'starting' };
+    return normal(cmd, args);
+  } });
+  await p.getByText('Downloading Teknik Core...').waitFor({ timeout: 1400 });
+  assert.match(await p.locator('main').innerText(), /30 MB of 60 MB/);
+  await p.getByText(/Your AI is (running|stopped)/).waitFor({ timeout: 15000 });
+  assert.deepEqual(errors, []);
+});
+
+test('in Teknik: ?use=local (the start page already asked) skips the welcome and goes to choosing models', { skip }, async () => {
+  const app2 = new App({ data: await dataDir(), resources: ROOT, hw: HW, binDir: BIN, releases: { llamaCpp: () => { throw new Error('preinstalled'); }, llamaSwap: () => { throw new Error('preinstalled'); } }, workspace: workspace() });
+  const ctl2 = createControl(app2);
+  const control2 = `http://127.0.0.1:${await ctl2.listen(0)}`;
+  await app2.init();
+  // One process runs one local Core (the first test's); this one only needs the mode switch.
+  app2.setupLocal = async () => { app2.settings.patch({ mode: 'local' }); app2.emit('changed'); return app2.snapshot(); };
+  try {
+    const { p, errors } = await page({ path: '/computer/index.html?use=local', control: { control: control2, token: ctl2.token } });
+    await p.getByText('Choose your models').waitFor({ timeout: 60000 });
+    assert.equal(await p.getByText('Use this computer as your Teknik Core').count(), 0, 'no second question');
+    assert.equal(app2.settings.get().mode, 'local');
+    assert.deepEqual(errors, []);
+    app2.settings.patch({ mode: null });
+    const a = await page({ path: '/computer/index.html?use=attach', control: { control: control2, token: ctl2.token } });
+    await a.p.getByText("Use this computer's GPU for another Teknik Core").waitFor();
+    await a.p.getByText('Pairing code', { exact: true }).waitFor();
+    assert.equal(await a.p.getByText('Use this computer as your Teknik Core').count(), 0);
+    await a.p.getByRole('button', { name: 'Keep my chats on this computer instead' }).click();
+    await a.p.getByText('Use this computer as your Teknik Core').waitFor();
+    assert.deepEqual(a.errors, []);
+  } finally { ctl2.server.close(); await app2.shutdown(); }
+});
+
+test('in Teknik: when Teknik Core is off the window offers Turn on; ?use= from the start page turns it on by itself', { skip }, async () => {
+  for (const auto of [false, true]) {
+    let on = false; const seen = [];
+    const { p, errors } = await page({ path: auto ? '/computer/index.html?use=attach' : '/computer/index.html#models', invoke: (cmd, args, normal) => {
+      seen.push(cmd);
+      if (cmd === 'core_here_status') return { supported: true, on, phase: on ? 'running' : 'off' };
+      if (cmd === 'core_here_enable') { on = true; return { supported: true, on, phase: 'starting' }; }
+      if (cmd === 'core_here_info' && !on) return { __error: 'off' };
+      return normal(cmd, args);
+    } });
+    if (!auto) {
+      await p.getByRole('heading', { name: 'Run Teknik Core on this computer' }).waitFor();
+      await new Promise((r) => setTimeout(r, 1200));
+      assert.ok(!seen.includes('core_here_enable'), 'nothing turns on without the owner');
+      await p.getByRole('button', { name: 'Turn on' }).click();
+    }
+    await p.locator('#nav').waitFor({ timeout: 15000 });
+    assert.ok(seen.includes('core_here_enable'));
+    assert.deepEqual(errors, []);
+  }
 });

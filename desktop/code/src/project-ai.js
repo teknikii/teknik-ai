@@ -1,7 +1,7 @@
 // Project mode for the AI panel: the model explores the project through read-only tools (list, read, search)
 // and proposes edits to one or more files with `propose_edit`. Nothing touches disk until the user reviews:
 // each file can be reviewed change by change in the editor, or accepted / rejected as a whole.
-// When connected to a Teknik Core, its web_search and fetch_url tools are offered too.
+// When connected to a Teknik Core, its web_search and fetch_url tools are offered too (only those the Core has).
 
 export const MAX_ROUNDS = 12;
 const READ_CAP = 60000;
@@ -53,8 +53,9 @@ export function systemPrompt({ root, openRel, topLevel }) {
 
 // Runs the tool loop. io: {adapter, root, readOpen(abs) -> text|null, coreTool(name,args) -> string|null}
 // ui: {onText(text), onTool(name, args, result), onProposal(p)}. Returns {text, proposals}.
-export async function runProject({ streamChat, provider, model, messages, system, io, ui, signal, useCore }) {
-  const tools = useCore ? [...TOOLS, ...CORE_TOOLS] : TOOLS;
+// coreTools: the CORE_TOOLS entries to offer ([] without a Core). useCore: true is the older way to offer all of them.
+export async function runProject({ streamChat, provider, model, messages, system, io, ui, signal, useCore, coreTools }) {
+  const tools = [...TOOLS, ...(Array.isArray(coreTools) ? coreTools : useCore ? CORE_TOOLS : [])];
   const proposals = new Map();
   let finalText = '';
   for (let round = 0; round < MAX_ROUNDS; round++) {

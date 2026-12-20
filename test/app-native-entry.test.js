@@ -1,0 +1,248 @@
+'use strict';
+// Chat-side entry points to the Code view (WP-D3, docs/contracts.md section 28).
+// 1. The v2 shim on its own (node:vm): the navigation addresses it uses, what it shows without the app's data, and
+//    that it hands a page nothing but folder names.
+// 2. The app in Chromium against app/dev/mock-core.js (a Core on a remote origin): with the shim the sidebar has a
+//    Code item and recent folders, terminal and Code chats offer "Open in Code"; without it (a browser) or with the
+//    old v1 shim none of that shows. Clicks only navigate to <local>__native/..., which the test catches.
+// The browser part skips itself when playwright-core or Chromium is missing.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { spawn } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const SHIM = fs.readFileSync(path.join(ROOT, 'desktop', 'shim', 'teknik-native.js'), 'utf8');
+const PLACEHOLDER = '/*TEKNIK_NATIVE_INIT*/null';
+const withInit = (init) => SHIM.replace(PLACEHOLDER, JSON.stringify(init));
+const PW = process.env.PLAYWRIGHT_CORE || '/tmp/claude-1001/-srv/3a895e85-f957-5a6e-a91d-0afd13916c91/scratchpad/appvendor/node_modules/playwright-core';
+const CHROME = process.env.CHROMIUM || '/usr/bin/chromium';
+const have = fs.existsSync(PW) && fs.existsSync(CHROME);
+
+// A tiny window for the shim: records where it navigates and which events it fires.
+function runShim(src, ua = 'Mozilla/5.0 (X11; Linux x86_64)') {
+  const nav = []; const events = [];
+  const win = { addEventListener() {}, dispatchEvent(e) { events.push(e.type); return true; } };
+  const location = {};
+  Object.defineProperty(location, 'href', { set(v) { nav.push(v); }, get() { return 'https://core.example.com/'; } });
+  win.location = location;
+  const ctx = vm.createContext({ window: win, navigator: { userAgent: ua }, Event: class { constructor(t) { this.type = t; } } });
+  vm.runInContext(src, ctx);
+  return { native: win.teknikNative, sync: win.__teknikNativeSync, nav, events, win };
+}
+
+test('shim v2: one placeholder for the app data, navigation only, no IPC', () => {
+  assert.equal(SHIM.split(PLACEHOLDER).length, 2, 'exactly one placeholder (native.rs replaces it)');
+  assert.doesNotMatch(SHIM, /__TAURI__|__TAURI_INTERNALS__|\binvoke\s*\(|fetch\s*\(|XMLHttpRequest|postMessage/);
+  const rs = fs.readFileSync(path.join(ROOT, 'desktop', 'src-tauri', 'src', 'native.rs'), 'utf8');
+  assert.ok(rs.includes(`pub const PLACEHOLDER: &str = "${PLACEHOLDER}";`), 'Rust replaces the same placeholder');
+  const lib = fs.readFileSync(path.join(ROOT, 'desktop', 'src-tauri', 'src', 'lib.rs'), 'utf8');
+  assert.match(lib, /native::main_window\(app\.handle\(\), WebviewWindowBuilder::new\(app, "main"/, 'the main window gets the v2 shim and the __native handler');
+  assert.doesNotMatch(lib, /include_str!\("\.\.\/\.\.\/shim/, 'the raw shim (no version, no data) is not injected anymore');
+  // The Code view opens the folder from its address, and its own Open folder goes through Rust (one window per folder).
+  const codeMain = fs.readFileSync(path.join(ROOT, 'desktop', 'code', 'src', 'main.js'), 'utf8');
+  assert.match(codeMain, /new URLSearchParams\(location\.search\)\.get\('folder'\)/);
+  const adapter = fs.readFileSync(path.join(ROOT, 'desktop', 'code', 'src', 'adapter-tauri.js'), 'utf8');
+  assert.match(adapter, /openFolderWindow: \(folder, pick\) => invoke\('code_open_folder'/);
+});
+
+test('shim v2 without app data: every feature off, actions still only navigate', () => {
+  const { native, nav } = runShim(SHIM);
+  assert.equal(native.app, 'teknik');
+  assert.equal(native.apiVersion, 2);
+  assert.equal(native.version, '0.0.0');
+  assert.equal(native.platform, 'linux');
+  assert.deepEqual({ ...native.features }, { code: false, coreHere: false, coreHereOn: false });
+  assert.deepEqual([...native.recentFolders], []);
+  assert.ok(Object.isFrozen(native) && Object.isFrozen(native.features) && Object.isFrozen(native.recentFolders));
+
+  assert.equal(native.openCode(), undefined, 'nothing comes back to the page');
+  native.openCode('/home/me/my site');
+  native.openCode('');
+  native.openRecent(2);
+  native.openRecent(-1); native.openRecent('x'); native.openRecent(1.5);
+  native.openComputer('models');
+  native.openComputer('../../etc');
+  native.openComputer();
+  native.changeServer();
+  assert.deepEqual(nav, [
+    'tauri://localhost/__native/code',
+    'tauri://localhost/__native/code?folder=%2Fhome%2Fme%2Fmy%20site',
+    'tauri://localhost/__native/code',
+    'tauri://localhost/__native/code?recent=2',
+    'tauri://localhost/__native/computer#models',
+    'tauri://localhost/__native/computer#home',
+    'tauri://localhost/__native/computer#home',
+    'tauri://localhost/connect.html?change=1',
+  ]);
+  assert.equal(runShim(SHIM, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)').native.platform, 'windows');
+  const w = runShim(SHIM, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'); w.native.openCode();
+  assert.deepEqual(w.nav, ['http://tauri.localhost/__native/code']);
+});
+
+test('shim v2 with app data: version, flags, folder names only; refreshed by the app', () => {
+  const init = { version: '0.8.0', features: { code: true, coreHere: true, coreHereOn: false },
+    recentFolders: [{ name: 'site', opened_at: '2026-12-20T10:00:00Z', path: '/home/me/site' }, { name: 'api', opened_at: '2026-12-19T10:00:00Z' }, { nope: 1 }] };
+  const { native, sync, events } = runShim(withInit(init));
+  assert.equal(native.version, '0.8.0');
+  assert.deepEqual({ ...native.features }, { code: true, coreHere: true, coreHereOn: false });
+  assert.deepEqual(native.recentFolders.map((r) => ({ ...r })), [
+    { name: 'site', opened_at: '2026-12-20T10:00:00Z' }, { name: 'api', opened_at: '2026-12-19T10:00:00Z' }],
+  'only names and times reach the page, even if more were sent');
+  assert.throws(() => { 'use strict'; native.recentFolders.push({ name: 'x' }); });
+  assert.throws(() => { 'use strict'; native.features = {}; });
+
+  sync({ features: { code: true, coreHere: true, coreHereOn: true }, recentFolders: Array.from({ length: 14 }, (_, i) => ({ name: `p${i}`, opened_at: '' })) });
+  assert.equal(native.features.coreHereOn, true);
+  assert.equal(native.recentFolders.length, 10, 'at most 10');
+  assert.deepEqual(events, ['teknik-native-change']);
+  sync(null); sync('x');
+  assert.equal(native.recentFolders.length, 10, 'junk is ignored');
+  assert.equal(native.version, '0.8.0', 'the version never changes');
+});
+
+/* ------------------------------ the app in Chromium ------------------------------ */
+
+const procs = [];
+function startMockCore(port) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, [path.join(ROOT, 'app', 'dev', 'mock-core.js'), String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
+    procs.push(p);
+    p.stdout.on('data', (d) => { if (String(d).includes('http://')) resolve(); });
+    p.on('exit', (c) => reject(new Error(`mock-core exited ${c}`)));
+  });
+}
+
+const WIN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+const DATA = { version: '0.8.0', features: { code: true, coreHere: true, coreHereOn: false },
+  recentFolders: [{ name: 'site', opened_at: '2026-12-20T10:00:00Z' }, { name: 'teknik-ai', opened_at: '2026-12-19T10:00:00Z' }] };
+// The mock Core has no meta yet: give its terminal chat a folder and add a Code view chat.
+const EDITOR_ID = '00000000-0000-4000-8000-00000000c0de';
+function patchConversations(page) {
+  return page.route(/\/api\/conversations(\/[\w-]+)?(\?.*)?$/, async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() !== 'GET') return route.continue();
+    if (url.pathname === `/api/conversations/${EDITOR_ID}`) {
+      return route.fulfill({ json: { id: EDITOR_ID, title: 'Fix the login form', model: 'main', source: 'editor', mode: 'chat', tools: [], meta: { folder: '/home/me/site' }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), messages: [] } });
+    }
+    const res = await route.fetch();
+    const j = await res.json();
+    const add = (c) => (c && c.source === 'cli' ? { ...c, meta: { folder: '/home/me/teknik-ai' } } : c);
+    if (Array.isArray(j.data)) {
+      j.data = j.data.map(add);
+      j.data.unshift({ id: EDITOR_ID, title: 'Fix the login form', model: 'main', source: 'editor', mode: 'chat', meta: { folder: '/home/me/site' }, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+    } else Object.assign(j, add(j));
+    return route.fulfill({ response: res, json: j });
+  });
+}
+
+test('app: Code entry points only with the v2 shim, and they only navigate', { skip: !have && 'playwright-core or chromium missing', timeout: 90000 }, async (t) => {
+  const { chromium } = require(PW);
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  await startMockCore(port);
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
+  t.after(async () => { await browser.close(); for (const p of procs) p.kill(); });
+  const errors = [];
+
+  async function open(shim) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, userAgent: WIN_UA });
+    if (shim) await ctx.addInitScript(shim);
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => errors.push(e.message));
+    const nav = [];
+    // The app's internal addresses (Windows form): record and answer 204 so the page stays where it is.
+    await ctx.route('http://tauri.localhost/**', (route) => { nav.push(route.request().url()); return route.fulfill({ status: 204, body: '' }); });
+    await patchConversations(page);
+    await page.goto(base + '/');
+    await page.waitForSelector('#login:not([hidden])');
+    await page.fill('#login-password', 'teknik');
+    await page.click('#login-form button[type=submit]');
+    await page.waitForSelector('.conv-item');
+    return { page, nav, ctx };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 300));
+
+  // A browser: no shim, nothing native shows. Badges still do, with the folder name in the tooltip.
+  {
+    const { page, nav, ctx } = await open(null);
+    assert.equal(await page.locator('#code-nav').isVisible(), false);
+    assert.equal(await page.locator('.conv-item .src-editor').innerText(), 'Code');
+    assert.equal(await page.locator('.conv-item .src-cli').innerText(), 'Terminal');
+    await page.locator('.conv-item', { hasText: 'Fix the login form' }).locator('a').click();
+    await page.waitForSelector('#topbar-title .src-badge');
+    assert.equal(await page.locator('#topbar-title .src-badge').innerText(), 'Code');
+    assert.equal(await page.locator('#topbar-title .src-badge').getAttribute('title'), 'Started in the Code view in site');
+    assert.equal(await page.locator('.open-in-code').count(), 0);
+    await page.locator('.conv-item', { hasText: 'Fix the login form' }).locator('.conv-menu-btn').click();
+    assert.equal(await page.locator('.menu [role=menuitem]', { hasText: 'Open in Code' }).count(), 0);
+    assert.deepEqual(nav, []);
+    await ctx.close();
+  }
+
+  // The v1 shim (no apiVersion, an older desktop app): still nothing.
+  {
+    const v1 = 'Object.defineProperty(window, "teknikNative", { value: Object.freeze({ app: "teknik", version: "0.2.0", platform: "windows", changeServer() {} }) });';
+    const { page, ctx } = await open(v1);
+    assert.equal(await page.locator('#code-nav').isVisible(), false);
+    await page.locator('.conv-item', { hasText: 'Fix the login form' }).locator('a').click();
+    await page.waitForSelector('#topbar-title .src-badge');
+    assert.equal(await page.locator('.open-in-code').count(), 0);
+    await ctx.close();
+  }
+
+  // The v2 shim without the app's data (Android, or a build that did not fill it in): features off, nothing shows.
+  {
+    const { page, ctx } = await open(SHIM);
+    assert.equal(await page.evaluate(() => window.teknikNative.apiVersion), 2);
+    assert.equal(await page.locator('#code-nav').isVisible(), false);
+    await ctx.close();
+  }
+
+  // The desktop app: Code item, recent folders, "Open in Code".
+  {
+    const { page, nav, ctx } = await open(withInit(DATA));
+    const codeNav = page.locator('#code-nav');
+    await codeNav.waitFor({ state: 'visible' });
+    assert.deepEqual(await codeNav.locator('.code-recent-name').allInnerTexts(), ['site', 'teknik-ai']);
+    await codeNav.locator('.code-nav-link').click(); await settle();
+    await codeNav.locator('.code-recent').nth(1).click(); await settle();
+    assert.deepEqual(nav, ['http://tauri.localhost/__native/code', 'http://tauri.localhost/__native/code?recent=1']);
+    assert.equal(new URL(page.url()).origin, base, 'the page stays where it is');
+
+    // Code view chat: header button and menu item ask for the picker starting in its folder.
+    nav.length = 0;
+    await page.locator('.conv-item', { hasText: 'Fix the login form' }).locator('a').click();
+    await page.waitForSelector('.open-in-code');
+    await page.click('.open-in-code'); await settle();
+    await page.locator('.conv-item', { hasText: 'Bash backup script' }).locator('.conv-menu-btn').click();
+    await page.locator('.menu [role=menuitem]', { hasText: 'Open in Code' }).click(); await settle();
+    assert.deepEqual(nav, ['http://tauri.localhost/__native/code?folder=%2Fhome%2Fme%2Fsite', 'http://tauri.localhost/__native/code?folder=%2Fhome%2Fme%2Fteknik-ai']);
+
+    // A chat without a folder has no "Open in Code".
+    await page.locator('.conv-item', { hasText: 'Set up llama.cpp' }).locator('.conv-menu-btn').click();
+    assert.equal(await page.locator('.menu [role=menuitem]', { hasText: 'Open in Code' }).count(), 0);
+    await page.keyboard.press('Escape');
+
+    // The app refreshes the data (window focus, page load): the list follows; Code off hides everything.
+    await page.evaluate(() => window.__teknikNativeSync({ features: { code: true }, recentFolders: [{ name: 'new-project', opened_at: '' }] }));
+    assert.deepEqual(await codeNav.locator('.code-recent-name').allInnerTexts(), ['new-project']);
+    await page.evaluate(() => window.__teknikNativeSync({ features: { code: false }, recentFolders: [] }));
+    assert.equal(await codeNav.isVisible(), false);
+    assert.equal(await page.locator('.open-in-code').count(), 0);
+
+    // A remote page gets nothing native: no IPC bridge, no paths, no return values.
+    const seen = await page.evaluate(() => ({
+      tauri: typeof window.__TAURI__ + typeof window.__TAURI_INTERNALS__,
+      keys: Object.keys(window.teknikNative).sort(),
+      ret: [window.teknikNative.openCode('/x'), window.teknikNative.openRecent(0), window.teknikNative.openComputer('models')],
+    }));
+    assert.equal(seen.tauri, 'undefinedundefined');
+    assert.deepEqual(seen.keys, ['apiVersion', 'app', 'changeServer', 'features', 'openCode', 'openComputer', 'openRecent', 'platform', 'recentFolders', 'version']);
+    assert.deepEqual(seen.ret, [null, null, null]);
+    await ctx.close();
+  }
+  assert.deepEqual(errors, []);
+});

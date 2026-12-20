@@ -1,11 +1,15 @@
 // AI panel: Ask about the code, or Edit the open file. Edits come back as an inline diff the user reviews
 // change by change (Accept / Reject) before anything is saved. Uses the one shared provider layer.
+// Every conversation is saved to Teknik's chat history (history.js): the chat app's own store with your own AI, or
+// your Teknik Core when signed in there. It shows in the chat list with a "Code" badge.
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { streamChat } from './providers.js';
 import { providerFrom, aiConfigured } from './settings.js';
 import { el, icon, toast, relPath, dialog } from './ui.js';
-import { runProject, systemPrompt as projectSystem } from './project-ai.js';
+import { runProject, systemPrompt as projectSystem, CORE_TOOLS } from './project-ai.js';
+import { CodeHistory } from './history.js';
+import { session, coreFeatures, normCore } from './core-link.js';
 
 const MAX_FILE = 60000;
 
@@ -21,6 +25,8 @@ export class AiPanel {
     this.adapter = adapter; this.openFile = openFile; this.onFilesChanged = onFilesChanged || (() => {});
     this.proposals = []; this.proposalCard = null; this.reviewing = null;
     this.messages = []; this.abort = null; this.mode = 'edit';
+    this.history = new CodeHistory({ target: () => this.historyTarget(), folder: () => this.getRoot(),
+      onError: (e) => toast(`This conversation could not be saved to your Teknik history: ${e.message || e}`, 'bad') });
     this.label = el('span', { class: 'ai-provider' });
     this.list = el('div', { class: 'ai-messages', 'aria-live': 'polite' });
     this.input = el('textarea', { class: 'ai-input', rows: '3', placeholder: 'Ask for an edit to the open file', 'aria-label': 'Message' });
@@ -46,9 +52,22 @@ export class AiPanel {
   refresh() {
     const ai = this.getSettings().ai;
     this.label.textContent = aiConfigured(ai) ? providerFrom(ai).label : 'Not set up';
+    if (aiConfigured(ai)) this.list.querySelector('.ai-empty')?.remove();
     if (!aiConfigured(ai) && !this.list.childElementCount) this.list.append(el('div', { class: 'ai-empty' }, el('p', { text: 'Connect your own AI (OpenAI, Anthropic, OpenRouter, Ollama, llama.cpp, LM Studio) or a Teknik Core to edit with AI.' }), el('button', { class: 'btn primary', text: 'Set up AI', onclick: () => this.openSettings() })));
   }
-  clear() { this.stop(); this.messages = []; this.list.replaceChildren(); this.refresh(); }
+  clear() { this.stop(); this.messages = []; this.history.reset(); this.list.replaceChildren(); this.refresh(); }
+
+  // Where this conversation is saved: the chat app's store (own AI) or the signed-in Teknik Core.
+  historyTarget() {
+    const ai = this.getSettings().ai;
+    if (ai.mode === 'core') {
+      const key = session.keyFor(ai.coreUrl);
+      return key ? { mode: 'core', core: normCore(ai.coreUrl), key, model: ai.coreModel || 'coder' } : null;
+    }
+    const own = providerFrom(ai);
+    return own.provider && own.modelRef ? { mode: 'own', modelRef: own.modelRef } : null;
+  }
+  saveHistory() { this.history.sync(this.messages).catch(() => {}); }
   stop() { if (this.abort) { this.abort.abort(); this.abort = null; } this.sendBtn.replaceChildren(icon('send')); this.sendBtn.title = 'Send'; }
 
   context() {
@@ -126,6 +145,7 @@ export class AiPanel {
     if (err) { b.classList.add('error'); b.textContent = `The AI could not answer: ${err}`; this.messages.pop(); return; }
     this.messages.push({ role: 'assistant', content: out });
     this.renderAssistant(b, out, { final: !aborted, editFile: aborted ? null : editFile });
+    this.saveHistory();
   }
 
   /* ---------------- Project mode: tools + multi-file proposals ---------------- */
@@ -146,15 +166,19 @@ export class AiPanel {
     const top = await this.adapter.listDir(root).catch(() => []);
     const tab = this.editor.activeTab();
     const system = projectSystem({ root, openRel: tab ? relPath(root, tab.path) : null, topLevel: top.map((i) => (i.dir ? `${i.name}/` : i.name)) });
+    // Core tools only when the Core says it has them; an older or unreachable Core just means no web tools.
+    const core = st.ai.mode === 'core' ? { url: normCore(st.ai.coreUrl), key: session.keyFor(st.ai.coreUrl) } : null;
+    const features = core ? await coreFeatures({ core: core.url, key: core.key }) : null;
+    const coreTools = features ? CORE_TOOLS.filter((t) => t.name !== 'web_search' || features.web_search !== false) : [];
     const io = {
       adapter: this.adapter, root,
       readOpen: (abs) => { const t = this.editor.tabs.find((x) => x.path === abs); if (!t) return null; return (t.path === this.editor.active ? this.editor.view.state : t.state).doc.toString(); },
-      coreTool: st.ai.mode === 'core' ? (name, args) => this.coreTool(st.ai, name, args) : async () => null,
+      coreTool: core ? (name, args) => this.coreTool(core, name, args) : async () => null,
     };
     const label = { list_dir: (a) => `Listed ${a.path || '.'}`, read_file: (a) => `Read ${a.path}`, search: (a) => `Searched for "${a.query}"`, propose_edit: (a) => `Proposed changes to ${a.path}`, web_search: (a) => `Searched the web for "${a.query}"`, fetch_url: (a) => `Read ${a.url}` };
     let err = null; let res = null;
     try {
-      res = await runProject({ streamChat, provider, model, messages: this.messages, system, io, signal: this.abort.signal, useCore: st.ai.mode === 'core',
+      res = await runProject({ streamChat, provider, model, messages: this.messages, system, io, signal: this.abort.signal, coreTools,
         ui: {
           onText: (t) => this.renderAssistant(b, t),
           onTool: (name, args, result, ok) => { steps.append(el('div', { class: `ai-step${ok ? '' : ' bad'}`, title: String(result).slice(0, 400), text: (label[name] || ((x) => name))(args) + (ok ? '' : ' (failed)') })); this.list.scrollTop = this.list.scrollHeight; },
@@ -166,11 +190,12 @@ export class AiPanel {
     if (err) { b.classList.add('error'); b.textContent = `The AI could not finish: ${err}`; return; }
     if (res) this.renderAssistant(b, res.text || (this.proposals.length ? 'Proposed changes are ready to review below.' : ''));
     this.renderProposals();
+    this.saveHistory();
   }
 
-  async coreTool(ai, name, args) {
-    const r = await fetch(`${ai.coreUrl.replace(/\/+$/, '')}/api/tools/${encodeURIComponent(name)}/run`, {
-      method: 'POST', headers: { authorization: `Bearer ${ai.coreKey}`, 'content-type': 'application/json' }, body: JSON.stringify({ args }),
+  async coreTool(core, name, args) {
+    const r = await fetch(`${core.url}/api/tools/${encodeURIComponent(name)}/run`, {
+      method: 'POST', headers: { authorization: `Bearer ${core.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ args }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error((j.error && j.error.message) || `Core answered ${r.status}`);

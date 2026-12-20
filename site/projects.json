@@ -76,7 +76,8 @@
       "name": "Desktop and Android apps",
       "description": "Tauri 2 shell that ships Teknik (the app) for Windows, macOS, Linux and Android.",
       "roots": [
-        "desktop"
+        "desktop",
+        "packages/connect"
       ],
       "uses": [
         "app",
@@ -103,7 +104,9 @@
       "description": "Teknik Code CLI: an OpenCode plugin that mirrors terminal sessions into your Core and brings its memory and tools to the terminal.",
       "roots": [
         "packages/opencode-plugin",
-        "packages/cli"
+        "packages/cli",
+        "packages/local-core",
+        "packages/local-store"
       ],
       "uses": [
         "core"
@@ -254,6 +257,11 @@
       "note": "synced copy of packages/cloud-client"
     },
     {
+      "path": "app/js/local-core",
+      "project": "code-cli",
+      "note": "synced copy of packages/local-core"
+    },
+    {
       "path": "app/icons/logo.svg",
       "project": "brand",
       "target": "brand/teknik-logo.svg"
@@ -360,7 +368,7 @@
       "note": "vendored DOMPurify"
     },
     {
-      "path": "core-app/ui/logo.svg",
+      "path": "desktop/computer/logo.svg",
       "project": "brand",
       "target": "brand/teknik-logo.svg"
     }

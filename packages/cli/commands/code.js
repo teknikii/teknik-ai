@@ -187,29 +187,22 @@ function coreProvider(core, keyRef) {
   };
 }
 
-function ownProvider(provider, keyRef) {
-  const p = provider || {};
-  const anthropic = p.kind === 'anthropic' || p.preset === 'anthropic';
-  const settings = { baseURL: cleanUrl(p.base_url), headerTimeout: 600000 };
-  if (keyRef) settings.apiKey = keyRef;
-  return {
-    name: `Teknik (your own AI${p.preset ? `: ${p.preset}` : ''})`,
-    env: [],
-    package: anthropic ? '@opencode/ai/providers/anthropic' : '@opencode/ai/providers/openai-compatible',
-    settings,
-    models: p.model ? { [p.model]: model(p.model, ['text'], 32768, 8192) } : {},
-  };
-}
-
 // Pure merge. plugin: 'add' (write the entry), 'keep' (update it only when there is one), 'remove'.
-function mergeConfig(input, { provider, defaultModel, plugin = 'keep', pluginSpec = PLUGIN_SPEC, pluginOptions = {}, dropOptions = [] }) {
+// providerId: 'teknik' (a Core) or 'teknik-own' (own AI, packages/cli/local/opencode.js). The other one's entry stays,
+// so switching profiles back and forth keeps each provider; `model` follows the current profile.
+// pluginDefaults: options used when neither the user nor pluginOptions set them.
+const OUR_PROVIDERS = ['teknik', 'teknik-own'];
+function mergeConfig(input, { provider, providerId = 'teknik', defaultModel, plugin = 'keep', pluginSpec = PLUGIN_SPEC, pluginOptions = {}, pluginDefaults = {}, dropOptions = [] }) {
   const cfg = JSON.parse(JSON.stringify(input && typeof input === 'object' && !Array.isArray(input) ? input : {}));
   cfg.$schema = cfg.$schema || 'https://opencode.ai/config.json';
   cfg.providers = cfg.providers && typeof cfg.providers === 'object' ? cfg.providers : {};
-  cfg.providers.teknik = provider;
+  cfg.providers[providerId] = provider;
   const ids = Object.keys(provider.models || {});
-  // A model the user picked keeps working; a teknik/ model the provider no longer has goes back to the default.
-  if (defaultModel && (!cfg.model || (String(cfg.model).startsWith('teknik/') && !ids.includes(String(cfg.model).slice(7))))) cfg.model = defaultModel;
+  // A model the user picked keeps working; one of our models the current provider does not have goes back to the
+  // default (old ids like teknik/teknik-code, or the other profile kind's provider).
+  const m = String(cfg.model || '');
+  const ours = OUR_PROVIDERS.find((id) => m.startsWith(`${id}/`));
+  if (defaultModel && (!cfg.model || (ours && !(ours === providerId && ids.includes(m.slice(ours.length + 1)))))) cfg.model = defaultModel;
   const list = Array.isArray(cfg.plugins) ? cfg.plugins : [];
   const olds = list.filter((p) => isTeknikPlugin(p, pluginSpec));
   const rest = list.filter((p) => !isTeknikPlugin(p, pluginSpec));
@@ -217,25 +210,18 @@ function mergeConfig(input, { provider, defaultModel, plugin = 'keep', pluginSpe
     // Options the user set on any Teknik entry are kept (a bare entry from `opencode plugin add` has none).
     const prev = Object.assign({}, ...olds.map((o) => (o && typeof o === 'object' && o.options && typeof o.options === 'object' ? o.options : {})));
     for (const k of dropOptions) delete prev[k];
-    const options = { mirror: true, tools: true, context: true, commands: true, websearch: 'auto', ...prev, ...pluginOptions };
+    const options = { mirror: true, tools: true, context: true, commands: true, websearch: 'auto', ...pluginDefaults, ...prev, ...pluginOptions };
     rest.push({ package: pluginSpec, options });
   }
   if (rest.length) cfg.plugins = rest; else delete cfg.plugins;
   return cfg;
 }
 
-// The local store adapter module the plugin uses in own-AI mode (packages/local-store, WP-T4), or null.
-function findLocalStore(env = process.env) {
+// The local store module the plugin uses in own-AI mode (packages/local-store, found by packages/cli/local), or null.
+// TEKNIK_LOCAL_STORE points at another one (tests, mirrors).
+function findLocalStore(env = process.env, fromLocal = null) {
   if (env.TEKNIK_LOCAL_STORE) return pt.isFile(path.resolve(env.TEKNIK_LOCAL_STORE)) ? path.resolve(env.TEKNIK_LOCAL_STORE) : null;
-  const roots = [path.join(CLI_ROOT, '..', 'local-store'), path.join(CLI_ROOT, 'vendor', 'local-store'), path.join(CLI_ROOT, 'local')];
-  for (const r of roots) {
-    for (const n of ['opencode-store.js', 'opencode.js', 'plugin-store.js']) if (pt.isFile(path.join(r, n))) return path.join(r, n);
-    const idx = path.join(r, 'index.js');
-    if (pt.isFile(idx)) {
-      try { const m = require(idx); if (m && typeof m.createStore === 'function') return idx; } catch { /* an ES module or broken: skip */ }
-    }
-  }
-  return null;
+  return fromLocal && pt.isFile(fromLocal) ? fromLocal : null;
 }
 
 function pluginSpec(env = process.env) { return env.TEKNIK_PLUGIN || PLUGIN_SPEC; }
@@ -263,11 +249,16 @@ function profileConfig(profile, env = process.env) {
   }
   const prov = profile.provider || {};
   if (!prov.base_url) throw new CliError(`Profile "${profile.name}" has no provider address. Run \`teknik setup --own-ai\`.`, { type: 'bad_profile', exit: EXIT.setup });
-  const store = findLocalStore(env);
+  // The entries own-AI mode needs come from packages/cli/local/opencode.js (WP-T4); this file only merges them.
+  const L = require('../local/opencode').opencodeLocal(profile, { env, pluginSpec: pluginSpec(env) });
+  const { mode: _m, store: fromLocal, dir, ...defaults } = L.plugin.options || {};
+  const store = findLocalStore(env, fromLocal);
   return {
-    provider: ownProvider(prov, profile.provider_key ? fileRef(p.providerKey, env) : null),
-    defaultModel: prov.model ? `teknik/${prov.model}` : null,
-    pluginOptions: store ? { mode: 'local', store, dir: path.join(dirs(env).data, 'local'), ...extraPluginOptions(env) } : null,
+    providerId: L.providerId,
+    provider: L.provider,
+    defaultModel: L.model,
+    pluginOptions: store ? { mode: 'local', store, dir, ...extraPluginOptions(env) } : null,
+    pluginDefaults: defaults,
     dropOptions: ['core', 'keyEnv'],
     store,
   };
@@ -299,7 +290,7 @@ function syncConfig(profile, { env = process.env, plugin, setup = false, note = 
   }
   let mode = plugin;
   if (!pc.pluginOptions) mode = 'remove'; // own AI without a local store in this install: no plugin
-  const next = mergeConfig(cfg, { provider: pc.provider, defaultModel: pc.defaultModel, plugin: mode, pluginSpec: pluginSpec(env), pluginOptions: pc.pluginOptions || {}, dropOptions: pc.dropOptions });
+  const next = mergeConfig(cfg, { provider: pc.provider, providerId: pc.providerId || 'teknik', pluginDefaults: pc.pluginDefaults || {}, defaultModel: pc.defaultModel, plugin: mode, pluginSpec: pluginSpec(env), pluginOptions: pc.pluginOptions || {}, dropOptions: pc.dropOptions });
   const out = JSON.stringify(next, null, 2) + '\n';
   if (raw !== null && !unreadable && JSON.stringify(cfg) === JSON.stringify(next)) return { file, changed: false, model: next.model, plugin: !!next.plugins, store: pc.store };
   let backup = null;
@@ -693,7 +684,7 @@ TEKNIK_PLUGIN_OPTIONS, TEKNIK_OPENCODE_BIN.`,
     return launch(ctx, o);
   },
   // for tests and other commands
-  parseArgs, stripJsonc, parseConfig, mergeConfig, syncConfig, coreProvider, ownProvider, profileConfig, findLocalStore,
+  parseArgs, stripJsonc, parseConfig, mergeConfig, syncConfig, coreProvider, profileConfig, findLocalStore,
   findOpencode, opencodeVersion, wantedVersion, installOpencode, opencodeConfigFile, wrapperScript, writeWrapper, binDir,
   findDesktop, openDesktop, launchPlan, reviewConfig, folderOf, OPENCODE_VERSION, PLUGIN_SPEC, CORE_MODELS,
 };

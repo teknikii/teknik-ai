@@ -1,4 +1,5 @@
-// Copies Teknik (the app, ../app) plus the native start page into dist/, which Tauri bundles.
+// Copies Teknik (the app, ../app), the native start page (connect/ + packages/connect as connect-form.js) and the
+// "This computer" pages (computer/, opened in the computer window) into dist/, which Tauri bundles.
 // Clears dist/ first, so the Code view (scripts/build-code.mjs, into dist/code/) is built after this: npm run prepare-app.
 import { cpSync, rmSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -9,9 +10,11 @@ const desktop = join(here, '..');
 const app = join(desktop, '..', 'app');
 const dist = join(desktop, 'dist');
 if (!existsSync(join(app, 'index.html'))) { console.error(`app not found at ${app}`); process.exit(1); }
-if (existsSync(join(app, 'code'))) { console.error('app/code would clash with the Code view at dist/code'); process.exit(1); }
+for (const d of ['code', 'computer']) if (existsSync(join(app, d))) { console.error(`app/${d} would clash with dist/${d}`); process.exit(1); }
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
 cpSync(app, dist, { recursive: true, filter: (src) => !/[\\/]dev([\\/]|$)/.test(src.slice(app.length)) });
 cpSync(join(desktop, 'connect'), dist, { recursive: true });
-console.log(`copied app + start page into ${dist}`);
+cpSync(join(desktop, '..', 'packages', 'connect', 'index.js'), join(dist, 'connect-form.js'));
+cpSync(join(desktop, 'computer'), join(dist, 'computer'), { recursive: true });
+console.log(`copied app, start page and This computer pages into ${dist}`);

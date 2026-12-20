@@ -257,6 +257,11 @@ async function handle(req, res) {
       let sh; try { sh = fs.readFileSync(path.join(__dirname, '..', 'install', 'self-host.sh'), 'utf8'); } catch { return notFound(res); }
       return text(res, 200, sh, 'text/x-shellscript; charset=utf-8', 'no-cache');
     }
+    case '/install/teknik.sh': case '/install/teknik.ps1': {
+      // The one installer, with no Core address in it: it asks which Core (a Core serves its own filled-in copy).
+      let s; try { s = fs.readFileSync(path.join(__dirname, '..', 'install', p.slice('/install/'.length)), 'utf8'); } catch { return notFound(res); }
+      return text(res, 200, s, p.endsWith('.sh') ? 'text/x-shellscript; charset=utf-8' : 'text/plain; charset=utf-8', 'no-cache');
+    }
   }
   // Downloads go through teknik.sh: /dl/<stable name> -> the file in the current release (GitHub is the backend).
   const dl = p.match(/^\/dl\/([A-Za-z0-9._-]{1,80})$/);

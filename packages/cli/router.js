@@ -1,6 +1,6 @@
 'use strict';
 // The `teknik` command router. Every file in commands/ is a command (or an array of commands):
-//   { name, summary, usage, flags: {name: {type:'boolean'|'string', short, desc, value}}, features: [registry ids],
+//   { name, summary, usage, flags: {name: {type:'boolean'|'string', short, desc, value, multiple}}, features: [registry ids],
 //     hidden, passthrough, run(ctx) -> result, human(result, ctx) -> text }
 // A passthrough command (teknik core, teknik server) gets every word after its name unparsed in ctx.args; only a
 // leading --help / -h is ours.
@@ -69,7 +69,7 @@ function parseArgs(argv, spec) {
         if (i + 1 >= argv.length) throw usage(`--${name} needs a value${def.value ? ` (${def.value})` : ''}`);
         val = argv[++i];
       }
-      flags[name] = val;
+      if (def.multiple) (flags[name] = flags[name] || []).push(val); else flags[name] = val;
       continue;
     }
     if (a.startsWith('-') && a.length > 1 && !/^-\d/.test(a)) {
@@ -80,7 +80,8 @@ function parseArgs(argv, spec) {
         if (spec[name].type === 'boolean') { flags[name] = true; continue; }
         const val = letters.slice(j + 1) || argv[++i];
         if (val === undefined) throw usage(`-${letters[j]} needs a value`);
-        flags[name] = val; break;
+        if (spec[name].multiple) (flags[name] = flags[name] || []).push(val); else flags[name] = val;
+        break;
       }
       continue;
     }
@@ -191,7 +192,13 @@ async function main(argv, io = {}) {
     const ctx = {
       name, args, flags, rest, json, env, config, paint, render, version: pkg.version, commands,
       prompt: prompter, signal: io.signal, stdin: io.stdin || process.stdin,
+      // stdout itself, for live feeds (one JSON line per event with --json) and terminal picture previews.
+      stdout, out: writeOut,
       say: (s = '') => { if (!json) writeOut(String(s)); },
+      // Raw output for streaming (no newline added; silent with --json), and the streams themselves (isTTY checks,
+      // one JSON value per line for --watch style commands).
+      write: (s = '') => { if (!json) stdout.write(String(s)); },
+      stderr, interactive: io.interactive,
       note: (s = '') => { stderr.write(`${s}\n`); },
       exitCode: EXIT.ok,
     };

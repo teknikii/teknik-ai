@@ -17,9 +17,15 @@ Run it from a checkout with `node packages/cli/bin/teknik.js`, or `npm link` in 
 | `core.js` | Core client (Bearer key, Core error format, server-sent events reader) |
 | `render.js` | colour rules, tables, key/value lists, messages and tool cards |
 | `prompt.js` | numbered prompts on stderr; without a terminal a prompt is a usage error naming the option to pass |
+| `admin.js` | shared by the account and admin commands: Core for the profile, `--yes` confirmations, raw byte requests, a one-command password session for Security and device approvals |
+| `image-preview.js` | pictures in the terminal: kitty, iTerm2 or sixel when detected (`TEKNIK_IMAGE_PREVIEW` overrides), else the caller prints a file path |
 | `providers.js` | loads `packages/providers` (or `vendor/providers/index.js` in an installed copy) |
 | `passthrough.js` | finding and running another program with this terminal and its exit code (`teknik core`, `teknik server`) |
+| `local/index.js` | own-AI mode: `clientFor(ctx)` (below), the store, `packages/local-core` |
+| `local/opencode.js` | `teknik code` in own-AI mode: the opencode.json provider and plugin entries |
+| `local/sync.js` | own-AI sync: Teknik Cloud, WebDAV folder, push into a Core |
 | `commands/*.js` | one file per area |
+| `subcommands.js` | shared pieces for commands with subcommands: the backend for a feature (Core, or the own-AI store from `local/` when it offers `client(profile, env)` answering the same `/api` paths), dispatch, `--yes` confirmations, stdin text, lookups by id or name |
 
 ## Adding a command
 
@@ -39,10 +45,33 @@ module.exports = {
 ```
 
 `ctx` has `args`, `flags`, `rest` (after `--`), `json`, `env`, `config` (`require()` gives the profile or exits 3),
-`paint` and `render`, `prompt`, `signal`, `say()` (stdout, silent with `--json`), `note()` (stderr), and
-`exitCode`. Throw `CliError` / `usage()` / `notSetUp()` / `needsCore(feature)` from `errors.js` for the exit codes.
+`paint` and `render`, `prompt`, `signal`, `stdin`, `say()` (stdout, silent with `--json`), `write()` (stdout without a
+newline, for streaming; silent with `--json`), `out()` (stdout even with `--json`, for live feeds that print one JSON
+line per event), `note()` (stderr), `stdout` / `stderr` (the streams, for isTTY checks and picture previews),
+`interactive`, and `exitCode`. A string flag with `multiple: true` collects every use into an array (`-f a -f b`).
+Throw `CliError` / `usage()` / `notSetUp()` / `needsCore(feature)` from `errors.js` for the exit codes.
 The unit test checks that every feature id a command lists exists in the registry and that every registry entry
 naming the command is listed by it.
+
+## Own AI, no Core
+
+An own-AI profile (`teknik setup --own-ai`) has only a provider and a key. Commands that do not need a Core work the
+same way with it, through one client:
+
+```js
+const { clientFor } = require('../local');
+const client = await clientFor(ctx);          // the Core client, or a LocalCore for an own-AI profile
+const conv = await client.post('/api/conversations', { title: null });
+for await (const { event, data } of client.sse('POST', `/api/conversations/${conv.id}/messages`, { content: 'hi' }, { signal: ctx.signal })) {
+  // start, delta, reasoning, tool_call, tool_result, error, done: the same events as a Core
+}
+```
+
+`client.local` is true for own AI. `get/post/patch/del/request/sse` take the Core's paths and give its answers:
+conversations (list, search with `?q=`, get, rename, delete), messages, memories, projects, settings and status.
+Anything else throws `needsCore` (exit 4, "Crew needs a Teknik Core"). History lives in `$TEKNIK_HOME/local`
+(`packages/local-store`), so `teknik chat`, `teknik ask`, `teknik chats` and `teknik code` (through the OpenCode
+plugin's local mode) share it. `teknik sync` and `teknik export` / `teknik import` work on it with any profile.
 
 ## Passthroughs
 
@@ -65,12 +94,13 @@ OpenCode, `opencode plugin add`, the config merge, and `~/.local/bin/teknik-code
 
 Every run merges the current profile into `~/.config/opencode/opencode.json` (or an existing `opencode.jsonc`;
 JSONC is read, comments are not kept): the `teknik` provider (a Core's coder/main/quick with
-`{file:~/.config/teknik/code.key}`, or the own-AI provider with `provider.key`) and one Teknik plugin entry, keeping
+`{file:~/.config/teknik/code.key}`; own AI writes `teknik-own` from `local/opencode.js`, key by `provider.key`) and
+one Teknik plugin entry, keeping
 every other setting and any plugin option the user set. The previous file goes to `opencode.json.bak-teknik`, and
 nothing is written when nothing changed. An unreadable file is left alone on a run; `--setup` saves it as
 `opencode.json.bak-teknik-unreadable` and starts fresh. Own AI runs the plugin with `mode: "local"` and `store` set
-to the local store's adapter (`TEKNIK_LOCAL_STORE`, else `packages/local-store/opencode-store.js` or an `index.js`
-exporting `createStore`); without one the plugin entry is left out. `TEKNIK_PLUGIN` (spec, or a local folder that
+to `packages/local-store` (`TEKNIK_LOCAL_STORE` overrides); without one the plugin entry is left out. `model`
+follows the current profile (`teknik/coder` or `teknik-own/<model>`) unless the user picked one the provider has. `TEKNIK_PLUGIN` (spec, or a local folder that
 needs no install), `TEKNIK_PLUGIN_OPTIONS` (JSON merged into the options) and `TEKNIK_OPENCODE_BIN` (this OpenCode,
 never installed or updated) are for testing and mirrors.
 

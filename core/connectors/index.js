@@ -29,7 +29,7 @@ function publicView(row) {
     } : {},
     watch: { ...DEFAULT_WATCH, ...(row.watch || {}) },
     status: row.status, last_error: row.last_error, last_checked_at: row.last_checked_at, next_check_at: row.next_check_at,
-    created_at: row.created_at,
+    created_at: row.created_at, updated_at: row.updated_at || null,
   };
 }
 

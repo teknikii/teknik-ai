@@ -427,14 +427,14 @@ Account object (secrets never included):
 { "id":3, "provider":"imap|google|microsoft", "label":"Work", "email":"me@x.com", "capabilities":["mail","calendar"],
   "settings":{"username":"me@x.com","imap":{"host","port","secure"},"smtp":{...},"caldav":{"url","username"}},
   "watch":{"enabled":false,"interval_min":5,"notify":"important|all|none","vip":[],"keywords":[],"events_ahead_min":30,"max_per_hour":12,"crew_member_id":null},
-  "status":"ok|error|reconnect","last_error":null,"last_checked_at":null,"next_check_at":null,"created_at":".." }
+  "status":"ok|error|reconnect","last_error":null,"last_checked_at":null,"next_check_at":null,"created_at":"..","updated_at":".." }
 ```
 
 | Method | Path | Body | Result |
 |---|---|---|---|
 | GET | `/api/connectors` | | `{data:[account], providers:{imap:{configured:true}, google:{configured, redirect_uri, setup:[steps]}, microsoft:{...}}, crew:bool}` |
 | POST | `/api/connectors/imap` | `{email, password, label?, username?, imap_host?, imap_port?, imap_secure?, smtp_host?, smtp_port?, smtp_secure?, caldav_url?, caldav_username?, caldav_password?, skip_test?}` | 201 account; 400 when the login test fails (nothing saved) |
-| POST | `/api/connectors/oauth/:provider/start` | | `{url}` (google or microsoft; PKCE S256, single-use state, 10 min) ; 400 `not_configured` without client ids |
+| POST | `/api/connectors/oauth/:provider/start` | | `{url}` (google or microsoft; PKCE S256, single-use state, 10 min) ; 400 `not_configured` without client ids. A program that cannot follow the redirect (`teknik connectors add google`) polls `GET /api/connectors` until a new account appears or an existing one's `updated_at` changes |
 | GET | `/api/connectors/oauth/:provider/callback?code&state` | | public; HTML page, creates or refreshes the account |
 | PATCH | `/api/connectors/:id` | `{label?, watch?:{...}, password?, imap_host?, ...}` | account |
 | DELETE | `/api/connectors/:id` | | `{deleted:true}` (tokens and passwords gone) |
@@ -1179,7 +1179,49 @@ has none), `local/` (own-AI store: `index.json`, `conversations/<id>.json`, `mem
 - `teknik login` uses section 25 with `client:'cli'`, `name:'teknik CLI (<hostname>)'`. It prints the code and
   `verify_url_complete`, opens it in the browser only when asked (`--open`), and polls.
 
+**Installing it (WP-I1).** `install/teknik.sh` (Linux, macOS) and `install/teknik.ps1` (Windows) ask what to set up,
+nothing preselected; each choice is also a flag: `--cli` (this command), `--code` (the coding agent), `--core-here`
+(Teknik Core on this computer, x86_64 Linux), `--server` (a Core server with Docker). Without a terminal and without
+a choice they exit 2 naming the flags; `--core-here` also needs an explicit model choice (`--main`, `--models`,
+`--all`, `--skip-models`), `--yes` never means "the defaults". A Core serves its copy at `/install/teknik.sh` and
+`/install/teknik.ps1` with its own address filled in (`__TEKNIK_CORE_URL__`); the website copy has none and asks
+(`--core URL`). Steps are the old addresses, unchanged scripts with the same flags (`INSTALL_ALIASES` in
+`core/api/system.js`, mirrored by `step_address` in teknik.sh): `/install/core.sh`, `/install/engine.sh`,
+`/install/node.sh` = `core-here` (`computer/install.sh`, which takes `--core URL` when not served by a Core),
+`/install/code.sh` = `code` (`computer/code.sh`), `/install/self-host.sh` = `server` (`install/self-host.sh`). Run
+from a checkout, teknik.sh uses the checkout's files. The command's files come from `<core>/install/cli-manifest.json`
+(the update feed shape in `packages/cli/README.md`; names `cli-<dest with / as ->`, files at `/install/files/<name>`,
+every `.js` and `package.json` under `packages/cli` plus `vendor/providers/{index.js,package.json}`), `--feed URL`,
+`--from-checkout DIR` or `--from-source` (`--repo`, `--branch`); they land in `$TEKNIK_HOME/cli` with `source.json`
+`{url, from, installed_at}` (`url` null when not from a feed) and a wrapper `~/.local/bin/teknik` (`TEKNIK_BIN_DIR`)
+or `%LOCALAPPDATA%\Teknik\bin\teknik.cmd`. Node: `TEKNIK_NODE`, else the system's if 20+, else
+`$TEKNIK_HOME/node` (fetched from nodejs.org when missing). `--dry-run` prints `plan:` lines and changes nothing.
+
 **The desktop app's own files** (Rust, `<app config dir>` of `sh.teknik.app`): `credentials.json` (mode 600,
 `{"version":1,"core":{"url":"..","api_key":"tk_..","key_id":7,"name":".."}}`, read by the Code view through
 `code_credentials_get/set/clear`, never localStorage), `code-recent.json` (section 28), `updates.json` (section 23),
 `imported.json` (one-time imports from the old editor and Core app, WP-D7).
+
+**Own-AI mode (WP-T4).** `packages/local-core` (ES module, no imports) is the own-AI backend of both the app and
+`teknik`: the Core-shaped `/api/*` answers, the turn loop with `remember`/`recall`, export/import and the Teknik
+Cloud sync adapter. The app's copy `app/js/local-core/index.js` is synced by `bin/sync-providers.sh` and checked by
+`test/local-core.test.js`. `packages/local-store` keeps the `local/` folder:
+
+| File | Contents |
+|---|---|
+| `index.json` | `{version, next_message_id, conversations:[conversation without messages]}` |
+| `conversations/<id>.json` | `{version, conversation, messages}`; ids outside `[A-Za-z0-9_-]` use `h-<sha256[:40]>.json` |
+| `memories.json` | `{version, next_id, data:[{id, text, created_at}]}` |
+| `projects.json` | `{version, data:[project with files]}` |
+| `settings.json` | `{version, settings:{instructions, default_model, tools}, providers_item?}` (`providers_item`: the app's synced provider list, kept as it came) |
+| `sync-state.json` | `{cloud:{cursor, items}, core:{"<core url>":{"<conversation id>":"<updated_at>"}}}` |
+
+Files are mode 600 and written atomically; writers take a `.lock` folder (stale after 10 s). Records are the same as
+the app's IndexedDB records. Own-AI settings are shared by all own-AI profiles; each profile is one provider
+(model ids `<profile>::<model>`). Conversations mirrored by the OpenCode plugin have `source:'cli'`, `external_id`
+and `meta.folder`, as on a Core (section 27). Sync settings: `cli.json` `"sync":{cloud:{url, username, last_sync_at,
+last_error}, webdav:{url, username, last_backup_at, last_error}}`, `credentials.json` `"sync":{cloud:{token, key},
+webdav:{password, key}}` (key = the raw AES key; never the passphrase). `teknik sync core` sends each conversation
+as `external_id` `teknik-local:<id>` and each message as `teknik-local:<message id>` (section 27's import, so pushing
+again updates in place). `teknik export` writes the app's export (`format: teknik-local-export`) or, encrypted, the
+app's `.tkbackup` (24.4); with a Core profile it is the Core's backup (24.5).

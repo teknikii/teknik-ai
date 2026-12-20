@@ -5,13 +5,20 @@ name: Computer installer (x86_64)
 # with a token, downloads llama.cpp + llama-swap + a tiny model, starts the systemd user services, and a chat goes
 # through Core to this machine. The runner has no GPU, so llama.cpp runs on the CPU; that is the one difference
 # from a real desktop. Re-running the installer must keep everything working (upgrade path).
+# A second job runs the one installer (install/teknik.sh, served by Core as /install/teknik.sh) on another clean
+# machine with --cli --core-here: the teknik command from the Core's feed plus Teknik Core on this computer.
+# A third runs install/teknik.ps1 on Windows (the teknik command from the checkout).
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'wp/**']
     paths:
       - computer/**
+      - install/teknik.sh
+      - install/teknik.ps1
+      - packages/cli/**
+      - Dockerfile
       - node/**
       - packages/hf-models/**
       - packages/core-ops/**
@@ -113,3 +120,135 @@ jobs:
       - name: Clean up
         if: always()
         run: docker compose down -v
+
+  teknik-sh:
+    name: One installer (teknik.sh --cli --core-here)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      B: http://127.0.0.1:3420
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start a Core (Docker)
+        run: |
+          r() { head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 40; }
+          cat > .env <<EOF
+          TEKNIK_PUBLIC_URL=$B
+          TEKNIK_BIND=127.0.0.1
+          TEKNIK_HOST_PORT=3420
+          POSTGRES_PASSWORD=$(r)
+          TEKNIK_SECRET_KEY=$(r)
+          SEARXNG_SECRET=$(r)
+          EOF
+          docker compose up -d --build --wait --wait-timeout 300
+          curl -fsS $B/health
+
+      - name: Tokens
+        run: |
+          set -euo pipefail
+          DC="docker compose"
+          printf 'ci-password-123\n' | $DC exec -T core node bin/teknik.js password set
+          echo "KEY=$($DC exec -T core node bin/teknik.js key create ci | tail -1)" >> "$GITHUB_ENV"
+          echo "TOK=$($DC exec -T core node bin/teknik.js engine-token create ci-one | tail -1)" >> "$GITHUB_ENV"
+
+      - name: Systemd user session for the runner
+        run: |
+          sudo loginctl enable-linger "$USER"
+          for i in $(seq 1 20); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+
+      - name: Without a choice it installs nothing
+        run: |
+          set +e -uo pipefail
+          curl -fsSL $B/install/teknik.sh | bash; rc=$?
+          [ "$rc" = 2 ] || { echo "expected exit 2, got $rc"; exit 1; }
+          curl -fsSL $B/install/teknik.sh | bash -s -- --core-here --token "$TOK"; rc=$?
+          [ "$rc" = 2 ] || { echo "no model choice must be refused, got $rc"; exit 1; }
+          [ ! -e "$HOME/.local/bin/teknik" ] && [ ! -e "$HOME/.local/share/teknik" ]
+
+      - name: Run the one installer (as documented, piped from Core)
+        run: |
+          set -euo pipefail
+          curl -fsSL $B/install/teknik.sh | bash -s -- --cli --core-here --token "$TOK" --name ci-one \
+            --main unsloth/Qwen3-0.6B-GGUF:Q4_K_M --no-login 2>&1 | tee install.log
+          systemctl --user is-active teknik-llama-swap.service teknik-core.service
+
+      - name: The teknik command works and updates from this Core
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          command -v teknik
+          teknik --version
+          teknik --features --json | python3 -c 'import json,sys;j=json.load(sys.stdin);assert j["commands"], j'
+          python3 -c 'import json,os;s=json.load(open(os.path.expanduser("~/.local/share/teknik/cli/source.json")));assert s["url"]=="'"$B"'/install/cli-manifest.json", s'
+          teknik update --check --json | tee upd.json
+          python3 -c 'import json;j=json.load(open("upd.json"));assert j["available"] is False and j["feed"].endswith("/install/cli-manifest.json"), j'
+          set +e; teknik status --json; rc=$?; set -e
+          [ "$rc" = 3 ] || { echo "teknik status before sign-in should exit 3, got $rc"; exit 1; }
+
+      - name: Computer online in Core, chat goes through it
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 60); do curl -fsS $B/health | grep -q '"nodes_online":1' && break; sleep 2; done
+          curl -fsS $B/health | tee /dev/stderr | grep -q '"nodes_online":1'
+          for i in $(seq 1 30); do curl -fsS -H "authorization: Bearer $KEY" $B/v1/models | grep -q '"main"' && break; sleep 2; done
+          curl -fsS --max-time 600 -H "authorization: Bearer $KEY" -H 'content-type: application/json' $B/v1/chat/completions \
+            -d '{"model":"main","max_tokens":24,"messages":[{"role":"user","content":"Say hello in one word. /no_think"}]}' | tee reply.json
+          python3 -c 'import json;j=json.load(open("reply.json"));c=j["choices"][0]["message"];assert (c.get("content") or c.get("reasoning_content")), j'
+          export PATH="$HOME/.local/bin:$PATH"; teknik-core status --json | python3 -c 'import json,sys;json.load(sys.stdin)'
+
+      - name: Re-run (updates in place, keeps the join)
+        run: |
+          set -euo pipefail
+          curl -fsSL $B/install/teknik.sh | bash -s -- --cli --core-here --main unsloth/Qwen3-0.6B-GGUF:Q4_K_M --no-login 2>&1 | tee reinstall.log
+          "$HOME/.local/bin/teknik" --version
+          for i in $(seq 1 60); do curl -fsS $B/health | grep -q '"nodes_online":1' && break; sleep 2; done
+          curl -fsS $B/health | grep -q '"nodes_online":1'
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          journalctl --user -u teknik-core -u teknik-llama-swap --no-pager -n 200 || true
+          docker compose logs --tail 100 core || true
+          tail -n 100 install.log reinstall.log 2>/dev/null || true
+          note() { [ -s "$2" ] || return 0; printf '::error title=%s::%s\n' "$1" "$(tail -n 45 "$2" | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-220 | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')"; }
+          note install.log install.log; note reinstall.log reinstall.log
+
+      - name: Clean up
+        if: always()
+        run: docker compose down -v
+
+  teknik-ps1:
+    name: One installer on Windows (teknik.ps1 -Cli)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Without a choice it installs nothing
+        shell: pwsh
+        run: |
+          $env:TEKNIK_NO_TTY = '1'
+          $failed = $false
+          try { & .\install\teknik.ps1 } catch { $failed = $_.Exception.Message -match 'Say what to set up' }
+          if (-not $failed) { throw 'teknik.ps1 with no choice should refuse' }
+          try { & .\install\teknik.ps1 -CoreHere; $failed = $false } catch { $failed = $true }
+          if (-not $failed) { throw '-CoreHere should be refused on Windows' }
+      - name: Install the teknik command from the checkout
+        shell: pwsh
+        run: |
+          $env:TEKNIK_NO_TTY = '1'
+          & .\install\teknik.ps1 -Cli -FromCheckout . -DryRun
+          & .\install\teknik.ps1 -Cli -FromCheckout . -NoPath
+          $shim = Join-Path $env:LOCALAPPDATA 'Teknik\bin\teknik.cmd'
+          & $shim --version
+          if ($LASTEXITCODE -ne 0) { throw 'teknik --version failed' }
+          $f = (& $shim --features --json) | ConvertFrom-Json
+          if (-not $f.commands) { throw 'no commands' }
+          $src = Get-Content (Join-Path $env:LOCALAPPDATA 'Teknik\cli\source.json') | ConvertFrom-Json
+          if ($null -ne $src.url) { throw 'a checkout install has no update feed' }
+          if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'Teknik\cli\vendor\providers\index.js'))) { throw 'providers missing' }

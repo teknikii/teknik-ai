@@ -28,6 +28,7 @@ require('./api/desktop').register(router);
 require('./api/images').register(router);
 require('./api/cloud').register(router);
 require('./api/device').register(router);
+require('./api/approvals').register(router);
 const staticApp = require('./static');
 const schedules = require('./schedules');
 
@@ -37,7 +38,7 @@ function cors(req, res) {
   res.setHeader('access-control-allow-origin', '*');
   res.setHeader('vary', 'origin');
   res.setHeader('access-control-allow-headers', 'authorization, content-type, x-api-key, x-teknik-app, x-teknik-backup-passphrase');
-  res.setHeader('access-control-allow-methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+  res.setHeader('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.setHeader('access-control-expose-headers', 'x-teknik-via, x-teknik-model');
 }
 
