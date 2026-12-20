@@ -482,3 +482,9 @@ table.diff tr.meta .tx { color: var(--soft); font-style: italic; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Narrow screens: sticky link to the steps panel under the questions. */
+.plan-jump { display: none; }
+@media (max-width: 900px) {
+  .plan-jump:not([hidden]) { display: flex; align-items: center; justify-content: center; position: sticky; bottom: 14px; z-index: 5; min-height: 48px; margin: 4px 0 18px; border-radius: 12px; background: var(--panel); color: var(--panel-text); font-weight: 650; text-decoration: none; }
+}

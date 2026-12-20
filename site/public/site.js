@@ -93,8 +93,16 @@
       if (data === 'core' && ai !== 'gpu' && ai !== 'shared') out.push(coreSetup);
       if (data) out.push(...STEPS.data[data]);
       if (bk) out.push(...STEPS.bk[bk]);
+      if (jump) { jump.textContent = out.length ? (out.length === 1 ? "See your step" : `See your ${out.length} steps`) : ''; jump.hidden = !out.length || planVisible; }
       list.innerHTML = out.length ? out.map(([b, rest, links, cmd]) => `<li><strong>${esc(b)}</strong> ${esc(rest)}${cmd ? `<code>${esc(cmd)}</code>` : ''}${links && links.length ? `<span class="plan-links">${links.map(([h, l]) => `<a href="${esc(h)}">${esc(l)}</a>`).join('')}</span>` : ''}</li>`).join('') : empty;
     };
+    // On narrow screens the plan sits under the questions: a sticky link points to it until it is on screen.
+    const jump = form.querySelector('.plan-jump');
+    let planVisible = false;
+    if (jump && 'IntersectionObserver' in window) {
+      const io = new IntersectionObserver((es) => { planVisible = es[0].isIntersecting; jump.hidden = planVisible || !jump.textContent; });
+      io.observe(form.querySelector('.plan'));
+    }
     form.addEventListener('change', render);
     form.addEventListener('submit', (e) => e.preventDefault());
     render();

@@ -91,6 +91,7 @@ function setupBuilder() {
   <div class="questions">
   ${sets}
   </div>
+  <a class="plan-jump" href="#plan-title" hidden>See your steps</a>
   <aside class="plan" aria-labelledby="plan-title">
     <h2 id="plan-title">Your setup</h2>
     <ol class="plan-steps" id="setup-steps" aria-live="polite"><li class="plan-empty">Answer the questions and the steps show up here.</li></ol>
