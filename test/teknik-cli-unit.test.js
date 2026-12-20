@@ -337,7 +337,10 @@ test('completion: scripts for four shells, candidates from the live command list
   const c = new Config(cleanEnv(d)).load();
   c.setProfile('home', { kind: 'core', core: 'https://a.example.net' }, { api_key: 'tk_a' });
   const ask = async (...w) => (await run(['__complete', '--', ...w], d)).out.trim().split('\n').filter(Boolean);
-  { const s = await ask('s'); assert.ok(s.every((n) => n.startsWith('s')) && s.includes('setup') && s.includes('status'), s.join(' ')); }
+  // Every visible command starting with "s" (later packages add commands, so the list is read, not written out).
+  const sNames = [...router.loadCommands().values()].filter((x) => !x.hidden && x.name.startsWith('s')).map((x) => x.name).sort();
+  assert.ok(sNames.includes('setup') && sNames.includes('status'));
+  assert.deepEqual(await ask('s'), sNames);
   assert.deepEqual(await ask('login', '--c'), ['--color', '--core']);
   assert.deepEqual(await ask('use', ''), ['home']);
   assert.deepEqual(await ask('--profile', 'h'), ['home']);

@@ -191,6 +191,8 @@ async function main(argv, io = {}) {
     const ctx = {
       name, args, flags, rest, json, env, config, paint, render, version: pkg.version, commands,
       prompt: prompter, signal: io.signal, stdin: io.stdin || process.stdin,
+      // stdout itself, for live feeds (one JSON line per event with --json) and terminal picture previews.
+      stdout, out: writeOut,
       say: (s = '') => { if (!json) writeOut(String(s)); },
       note: (s = '') => { stderr.write(`${s}\n`); },
       exitCode: EXIT.ok,

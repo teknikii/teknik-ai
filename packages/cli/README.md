@@ -17,6 +17,8 @@ Run it from a checkout with `node packages/cli/bin/teknik.js`, or `npm link` in 
 | `core.js` | Core client (Bearer key, Core error format, server-sent events reader) |
 | `render.js` | colour rules, tables, key/value lists, messages and tool cards |
 | `prompt.js` | numbered prompts on stderr; without a terminal a prompt is a usage error naming the option to pass |
+| `admin.js` | shared by the account and admin commands: Core for the profile, `--yes` confirmations, raw byte requests, a one-command password session for Security and device approvals |
+| `image-preview.js` | pictures in the terminal: kitty, iTerm2 or sixel when detected (`TEKNIK_IMAGE_PREVIEW` overrides), else the caller prints a file path |
 | `providers.js` | loads `packages/providers` (or `vendor/providers/index.js` in an installed copy) |
 | `passthrough.js` | finding and running another program with this terminal and its exit code (`teknik core`, `teknik server`) |
 | `commands/*.js` | one file per area |
@@ -39,7 +41,8 @@ module.exports = {
 ```
 
 `ctx` has `args`, `flags`, `rest` (after `--`), `json`, `env`, `config` (`require()` gives the profile or exits 3),
-`paint` and `render`, `prompt`, `signal`, `say()` (stdout, silent with `--json`), `note()` (stderr), and
+`paint` and `render`, `prompt`, `signal`, `stdin`, `say()` (stdout, silent with `--json`), `out()` (stdout even with
+`--json`, for live feeds that print one JSON line per event), `stdout` (for picture previews), `note()` (stderr), and
 `exitCode`. Throw `CliError` / `usage()` / `notSetUp()` / `needsCore(feature)` from `errors.js` for the exit codes.
 The unit test checks that every feature id a command lists exists in the registry and that every registry entry
 naming the command is listed by it.
