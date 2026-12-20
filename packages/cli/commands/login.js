@@ -8,7 +8,7 @@ const { CliError, EXIT, usage } = require('../errors');
 const { openUrl } = require('../open');
 
 // Section 17 scope names (core/auth.js SCOPES). The Core checks them too; this only gives a fast, clear error.
-const SCOPES = ['chat', 'conversations', 'files', 'tools', 'crew', 'connectors', 'engines', 'admin'];
+const SCOPES = ['chat', 'conversations', 'files', 'tools', 'crew', 'connectors', 'engines', 'computers', 'admin'];
 
 function parseScopes(s) {
   if (s === undefined || s === null || s === '' || s === 'full' || s === 'all') return null;

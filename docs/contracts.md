@@ -204,6 +204,19 @@ Node tool rules: paths are relative to the workspace (default `~/TeknikWork`); a
 refused. `pc_shell` runs `bash -lc <command>` with cwd = workspace, inside bubblewrap when available
 (whole filesystem read-only, workspace read-write, /tmp private, network allowed), output capped at 100 KB.
 
+**Remote plan additions (2026-12-20, `docs/plans/remote.md`).** All optional: a Core never sends a frame the node did
+not announce, and a node ignores frames it does not know.
+- `hello.capabilities` gains `files: bool` (true only when `tools` is non-empty and the node implements section 34),
+  `roots: [{id, label, write: bool}]` (section 34; `workspace` first) and
+  `sessions: {on: bool, opencode: '2.6.4'|null, teknik: '<version>'|null}` (section 36). A node without these keys is
+  treated as `files:false`, `roots:[]`, `sessions:{on:false}`.
+- The node's connection identifies its owner: `node_tokens.user_id` (section 31). Frames are unchanged by this.
+- core -> node `{t:'files', id, op, args}`; node -> core `{t:'files_result', id, ok, result, error?, code?}`
+  (section 34). Same timeout rule as tool frames, with the op's `timeout_s` for `run`, else 30 s.
+- core -> node `{t:'session_start', id, cwd, core, key, prompt|null, mode:'full'}` and `{t:'session_stop', id}`;
+  node -> core `{t:'session_started', id, live_id}` and `{t:'session_failed', id, message, code}` and
+  `{t:'session_ended', id, code|null}` (section 36).
+
 ## 11. Providers: bring your own AI (v0.3)
 
 Any OpenAI-compatible endpoint or Anthropic, saved on the Core per user. API keys are encrypted at rest
@@ -470,12 +483,17 @@ have full access. Each route needs one scope, decided by path (`core/auth.js` `s
 | `tools` | `/api/tools/*`, `/api/mcp*`, `/api/plugins*` |
 | `crew` | `/api/crew*` |
 | `connectors` | `/api/connectors*`, `/api/push*` |
+| `engines` | `/api/engines*` (owner only) |
+| `computers` | `/api/computers*` (owner only; sections 31, 34, 36). `GET /api/computers` alone also accepts `conversations` |
+| `conversations` | `/api/live*` (section 35) |
 | `admin` | everything else under `/api` (`/api/keys`, `/api/settings`, `/api/providers`, `/api/admin/*`, new routes until mapped) |
 | `conversations` | `/api/approvals*` (crew items inside it also need `crew`, section 26) |
 | none | `/api/me`, `/api/status` (any signed-in caller) |
 | public | `/api/device/start`, `/api/device/token` (section 25). The rest of `/api/device/*` needs a browser session |
 
 A key without the scope gets `403 {error:{type:'insufficient_scope'}}`. `/api/security/*` always needs a browser session.
+A route's `opts.scope` may be an array, meaning any one of those scopes (`core/auth.js` `hasScope`); the 403 message
+then names them joined by "or".
 
 | Method | Path | Body | Result |
 |---|---|---|---|
@@ -949,8 +967,8 @@ home screen; the app may use it for a badge. Built by WP-T2a (`core/api/approval
 
 Approval object:
 ```json
-{ "id":"conv:<conversation_id>:<call_id>" | "task:<task_id>",
-  "kind":"conversation"|"crew_task",
+{ "id":"conv:<conversation_id>:<call_id>" | "task:<task_id>" | "live:<live_id>:<request_id>",
+  "kind":"conversation"|"crew_task"|"live",
   "tool":"pc_shell", "arguments":{...}, "title":"conversation title or task title",
   "conversation_id":"uuid"|null, "call_id":"call_1"|null, "task_id":12|null,
   "member":{"id":3,"name":"Ava","face":"fox"}|null,
@@ -976,6 +994,21 @@ Decide:
   another decision word or a malformed id.
 - Audit `approval.decided` with details `{decision, id, via:'inbox'}`.
 
+**Remote plan additions (2026-12-20).**
+- Every conversation item gains `computer`: the name of the computer the held call would run on (section 31), or
+  `null` for tools that do not run on a computer. Crew items carry `computer:null`.
+- `always` on a conversation item whose call runs on a computer stores `<tool>@<computer>` in `settings.auto_approve`
+  (section 31), not the bare tool name.
+- Kind `live` (section 35): an OpenCode permission request from a shared terminal session. Fields: `tool` = the
+  request's `action` (OpenCode's permission name, such as `edit` or `bash`), `arguments` = `{resources, metadata}`
+  (the 4000-character cut applies), `title` = the live session's title, `live_id`, `request_id`, `host`,
+  `computer` (or null), `conversation_id` (the mirrored conversation, or null), `live:true`, `created_at`,
+  `expires_at:null`, `decisions:["refuse","once","always"]`. `?kind=live` filters to them. Decide maps
+  `once`->`once`, `always`->`always`, `refuse`->`reject` and sends a `permission_reply` command to the host
+  (section 35); 200 `{id, decision, status:'sent'}`. The item disappears when the host reports `permission_resolved`
+  (whoever answers first, the terminal or the app, wins; a later decide gets 404 `not_found`). A `view` session never
+  creates live items. Audit `approval.decided` with `via:'inbox'` as for the other kinds, plus `live.decide`.
+
 The existing per-place routes (`POST /api/conversations/:id/approvals`, `/api/crew/tasks/:id/decide`,
 `/api/crew/approvals`) stay unchanged. Polling: clients poll `GET /api/approvals` no more than every 5 s. A later
 `GET /api/events` (SSE) may replace polling; it is not part of this contract yet.
@@ -987,10 +1020,15 @@ Code view conversations join chat history the same way terminal sessions do (sec
 
 - Migration `018_conversation_meta.sql`: `ALTER TABLE conversations ADD COLUMN IF NOT EXISTS meta jsonb NOT NULL
   DEFAULT '{}'`. Every conversation answer (list, get, create, patch, external) includes `meta`.
-- `meta` keys: only `folder` for now: the project folder on the user's computer as an absolute path, 1-1024
+- `meta` keys: `folder`: the project folder on the user's computer as an absolute path, 1-1024
   characters, no NUL or control characters (400 `invalid_request` otherwise). Core never opens it; it is shown in the
   app ("Open in Code" on the desktop, the folder name elsewhere). Unknown keys are ignored. Updates merge key by key;
   `null` removes a key.
+- `meta.computer` (remote plan, section 31): the computer Hands-on runs on for this conversation, matching
+  `/^[\w.@-]{1,80}$/`, or `null`/absent for "use the default". Any conversation may carry it; only Hands-on reads it.
+- `meta.remote` (remote plan, sections 32 and 33): the ssh target the session ran on (`[user@]host[:port]` or an ssh
+  config alias, as typed), 1-255 characters, same character rules as `folder`. `folder` is then a path on that
+  remote. Shown as "on <host>"; Core never uses it.
 - `PUT /api/conversations/external/:external_id` body gains `source?: 'cli'|'editor'` (default `cli`, anything else 400)
   and `meta?: {folder}`. `source` applies only when the call creates the conversation; an existing one keeps its
   source. `meta` is merged on every call (find, link or create). The title rule of section 14 covers both `cli` and
@@ -1225,3 +1263,379 @@ webdav:{password, key}}` (key = the raw AES key; never the passphrase). `teknik 
 as `external_id` `teknik-local:<id>` and each message as `teknik-local:<message id>` (section 27's import, so pushing
 again updates in place). `teknik export` writes the app's export (`format: teknik-local-export`) or, encrypted, the
 app's `.tkbackup` (24.4); with a Core profile it is the Core's backup (24.5).
+
+## 31. Which computer Hands-on uses (2026-12-20, remote plan R1)
+
+Plan: `docs/plans/remote.md` section 4. Built by WP-R1. Until then Hands-on uses the first connected computer that
+has the tool (`nodes.pickToolNode`), for every user.
+
+**Ownership.** Migration `019_node_token_owner.sql`: `ALTER TABLE node_tokens ADD COLUMN IF NOT EXISTS user_id bigint
+NULL REFERENCES users(id) ON DELETE CASCADE`; existing rows get the owner (`TEKNIK_OWNER`, default `owner`).
+`core/api/pair.js` fills it from `node_pair_codes.user_id`; `node bin/teknik.js node-token` sets the owner.
+`auth.checkNodeToken` returns `{id, name, user_id}`. `nodes.list({userId})` and every target choice see only that
+user's computers; `/api/status` `nodes` is filtered the same way. A user who owns no computer gets no `pc_*` tools.
+
+**Choice.**
+- `conversations.meta.computer` (section 27): string matching `/^[\w.@-]{1,80}$/`, or null.
+- `settings.default_computer`: same rule, or null. `PATCH /api/settings` validates it (400 `invalid_request`). A name
+  that is not connected is accepted (it may be offline).
+
+**Resolution** (`nodes.resolveTarget({userId, conv, settings})` -> `{node|null, name|null, reason}`), once per turn:
+1. `conv.meta.computer`, else `settings.default_computer`, when set: that computer if it is connected for this user
+   and has tools (`reason:'ok'`), else `{node:null, name, reason:'offline'}`. Never another computer.
+2. Neither set: the one connected computer of this user with tools (`reason:'ok'`); none: `reason:'none'`; more than
+   one: `{node:null, name:null, reason:'ambiguous'}`.
+- `offline` and `ambiguous` turns still run without `pc_*` tools; the system prompt tells the model which computer is
+  offline, or to ask the owner to pick one. A `pc_*` call that still arrives fails with
+  `your computer <name> is offline` (or `pick a computer for Hands-on first`).
+- `nodes.pickToolNode(name, {userId, target})`: the old one-argument call keeps working for Crew templates, filtered
+  by `userId` when given.
+
+**Where the name shows.**
+- SSE `tool_call` and `tool_result` events gain `computer` (string or null). Stored `messages.tool_calls[i].computer`
+  (jsonb, no migration). `waitApproval` info and `GET /api/approvals` conversation items gain `computer` (section 26).
+- The system prompt names the computer and its workspace.
+
+**Auto-approve per computer.** `settings.auto_approve` entries are `pc_shell`, `pc_write_file` (every computer, as
+before) or `<tool>@<computer>` with the tool one of those two and the name matching `/^[\w.@-]{1,80}$/`
+(`APPROVABLE` in `core/settings.js`). A call on computer C is auto-approved when the list has `<tool>` or `<tool>@C`.
+"Always" from an approval stores `<tool>@<computer>`.
+
+**API** (`core/api/computers.js`; owner only: other users get 403 `forbidden`, like `/api/engines`).
+
+| Method | Path | Scope | Body | Result |
+|---|---|---|---|---|
+| GET | `/api/computers` | `computers` or `conversations` | | `{data:[computer], default: name|null}` |
+| PUT | `/api/computers/default` | `computers` | `{name: string|null}` | `{default}`; same rules and effect as patching `default_computer` |
+
+Computer object: `{name, online, version, workspace, sandbox, tools: bool, files: bool, roots:[{id,label,write}],
+sessions: bool, connected_at}`. The list holds connected computers plus the default when it is offline
+(`online:false`, other fields null or false). Sorted by name.
+
+**Clients.** The app: Hands-on banner "Hands-on on [computer]" (patches `meta.computer`, or keeps it for the first
+send of a new chat), offline and ambiguous states in the banner, an "on <name>" chip on tool cards, "Run on <name>?"
+on approvals, a default computer row in Settings. CLI: `teknik chat --computer <name>`, `/computer [name]` in the REPL
+(patches `meta.computer`), `teknik computers default [name]`, `[on <name>]` on tool lines. Own-AI profiles: Hands-on
+needs a Core (exit 4, unchanged).
+
+## 32. `teknik code --ssh`: the AI key stays here (2026-12-20, remote plan R2)
+
+Plan: `docs/plans/remote.md` sections 3.5 and 5. Built by WP-R2 (`packages/cli/ssh/*`, `packages/cli/commands/code.js`,
+`packages/cli/commands/remote.js`).
+
+```
+teknik code --ssh <target>[:/path] [--install] [--share[=view]] [-- opencode args]
+teknik remote install <target> [--yes] [--node-from-nodejs-org] [--json]
+teknik remote --version --json          (both sides; also run by the probe)
+teknik code --tunnel <id> [dir] [-- opencode args]   (remote side, hidden, run only by the local side)
+```
+
+**Targets** (shared with section 33). `[user@]host[:port]`, an ssh config alias, `ssh://[user@]host[:port][/path]`,
+IPv6 in brackets. A path after `:` (or in the URL) must be absolute or start with `~/`. Refused (exit 2, "not a valid
+ssh target"): empty, longer than 255 characters, starting with `-`, containing whitespace, control characters,
+`'`, `"`, `;`, `` ` ``, `$`, `|`, `&`, `<` or `>`. The target is always passed after `--`.
+
+**ssh argv.** The system `ssh` (`TEKNIK_SSH_BIN` overrides), always `-o ServerAliveInterval=15 -o
+ServerAliveCountMax=3`; on POSIX also `-o ControlMaster=auto -o ControlPath=<TEKNIK_HOME>/run/ssh/%C -o
+ControlPersist=60` (folder mode 0700), never on Windows. Never `StrictHostKeyChecking=no`, never `-i`, never edits
+`~/.ssh`. R2 keeps ssh's own prompts (it runs in a terminal); the probe and section 33 add `-o BatchMode=yes`.
+
+**Remote command.** Always `sh -lc '<script>'` where the script is
+`T=$(command -v teknik || echo "$HOME/.local/bin/teknik"); exec "$T" <args>` and every argument is quoted for POSIX
+sh (`'` -> `'\''`). The remote side prints the sentinel `\x1eTEKNIK <KIND> 1\n` (KIND `VERSION`, `TUNNEL`, `RPC`)
+before any protocol output; readers drop every byte before the first sentinel.
+
+**Probe.** `teknik remote --version --json` prints after its sentinel
+`{"version":"<cli version>","protocol":{"tunnel":1,"rpc":1},"platform":"linux"|"darwin","arch":"..","node":"v20.x",
+"home":"/home/me","opencode":"2.6.4"|null}`. The local side needs `protocol.tunnel >= 1`; otherwise (or when `teknik`
+is missing: exit 127 or no sentinel) it offers to install.
+
+**Install** (`teknik remote install`, also offered by `--ssh`). Asks "Install teknik <version> on <host> into
+~/.local/share/teknik/cli and ~/.local/bin/teknik?"; `--yes` / `--install` answer it; with no TTY and no flag, exit 2
+naming `--install` (or `--yes`). Sends a ustar stream written in Node of this CLI's own files (the same file set as
+`/install/cli-manifest.json`, section 30) to `sh -c 'umask 022; ... tar -xf - -C <dir>.partial && mv ...'`, then
+writes the wrapper and `source.json` `{url:null, from:'ssh', installed_at}`. Needs Node 20+ on the remote; if
+missing, says so and fetches Node from nodejs.org on the remote only after a second yes or `--node-from-nodejs-org`.
+Never fetches anything from a Teknik server. `--json` result: `{installed:true, version, host, path}`.
+
+**Ticket.** Local side picks `<id>` (16 hex), `P` (random in 49152-65535), `T` (32 random bytes, base64url) and
+writes, through `ssh <target> sh -c 'umask 077; mkdir -p ~/.config/teknik/tunnels && cat > ~/.config/teknik/tunnels/<id>.json'`:
+`{"v":1,"url":"http://127.0.0.1:<P>","token":"<T>","kind":"core"|"local","models":{"<id>":{"name":".."}},
+"from":"<local hostname>","expires_at":"<now + 2 min, ISO>"}`.
+The remote side (`--tunnel <id>`) reads and deletes it at once, refuses it (exit 1, "this ssh ticket is not usable")
+when missing, expired, `v` unknown, or (POSIX) its mode allows group or other access.
+
+**Session.** `ssh -t -o ExitOnForwardFailure=yes -R 127.0.0.1:<P>:127.0.0.1:<L> [opts] -- <target> "<remote cmd>
+code --tunnel <id> <path> -- <args>"`, stdio inherited. Exit 255 with "remote port forwarding failed" on stderr: new
+P, new ticket, retry, at most 5 tries. When ssh exits: stop the proxy, best-effort delete the ticket, exit with ssh's
+code. On the remote, `code --tunnel` builds a one-off profile `{kind:'core', core:url, api_key:T, oneOff:true}`,
+sets `TEKNIK_CORE`, `TEKNIK_API_KEY=T` and `OPENCODE_CONFIG_CONTENT` (the `teknik` provider with
+`baseURL:<url>/v1`, `apiKey:"{env:TEKNIK_API_KEY}"`, the ticket's models, and the Teknik plugin with `core:<url>`),
+never rewrites the remote user's `opencode.json` or `cli.json`, and prints "AI from <from> through ssh".
+
+**Proxy** (`packages/cli/ssh/proxy.js`, local, `127.0.0.1:0` = port L).
+- `Authorization: Bearer <T>` compared in constant time, else 401 `{error:{type:'unauthorized'}}`. The `x-api-key`
+  header is accepted the same way. Requests are at most 25 MB (413 otherwise). Responses stream through unchanged
+  (SSE included); hop-by-hop headers are dropped; the caller's `Authorization` is replaced, never forwarded.
+- Core profile: forwards to `profile.core` with `Authorization: Bearer <tk_ key>`. Allowed (method, path), all others
+  403 `{error:{type:'not_through_tunnel'}}`:
+
+| Methods | Paths |
+|---|---|
+| GET, POST | `/v1/chat/completions` (POST), `/v1/models` (GET) |
+| GET | `/api/status`, `/api/me`, `/api/settings`, `/api/memories`, `/api/files/*`, `/api/projects*` |
+| GET, POST, PUT, PATCH | `/api/conversations*` (no DELETE) |
+| POST | `/api/tools/web_search/run`, `/api/tools/fetch_url/run`, `/api/tools/remember/run`, `/api/tools/recall/run`, `/api/tools/generate_image/run` |
+| any | `/api/schedules*`, `/api/crew*`, `/api/approvals*`, `/api/live*` |
+
+  Never: `/api/keys*`, `PATCH /api/settings`, `/api/engines*`, `/api/computers*`, `/api/device*`, `/api/security*`,
+  `/api/admin*`, `/api/providers*`, any `pc_*` tool.
+- Own-AI profile: `/v1/chat/completions` and `/v1/models` go to `provider.base_url` with the provider key (Anthropic
+  kind: `/v1/messages` with `x-api-key`, translated as the own-AI client does). The `/api/*` subset the Teknik plugin
+  uses is answered locally from `packages/local-store` with the `STORE_METHODS` mapping of `clientFromStore`
+  (`packages/opencode-plugin/lib.js`); everything else 403 `not_through_tunnel`. Conversations land in this
+  computer's own-AI history with `source:'cli'`, `meta.folder` (the remote path) and `meta.remote` (section 27).
+- The proxy connects only to the profile's Core URL or provider base URL.
+
+**Never on the remote:** the `tk_` key, the provider key, the Core or provider address. Only T and
+`http://127.0.0.1:<P>`.
+
+**Exit codes** (section 30): 2 bad target or missing `--install` without a TTY, 3 no profile, 1 ssh or install
+failure (message names the ssh stderr line), ssh's own code otherwise.
+
+## 33. `teknik remote --stdio`: remote folders for the Code view (2026-12-20, remote plan R3)
+
+Plan: `docs/plans/remote.md` section 6. Helper built by WP-R3a (`packages/cli/remote/*`), desktop side by WP-R3b
+(`desktop/src-tauri/src/remote/*`, `desktop/code/src/adapter-remote.js`). The AI, its key and every prompt stay in
+the local Code view; only file, search, git and language-server traffic crosses ssh.
+
+**Transport.** The desktop runs `ssh -T -o BatchMode=yes [section 32 opts] -- <target> "<remote cmd> remote --stdio"`.
+The helper writes `\x1eTEKNIK RPC 1\n`, then NDJSON JSON-RPC 2.0 on stdout (one message per line, at most 64 MB a
+line; longer lines are a protocol error that closes the connection). stdin carries requests the same way. stderr is
+the helper's log (the desktop keeps the last 50 lines for `remote-closed`). stdin EOF: the helper stops its language
+servers and exits 0. Requests may run concurrently; responses carry the request `id`.
+
+**Methods.** Parameters keep the camelCase `desktop/code/src/adapter-tauri.js` sends to the matching Tauri command;
+results and error strings are exactly those of `desktop/src-tauri/src/code/*.rs` (the Rust source is authoritative;
+the strings below are copied from it). Paths are absolute paths on the remote.
+
+| Tauri command | Method | Params | Result |
+|---|---|---|---|
+| (new) | `hello` | `{client:'teknik-desktop', version, protocol:1}` | `{protocol:1, version, platform, hostname, home, features:{fs:true, search:true, git:true, lsp:true, pty:false}}` |
+| `list_dir` | `fs.listDir` | `{dir}` | `[{name, path, dir}]` |
+| `read_file` | `fs.readFile` | `{path}` | string |
+| `write_file` | `fs.writeFile` | `{path, text}` | null |
+| `create_file` | `fs.createFile` | `{dir, name}` | path |
+| `create_dir` | `fs.createDir` | `{dir, name}` | path |
+| `rename_path` | `fs.rename` | `{path, newName}` | path |
+| `remove_path` | `fs.remove` | `{path}` | null |
+| `search` | `search` | `{root, query, caseSensitive, max}` | `[{path, line, col, text}]` |
+| `git_run` | `git.run` | `{cwd, args}` | `{code, stdout, stderr}` |
+| `lsp_start` | `lsp.start` | `{command, args, cwd}` | id (integer) |
+| `lsp_send` | `lsp.send` | `{id, message}` | null |
+| `lsp_stop` | `lsp.stop` | `{id}` | null |
+| event `lsp-message` | notification `lsp.message` (helper -> desktop) | `{id, message}` | |
+| event `lsp-exit` | notification `lsp.exit` (helper -> desktop) | `{id}` | |
+| (new) | `$/cancel` (notification) | `{id}` | cancels a running `search`; that request then answers with the hits found so far |
+| (new) | `shutdown` | `{}` | null, then the helper exits |
+| `pty_*` | not over RPC (protocol 1) | | `pty.*` names are reserved |
+
+Parity rules:
+- `fs.listDir`: a symlink counts as `dir` when it points at a folder. Order: folders first, then by name compared
+  lowercased.
+- `fs.readFile`: over 20 MB: `This file is too large to open in the editor (over 20 MB).`; not UTF-8:
+  `This file is not text (or not UTF-8), so it cannot be opened here.`
+- Names (`createFile`, `createDir`, `rename`): `"<name>" is not a valid name` when empty after trimming, `.`, `..`, or
+  containing `/` or `\`; `<name trimmed> already exists` when taken (create is exclusive; rename stays in the same
+  folder). Other failures: the OS error text.
+- `fs.remove`: recursive for folders; a symlink is removed, never followed.
+- `search`: empty query returns `[]`. `max` is capped at 10000. Walk order and filtering follow the Rust `ignore`
+  crate's defaults: hidden files and folders (name starting with `.`) skipped; `.gitignore`, `.git/info/exclude` and
+  the global git excludes apply only inside a git repository; `.ignore` files apply everywhere. Files over 2 MB, and
+  files with a NUL byte in the first 8000 bytes, are skipped. At most one hit per line (the first match); `col` counts
+  characters from 1; `text` is the line cut to 300 characters; lines are read as lossy UTF-8. Stops at `max` hits.
+- `git.run`: first argument one of `status diff show add restore commit branch switch log rev-parse`, else
+  `git <name> is not allowed here`; the other `git_check_args` rules and messages (`bad argument`, `bad branch name`)
+  as in `git.rs`. Runs `git -c core.quotepath=off -c color.ui=false <args>` in `cwd` with `GIT_TERMINAL_PROMPT=0`,
+  `GIT_OPTIONAL_LOCKS=0`, stdin closed.
+- `lsp.start`: spawn failure `could not start <command>: <error>`. `lsp.send`: the helper adds the `Content-Length`
+  framing; unknown id `language server is not running`. `lsp.message` carries the body only, unframed.
+
+**Errors.** `-32000` with `message` = the exact Rust error string; `-32601` unknown method (the desktop hides that
+feature); `-32602` bad params; `-32700` a line that is not JSON. `protocol` is an integer; new methods are additive;
+`hello.features` says what the desktop may show.
+
+**Terminal.** Not over RPC: the desktop opens a local PTY running
+`ssh -t [opts] -- <target> "cd '<cwd>' && exec \"${SHELL:-sh}\" -l"`.
+
+**Desktop commands** (Rust, owned by the calling window; the `code-*` capability covers remote windows).
+`remote_connect(target) -> {hello}`, `remote_call(method, params) -> value`, `remote_disconnect()`,
+`remote_pty_spawn(cwd, cols, rows) -> id` (existing `pty-data`/`pty-exit` events and `pty_write/resize/kill`),
+`remote_recent() -> [{target, path, opened_at}]`, `code_open_remote(target, folder)`. Events to the owner window:
+`remote-lsp-message {id, message}`, `remote-lsp-exit {id}`, `remote-closed {reason, log}`. Window label
+`code-<first 8 hex of sha256("ssh:" + target + "\n" + path)>`, URL `code/index.html?remote=<target>&folder=<path>`
+(both URL-encoded). Closing the window kills its ssh. Recents: `<app config dir>/code-remotes.json`
+`{"version":1,"data":[{target, path, opened_at}]}`, newest first, at most 10. A missing helper (exit 127 or no
+sentinel) makes the window offer "Install teknik on <host>", which runs the local `teknik remote install <target>
+--yes --json` (section 32) when there is a local `teknik`, else shows that command. Nothing is installed silently.
+
+**Code view.** `adapter-remote.js` has every function of `adapter-tauri.js`; `main.js` picks it when `?remote=` is
+set. `fileUri(path)` is `file://<remote path>` (the language server runs there). Credentials, `hostName` and updates
+stay local. Conversations from a remote folder carry `meta.folder` (remote path) and `meta.remote` (section 27).
+
+## 34. A linked computer's folders from the app (2026-12-20, remote plan R4)
+
+Plan: `docs/plans/remote.md` section 7. Built by WP-R4 (`node/engine/files.js`, `core/api/computer-files.js`,
+`app/js/computer-files.js`). Owner only, scope `computers`, every write and run audited.
+
+**Roots** (set only on the computer). `workspace` (the node workspace, `write:true`) always exists. Extra roots:
+`~/.config/teknik/engine.json` `folders:[{path, label?, write?}]` (`write` defaults to true), edited with
+`teknik core settings folders add <path> [--label L] [--read-only]`, `folders rm <path>`, `folders list`, or the
+computer's own settings page. Root ids: `workspace`, then `f1`, `f2`, ... in list order. Core can never add a root.
+Every path is `root:relative`; the node resolves it against the root's realpath and refuses anything whose realpath
+leaves the root (`..`, absolute paths, symlinks), code `outside_root`.
+
+**Ops** (`files` frames, section 10). `args` always has `root`; `path` is relative to it (`''` or `.` = the root).
+
+| op | args | result | limits |
+|---|---|---|---|
+| `roots` | | `[{id, label, write}]` | |
+| `list` | `{root, path}` | `{path, entries:[{name, dir, size, mtime_ms}], truncated}` | 2000 entries, folders first |
+| `read` | `{root, path}` | `{path, text|null, binary, size, mtime_ms, sha256}` | over 2 MB: `text:null, binary:false` (not an error); a NUL byte in the first 8000 bytes or not UTF-8: `text:null, binary:true` |
+| `write` | `{root, path, text, base_sha256?, create?}` | `{path, size, mtime_ms, sha256}` | 2 MB (`too_large`); code `changed` when `base_sha256` differs from the file now; `exists` when `create` and it exists; `read_only` on a read-only root |
+| `search` | `{root, path, query, case_sensitive, max}` | `[{path, line, col, text}]` | the section 33 `search` rules, paths relative to the root; module `packages/cli/remote/search.js` copied to `node/engine/search.js` (kept identical by `test/remote-search-sync.test.js`) |
+| `git_status` | `{root, path}` | `{branch, upstream|null, ahead, behind, files:[{path, index, work}]}` | from `git status --porcelain=v2 -b`; code `not_a_repo` |
+| `git_diff` | `{root, path, file, staged}` | `{text, truncated}` | 200 KB |
+| `run` | `{root, cwd, command, timeout_s}` | `{code, output, truncated, timed_out}` | `bash -lc` like `pc_shell` (bwrap binds that root read-write), output 100 KB, `timeout_s` 1-600 (default 120) |
+
+Error codes in `files_result.code`: `outside_root`, `not_found`, `no_root`, `read_only`, `changed`, `exists`,
+`too_large`, `not_a_repo`, `bad_args`, `failed`.
+
+**Core API** (`core/api/computer-files.js`). `:name` is a connected computer of the caller.
+
+| Method | Path | Body / query | Result |
+|---|---|---|---|
+| GET | `/api/computers/:name/roots` | | `{data:[root]}` |
+| GET | `/api/computers/:name/files` | `?root=&path=` | the `list` result |
+| GET | `/api/computers/:name/file` | `?root=&path=` | the `read` result |
+| PUT | `/api/computers/:name/file` | `{root, path, text, base_sha256?, create?, confirm?}` | the `write` result |
+| POST | `/api/computers/:name/search` | `{root, path, query, case_sensitive?, max?}` | `{data:[hit]}` |
+| GET | `/api/computers/:name/git` | `?root=&path=` | the `git_status` result |
+| GET | `/api/computers/:name/git/diff` | `?root=&path=&file=&staged=0|1` | the `git_diff` result |
+| POST | `/api/computers/:name/run` | `{root, cwd, command, timeout_s?, confirm:true}` | the `run` result |
+
+- A write without `base_sha256` to a file that exists needs `confirm:true` (400 `confirm_required`); `run` always does.
+- HTTP mapping: 403 `forbidden` not the owner; 403 `insufficient_scope` no `computers`; 404 `not_found` computer not
+  connected (also another user's computer); 409 `not_supported` the computer did not announce `files`; node codes:
+  `outside_root`/`bad_args` 400, `no_root`/`not_found` 404, `read_only` 403, `changed`/`exists` 409 (`changed` also
+  returns the current `sha256`), `too_large` 413, `not_a_repo` 409, `failed` 502; node timeout 504.
+- Audit: `computer.files.write {computer, root, path, size}`, `computer.run {computer, root, cwd, command, code}`
+  (never the output or file text).
+
+**Clients.** App page `#/computers/<name>` (registry `computer.files` gains `pages:["computers"]`), mobile first
+(390x844): root picker, breadcrumbs, file list, viewer and editor with the conflict message, git panel with diffs,
+Run box with a confirm dialog. Entry points: Settings > Computers "Open files" and the Hands-on banner "Browse". CLI:
+`teknik computers files <pc> [root:path]`, `teknik computers cat <pc> <root:path>`, `teknik computers edit <pc>
+<root:path>` (`$EDITOR` on a temp copy, then PUT with `base_sha256`), `teknik computers run <pc> [--root r] [--cwd p]
+-- <cmd>`.
+
+## 35. Live sessions: watch and steer a terminal session from the app (2026-12-20, remote plan R5)
+
+Plan: `docs/plans/remote.md` section 8. Built by WP-R5a (`core/live.js`, `core/api/live.js`, the OpenCode plugin,
+`app/js/live.js`) and WP-R5b (`teknik chat --share`, `teknik live`). Scope `conversations` for every route; sessions
+are visible only to the user who made them. Sessions live in Core's memory: a Core restart ends them (the mirrored
+conversation keeps the transcript; a host that then gets 404 creates a new session).
+
+**Routes.**
+
+| Method | Path | Who | Body | Result |
+|---|---|---|---|---|
+| POST | `/api/live` | host (an API key) | `{kind:'code'|'chat', mode:'full'|'view', title, folder?, host?, remote?, computer?, conversation_id?, agent:{name, version}}` | 201 `{id, mode, expires_idle_s:120}` |
+| GET | `/api/live/:id/host` | host, same key id | | SSE: `event: command`, `data: {seq, type, ...}`; `: ping` every 15 s |
+| POST | `/api/live/:id/events` | host, same key id | `{events:[event]}` (1-200 events, at most 256 KB) | `{ok:true, last_seq}` |
+| GET | `/api/live` | viewer, same user | | `{data:[summary]}` newest first |
+| GET | `/api/live/:id` | viewer | | summary plus `events` (the last 500) |
+| GET | `/api/live/:id/stream` | viewer | | SSE `id: <seq>`, `event: <type>`, `data: <event>`; `Last-Event-ID` resumes from the buffer; `ended` is the last event |
+| POST | `/api/live/:id/input` | viewer, mode `full` | `{type:'message', text}` (1-32 KB) or `{type:'interrupt'}` | 202 `{ok:true}` |
+| DELETE | `/api/live/:id` | host or viewer | | `{ended:true}`; the terminal session itself keeps running |
+
+- `id`: 22 characters base64url, random. `kind` `chat` needs `conversation_id`. Text fields (`title` 200, `folder`
+  1024, `host` 255, `remote` 255, `computer` 80) are validated like section 27.
+- Summary: `{id, kind, mode, title, folder, host, remote, computer, conversation_id, agent, state:'idle'|'busy'|'ended',
+  waiting: <open permission requests>, started_at, last_event_at}`.
+- Host routes with another key id, or a session of another user: 404 `not_found`. Input in a `view` session: 409
+  `view_only`. More than 5 open sessions for a user: 429 `too_many_sessions`. An ended session: 404 `not_found` for
+  host routes and input, 200 for GET (with `state:'ended'`) until it is dropped 10 minutes later.
+
+**Events, host -> Core.** Every event is `{type, ...}`; Core assigns `seq` (1, 2, ...) and `at` (ISO). Text fields
+are cut to 16 KB, `input_preview`/`output_preview`/`metadata_preview` to 4000 characters.
+- `hello {agent, version, folder, host, model}`
+- `user_message {text, from:'terminal'|'app'}`
+- `text {part_id, delta}`, `text_end {part_id}`, `reasoning {part_id, delta}`
+- `tool {call_id, name, input_preview, status:'running'|'ok'|'error', output_preview?, subagent?}`
+- `permission {request_id, action, resources:[string], metadata_preview}` (ignored in a `view` session),
+  `permission_resolved {request_id, reply:'once'|'always'|'reject', by:'terminal'|'app'}`
+- `status {state:'idle'|'busy', step?}`
+- `end {reason}` (final; Core then sends `ended` to viewers)
+Unknown types: 400 `invalid_request` for the whole call. Core adds `ended {reason}` itself when it ends a session.
+
+**Commands, Core -> host** (`data` of `event: command`). `message {seq, type:'message', id, text}`,
+`permission_reply {seq, type:'permission_reply', request_id, reply}`, `interrupt {seq, type:'interrupt'}`,
+`stop {seq, type:'stop', reason}`. The host acts on each once (by `seq`).
+
+**Approvals.** Each open `permission` is an approvals-inbox item of kind `live` (section 26).
+
+**Limits and lifecycle.** 5 open sessions per user; a ring buffer of 2000 events or 2 MB per session (oldest dropped;
+a resume from before the buffer starts at its oldest event). The host must open `/host` within 30 s of POST and post
+an event at least every 60 s (`status` serves as a heartbeat); with no host stream for 120 s Core ends the session
+(`reason:'host_gone'`). Revoking the host's key closes `/host` (`auth.trackKeyRequest`) and ends the session
+(`reason:'revoked'`). DELETE: `reason:'stopped'` and a `stop` command to the host. Audit: `live.start {id, kind,
+mode}`, `live.input {id, type, length}` (never the text), `live.decide {id, request_id, reply}`, `live.stop {id, by}`.
+
+**Hosts.**
+- `teknik code --share[=view]` (default `full`): merges `share:{mode}` into the plugin options
+  (`TEKNIK_PLUGIN_OPTIONS`); prints "Shared with <core> (your account). The app can send messages and approve.
+  /unshare stops." (view: "The app can watch."). The plugin maps OpenCode events (`SESSION_EVENTS`,
+  `permission.asked`, `permission.replied`) to the events above, answers commands with `session.prompt`,
+  `permission.reply({requestID, reply})` and `session.interrupt`, and adds `/share`, `/share view`, `/unshare`.
+  Through section 32 these calls go through the tunnel proxy. Own-AI profiles: exit 4.
+- `teknik chat --share[=view]` (Core profile; own-AI exits 4): `kind:'chat'` with `conversation_id`; an app message
+  is submitted as if typed. Hands-on approvals stay conversation items (section 26).
+- `teknik live [list | watch <id> | send <id> <text> | stop <id>]` is a viewer.
+
+**App.** Page `#/live/<id>` (registry `live.watch` gains `pages:["live"]`): transcript with tool cards, inline
+approval buttons, a composer (not in `view`), Interrupt and "Stop sharing", a header with folder, host and computer.
+The sidebar shows a "Live" entry while `GET /api/live` (polled every 10 s) is not empty.
+
+## 36. Sessions on a linked computer (2026-12-20, remote plan R6)
+
+Plan: `docs/plans/remote.md` section 9. Built by WP-R6, after a spike that fixes how `teknik code --headless` runs
+OpenCode 2.6.4 without a TTY (the result is recorded here by WP-R6).
+
+**On the computer.** `engine.json` `sessions: true` turns it on (default off; `teknik core settings set sessions on`
+or the computer's settings page; Core cannot). `hello.capabilities.sessions` (section 10) reports `{on, opencode,
+teknik}`; the app offers sessions only when `on` and both versions are present.
+
+**API.** `POST /api/computers/:name/sessions` (scope `computers`, owner only) `{root, path, prompt?, mode:'full',
+confirm:true}`. 400 `confirm_required` without `confirm`; 409 `sessions_off` when the computer has `sessions` off or
+lacks `teknik`/OpenCode; path rules as section 34. Core then:
+1. mints an API key for the owner, scopes `["chat","conversations","tools"]`, name `Session on <pc> (<folder>)`,
+   `expires_at` = now + 24 h. Migration `020_api_key_expiry.sql`: `ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS
+   expires_at timestamptz`; `checkApiKey` refuses expired keys; an hourly sweep revokes them (the section 17 NOTIFY
+   applies). `GET /api/keys` items gain `expires_at`.
+2. sends `{t:'session_start', id, cwd, core, key, prompt, mode}` (`cwd` resolved by the node from root and path;
+   `core` = Core's public address, section "Core's public address").
+3. waits up to 60 s for `session_started {id, live_id}` and answers 201 `{id, live_id, computer, folder}`;
+   `session_failed {id, message, code}` -> 502 with that message (the key is revoked); timeout -> 504 (key revoked).
+
+**Engine** (`node/engine/sessions.js`). Runs `teknik code --headless --share=full <cwd>` with `TEKNIK_CORE` and
+`TEKNIK_API_KEY` in the child's environment only (never on disk, never in argv), at most 3 at once; reads the
+`live_id` the child prints on its first stdout line `{"live_id":".."}`; `session_stop {id}` kills it; when the child
+exits it sends `session_ended {id, code}`.
+
+**Ending.** When the live session ends (any reason in section 35) or the node reports `session_ended`, Core revokes
+the minted key and sends `session_stop`. `GET /api/computers/:name/sessions` lists `{data:[{id, live_id, folder,
+started_at}]}`; `DELETE /api/computers/:name/sessions/:id` stops one.
+
+**Clients.** App: "Start a coding session here" on the computer's files page (confirm dialog), then `#/live/<id>`.
+CLI: `teknik computers session <pc> <root:path> [--prompt text]`.

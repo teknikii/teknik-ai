@@ -17,7 +17,8 @@ async function ensureUser(name) {
 // ---------- API key scopes ----------
 // A key with scopes NULL has full access (all keys made before scopes existed).
 // Web sessions always have full access. Routes map to one scope by path (scopeFor);
-// a route may override with opts.scope, or opts.scope = null for "any signed-in caller".
+// a route may override with opts.scope (a scope, or an array meaning "any one of these"),
+// or opts.scope = null for "any signed-in caller".
 const SCOPES = {
   chat: 'Talk to models: /v1 (OpenAI-compatible) and voice',
   conversations: 'Chats, projects, memories and schedules',
@@ -26,6 +27,7 @@ const SCOPES = {
   crew: 'Crew members, their chats, routines and tasks',
   connectors: 'Email and calendar accounts, push notifications',
   engines: 'Manage the models on your computers (owner only)',
+  computers: 'Browse, edit and run commands in folders on your computers (owner only)',
   admin: 'Settings, providers, API keys and anything not listed above',
 };
 const SCOPE_BY_PREFIX = [
@@ -36,6 +38,8 @@ const SCOPE_BY_PREFIX = [
   [/^\/api\/crew(\/|$)/, 'crew'],
   [/^\/api\/(connectors|push)(\/|$)/, 'connectors'],
   [/^\/api\/engines(\/|$)/, 'engines'],
+  [/^\/api\/computers(\/|$)/, 'computers'], // contracts 31, 34, 36 (GET /api/computers also takes conversations)
+  [/^\/api\/live(\/|$)/, 'conversations'], // contract 35
   [/^\/api\/(me|status)$/, null],
 ];
 function scopeFor(pathname) {
@@ -53,6 +57,7 @@ function normalizeScopes(list) {
 }
 function hasScope(user, scope) {
   if (!scope || !user || user.via !== 'key' || !user.scopes) return true;
+  if (Array.isArray(scope)) return scope.some((x) => user.scopes.includes(x));
   return user.scopes.includes(scope);
 }
 
