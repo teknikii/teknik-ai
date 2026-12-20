@@ -1,0 +1,29 @@
+# Teknik Cloud (free, end-to-end encrypted sync + backup) on 127.0.0.1:3430. Proposal: copy to
+# /etc/systemd/system/teknik-cloud.service. Settings come from /srv/apps/teknik-cloud/cloud.env (mode 600):
+#   CLOUD_DATABASE_URL=postgres://teknik_ai:<password>@127.0.0.1:5432/teknik_cloud
+#   CLOUD_DATA_DIR=/srv/apps/teknik-cloud/data
+#   CLOUD_SECRET=<random, e.g. openssl rand -hex 32>
+#   (optional) CLOUD_QUOTA_MB=100 CLOUD_MAX_UPLOAD_MB=50 CLOUD_GLOBAL_CAP_MB=4096 CLOUD_BACKUPS_KEEP=7 CLOUD_POW_BITS=16
+# Data lives outside the live checkout so a deploy (git checkout) never touches it.
+[Unit]
+Description=Teknik Cloud (E2E encrypted sync + backup) on 127.0.0.1:3430
+After=network-online.target postgresql.service
+
+[Service]
+User=ubuntu
+WorkingDirectory=/srv/apps/teknik-ai-live
+EnvironmentFile=/srv/apps/teknik-cloud/cloud.env
+Environment=NODE_ENV=production
+Environment=CLOUD_HOST=127.0.0.1
+Environment=CLOUD_PORT=3430
+ExecStart=/usr/bin/node cloud/server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/srv/apps/teknik-cloud
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

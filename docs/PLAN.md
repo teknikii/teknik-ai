@@ -3,7 +3,7 @@
 The single place that records what Teknik is, every decision made so far, what exists today, and what comes next.
 If you are picking this project up (a person or an AI session), read this file first, then `docs/contracts.md`.
 
-Last updated: 2026-12-18.
+Last updated: 2026-12-20.
 
 ---
 
@@ -60,6 +60,10 @@ opposite: one repo, one API, one install, one set of apps that share history, me
 | 2026-12-18 | **The computer-side app is "Teknik Core"** (owner): an Ollama-like tray app that IS Core (brain: history, Crew, tools) plus the model engine (start/stop/restart, model catalog, GPU monitor, pairing). Server/Docker Core remains for always-on hosting; a desktop Core can also attach to a server Core as its GPU. |
 | 2026-12-18 | **Teknik Crew** (owner's name idea): the "Grokbot" is NOT a chat-platform bot; it lives in the Teknik app/desktop as a crew of persistent named AI agents (Luna Crew concepts: names, faces, memory, routines, hand-offs, approvals; but in Teknik style: original geometric faces from the logomark language, teal on dark, no Luna look). **Duet** = what the crew does proactively: daily briefs, watching email + calendar (Gmail + Google Calendar, any IMAP + CalDAV, Microsoft 365), drafting (never sending without OK), push notifications. |
 | 2026-12-18 | **Logo = the original Teknik logomark** (two interlocking hooks, from the old site's `teknik.svg`), used as a single-color SVG tinted with CSS (`brand/teknik-logo.svg`, `fill="currentColor"`). No white-circle version. App icons: teal mark on the dark Teknik background. Never invent a new mark. |
+| 2026-12-20 | **Teknik Cloud = a free sync + backup service** (owner; was a "coming soon" teaser). BYO AI stays the default; Cloud never touches AI. No paid tiers. |
+| 2026-12-20 | Cloud design (executive decisions while the owner was away): **end-to-end encrypted** (sync passphrase separate from the login password, PBKDF2-SHA256 600k + AES-256-GCM per item, server holds only ciphertext, lost passphrase = unrecoverable); a separate small service in this repo (`cloud/`, own db `teknik_cloud`, `127.0.0.1:3430`, `cloud.teknik.sh`); username + password accounts with **no email**; sign-up guarded by a **proof of work** + per-address rate limits; bearer tokens per device with revoke. TOTP for Cloud accounts skipped for now (nothing to protect without the passphrase). |
+| 2026-12-20 | Cloud limits sized for the ~12 GB free disk: **100 MB per account** (sync + backups), 50 MB per upload, **4 GB global cap** (then sign-ups close, uploads get 507, reads keep working), newest **7** backups kept; idle accounts deleted after **12 months** (warn mark at 11, by hand with `node cloud/cli.js idle`, no cron). |
+| 2026-12-20 | Cloud sync unit = whole items (a conversation with its messages, a project, a memory, settings), **last writer wins** by the client timestamp inside the encrypted payload, tombstones for deletes. Provider API keys sync / back up **only when ticked** (off by default); Core backups leave out uploaded files unless ticked. Core keeps the derived key (not the passphrase) encrypted with `TEKNIK_SECRET_KEY` so daily backups run unattended. The old Teknik Cloud backend on `:3000` is left untouched. |
 
 ---
 
@@ -91,6 +95,7 @@ Ryzen 5800X3D, 64 GB RAM, Linux) has **not been connected yet**.
 | `site/` | teknik.sh site + code browser + nginx block + sync cron | Live |
 | `migrations/` | Postgres schema 001-003 | Applied |
 | `core-app/` | Teknik Core desktop tray app (Tauri 2 + Node 20 sidecar): runs Core on PGlite + the model engine (llama.cpp/llama-swap, catalog, GPU detection, verified downloads), local AI endpoint, pairing with a server Core by code. See docs/core-app.md | M1 built 2026-12-19; runtime tested on real llama.cpp (aarch64 CPU); Rust shell not compiled yet (core-app.yml) |
+| `cloud/`, `packages/cloud-client/` | Teknik Cloud: E2E encrypted sync + backup service (Node + Postgres, :3430) and the shared client (encryption, proof of work, sync engine). App: Settings > Teknik Cloud (own-AI mode); Core: Settings > Backups. Contract section 24 | Built + tested 2026-12-20, **not deployed** (Phase 9 deploy steps) |
 | `packages/providers/` | The one provider layer (OpenAI-compatible + Anthropic) used by app, extension and core | Live |
 | `Dockerfile`, `docker-compose.yml`, `install/self-host.sh` | One-command self-host | Live at teknik.sh/install/self-host.sh |
 | `ops/teknik-db-backup.sh` | Backups (db, files, .env, secrets) | Live |
@@ -247,10 +252,25 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - CLI = a real full-screen TUI (dependency-free): arrow keys, Space to toggle, Enter, Esc, / to search with live filtering, progress bars, live status; `teknik-core` with no arguments opens the dashboard with the same sections as the app; the installer uses the same screens; every action also scriptable (`--json`).
 - **Done when:** anything doable in the desktop app is doable in the TUI and vice versa, tested side by side.
 
-### Phase 9: Teknik Cloud (later, owner's call)
-- Hosted storage and sync for Teknik tools (the old Cloud backend and data are preserved on `:3000`).
-- Optional hosted Core for people who don't want to self-host. BYO AI still the default.
-- **Done when:** owner decides scope and pricing.
+### Phase 9: Teknik Cloud: free, end-to-end encrypted sync + backup [BUILT 2026-12-20, not deployed]
+Owner decision 2026-12-20: free sync + backup, never AI. Built (contracts section 24, `cloud/README.md`):
+- `cloud/server.js` + `cloud/migrations/001_init.sql` + `cloud/cli.js` (migrate, stats, idle, quota, delete): accounts (username + password, scrypt), per-device bearer tokens with revoke, sign-up proof of work + per-address rate limits, `/v1/changes` + `PUT /v1/items` (optimistic `base_rev`, 409 with the server copy), streamed backups with retention, per-account quota + global cap (507), usage endpoint, idle-account CLI.
+- `packages/cloud-client` (browser + Node): PBKDF2 + AES-256-GCM, key check, proof-of-work solver, HTTP client, two-way sync engine (last writer wins, tombstones, conflict retry). Copied into `app/js/cloud/` by `bin/sync-providers.sh` (drift test).
+- App (own-AI mode, chat.teknik.sh): Settings > Teknik Cloud: create account / sign in / passphrase, Sync now, auto-sync (open + every 5 min), "Sync API keys" (off by default), usage, devices, disconnect, delete account (`app/js/cloud-sync.js`, `app/js/cloud-panel.js`).
+- Core: Settings > Backups: connect, back up now, daily schedule, include API keys / files toggles, list, restore (merge or replace, asks first), delete (`core/cloud-backup.js`, `core/api/cloud.js`, migration 015). Also started by the desktop Core app.
+- teknik.sh/cloud is the real page (what, free, E2E, limits, how to use, self-host); privacy + terms have Cloud sections; `docker compose --profile cloud` for self-hosters.
+- Tests: `cloud-client` (7), `cloud-server` (14), `cloud-core-backup` (8), `cloud-app-ui` (5, Chromium: two browsers sync, wrong passphrase, Core Backups tab).
+
+**Deploy steps (lead):**
+1. Database: `sudo -u postgres createdb -O teknik_ai teknik_cloud` (migrations run on start, or `node cloud/cli.js migrate`).
+2. Settings + data outside the live checkout: `mkdir -p /srv/apps/teknik-cloud/data && chmod 700 /srv/apps/teknik-cloud`; write `/srv/apps/teknik-cloud/cloud.env` (mode 600) with `CLOUD_DATABASE_URL=postgres://teknik_ai:<pw>@127.0.0.1:5432/teknik_cloud`, `CLOUD_DATA_DIR=/srv/apps/teknik-cloud/data`, `CLOUD_SECRET=$(openssl rand -hex 32)`.
+3. Deploy the commit to `/srv/apps/teknik-ai-live` as usual (`ops/deploy.sh`; it also applies Core migration 015 on the Core restart).
+4. systemd: copy `cloud/deploy/teknik-cloud.service` to `/etc/systemd/system/`, `systemctl daemon-reload && systemctl enable --now teknik-cloud`; check `curl -s 127.0.0.1:3430/health`.
+5. nginx: copy `cloud/deploy/nginx-cloud.teknik.sh` to `/etc/nginx/sites-available/cloud.teknik.sh`, link into sites-enabled, `nginx -t && systemctl reload nginx`, then `certbot --nginx -d cloud.teknik.sh`. DNS: `cloud.teknik.sh` already resolves to this server (138.2.231.201, not proxied), so no DNS change is needed.
+6. `ops/deploy.sh` restarts teknik-ai and teknik-site (new /cloud page + legal). chat.teknik.sh serves `/srv/apps/teknik-ai/app` directly, so the new Settings > Teknik Cloud tab appears there as soon as this is merged into the main checkout: bring cloud.teknik.sh up (steps 1-5) first or at the same time. Service worker bumped to v14.
+7. Optional: add `pg_dump teknik_cloud` to `ops/teknik-db-backup.sh` (small; the blobs are already backups of users' data). Offsite stays paused.
+
+**Left:** TOTP for Cloud accounts; passphrase change that re-encrypts instead of starting over (`replace:true` wipes today); sync for the desktop/extension local modes (the extension's own-AI history); incremental sync of very long conversations (each conversation is one item, max 8 MB); a Cloud status line on the HQ health card; a periodic `idle` run if the owner wants one.
 
 ### Phase 10: Community [DONE 2026-12-18: CONTRIBUTING, CoC, SECURITY.md + private vulnerability reporting, issue/PR templates, /roadmap, /changelog, /plugins pages; Firefox extension]
 - CONTRIBUTING.md, issue templates, code of conduct, a roadmap page on teknik.sh generated from this file.

@@ -124,6 +124,20 @@
       ]
     },
     {
+      "slug": "cloud",
+      "name": "Teknik Cloud",
+      "description": "Free, end-to-end encrypted sync and backup for Teknik: the small server (cloud/, Node + PostgreSQL) and the shared client with the encryption and sync engine (packages/cloud-client).",
+      "roots": [
+        "cloud",
+        "packages/cloud-client"
+      ],
+      "readme": "cloud/README.md",
+      "uses": [
+        "core",
+        "app"
+      ]
+    },
+    {
       "slug": "website",
       "name": "Website",
       "description": "teknik.sh itself: the pages, downloads and this code browser.",
@@ -235,6 +249,11 @@
       "path": "editor/web/src/providers.js",
       "project": "providers",
       "note": "synced copy of packages/providers (generated at build time)"
+    },
+    {
+      "path": "app/js/cloud",
+      "project": "cloud",
+      "note": "synced copy of packages/cloud-client"
     },
     {
       "path": "app/icons/logo.svg",

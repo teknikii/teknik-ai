@@ -1,4 +1,5 @@
 # Teknik Core for servers: the API, Teknik (the web app, app/), and the files Teknik Core on the computer installers download.
+# The same image also runs Teknik Cloud (cloud/server.js, optional `cloud` profile in docker-compose.yml).
 # Multi-arch (amd64, arm64). Runs as the unprivileged "node" user.
 
 # 1) Build the Chrome extension zip so /install/teknik-chrome.zip works out of the box.
@@ -22,6 +23,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY LICENSE ./
 COPY packages ./packages
 COPY core ./core
+COPY cloud ./cloud
 COPY migrations ./migrations
 COPY bin ./bin
 COPY app ./app

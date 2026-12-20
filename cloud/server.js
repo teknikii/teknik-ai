@@ -71,10 +71,12 @@ class Limiter {
   sweep() { const now = Date.now(); for (const [k, l] of this.hits) if (!l.some((t) => now - t < 3600e3)) this.hits.delete(k); }
 }
 
-// X-Forwarded-For / X-Real-IP are trusted only from a proxy on this machine (nginx); anyone else is their socket.
+// X-Forwarded-For / X-Real-IP are trusted only from a proxy on this machine (nginx), or from the addresses in
+// CLOUD_TRUSTED_PROXIES (comma separated, e.g. a Docker network's Caddy); anyone else is their socket address.
+const TRUSTED = new Set(['127.0.0.1', '::1', ...String(process.env.CLOUD_TRUSTED_PROXIES || '').split(',').map((s) => s.trim()).filter(Boolean)]);
 function clientIp(req) {
   const sock = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
-  if (sock === '127.0.0.1' || sock === '::1') {
+  if (TRUSTED.has(sock)) {
     const real = String(req.headers['x-real-ip'] || '').trim();
     if (real) return real;
     const xff = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -506,8 +508,26 @@ async function migrate(pool) {
   return applied;
 }
 
+// Self-hosting (Docker): CLOUD_CREATE_DB=1 creates the database on first start when the user may do so.
+async function ensureDatabase(cfg) {
+  const { Client } = require('pg');
+  const c = new Client({ connectionString: cfg.databaseUrl });
+  try { await c.connect(); await c.end(); return false; } catch (e) {
+    if (e.code !== '3D000') throw e;
+  }
+  const u = new URL(cfg.databaseUrl);
+  const name = decodeURIComponent(u.pathname.slice(1));
+  if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error(`refusing to create database with name ${name}`);
+  u.pathname = '/postgres';
+  const admin = new Client({ connectionString: u.toString() });
+  await admin.connect();
+  try { await admin.query(`CREATE DATABASE ${name}`); } finally { await admin.end(); }
+  return true;
+}
+
 async function main() {
   const cfg = cfgLib.load();
+  if (process.env.CLOUD_CREATE_DB === '1' && await ensureDatabase(cfg)) console.log('[cloud] created the database');
   const pool = createPool(cfg);
   const applied = await migrate(pool);
   if (applied.length) console.log('[cloud] applied migrations:', applied.join(', '));

@@ -71,7 +71,9 @@ test('pages render and have no em dashes or Luna leftovers', async () => {
     assert.ok(!/lunako|Luna\b|Minecraft/i.test(r.text), `${p} mentions old products`);
   }
   assert.equal((await html('/tools/nope')).status, 404);
-  assert.match((await html('/cloud')).text, /Coming soon/);
+  const cl = (await html('/cloud')).text;
+  assert.ok(!/Coming soon/.test(cl), 'Teknik Cloud is live, not a teaser');
+  for (const w of ['end-to-end encrypted', 'cannot be recovered', '100 MB', '50 MB', '12 months', 'docker compose --profile cloud']) assert.ok(cl.includes(w), `cloud page mentions ${w}`);
 });
 
 test('repo list hides invisible repos; repo home shows tree, README, license, ZIP', async () => {
