@@ -12,6 +12,7 @@ import { createCrew } from './js/crew.js';
 import { createStudio } from './js/studio.js';
 import { createLinkPage } from './js/link.js';
 import { createLive } from './js/live.js'; // WP-R5a: live sessions page + sidebar list
+import { createComputerFiles, pathOf as computerPath } from './js/computer-files.js'; // WP-R4: a computer's folders
 
 const $ = (sel) => document.querySelector(sel);
 let projectsUI = null; // set once the projects module is wired (below)
@@ -19,6 +20,7 @@ let crewUI = null;     // Teknik Crew pages under /crew (core mode only)
 let studioUI = null;   // Image Studio under /images (core mode only)
 let linkUI = null;     // Link a device under /link (core mode only)
 let liveUI = null;     // WP-R5a: shared terminal sessions under /live/<id> (core mode only)
+let filesUI = null;    // WP-R4: a computer's folders under /computers/<name> (core mode, owner only)
 const coarse = matchMedia('(pointer: coarse)').matches;
 
 const state = {
@@ -128,6 +130,7 @@ async function refreshStatus() {
   try {
     state.status = await api.status();
     if (backendKind() !== 'local') state.computers = await api.get('/api/computers').catch(() => null); // owner only: others get null
+    if (filesUI) filesUI.setComputers(state.computers && state.computers.data); // WP-R4
   } catch (e) {
     if (e.status === 401) return;
     state.status = state.status ? { ...state.status, nodes: [], offlineCore: true } : { nodes: [], models: [], features: {}, offlineCore: true };
@@ -237,6 +240,13 @@ function renderBanner() {
   else if (!node) ui.bannerText.append('Hands-on mode needs your computer, and it is offline right now.');
   else if (ws) ui.bannerText.append('works in ', el('code', { text: ws }));
   else ui.bannerText.append(`can use ${node.name}.`);
+  // WP-R4: "Browse" opens that computer's folders.
+  let browse = ui.banner.querySelector('.cowork-browse');
+  if (node && node.files && backendKind() !== 'local') {
+    if (!browse) { browse = el('a', { class: 'cowork-browse', text: 'Browse' }); browse.addEventListener('click', (e) => { e.preventDefault(); if (filesUI) filesUI.open(browse.getAttribute('href')); }); ui.banner.append(browse); }
+    browse.setAttribute('href', computerPath(node.name));
+    browse.setAttribute('aria-label', `Browse the folders on ${node.name}`);
+  } else if (browse) browse.remove();
   // The computer reports sandbox 'none' when bubblewrap is missing or blocked: commands then run with the user's full access.
   const unsandboxed = !!node && node.sandbox === 'none';
   ui.banner.classList.toggle('offline', !node || unsandboxed);
@@ -522,6 +532,8 @@ document.querySelector('[data-nav="home"]').addEventListener('click', (e) => { e
 window.addEventListener('popstate', () => routeFromLocation(false));
 
 function routeFromLocation(push) {
+  // WP-R4: an old #/computers/<name> link opens the page /computers/<name>.
+  if (/^#\/computers\//.test(location.hash)) history.replaceState(history.state, '', location.hash.slice(1));
   const m = location.pathname.match(/^\/c\/([0-9a-f-]{36})\/?$/i);
   const p = location.pathname.match(/^\/p\/([0-9a-f-]{36})\/?$/i);
   if (m) openConversation(m[1], { push });
@@ -530,6 +542,7 @@ function routeFromLocation(push) {
   else if (/^\/link(\/|$)/.test(location.pathname) && linkUI && backendKind() !== 'local') linkUI.open(location.pathname + location.search, { push });
   else if (/^\/crew(\/|$)/.test(location.pathname) && crewUI && backendKind() !== 'local') crewUI.open(location.pathname + location.search, { push });
   else if (/^\/live\/[A-Za-z0-9_-]{22}\/?$/.test(location.pathname) && liveUI && backendKind() !== 'local') liveUI.open(location.pathname, { push }); // WP-R5a
+  else if (/^\/computers\/[^/]+\/?$/.test(location.pathname) && filesUI && backendKind() !== 'local' && filesUI.open(location.pathname + location.search, { push })) { /* WP-R4 */ }
   else newChat({ push: false });
 }
 
@@ -814,6 +827,13 @@ liveUI = createLive({
   onEnter: () => { if (crewUI) crewUI.leave(); if (studioUI) studioUI.leave(); if (linkUI) linkUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
   onDone: () => newChat(),
 });
+// WP-R4: a computer's folders. Like the live page, another page replacing the thread closes it.
+filesUI = createComputerFiles({
+  toast, thread: ui.thread, scroll: ui.scroll, setTitle, setDrawer, navEl: $('#computers-nav'),
+  onEnter: () => { if (crewUI) crewUI.leave(); if (studioUI) studioUI.leave(); if (linkUI) linkUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
+});
+// Settings > Computers "Open files".
+window.addEventListener('teknik:open-computer', (e) => { if (filesUI && e.detail && e.detail.name) { $('#settings').close?.(); filesUI.open(computerPath(e.detail.name)); } });
 attachPrompts({ input: ui.input, composer: ui.composer, onChange: () => { autosize(); updateSend(); }, enabled: () => backendKind() !== 'local' });
 
 /* ---------- boot ---------- */
@@ -823,6 +843,7 @@ async function startApp() {
   studioUI.setEnabled(backendKind() !== 'local');
   linkUI.setEnabled(backendKind() !== 'local');
   liveUI.setEnabled(backendKind() !== 'local'); liveUI.load(); // WP-R5a
+  filesUI.setEnabled(backendKind() !== 'local'); // WP-R4
   renderCodeNav();
   routeFromLocation(false);
   await Promise.all([

@@ -51,6 +51,10 @@ export async function enginesPanel(settings) {
   const say = (m) => toast(m);
   async function list() {
     const r = await request('GET', '/api/engines');
+    // WP-R4: computers whose folders the app can open (contracts section 34); app.js opens the page on the event.
+    const pcs = await request('GET', '/api/computers').catch(() => null);
+    const withFiles = new Set(((pcs && pcs.data) || []).filter((c) => c.online && c.files).map((c) => c.name));
+    const openFiles = (n) => el('button', { class: 'btn', 'data-open-files': n, onclick: () => window.dispatchEvent(new CustomEvent('teknik:open-computer', { detail: { name: n } })) }, 'Open files');
     root.replaceChildren(el('h3', { text: 'Computers' }),
       el('p', { class: 'muted', text: 'The computers that run your models. Swap, edit, replace or delete models on each one from here.' }),
       ...(r.data.length ? r.data.map((e) => el('div', { class: 'eng-card' },
@@ -60,7 +64,7 @@ export async function enginesPanel(settings) {
         e.update_available ? el('div', { class: 'eng-row' }, el('span', { class: 'eng-badge warn', text: `Update available: ${e.latest_version}` })) : null,
         el('div', { class: 'eng-row' }, e.offline ? null : e.models_admin
           ? [el('button', { class: 'btn primary', onclick: () => overview(e.name) }, 'Open'), el('button', { class: 'btn', onclick: () => manage(e.name) }, 'Manage models')]
-          : el('button', { class: 'btn', onclick: () => overview(e.name) }, 'Open'))))
+          : el('button', { class: 'btn', onclick: () => overview(e.name) }, 'Open'), !e.offline && withFiles.has(e.name) ? openFiles(e.name) : null)))
         : [el('p', { class: 'muted', text: 'No computer is online. Start Teknik Core on your computer, or add one from the Install tab.' })]));
   }
 

@@ -242,6 +242,16 @@
   ],
   "shared": [
     {
+      "path": "node/engine/search.js",
+      "project": "code-cli",
+      "note": "copy of packages/cli/remote/search.js (test/remote-search-sync.test.js keeps them identical)"
+    },
+    {
+      "path": "node/engine/gitignore.js",
+      "project": "code-cli",
+      "note": "copy of packages/cli/remote/gitignore.js (test/remote-search-sync.test.js keeps them identical)"
+    },
+    {
       "path": "app/js/providers",
       "project": "providers",
       "note": "synced copy of packages/providers"

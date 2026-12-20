@@ -3,15 +3,89 @@
 // its models (find on Hugging Face, add, assign to a role, swap, tune, delete), updates, the model server, start with
 // the computer, logs, the doctor, speed tests, bug reports, restarts, and a code to join a new computer.
 // (Teknik Core on this computer itself is `teknik core ...`.)
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const A = require('../admin');
 const { usage, CliError } = require('../errors');
 
 const ACTIONS = ['list', 'default', 'show', 'models', 'search', 'repo', 'add-model', 'assign', 'swap', 'tune', 'remove-model', 'job', 'update', 'rollback',
-  'components', 'model-server', 'autostart', 'logs', 'doctor', 'bench', 'bugreport', 'restart', 'pair'];
+  'components', 'model-server', 'autostart', 'logs', 'doctor', 'bench', 'bugreport', 'restart', 'pair', 'files', 'cat', 'edit', 'run'];
 const ROLES = ['main', 'coder', 'quick', 'fast'];
 const sleep = (ms, signal) => new Promise((resolve) => { const t = setTimeout(resolve, ms); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true }); });
 const enc = encodeURIComponent;
+
+// `root:path` (contracts section 34): `f1:src/app.js`, `workspace:`, or a plain path in the workspace.
+function rootPath(spec, flagRoot) {
+  const s = spec === undefined ? '' : String(spec);
+  const m = /^([\w-]{1,40}):(.*)$/.exec(s);
+  if (m) return { root: m[1], path: m[2] };
+  return { root: flagRoot || 'workspace', path: s };
+}
+
+// Opens $VISUAL / $EDITOR on a temp copy (mode 0600); returns the edited text, or null when it did not finish cleanly.
+function editCopy(ctx, name, text) {
+  const editor = ctx.env.VISUAL || ctx.env.EDITOR || (process.platform === 'win32' ? 'notepad' : 'vi');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'teknik-pc-edit-'));
+  const file = path.join(dir, path.basename(name) || 'file');
+  fs.writeFileSync(file, text, { mode: 0o600 });
+  try {
+    // EDITOR may carry its own flags ("code --wait").
+    const [bin, ...flags] = String(editor).trim().split(/\s+/);
+    const r = spawnSync(bin, [...flags, file], { stdio: 'inherit', shell: process.platform === 'win32' });
+    if (r.error || r.status !== 0) throw usage(`The editor (${editor}) did not finish cleanly; nothing was saved.`);
+    return fs.readFileSync(file, 'utf8');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+// Files, git and commands on a computer (section 34). Returns the result for human() and --json.
+async function filesAction(ctx, core, act, name, rest) {
+  const f = ctx.flags;
+  const base = `/api/computers/${enc(name)}`;
+  const qs = (o) => new URLSearchParams(o).toString();
+  const notSupported = (e) => {
+    if (e.type === 'not_supported') return new CliError(`${name} runs an older Teknik Core (or has computer tools off). Update it with \`teknik computers update ${name}\`.`, { type: 'not_supported' });
+    return e;
+  };
+  try {
+    if (act === 'files') {
+      if (rest[1] === undefined && !f.root) return { kind: 'roots', computer: name, ...(await core.get(`${base}/roots`)) };
+      const { root, path: p } = rootPath(rest[1], f.root);
+      if (f.git) return { kind: 'git', computer: name, root, ...(await core.get(`${base}/git?${qs({ root, path: p })}`)) };
+      return { kind: 'list', computer: name, root, ...(await core.get(`${base}/files?${qs({ root, path: p })}`)) };
+    }
+    if (act === 'cat' || act === 'edit') {
+      if (!rest[1]) throw usage(`Say which file: teknik computers ${act} ${name} <root:path>  (teknik computers files ${name} lists the roots)`);
+      const { root, path: p } = rootPath(rest[1], f.root);
+      const file = await core.get(`${base}/file?${qs({ root, path: p })}`);
+      if (file.text === null || file.text === undefined) throw new CliError(file.binary ? `${p} is not text, so it is not shown here.` : `${p} is larger than 2 MB, so it is not shown here.`, { type: 'not_text' });
+      if (act === 'cat') return { kind: 'cat', computer: name, root, ...file };
+      if (!ctx.prompt.interactive && !ctx.env.VISUAL && !ctx.env.EDITOR) throw usage('edit opens $EDITOR in a terminal; there is none here.');
+      const next = editCopy(ctx, p, file.text);
+      if (next === file.text) return { kind: 'edit', computer: name, root, path: file.path, saved: false };
+      try {
+        const r = await core.request('PUT', `${base}/file`, { root, path: p, text: next, base_sha256: file.sha256 });
+        return { kind: 'edit', computer: name, root, saved: true, ...r };
+      } catch (e) {
+        if (e.type === 'changed') throw new CliError(`${p} changed on ${name} while you edited it, so your copy was not saved. Run edit again to start from the new version.`, { type: 'changed' });
+        throw e;
+      }
+    }
+    if (act === 'run') {
+      const command = (ctx.rest || []).join(' ').trim() || rest.slice(1).join(' ').trim();
+      if (!command) throw usage(`Say the command after --: teknik computers run ${name} [--root r] [--cwd path] -- <command>`);
+      const root = f.root || 'workspace'; const cwd = f.cwd || '';
+      await A.confirm(ctx, `Run \`${command}\` on ${name} in ${root}:${cwd || '.'}?`);
+      const timeout = f.timeout !== undefined ? Number(f.timeout) : 120;
+      if (!Number.isInteger(timeout) || timeout < 1 || timeout > 600) throw usage('--timeout is 1 to 600 seconds');
+      const r = await core.post(`${base}/run`, { root, cwd, command, timeout_s: timeout, confirm: true }, { timeoutMs: (timeout + 30) * 1000 });
+      if (r.timed_out) ctx.exitCode = 124; else if (r.code) ctx.exitCode = Math.min(Number(r.code) || 1, 125);
+      return { kind: 'run', computer: name, root, cwd, command, ...r };
+    }
+  } catch (e) { throw notSupported(e); }
+  throw usage('unknown action');
+}
 
 // Follows a job on a computer until it ends (downloads, component updates, speed tests).
 async function followJob(ctx, core, name, id) {
@@ -27,6 +101,31 @@ async function followJob(ctx, core, name, id) {
     if (msg !== last && !ctx.json) { ctx.note(msg); last = msg; }
     await sleep(Number(ctx.env.TEKNIK_POLL_MS) || 2000, ctx.signal);
     if (ctx.signal && ctx.signal.aborted) throw new CliError(`Stopped watching. The job keeps running on ${name}: \`teknik computers job ${name} ${id}\`.`, { type: 'interrupted', exit: 130 });
+  }
+}
+
+function filesHuman(r, { paint, render }) {
+  const where = (p) => `${r.root}:${p || ''}`;
+  switch (r.kind) {
+    case 'roots': return [`Folders you may open on ${r.computer}:`, ...(r.data || []).map((x) => `  ${x.id.padEnd(10)} ${x.label}${x.write ? '' : paint.dim('  read-only')}`),
+      paint.dim(`Open one: teknik computers files ${r.computer} workspace:`)].join('\n');
+    case 'list': {
+      if (!r.entries.length) return paint.dim(`${where(r.path)} is empty.`);
+      const rows = r.entries.map((e) => [e.dir ? paint.cyan(`${e.name}/`) : e.name, e.dir ? '' : A.fmtBytes(e.size), e.mtime_ms ? A.fmtDate(new Date(e.mtime_ms).toISOString()) : '']);
+      return `${paint.dim(where(r.path))}\n${render.table(rows, ['name', 'size', 'changed'], paint)}${r.truncated ? paint.dim('\nOnly the first 2000 entries are shown.') : ''}`;
+    }
+    case 'git': {
+      const head = `On ${r.branch || '(no branch)'}${r.upstream ? ` (${r.upstream}${r.ahead || r.behind ? `, ${r.ahead} ahead, ${r.behind} behind` : ''})` : ''}`;
+      if (!r.files.length) return `${head}\nNothing changed.`;
+      return [head, ...r.files.map((x) => `  ${(x.index + x.work).replace(/\./g, ' ')}  ${x.path}`)].join('\n');
+    }
+    case 'cat': return r.text.replace(/\n$/, '');
+    case 'edit': return r.saved ? `Saved ${where(r.path)} on ${r.computer}.` : 'No changes, nothing was saved.';
+    case 'run': {
+      const end = r.timed_out ? paint.yellow('Stopped: it ran past the time limit.') : paint.dim(`exit code ${r.code}`);
+      return `${(r.output || '').replace(/\n$/, '')}${r.truncated ? paint.dim('\n[output cut at 100 KB]') : ''}\n${end}`;
+    }
+    default: return JSON.stringify(r, null, 2);
   }
 }
 
@@ -57,6 +156,11 @@ const computers = {
   teknik computers bugreport <pc> [-o file]
   teknik computers restart <pc>         restart its model server with the current settings
   teknik computers pair [--name n]      a code to join a new computer (run its installer and type the code)
+  teknik computers files <pc> [root:path]   the folders you may open there, or one folder (--git: its git status)
+  teknik computers cat <pc> <root:path>     print a file
+  teknik computers edit <pc> <root:path>    edit a file in $EDITOR; saved only if nobody changed it meanwhile
+  teknik computers run <pc> [--root r] [--cwd path] [--timeout s] -- <command>   run a command there (asks first)
+Roots: workspace, then f1, f2, ... (the computer chooses them: teknik core settings folders, on that computer).
 
 Anything that changes a computer asks first (or --yes). Only the Core's owner can manage computers.`,
   flags: {
@@ -83,9 +187,13 @@ Anything that changes a computer asks first (or --yes). Only the Core's owner ca
     out: { type: 'string', short: 'o', value: 'file', desc: 'bugreport: where to save it' },
     wait: { type: 'boolean', desc: 'wait for downloads and jobs (--no-wait returns the job id)' },
     clear: { type: 'boolean', desc: 'default: no default computer (Hands-on asks when several are online)' },
+    root: { type: 'string', value: 'id', desc: 'files, cat, edit, run: which folder (workspace, f1, ...)' },
+    cwd: { type: 'string', value: 'path', desc: 'run: the folder to run in, inside the root' },
+    timeout: { type: 'string', value: 's', desc: 'run: stop it after this many seconds (default 120, at most 600)' },
+    git: { type: 'boolean', desc: 'files: the git status of that folder' },
     ...A.YES_FLAG,
   },
-  features: ['settings.computers', 'computers.default'],
+  features: ['settings.computers', 'computers.default', 'computer.files', 'computer.run'],
   async run(ctx) {
     const { core } = A.coreFor(ctx, 'Managing computers');
     const [act, rest] = A.action(ctx, ACTIONS, 'list');
@@ -110,8 +218,11 @@ Anything that changes a computer asks first (or --yes). Only the Core's owner ca
       const r = await core.post('/api/nodes/pair-codes', f.name ? { name: f.name } : {});
       return { ...r, core: r.core || core.base };
     }
+    // `teknik computers run -- <pc> <command>` (how the home screen asks) is the same as `run <pc> -- <command>`.
+    if (act === 'run' && !rest[0] && ctx.rest && ctx.rest.length > 1) { const pc = ctx.rest[0]; ctx.rest = ctx.rest.slice(1); return filesAction(ctx, core, act, pc, [pc]); }
     const name = rest[0];
     if (!name) throw usage(`Say which computer: teknik computers ${act} <name>. \`teknik computers\` lists them.`);
+    if (['files', 'cat', 'edit', 'run'].includes(act)) return filesAction(ctx, core, act, name, rest);
     const base = `/api/engines/${enc(name)}`;
     const changeOk = (q) => A.confirm(ctx, q);
     const job = async (r) => (f.wait === false || !r || !r.job ? r : { ...r, job: { id: r.job.id, ...(await followJob(ctx, core, name, r.job.id)) } });
@@ -236,6 +347,7 @@ Anything that changes a computer asks first (or --yes). Only the Core's owner ca
       for (const c of r.data) lines.push(`  ${c.name === r.default ? '*' : ' '} ${c.name}  ${c.online ? (c.tools ? 'online' : 'online, computer tools off') : 'offline'}`);
       return lines.join('\n');
     }
+    if (r && r.kind) return filesHuman(r, ctx);
     if (act === 'pair') return `Code: ${paint.bold(r.code)} (for 10 minutes)\nOn the new computer, run the Teknik Core installer from ${r.core}/install/core.sh and type this code when it asks.`;
     if (act === 'models' && r.models) {
       const rows = r.models.map((m) => [m.id, m.name || '', (m.roles || []).join(',') || '-', m.size ? A.fmtBytes(m.size) : '-', m.fitLabel || '', m.present === false ? paint.yellow('missing') : '']);

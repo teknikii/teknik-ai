@@ -1404,8 +1404,13 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik computers files <pc> [path]"
+      },
+      "app": {
+        "pages": [
+          "computers"
+        ]
       }
     },
     {
@@ -1416,7 +1421,7 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik computers run <pc> -- <cmd>"
       }
     },
@@ -1428,7 +1433,7 @@
         "computer"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik core settings folders"
       }
     },

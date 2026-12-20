@@ -8,7 +8,7 @@ const lc = require('./lifecycle');
 const local = require('./local');
 const { ask, canAsk, close, B } = require('./tty');
 
-const BOOL = new Set(['json', 'check', 'rollback', 'force', 'fix', 'yes', 'keep-models', 'delete-models', 'keep-config', 'delete-old', 'skip-models', 'help']);
+const BOOL = new Set(['read-only', 'json', 'check', 'rollback', 'force', 'fix', 'yes', 'keep-models', 'delete-models', 'keep-config', 'delete-old', 'skip-models', 'help']);
 function parse(argv) {
   const pos = []; const flags = {};
   for (let i = 0; i < argv.length; i++) {
@@ -30,6 +30,30 @@ const mark = (s) => ({ ok: 'ok  ', warn: 'warn', fail: 'FAIL' })[s] || s;
 async function waitJob(job) { // jobs run in this process for the CLI
   const { jobs } = require('./admin');
   for (;;) { const j = jobs.get(job.id); if (j && j.status !== 'running') return j; await new Promise((r) => setTimeout(r, 500)); }
+}
+
+// Folders besides the workspace that you may open from the Teknik app (docs/contracts.md section 34). Only this
+// computer edits the list; Teknik Core cannot add one. A running Teknik Core picks a change up within 30 seconds.
+const FOLDERS_HELP = `teknik-core settings folders                   the folders the Teknik app may open on this computer
+teknik-core settings folders add <path>        add one (--label name, --read-only: browse and read, no edits)
+teknik-core settings folders rm <path>         take one out of the list (nothing is deleted)
+The workspace is always there. Ids: workspace, then f1, f2, ... in list order.`;
+function foldersCmd(pos, flags) {
+  const files = require('./files');
+  const [verb = 'list', target] = pos;
+  if (flags.help || verb === 'help') return console.log(FOLDERS_HELP);
+  const show = (list) => (list.length ? list.map((f, i) => `  f${i + 1}  ${f.path}${f.label ? `  (${f.label})` : ''}${f.write ? '' : '  read-only'}`).join('\n') : '  none yet (teknik-core settings folders add <path>)');
+  const ws = () => { const c = common.readConfig(); return c.workspace || '~/TeknikWork'; };
+  if (verb === 'list') { const list = files.foldersList(common.readConfig); return print(flags, { workspace: ws(), folders: list }, `The Teknik app can open:\n  workspace  ${ws()}\n${show(list)}`); }
+  if (verb === 'add') {
+    const r = files.foldersAdd(common.readConfig, common.writeConfig, target, { label: flags.label, readOnly: !!flags['read-only'] });
+    return print(flags, r, `Added ${r.added}${r.write ? '' : ' (read-only)'}. The Teknik app can open it once Teknik Core here picks it up (within 30 seconds).\n${show(r.folders)}`);
+  }
+  if (verb === 'rm' || verb === 'remove') {
+    const r = files.foldersRemove(common.readConfig, common.writeConfig, target);
+    return print(flags, r, `Took ${r.removed} out of the list. Nothing in it was deleted.\n${show(r.folders)}`);
+  }
+  throw new Error(FOLDERS_HELP);
 }
 
 const COMMANDS = {
@@ -140,8 +164,9 @@ const COMMANDS = {
   async settings(argv) {
     const { pos, flags } = parse(argv);
     if (!pos[0] || pos[0] === 'get') { const s = local.settingsGet(); return print(flags, s, Object.entries(s).map(([k, v]) => `${k.padEnd(11)}${v}`).join('\n')); }
+    if (pos[0] === 'folders') return foldersCmd(pos.slice(1), flags);
     if (pos[0] === 'set' && pos[1]) { const r = await local.settingsSet(pos[1], pos[2] ?? '', { deleteOld: !!flags['delete-old'] }); return print(flags, r, Object.entries(r).map(([k, v]) => `${k}: ${v}`).join('\n')); }
-    throw new Error('teknik-core settings [get] | settings set <name|workspace|hf-token|backend|core|tools|mcp|admin|models-dir> <value>');
+    throw new Error('teknik-core settings [get] | settings set <name|workspace|hf-token|backend|core|tools|mcp|admin|models-dir> <value> | settings folders [list|add <path> [--label L] [--read-only]|rm <path>]');
   },
 
   async uninstall(argv) {
@@ -167,7 +192,7 @@ const DESCRIBE = {
   bench: 'measure tokens per second for each model role', bugreport: 'a .tar.gz with logs and settings (secrets removed)',
   autostart: 'start with the computer: on or off', start: 'start the model server', stop: 'stop the model server', restart: 'restart the model server',
   backend: 'switch the GPU backend: vulkan, rocm, cuda or cpu', components: 'add or remove voice, images, sandbox, MCP',
-  pair: 'connect to a Teknik Core with a pairing code', settings: 'see or change settings (move the models folder too)', uninstall: 'remove Teknik Core from this computer',
+  pair: 'connect to a Teknik Core with a pairing code', settings: 'see or change settings (move the models folder too; folders the app may open)', uninstall: 'remove Teknik Core from this computer',
 };
 
 function register(registerCommand) {
