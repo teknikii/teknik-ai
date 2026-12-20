@@ -4,6 +4,7 @@ The single place that records what Teknik is, every decision made so far, what e
 If you are picking this project up (a person or an AI session), read this file first, then `docs/contracts.md`.
 
 Last updated: 2026-12-20.
+- 2026-12-20 owner: combine as much as possible. One desktop app, Teknik, absorbs the Teknik Code editor and the Teknik Core desktop app (running Core here is one of three equal first-run choices). One `teknik` terminal command gets every app feature plus the editor's, and `teknik-code` keeps working. Plan and work packages: docs/plans/one-app.md.
 
 ---
 
