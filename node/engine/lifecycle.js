@@ -194,7 +194,7 @@ async function doctor() {
   } catch { add('disk', 'Disk space', 'warn', 'Could not read free disk space.'); }
 
   // Core
-  if (!cfg.token) add('core', 'Teknik Core connection', 'fail', 'This computer has no token.', 'Pair it: teknik-core pair <code> (make a code in Teknik: Settings > Install).');
+  if (!cfg.token) add('core', 'Teknik Core connection', 'ok', 'Not joined to a Teknik Core. The models run on this computer only.', 'To use them from other devices, join a Teknik Core: teknik-core pair <code> --core https://your-core (make the code in Teknik: Settings > Install).');
   else {
     const l = link();
     let ok = l ? !!l.connected : false; let detail = l && l.connected ? `Connected to ${l.core}.` : '';

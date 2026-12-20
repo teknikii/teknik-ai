@@ -9,7 +9,13 @@ The single source of truth that Teknik Core, Teknik (the app), the Chrome extens
   returned as `"cowork"`, so old clients and data keep working.
 - Model roles `main`, `coder`, `quick`; the old ids `teknik`, `teknik-code`, `teknik-fast` remain accepted aliases
   (marked `deprecated: true` in `/v1/models`, with `role` pointing at the new id). `quick` resolves to the computer's `fast`.
-Base URL in production: `https://ai.teknik.sh`. All JSON. Errors are `{error:{message,type,code}}`.
+Base URL: wherever the owner runs Core (`http://127.0.0.1:3420` by default). All JSON. Errors are `{error:{message,type,code}}`.
+
+**Core's public address.** `TEKNIK_PUBLIC_URL` sets the address Core hands out (pairing codes, installer scripts, OAuth
+callbacks, the TOTP issuer, the WebAuthn origin). It is optional: without it Core uses the address each request came
+in on (its `Host` header; `X-Forwarded-Proto` and `X-Forwarded-Host` only from a proxy on 127.0.0.1/::1 or an address
+in `TEKNIK_TRUSTED_PROXIES`), and outside a request the last address seen, else `http://<TEKNIK_HOST>:<TEKNIK_PORT>`.
+Nothing in Core, the apps or Teknik Core on a computer has a hosted server built in.
 
 ## 1. Auth
 
@@ -171,6 +177,8 @@ Each schedule posts into its own conversation (`source:'schedule'`). Tools needi
 - `GET /install/code.sh` Teknik Code CLI (terminal agent) installer
 - `GET /install/files/:name` files the installers fetch (`teknik-engine.js`, `teknik-node.js` (alias), `package.json`)
 - `GET /install/teknik-chrome.zip` the Chrome extension (load unpacked)
+
+The scripts are served with this Core's address filled in (`__TEKNIK_CORE_URL__`, see "Core's public address" above).
 
 ## 10. Node protocol (Core <-> Teknik Core (headless), WebSocket `/node/connect`, `Authorization: Bearer tn_...`)
 
@@ -510,6 +518,10 @@ Pair a computer that runs the Teknik Core app with this Core by a short code, in
 | POST | `/api/nodes/pair` | public | `{code, name}` | 201 `{token:'tn_...', core, name}`; single use; case and dashes ignored; 400 if not 8 characters, 401 wrong/used/expired, 429 after 10 failures per IP in 15 minutes |
 | GET | `/api/auth/desktop?t=<exp>.<hmac>` | loopback only | | 302 to `/` with a session cookie. Exists only when `TEKNIK_DESKTOP_SECRET` is set (the desktop runtime sets it; servers never do); links last 60 s and work once |
 
+`core` in both answers is this Core's public address (see the top of this file). A computer that has not paired has
+no Core address at all: it runs its models on its own and connects nowhere until `teknik-core pair <code> --core <url>`
+(or `core` + `token` in its config) names one.
+
 The token from `/api/nodes/pair` is an ordinary node token: it connects over `/node/connect` (section 10) and is revoked like any other (section 17).
 
 Database: `TEKNIK_DB=pglite` runs Core on embedded PGlite in `TEKNIK_PGLITE_DIR` (memory when unset) instead of Postgres; `TEKNIK_ENV_FILE` moves the generated-secrets file out of the code folder.
@@ -631,7 +643,7 @@ Core API:
 - `POST .../bugreport` -> `application/gzip` attachment (413 if over 5 MB: it stays in `$TEKNIK_HOME/reports`).
 
 Local-only CLI (not remote): `backend <vulkan|rocm|cuda|cpu>`, `components add|remove <voice|images|sandbox|mcp>`,
-`pair <code> [--core URL]`, `settings [get] | set <name|workspace|hf-token|backend|core|tools|mcp|admin|models-dir>`
+`pair <code> [--core URL]`, `settings [get] | set <name|workspace|hf-token|backend|core|update-source|tools|mcp|admin|models-dir>`
 (models-dir copies, checks size + sha256, switches, rolls back if the model server fails), `uninstall` (asks what
 to keep; `--yes [--delete-models] [--keep-config]`).
 
@@ -719,15 +731,33 @@ action has no engine op or desktop route.
   `estimated` and `measured`.
 - **Live GPU.** `GET /state` `live` adds `unknown: [field...]` (shown as "not available") and `source` when a
   background probe supplied the numbers (`windows-gpu-counters`, `ioreg`).
-- **Away from home.** `GET /remote` -> `{mode, tailscale:{installed, running, state, ip, dnsName, hostName, tailnet,
-  serving:[{url, target}]}, port, lan, url, https, serveCommand, steps:[...], ready, lanUrl, server}`; in attach mode
-  `{mode:'attach', core, url, tailscale, steps, ready}`. Engine op `remote.status` -> `{mode:'joined', core, url,
-  tailscale, steps, ready}`.
+- **Away from home.** Every way to reach this computer from outside is listed as an equal option; none is required.
+  `GET /remote` -> `{mode, tailscale:{installed, running, state, ip, dnsName, hostName, tailnet, serving:[{url,
+  target}]}, port, lan, url, https, serveCommand, steps:[...], options:[{id:'vpn'|'tunnel'|'proxy'|'server', title,
+  detail}], publicUrl, ready, lanUrl}`; in attach mode `{mode:'attach', core, url, tailscale, steps, ready}`. Engine op
+  `remote.status` -> `{mode:'joined'|'standalone', core, publicUrl, url, tailscale, steps, options, ready}`.
+  `publicUrl` is the owner's own outside address (a VPN name, tunnel or reverse proxy URL): desktop `POST /settings
+  {core:{publicUrl}}` (null clears; 400 unless http(s)), engine op `settings.set {publicUrl}` (the terminal dashboard's Settings). When set it is `url` and
+  Tailscale steps are only shown as one option.
+- **Update checks.** Each Tauri app (Teknik Core app, desktop app, editor) has "Check for updates automatically" (on by
+  default) and a manual check; the switch is read before any network call. Core app: `POST /settings {updates:{auto}}`
+  (settings.json `updates.auto`) and the `check_updates` command; desktop: the Teknik menu item (app config
+  `updates.json`); editor: Settings > Updates (`get_auto_updates` / `set_auto_updates`), checks every 24 h.
+  `TEKNIK_UPDATE_URL` (or `updates.url` in those files) replaces the built-in release feed, for forks and mirrors.
+  Headless Core on a computer: files and self-updates come from `TEKNIK_UPDATE_SOURCE`, else `teknik-core settings set
+  update-source <url>`, else the joined Core; with none of these it says so (`no_source`) instead of guessing.
 
-## 24. Teknik Cloud: free, end-to-end encrypted sync + backup (2026-12-20)
+## 24. Sync and backup: Teknik Cloud, WebDAV or a file (2026-12-20)
 
-A separate small service (`cloud/server.js`, only dependency `pg`, own database `teknik_cloud`, `127.0.0.1:3430`,
-public at `https://cloud.teknik.sh`; self-hosters: `docker compose --profile cloud`). It never touches AI. The shared
+The owner picks where sync and backups go; nothing is preselected and no address is built in. Three kinds of place:
+a **Teknik Cloud server** at any address (sync + backups), a **WebDAV folder** (Nextcloud, a NAS, any WebDAV server;
+backups only), or a **file** they download and keep (backups only). The list of public Teknik Cloud servers the picker
+names lives in `app/js/cloud-servers.js` (forks can edit or empty it); any other address can be typed in.
+
+Teknik Cloud is a separate small service (`cloud/server.js`, only dependency `pg`, own database `teknik_cloud`,
+`127.0.0.1:3430`; self-hosters: `docker compose --profile cloud`). It never touches AI. `GET /` serves a short
+built-in page about the server (or 302 to `CLOUD_HOME_URL` when set); `CLOUD_SOURCE_URL` is the source link on it;
+`CLOUD_PUBLIC_URL` is optional (derived from the request otherwise). The shared
 client (`packages/cloud-client`, copied to `app/js/cloud/` by `bin/sync-providers.sh`) does all encryption.
 Errors are `{error:{message,type,code}}`. Auth: `Authorization: Bearer tc_...` (no cookies; CORS `*`).
 
@@ -792,19 +822,38 @@ sync state.
 `CLOUD_POW_BITS` 16. Idle accounts: `node cloud/cli.js idle` marks accounts idle for 335 days and deletes those idle
 365 days that were marked at least 14 days before (any activity clears the mark). Not a cron: run by hand.
 
-### 24.4 Teknik Core: Settings > Backups (`/api/cloud*`, scope `admin`)
+### 24.4 WebDAV folders and files
+
+**WebDAV** (`WebDavTarget` in packages/cloud-client; backups only, no live sync). The folder holds `teknik-key.json`
+`{format:'teknik-backup-key', version:1, kdf:{alg:'pbkdf2-sha256', iterations, salt}, key_check}` (the salt and a check
+value, never the key) and one encrypted file per backup, `teknik-<kind>-<YYYYMMDDTHHMMSSZ>-<reason>-<6 hex>.tkc`, in
+the blob format of 24.1. The first device makes the key file; later ones unlock with the same passphrase (a wrong one
+is caught by the key check). Requests: `PROPFIND` (Depth 1), `MKCOL`, `PUT`, `GET`, `DELETE`, Basic auth. After each
+upload only the newest backups of that kind are kept (Core: `TEKNIK_WEBDAV_BACKUPS_KEEP`, default 7; the app keeps 7).
+In a browser the WebDAV server must allow CORS from the app's address; Core calls it from the server. The app keeps
+the folder address and username in local storage `teknik.webdav.v1`, never the passphrase.
+
+**Files.** Plain: JSON (`teknik-backup-<date>.json` from the app, `teknik-core-backup-<stamp>.json` from Core).
+Encrypted (`.tkbackup`): `"TKP1" | salt[16] | iterations (uint32 BE) | blob` where blob is 24.1's format with a key
+from PBKDF2-SHA256 over the file's passphrase; additional data `teknik-app-backup` (the app; plaintext is the app's
+export JSON) or `teknik-core-backup` (Core; plaintext is the gzip JSON of 24.1). Everything needed to decrypt, except
+the passphrase, is in the file. Core's import also accepts a TKC1 blob from its linked place, gzip, or plain JSON.
+
+### 24.5 Teknik Core: Settings > Backups (`/api/cloud*`, scope `admin`)
 
 | Method | Path | Body | Result |
 |---|---|---|---|
-| GET | `/api/cloud` | | `{linked:false, default_url}` or `{linked:true, url, username, include_secrets, include_files, schedule:'daily'|'off', last_backup_at, last_status, next_run_at, running}` (never the token or key) |
-| POST | `/api/cloud/link` | `{url?, username, password, passphrase, create?}` | signs in (or creates the account, solving the proof of work), unlocks with the passphrase (sets the key check on a new account, 400 "does not match" on a wrong one), stores token + key encrypted (migration 015 `cloud_links`). Audit `cloud.link` |
-| DELETE | `/api/cloud/link` | | signs this Core out of the Cloud and forgets it |
+| GET | `/api/cloud` | | `{linked:false}` or `{linked:true, kind:'cloud'|'webdav', url, username, include_secrets, include_files, schedule:'daily'|'off', last_backup_at, last_status, next_run_at, running}` (never the token, password or key) |
+| POST | `/api/cloud/link` | `{kind:'cloud'|'webdav', url, username, password, passphrase, create?}` | `url` is required (400 without one). **cloud**: signs in (or creates the account, solving the proof of work), unlocks with the passphrase (sets the key check on a new account, 400 "does not match" on a wrong one). **webdav**: checks the folder (creating it with MKCOL if needed) and unlocks or creates `teknik-key.json`; private and LAN addresses are allowed because the owner typed them. Stores the token (or WebDAV password) and key encrypted with `TEKNIK_SECRET_KEY` (migration 015 `cloud_links`, 016 adds `kind`). Audit `cloud.link` |
+| DELETE | `/api/cloud/link` | | signs this Core out (Cloud) and forgets the place |
+| POST | `/api/cloud/export` | `{passphrase?, include_secrets?, include_files?}` | the backup as a download (`content-disposition`, `x-teknik-backup-name`): encrypted `.tkbackup` with a passphrase (8+ characters), plain `.json` without. Works with or without a linked place. Audit `cloud.export` |
+| POST | `/api/cloud/import?mode=merge|replace&confirm=1` | the raw file | `{mode, counts}`; the passphrase of an encrypted file goes in the `x-teknik-backup-passphrase` header (URL-encoded), never in the address. 400 `confirm_required`, `passphrase_required`, `wrong_passphrase`, or `invalid_request` for an empty, damaged or foreign file. Same merge/replace rules as restore. Audit `cloud.import` |
 | PATCH | `/api/cloud` | `{include_secrets?, include_files?, schedule?}` | the link view |
 | GET | `/api/cloud/backups` | | `{data, keep, usage}` from the Cloud |
-| POST | `/api/cloud/backups` | | backs up now: 201 `{id, size, counts}`; 409 not linked / already running; 413 when the encrypted backup is over the Cloud's upload limit |
+| POST | `/api/cloud/backups` | | backs up now: 201 `{id, size, counts}`; 409 `not_linked` ("Choose where backups go first.") / already running; 413 when the encrypted backup is over the Cloud's upload limit |
 | POST | `/api/cloud/backups/:id/restore` | `{mode:'merge'|'replace', confirm:true}` | `{mode, counts}`. **merge** adds conversations, projects and files whose ids are not here, memories whose text is not here, Crew members by name (with their routines and tasks only when new), schedules by name; settings fill only what is unset. **replace** deletes this user's conversations, memories, projects, Crew and schedules (and files, if the backup has them) and writes the backup (uuids kept, serial ids renumbered with references fixed). Providers are matched by slug in both modes; a backup without keys never removes a key that is here. Audit `cloud.restore` |
 | DELETE | `/api/cloud/backups/:id` | | `{deleted:true}` |
 
-Daily schedule: `core/cloud-backup.js` checks every 10 minutes and backs up links with `schedule='daily'` that are due
+Daily schedule (Cloud and WebDAV): `core/cloud-backup.js` checks every 10 minutes and backs up links with `schedule='daily'` that are due
 (next run 24 h after a success, 6 h after a failure). Not in backups: Core passwords, API keys of this Core, sessions,
 2FA, computers and their tokens, connector logins, MCP servers, plugins, push subscriptions.

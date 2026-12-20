@@ -71,7 +71,8 @@ Keep them: replacing them means every device has to turn notifications on again.
    (Testing mode is fine for personal use and needs no Google review); add the scopes `gmail.modify` and `calendar.events`.
 4. **APIs & Services > Credentials > Create credentials > OAuth client ID > Web application.**
 5. **Authorized redirect URI:** `https://<your core address>/api/connectors/oauth/google/callback`
-   (for the owner's Core: `https://ai.teknik.sh/api/connectors/oauth/google/callback`).
+   (for example `https://core.example.com/api/connectors/oauth/google/callback`). It is the address you open Teknik at;
+   set `TEKNIK_PUBLIC_URL` if Core sits behind a proxy that doesn't pass `X-Forwarded-Host`.
 6. Put the client ID and secret into the server `.env`:
    ```
    GOOGLE_CLIENT_ID=....apps.googleusercontent.com
@@ -88,7 +89,7 @@ publish the app (still unverified for personal use) to avoid weekly reconnects.
 1. Open https://entra.microsoft.com > **Applications > App registrations > New registration**.
 2. Supported account types: **Accounts in any organizational directory and personal Microsoft accounts**.
 3. Redirect URI: platform **Web**, `https://<your core address>/api/connectors/oauth/microsoft/callback`
-   (owner: `https://ai.teknik.sh/api/connectors/oauth/microsoft/callback`).
+   (for example `https://core.example.com/api/connectors/oauth/microsoft/callback`).
 4. **Certificates & secrets > New client secret**; copy the value (not the id).
 5. **API permissions > Microsoft Graph > Delegated:** `offline_access`, `openid`, `email`, `User.Read`,
    `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`.

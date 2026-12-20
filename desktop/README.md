@@ -4,7 +4,7 @@ One small native shell for **Windows, macOS, Linux and Android**. iPhone/iPad: s
 
 ## How it works
 - The window opens a bundled start page (`connect/connect.html`). It asks once for your Teknik Core
-  address (default `https://ai.teknik.sh`), checks `/health` says `teknik-core`, remembers it, and then
+  address (no default: type yours, e.g. `https://core.example.com`), checks `/health` says `teknik-core`, remembers it, and then
   loads **that core's own web app** in the window. Later launches open the saved core straight away.
 - Running the app from the core's own origin means the login cookie, `/api/files` images, streaming and the
   microphone all work exactly like in a browser, with no CORS problems and no app changes. The app updates

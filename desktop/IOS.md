@@ -1,7 +1,7 @@
 # Teknik on iPhone and iPad
 
 ## Today: the installed web app (free, works now)
-Open your Teknik Core (for example `https://ai.teknik.sh`) in **Safari**, tap **Share**, then **Add to Home Screen**.
+Open your Teknik Core (for example `https://core.example.com`) in **Safari**, tap **Share**, then **Add to Home Screen**.
 It opens full screen with its own icon, keeps you signed in, and supports the microphone. This is the
 supported iOS path until there is an Apple Developer account.
 

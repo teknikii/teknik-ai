@@ -492,7 +492,7 @@ function main(argv = process.argv.slice(2)) {
 // service); this process waits and starts the link once a pairing writes an address and a token.
 function standalone(cfg) {
   log(`This computer has not joined a Teknik Core, so it runs on its own: models stay on this computer (${cfg.backend}) and nothing connects out.`);
-  log(`To join one: teknik-core pair <code> --core https://your-core (make the code in Teknik: Settings > Computers), or put "core" and "token" in ${cfg.cfgFile}.`);
+  log(`To join one: teknik-core pair <code> --core https://your-core (make the code in Teknik: Settings > Install), or put "core" and "token" in ${cfg.cfgFile}.`);
   let node = null;
   const timer = setInterval(() => {
     let next; try { next = loadConfig(); } catch { return; }
