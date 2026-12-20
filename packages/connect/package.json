@@ -1,6 +1,6 @@
 {
   "name": "@teknik/connect",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "Teknik's first-run choices, Teknik Core address check and device link sign-in client, shared by the desktop start page, the Code view and the browser extension",
   "license": "MIT",

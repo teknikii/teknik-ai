@@ -2,7 +2,7 @@
 # Teknik Code is now the Code view inside Teknik (desktop/, built by apps.yml). This workflow ships one last
 # editor version per OS on the same tag as the merged Teknik (v0.8.0): it hands its settings over to Teknik and
 # offers the download (WP-D7). latest-code.json is published once more for that version and then not again, so old
-# installs see "up to date". This file is deleted in the v0.9.0 cleanup together with editor/ (docs/plans/one-app.md 4.8).
+# installs see "up to date". This file is deleted in the v0.10.0 cleanup together with editor/ (docs/plans/one-app.md 4.8).
 # The editor's web UI is built from desktop/code by editor/scripts/build.mjs.
 # Runs when started by hand (Actions tab > "Teknik Code editor" > Run workflow), on v* tags, and as a build-only
 # check on main and wp/** when its sources change.

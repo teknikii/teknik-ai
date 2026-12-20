@@ -1,6 +1,6 @@
 {
   "name": "teknik-engine",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "Teknik Core (headless): runs this computer's local models and connects it to your Teknik Core",
   "main": "teknik-engine.js",

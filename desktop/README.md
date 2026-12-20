@@ -65,7 +65,7 @@ with the app's public key.
 
 `editor.yml` and `core-app.yml` build the **farewell** versions of the old Teknik Code and Teknik Core apps on the
 same tag and add `TeknikCode-*`, `TeknikCore-*`, `latest-code.json` and `latest-core.json` to the same release.
-They and `editor/`, `core-app/` are deleted in v0.9.0. The site keeps their file names redirecting for two releases.
+They and `editor/`, `core-app/` are deleted in v0.10.0. The site keeps their file names redirecting for two releases.
 
 ## Auto-update (desktop)
 

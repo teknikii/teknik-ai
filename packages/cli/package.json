@@ -1,6 +1,6 @@
 {
   "name": "@teknik/cli",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "The teknik command: Teknik in the terminal. Talks to a Teknik Core you choose, or to your own AI provider. No dependencies; Node 18+.",
   "main": "router.js",
   "bin": {

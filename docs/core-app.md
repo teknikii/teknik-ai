@@ -9,7 +9,7 @@ the first-run choice **Run Teknik Core on this computer** (never on by default).
 | `core-app/runtime/` | `packages/core-runtime/` (started from the pack: `node teknik/packages/core-runtime/main.js`) |
 | `core-app/ui/` | `desktop/computer/` (the "This computer" window) |
 | `core-app/src-tauri/` tray, autostart, sidecar | `desktop/src-tauri/src/core_here/{pack,runtime,tray,autostart}.rs` |
-| `latest-core.json`, `TeknikCore-*` downloads | Teknik's one updater (`latest.json`). One last farewell version (built by `.github/workflows/core-app.yml` on the v0.8.0 tag) offers "Move to Teknik"; Teknik adopts its data folder in place. `core-app/` and that workflow are deleted in v0.9.0 |
+| `latest-core.json`, `TeknikCore-*` downloads | Teknik's one updater (`latest.json`). One last farewell version (built by `.github/workflows/core-app.yml` on the v0.8.0 tag) offers "Move to Teknik"; Teknik adopts its data folder in place. `core-app/` and that workflow are deleted in v0.10.0 |
 
 Without a desktop: `teknik-core` (alias `teknik core`) keeps running Teknik Core on a Linux computer headless: it
 joins a Core and runs its models, with the same model, context and lifecycle commands. `teknik-core serve`
