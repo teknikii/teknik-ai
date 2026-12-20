@@ -192,7 +192,6 @@ const startsWith = (argv, toks) => toks.every((t, i) => argv[i] === t);
 // exists this list must shrink (checked below), and the home shows it by itself (also checked).
 const PENDING = {
   commit: 'teknik commit (planned)',
-  remote: 'teknik remote install / --stdio (WP-R2, WP-R3a)',
   live: 'teknik live (WP-R5b)',
 };
 // Entries that stay "gains": what is missing. Until built, an entry here is exempt from the "command lists it" and
@@ -202,8 +201,6 @@ const NOT_BUILT = {
   R101: 'WP-R1: teknik chat --computer, /computer',
   R102: 'WP-R1: [on <computer>] on tool lines',
   R103: 'WP-R1: teknik computers default',
-  R201: 'WP-R2: teknik code --ssh',
-  R202: 'WP-R2: teknik remote install',
   R301: 'WP-R3b: Open remote folder in the Code view',
   R303: 'WP-R3a: teknik remote --stdio',
   R401: 'WP-R4: teknik computers files|cat|edit',
@@ -243,7 +240,8 @@ test('every has/gains entry is reachable from the teknik home screen', () => {
     const w = words(f.terminal.command);
     if (!w.length) { assert.equal(typeof home.run, 'function', `${f.ref}: plain teknik opens the home`); continue; }
     if (PENDING[w[0]] || NOT_BUILT[f.ref]) continue;
-    assert.ok(REACH.some((r) => startsWith(r.argv, w)), `${f.ref} ${f.id}: no home entry runs \`${f.terminal.command}\``);
+    const fixed = w.filter((t) => !/^<|^\[/.test(t)); // <target>, [name]: what the home entry asks for
+    assert.ok(REACH.some((r) => startsWith(r.argv, fixed)), `${f.ref} ${f.id}: no home entry runs \`${f.terminal.command}\``);
   }
   // A command another package brings shows up on the home as soon as it is registered.
   const withPending = new Map(COMMANDS);

@@ -53,6 +53,8 @@ function sectionList(commands, state = {}) {
     { label: 'Review the changes here', argv: ['code', '--review'] },
     { label: 'Write a commit message', hint: 'from the staged changes', argv: ['commit'] },
     { label: 'Code settings', hint: 'the OpenCode version teknik code uses', argv: ['settings', 'code'] },
+    { label: 'Code on another computer (ssh)', hint: 'the AI key stays here', argv: ['code', '--ssh'], ask: [q('Which computer?', { placeholder: 'user@host:/path' })], pause: false },
+    { label: 'Install teknik on another computer (ssh)', hint: 'asks first', argv: ['remote', 'install'], ask: [q('Which computer?', { placeholder: 'user@host' })] },
   ]);
 
   add('crew', 'Crew', 'Your AI crew: members, the crew room, routines, the Morning brief and the task board.', [
