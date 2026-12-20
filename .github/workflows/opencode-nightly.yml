@@ -9,6 +9,9 @@
 #   - OpenCode web search routed to the "Teknik" provider returns the Core's search results
 #   - a session mirrored while the Core is unreachable (started with teknik-code) is sent by the next start
 #     (plain opencode, so the config teknik code wrote works without it)
+#   - live sharing (WP-R5a): a shared session shows up in GET /api/live, a message sent from the API runs in OpenCode,
+#     OpenCode's permission request (permission.asked) becomes an approvals item of kind live, and the answer from the
+#     API reaches OpenCode (permission.reply) so the tool runs and the reply streams back
 # On a scheduled failure it opens (or comments on) one GitHub issue labeled "opencode-compat"; a later pass closes it.
 # Also runs on pushes to wp/** work branches that touch the plugin or `teknik code`.
 name: OpenCode nightly
@@ -27,6 +30,8 @@ on:
       - 'test/cli-plugin.test.js'
       - 'test/cli-subagent.test.js'
       - 'test/cli-mock-model.js'
+      - 'core/live.js'
+      - 'core/api/live.js'
       - '.github/workflows/opencode-nightly.yml'
 
 permissions:
@@ -193,7 +198,7 @@ jobs:
           done
           node -e '
             const names = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).data.map((c) => c.name);
-            const want = ["teknik", "memory", "remember", "chats", "crew", "image", "approvals"];
+            const want = ["teknik", "memory", "remember", "chats", "crew", "image", "approvals", "share", "unshare"];
             const missing = want.filter((n) => !names.includes(n));
             console.log("commands:", names.join(" "));
             if (missing.length) { console.error("missing Teknik commands: " + missing.join(", ")); process.exit(1); }' "$RUNNER_TEMP/commands.json"
@@ -210,6 +215,60 @@ jobs:
             || { echo "/remember did not post its notice in the session"; exit 1; }
           echo "commands and web search ok"
           kill "$(cat "$RUNNER_TEMP/serve.pid")" || true
+
+      - name: Live session, a message and a permission answered from the API (WP-R5a)
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/home" XDG_CONFIG_HOME="$RUNNER_TEMP/home/.config" XDG_DATA_HOME="$RUNNER_TEMP/home/.local/share" \
+                 XDG_STATE_HOME="$RUNNER_TEMP/home/.local/state" XDG_CACHE_HOME="$RUNNER_TEMP/home/.cache"
+          mkdir -p "$RUNNER_TEMP/liveproj" && cd "$RUNNER_TEMP/liveproj" && git init -q
+          KEY="$(cat "$RUNNER_TEMP/key")"
+          A() { curl -sf -H "authorization: Bearer $KEY" -H 'content-type: application/json' "$@"; }
+          # What `teknik code --share` passes for one run, plus an "ask" rule so teknik_schedule waits for an answer.
+          export TEKNIK_PLUGIN_OPTIONS="{\"core\":\"$PLUGIN_CORE\",\"share\":{\"mode\":\"full\"}}"
+          export OPENCODE_CONFIG_CONTENT='{"permissions":[{"action":"teknik_schedule","resource":"*","effect":"ask"}]}'
+          opencode serve --hostname 127.0.0.1 --port 4482 > "$RUNNER_TEMP/live-serve.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/live-serve.pid"
+          for i in $(seq 1 30); do grep -q '^server password ' "$RUNNER_TEMP/live-serve.log" && break; sleep 1; done
+          export OPENCODE_PASSWORD="$(sed -n 's/^server password //p' "$RUNNER_TEMP/live-serve.log")"
+          O="opencode api --server http://127.0.0.1:4482"
+          # Using the folder loads the plugin, which shares itself with the Core.
+          LID=""
+          for i in $(seq 1 30); do
+            $O GET /api/command > /dev/null 2>&1 || true
+            LID="$(A "$TEKNIK_PUBLIC_URL/api/live" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const l=(JSON.parse(s).data||[]).find(x=>x.state!=="ended"&&x.folder&&x.folder.endsWith("liveproj"));process.stdout.write(l?l.id:"")})')"
+            [ -n "$LID" ] && break
+            sleep 2
+          done
+          [ -n "$LID" ] || { echo "the shared session never showed up in GET /api/live"; exit 1; }
+          echo "live session $LID"
+          # The app sends a message; OpenCode runs it; the model calls teknik_schedule and OpenCode asks.
+          A -X POST "$TEKNIK_PUBLIC_URL/api/live/$LID/input" -d '{"type":"message","text":"please list schedules"}' > /dev/null
+          AID=""
+          for i in $(seq 1 45); do
+            AID="$(A "$TEKNIK_PUBLIC_URL/api/approvals?kind=live" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a=(JSON.parse(s).data||[]).find(x=>x.tool==="teknik_schedule");process.stdout.write(a?a.id:"")})')"
+            [ -n "$AID" ] && break
+            sleep 2
+          done
+          [ -n "$AID" ] || { echo "OpenCode's permission request did not reach the approvals inbox"; A "$TEKNIK_PUBLIC_URL/api/live/$LID" | head -c 4000; exit 1; }
+          A -X POST "$TEKNIK_PUBLIC_URL/api/approvals/$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$AID")/decide" -d '{"decision":"once"}' | tee "$RUNNER_TEMP/live-decide.json"
+          grep -q '"status":"sent"' "$RUNNER_TEMP/live-decide.json"
+          for i in $(seq 1 45); do
+            A "$TEKNIK_PUBLIC_URL/api/live/$LID" > "$RUNNER_TEMP/live.json"
+            if node -e '
+              const ev = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).events || [];
+              const ok = ev.some((e) => e.type === "user_message" && e.from === "app" && /please list schedules/.test(e.text))
+                && ev.some((e) => e.type === "permission_resolved" && e.reply === "once" && e.by === "app")
+                && ev.some((e) => e.type === "tool" && e.name === "teknik_schedule" && e.status === "ok")
+                && /Done:/.test(ev.filter((e) => e.type === "text").map((e) => e.delta).join(""));
+              process.exit(ok ? 0 : 1);' "$RUNNER_TEMP/live.json"; then echo "live session ok"; break; fi
+            if [ "$i" = 45 ]; then echo "the live session did not finish the steered turn"; head -c 6000 "$RUNNER_TEMP/live.json"; exit 1; fi
+            sleep 2
+          done
+          # Stop sharing from the API: the session ends for viewers.
+          A -X DELETE "$TEKNIK_PUBLIC_URL/api/live/$LID" | grep -q '"ended":true'
+          A "$TEKNIK_PUBLIC_URL/api/live/$LID" | grep -q '"state":"ended"'
+          kill "$(cat "$RUNNER_TEMP/live-serve.pid")" || true
 
       - name: A session mirrored while Core is unreachable is sent on the next start
         run: |
@@ -245,6 +304,7 @@ jobs:
           echo "--- core ---"; tail -n 80 "$RUNNER_TEMP/core.log" || true
           echo "--- mock ---"; tail -n 40 "$RUNNER_TEMP/mock.log" || true
           echo "--- opencode serve ---"; tail -n 40 "$RUNNER_TEMP/serve.log" || true
+          echo "--- opencode serve (live) ---"; tail -n 60 "$RUNNER_TEMP/live-serve.log" || true
 
   report:
     name: Report to the opencode-compat issue

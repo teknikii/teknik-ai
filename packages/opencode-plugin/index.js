@@ -4,16 +4,20 @@
 //   - adds the owner's Teknik instructions and memories (and, when continuing, the earlier conversation) to requests
 //   - adds Teknik tools: teknik_web_search, teknik_fetch_url, teknik_remember, teknik_recall, teknik_generate_image,
 //     and the outward ones OpenCode asks about first: teknik_crew_ask, teknik_project_files, teknik_schedule
-//   - adds slash commands /teknik, /memory, /remember, /chats, /crew, /image, /approvals
+//   - adds slash commands /teknik, /memory, /remember, /chats, /crew, /image, /approvals, /share, /unshare
+//   - live sharing (only when asked: `teknik code --share` or /share): the Teknik app can watch the session, send
+//     messages, interrupt it and answer its permission requests, through the owner's own Core
 //   - offers Teknik search as an OpenCode web search provider ("Teknik") when the Core has web search
 // Config (opencode.json): { "package": "git+https://github.com/teknikii/teknik-ai.git#path:packages/opencode-plugin",
 //   "options": { "core": "https://YOUR-CORE", "keyEnv": "TEKNIK_API_KEY", "mirror": true, "tools": true, "context": true,
-//                "commands": true, "websearch": "auto" } }
+//                "commands": true, "websearch": "auto", "share": null } }
 // Own AI without a Core: { "mode": "local", "store": "/path/to/store-adapter.js" } (see lib.js, loadStore).
 // The key comes from $TEKNIK_API_KEY or ~/.config/teknik/code.env. `teknik code --continue <id>` sets TEKNIK_CONTINUE.
+import { hostname } from 'node:os';
 import {
   TOOLS, COMMANDS, resolveConfig, createClient, createMirror, createSubagentCollector, rootOf, contextBlock,
   createQueue, memoryStorage, loadStore, clientFromStore, runCommand, parseSearchResults, clip,
+  createLiveShare, LIVE_EVENTS,
 } from './lib.js';
 
 const SESSION_EVENTS = ['session.inbox.enqueued', 'session.text.ended', 'session.reasoning.ended', 'session.tool.input.started',
@@ -134,6 +138,47 @@ export function createTeknikPlugin(overrides = {}) {
         })();
       }
 
+      // ---- live sharing: the app watches and steers this session (only when asked) ----
+      let live = null;
+      const canLive = !local && ctx.session && ctx.session.prompt && ctx.permission && ctx.permission.reply && ctx.event && ctx.event.subscribe;
+      if (canLive) {
+        const data = (r) => (r && r.data !== undefined ? r.data : r);
+        live = createLiveShare({
+          api, core: cfg.core, key: cfg.key, fetchImpl: overrides.fetch || globalThis.fetch, warn,
+          info: { folder, host: hostname(), version: (ctx.app && ctx.app.version) || '' },
+          hooks: {
+            rootOf: (sid) => kindOf(sid),
+            prompt: (sessionID, text) => ctx.session.prompt({ sessionID, text }),
+            reply: (sessionID, requestID, reply) => ctx.permission.reply({ sessionID, requestID, decision: reply }),
+            interrupt: (sessionID) => ctx.session.interrupt({ sessionID }),
+            createSession: async () => { const r = data(await ctx.session.create({})); return r && r.id; },
+            notice: (sessionID, text) => (ctx.session.synthetic ? ctx.session.synthetic({
+              sessionID, text, description: text, metadata: { source: 'teknik', command: 'share' }, delivery: 'queue', resume: false,
+            }) : undefined),
+          },
+        });
+        let subscribed = false;
+        const origStart = live.start;
+        live.start = async (...a) => {
+          if (!subscribed) {
+            subscribed = true;
+            (async () => {
+              try {
+                for await (const ev of ctx.event.subscribe({ types: LIVE_EVENTS })) {
+                  if (stopped) break;
+                  live.onEvent(ev).catch((e) => warn(`live: ${e.message}`));
+                }
+              } catch (e) { if (!stopped) warn(`live event stream ended: ${e.message}`); }
+            })();
+          }
+          return origStart(...a);
+        };
+        if (cfg.share) {
+          // `teknik code --share` already printed the notice before OpenCode started.
+          live.start(cfg.share).catch((e) => warn(`could not share this session with Teknik (${e.message})`));
+        }
+      } else if (cfg.share && !local) warn('sharing needs OpenCode 2.6 or later; this session is not shared');
+
       // ---- instructions, memories and outside history in every request ----
       let shared = { at: 0, instructions: '', memories: [] };
       async function sharedContext() {
@@ -252,7 +297,7 @@ export function createTeknikPlugin(overrides = {}) {
               description: c.description,
               execute: async (input) => {
                 const prompt = input.prompt || {};
-                const out = await runCommand(name, prompt.text, { api, cfg, local, queue, features: state.features });
+                const out = await runCommand(name, prompt.text, { api, cfg, local, queue, features: state.features, live, sessionID: input.sessionID });
                 await say(input, name, out);
               },
             });
@@ -261,6 +306,7 @@ export function createTeknikPlugin(overrides = {}) {
       }
 
       return async () => {
+        if (live && live.active()) await live.stop('exit').catch(() => {});
         stopped = true;
         if (statusTimer) clearInterval(statusTimer);
         await queue.close({ drainMs: 3000 });

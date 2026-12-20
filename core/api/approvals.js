@@ -2,7 +2,7 @@
 // Approvals inbox (docs/contracts.md section 26): one list of everything waiting for the owner's yes or no.
 //   GET  /api/approvals?kind=conversation|crew_task   Hands-on tool calls held by a live stream + Crew tasks waiting
 //   POST /api/approvals/:id/decide {decision}          refuse | once | always
-// Ids: conv:<conversation_id>:<call_id> and task:<task_id>. Conversation items live in Core's memory (core/agent.js)
+// Ids: conv:<conversation_id>:<call_id>, task:<task_id> and live:<live_id>:<request_id> (kind live, WP-R5a). Conversation items live in Core's memory (core/agent.js)
 // only while the stream that asked is waiting; crew items are rows in crew_tasks.
 const db = require('../db');
 const auth = require('../auth');
@@ -26,6 +26,8 @@ function parseId(id) {
   if (m) return { kind: 'conversation', conversation_id: m[1].toLowerCase(), call_id: m[2] };
   m = /^task:(\d{1,15})$/.exec(String(id || ''));
   if (m) return { kind: 'crew_task', task_id: Number(m[1]) };
+  m = /^live:([A-Za-z0-9_-]{22}):(.{1,200})$/.exec(String(id || ''));
+  if (m) return { kind: 'live', live_id: m[1], request_id: m[2] };
   return null;
 }
 
@@ -76,8 +78,10 @@ async function crewItems(user) {
 
 async function list(req, res, params, url) {
   const kind = url.searchParams.get('kind');
-  if (kind && !['conversation', 'crew_task'].includes(kind)) return error(res, 400, 'kind is conversation or crew_task', 'invalid_request');
+  if (kind && !['conversation', 'crew_task', 'live'].includes(kind)) return error(res, 400, 'kind is conversation, crew_task or live', 'invalid_request');
   const items = [];
+  if (!kind || kind === 'live') items.push(...liveItems(req.user));
+  if (kind === 'live') return json(res, 200, { data: items.sort((a, b) => a.created_at.localeCompare(b.created_at)), count: items.length });
   if (kind !== 'crew_task') items.push(...await conversationItems(req.user));
   // A key without the crew scope sees only conversation items (no error).
   if (kind !== 'conversation' && auth.hasScope(req.user, 'crew')) items.push(...await crewItems(req.user));
@@ -87,10 +91,11 @@ async function list(req, res, params, url) {
 
 async function decide(req, res, { id }) {
   const ref = parseId(id);
-  if (!ref) return error(res, 400, 'approval ids look like conv:<conversation id>:<call id> or task:<task id>', 'invalid_request');
+  if (!ref) return error(res, 400, 'approval ids look like conv:<conversation id>:<call id>, task:<task id> or live:<live id>:<request id>', 'invalid_request');
   const b = await readJson(req);
   const decision = String((b && b.decision) || '');
   if (!DECISIONS.includes(decision)) return error(res, 400, 'decision must be refuse, once or always', 'invalid_request');
+  if (ref.kind === 'live') return decideLive(req, res, ref, decision);
 
   if (ref.kind === 'conversation') {
     const c = await db.query('SELECT id FROM conversations WHERE id = $1 AND user_id = $2 AND crew_id IS NULL AND NOT crew_room', [ref.conversation_id, req.user.userId]);
@@ -115,6 +120,39 @@ async function decide(req, res, { id }) {
   const out = await require('../crew').decideTask(req.user, t, decision);
   audit.event(req, 'approval.decided', `task:${t.id}`, { decision, id: `task:${t.id}`, via: 'inbox', tool: t.approval.tool });
   json(res, 200, { id: `task:${t.id}`, decision, ...out });
+}
+
+// ---------- kind live (docs/contracts.md sections 26 and 35, WP-R5a) ----------
+// OpenCode permission requests from a shared terminal session (core/live.js). Deciding sends a permission_reply
+// command to the terminal; the item is gone from the list at once and removed when the terminal reports it resolved.
+const LIVE_REPLY = { once: 'once', always: 'always', refuse: 'reject' };
+function liveItems(user) {
+  return require('../live').approvalItems(user.userId).map(({ session: s, request: p }) => {
+    let metadata = p.metadata_preview;
+    try { metadata = p.metadata_preview ? JSON.parse(p.metadata_preview) : {}; } catch { /* a cut preview stays text */ }
+    return {
+      id: `live:${s.id}:${p.request_id}`,
+      kind: 'live',
+      tool: p.action,
+      arguments: cutArgs({ resources: p.resources, metadata }),
+      title: s.title,
+      conversation_id: s.conversation_id, call_id: null, task_id: null,
+      member: null,
+      live_id: s.id, request_id: p.request_id, host: s.host, computer: s.computer,
+      live: true,
+      created_at: p.created_at, expires_at: null,
+      decisions: [...DECISIONS],
+    };
+  });
+}
+function decideLive(req, res, ref, decision) {
+  if (!require('../live').decide(req.user.userId, ref.live_id, ref.request_id, LIVE_REPLY[decision])) {
+    return error(res, 404, 'nothing is waiting with that id (answered in the terminal, or sharing stopped)', 'not_found');
+  }
+  const id = `live:${ref.live_id}:${ref.request_id}`;
+  audit.event(req, 'approval.decided', `live:${ref.live_id}`, { decision, id, via: 'inbox' });
+  audit.event(req, 'live.decide', `live:${ref.live_id}`, { id: ref.live_id, request_id: ref.request_id, reply: LIVE_REPLY[decision] });
+  return json(res, 200, { id, decision, status: 'sent' });
 }
 
 function register(router) {

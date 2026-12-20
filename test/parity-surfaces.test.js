@@ -209,7 +209,6 @@ const NOT_BUILT = {
   R401: 'WP-R4: teknik computers files|cat|edit',
   R402: 'WP-R4: teknik computers run',
   R403: 'WP-R4: teknik core settings folders',
-  R501: 'WP-R5a: teknik code --share',
   R502: 'WP-R5b: teknik live',
   R503: 'WP-R5b: teknik chat --share',
   R601: 'WP-R6: teknik computers session',

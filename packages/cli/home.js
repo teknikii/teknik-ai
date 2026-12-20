@@ -51,6 +51,7 @@ function sectionList(commands, state = {}) {
     { label: 'Open another folder', argv: ['code'], ask: [q('Which folder?', { placeholder: 'path' })], pause: false },
     { label: 'Continue a Code session', argv: ['code', '--continue'], ask: [q('Which session?', { placeholder: 'id' })], pause: false },
     { label: 'Review the changes here', argv: ['code', '--review'] },
+    { label: 'Code here, shared with the app', hint: 'watch and steer it from your phone', argv: ['code', '--share'], pause: false, core: true },
     { label: 'Write a commit message', hint: 'from the staged changes', argv: ['commit'] },
     { label: 'Code settings', hint: 'the OpenCode version teknik code uses', argv: ['settings', 'code'] },
   ]);
