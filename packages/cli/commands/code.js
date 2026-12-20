@@ -85,6 +85,8 @@ function parseArgs(argv, { compat = false } = {}) {
       case '--core': o.core = value(); break;
       case '--key': o.key = value(); break;
       case '--key-stdin': o.keyStdin = flag(); break;
+      // WP-R5a: share this run with the Core (docs/contracts.md section 35). --share is full, --share=view watch-only.
+      case '--share': if (inline !== undefined && inline !== 'full' && inline !== 'view') throw usage('--share is --share or --share=view'); o.share = inline || 'full'; break;
       case '--json': if (ours) o.json = flag(); else o.opencode.push(a); break;
       case '--yes': case '-y': if (ours) o.yes = true; else o.opencode.push(a); break;
       default: o.opencode.push(a);
@@ -555,8 +557,11 @@ function launchPlan(o, profile, env = process.env) {
   let args = o.opencode.slice();
   if (o.continueId) child.TEKNIK_CONTINUE = o.continueId;
   if (o.review) child.OPENCODE_CONFIG_CONTENT = reviewConfig(env.OPENCODE_CONFIG_CONTENT);
-  // A private server, so this run's plugin sees TEKNIK_CONTINUE / the review rule (a shared background server would not).
-  if ((o.continueId || o.review) && !args.includes('--standalone')) args = ['--standalone', ...args];
+  // WP-R5a: --share reaches this run's plugin only, through TEKNIK_PLUGIN_OPTIONS (never written to opencode.json).
+  if (o.share) child.TEKNIK_PLUGIN_OPTIONS = JSON.stringify({ ...extraPluginOptions(env), share: { mode: o.share } });
+  // A private server, so this run's plugin sees TEKNIK_CONTINUE / the review rule / the share option (a shared
+  // background server would not).
+  if ((o.continueId || o.review || o.share) && !args.includes('--standalone')) args = ['--standalone', ...args];
   return { args, env: child };
 }
 
@@ -578,6 +583,12 @@ async function launch(ctx, o) {
   if (o.continueId && profile.kind === 'core') {
     const code = await statusOf(`${cleanUrl(profile.core)}/api/conversations/${o.continueId}`, profile.api_key);
     if (code !== '200') throw new CliError(`Teknik has no conversation ${o.continueId} for this key (HTTP ${code}).`, { type: 'no_conversation', exit: EXIT.failed });
+  }
+  if (o.share) {
+    // WP-R5a: live sessions go through the user's own Core; own AI has none (exit 4).
+    if (!profile || profile.kind !== 'core') throw new CliError('Sharing a session needs a Teknik Core profile (`teknik login`); your own AI has no Core to share with.', { type: 'needs_core', exit: EXIT.needsCore });
+    const core = cleanUrl(profile.core);
+    ctx.note(o.share === 'view' ? `Shared with ${core} (your account). The app can watch. /unshare stops.` : `Shared with ${core} (your account). The app can send messages and approve. /unshare stops.`);
   }
   const plan = launchPlan(o, profile, ctx.env);
   ctx.exitCode = await pt.run(oc.file, plan.args, { env: plan.env, label: 'OpenCode' });
@@ -631,12 +642,13 @@ const FEATURES = [
   'code.open-folder', 'code.file-tree', 'code.search', 'code.palette', 'code.lsp', 'code.terminal', 'code.ai-panel',
   'code.ai-review', 'code.ai-backend', 'cli.opencode', 'cli.provider', 'cli.mirror', 'cli.context', 'cli.tools',
   'cli.continue', 'cli.plugin-optional', 'cli.overrides', 'cli.nightly', 'cli.slash-commands', 'cli.web-search',
+  'live.share',
 ];
 
 module.exports = {
   name: 'code',
   summary: 'Code with AI in this folder: OpenCode wired to Teknik (teknik-code is the older name)',
-  usage: 'teknik code [dir] [--continue <conversation id>] [--review] [--desktop] [--setup] [-- opencode options]',
+  usage: 'teknik code [dir] [--continue <conversation id>] [--review] [--share[=view]] [--desktop] [--setup] [-- opencode options]',
   passthrough: true,
   help: `
 Runs OpenCode with your Teknik Core (the coder, main and quick models, history, memories, Teknik tools and slash
@@ -649,6 +661,7 @@ TEKNIK_PLUGIN_OPTIONS, TEKNIK_OPENCODE_BIN.`,
   flags: {
     continue: { type: 'string', value: 'conversation id', desc: 'continue a Teknik conversation in the terminal' },
     review: { type: 'boolean', desc: 'OpenCode asks before every edit (this run)' },
+    share: { type: 'string', value: 'view', desc: 'share this run with your Core: the app can watch, send messages and approve (=view: watch only)' },
     desktop: { type: 'boolean', desc: 'open the folder in the Teknik desktop app' },
     setup: { type: 'boolean', desc: 'install or update OpenCode, the plugin and the config' },
     core: { type: 'string', value: 'address', desc: 'with --setup: the Teknik Core' },
@@ -656,7 +669,7 @@ TEKNIK_PLUGIN_OPTIONS, TEKNIK_OPENCODE_BIN.`,
     'key-stdin': { type: 'boolean', desc: 'with --setup: read the API key from stdin' },
   },
   features: FEATURES,
-  complete(ctx, words) { return words.length ? [] : ['--continue', '--review', '--desktop', '--setup', '--profile']; },
+  complete(ctx, words) { return words.length ? [] : ['--continue', '--review', '--share', '--desktop', '--setup', '--profile']; },
   async run(ctx) {
     const compat = ctx.args[0] === '--compat';
     const o = parseArgs(compat ? ctx.args.slice(1) : ctx.args, { compat });

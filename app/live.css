@@ -1,0 +1,59 @@
+/* Live sessions (/live/<id>, core mode only): a terminal session shared with the app. The chat composer and mode
+   controls are hidden; the page has its own composer pinned to the bottom of the thread. */
+body.live-view .composer-wrap, body.live-view .topbar-controls, body.live-view #cowork-banner { display: none !important; }
+
+/* Sidebar list, shown only while something is shared */
+.live-nav { margin: 2px 0 6px; }
+.live-nav-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px 4px; font-size: 12px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); flex: none; }
+.live-nav-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 7px 10px; border-radius: var(--radius-sm); color: var(--text-2); text-decoration: none; }
+.live-nav-link:hover { background: var(--panel-2); color: var(--text); }
+.live-nav-link.active { background: var(--panel-3); color: var(--text); }
+.live-nav-title { grid-column: 1; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-nav-sub { grid-column: 1; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-badge { grid-column: 2; grid-row: 1 / span 2; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 11px; background: var(--warn); color: #1d1503; font-size: 12px; font-weight: 700; display: inline-grid; place-items: center; }
+
+/* The page */
+.live-page { display: flex; flex-direction: column; min-height: 100%; }
+.live-head { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 10px 0 10px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.live-head-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.live-chips { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.live-state { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--panel-2); color: var(--text-2); }
+.live-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.live-state[data-state="busy"] { background: var(--accent-soft); color: var(--accent); }
+.live-state[data-state="busy"]::before { background: var(--accent); animation: live-pulse 1.4s ease-in-out infinite; }
+.live-state[data-state="idle"]::before { background: var(--warn); }
+@keyframes live-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .live-state[data-state="busy"]::before { animation: none; } }
+.live-chip { padding: 3px 10px; border-radius: 999px; font-size: 13px; border: 1px solid var(--border); color: var(--text-2); }
+.live-actions { display: flex; gap: 6px; }
+.live-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.live-fact { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
+.live-fact > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-fact svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.live-log { flex: 1; }
+.live-from-app .bubble::after { content: 'from the app'; display: block; margin-top: 4px; font-size: 11px; color: var(--muted); }
+
+/* Permission requests from OpenCode */
+.live-perm { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius-sm); padding: 12px 14px; margin: 8px 0; }
+.live-perm[data-state="done"] { border-color: var(--border); background: var(--panel); }
+.live-perm-q { margin: 0 0 8px; overflow-wrap: anywhere; }
+.live-perm-more summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
+.live-perm-more pre { max-height: 220px; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.live-perm-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.live-perm-actions .btn { min-height: 40px; }
+.live-perm-done { font-size: 13px; color: var(--text-2); }
+
+.live-ended { margin: 14px 0; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--panel-2); color: var(--text-2); font-size: 14px; }
+
+/* Composer */
+.live-composer { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: flex-end; padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); background: var(--bg); margin-top: 12px; }
+.live-input { flex: 1; min-width: 0; resize: none; box-sizing: border-box; padding: 11px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: var(--text); font: inherit; font-size: 16px; line-height: 1.4; }
+.live-input:focus { outline: none; border-color: var(--accent); }
+.live-send { flex: none; }
+
+@media (max-width: 560px) {
+  .live-head-row { align-items: flex-start; }
+  .live-actions { width: 100%; }
+  .live-actions .btn { flex: 1; min-height: 40px; }
+}

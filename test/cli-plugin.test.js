@@ -96,7 +96,7 @@ test('config: options win, then env, then ~/.config/teknik/code.env', () => {
   fs.mkdirSync(path.join(home, '.config', 'teknik'), { recursive: true });
   fs.writeFileSync(path.join(home, '.config', 'teknik', 'code.env'), 'TEKNIK_API_KEY=tk_file\nTEKNIK_CORE=https://file.example/\n');
   assert.deepEqual(lib.resolveConfig({}, {}, home), { core: 'https://file.example', key: 'tk_file', mirror: true, tools: true, context: true, continueId: '',
-    mode: 'core', store: null, commands: true, websearch: 'auto' });
+    mode: 'core', store: null, commands: true, websearch: 'auto', share: null });
   const l = lib.resolveConfig({ mode: 'local', store: '/x/store.js', commands: false, websearch: 'default' }, {}, home);
   assert.equal(l.mode, 'local'); assert.equal(l.store, '/x/store.js'); assert.equal(l.commands, false); assert.equal(l.websearch, 'default');
   assert.equal(lib.resolveConfig({ mode: 'weird', websearch: 'maybe' }, {}, home).mode, 'core');
@@ -153,7 +153,7 @@ test('web search: Core result text becomes OpenCode web search results', () => {
 });
 
 test('commands: names match the plan and each has a description', () => {
-  assert.deepEqual(Object.keys(lib.COMMANDS), ['teknik', 'memory', 'remember', 'chats', 'crew', 'image', 'approvals']);
+  assert.deepEqual(Object.keys(lib.COMMANDS), ['teknik', 'memory', 'remember', 'chats', 'crew', 'image', 'approvals', 'share', 'unshare']);
   for (const c of Object.values(lib.COMMANDS)) { assert.ok(c.description); assert.ok(!/\u2014/.test(c.description), 'no em dashes'); }
 });
 
@@ -345,7 +345,7 @@ test('plugin: registers commands, Teknik web search (when the Core has it) and t
   const plugin = createTeknikPlugin({ fetch: fakeCore(coreRoutes({ web_search: true }), calls) });
   const { ctx, reg } = fakeOpenCode({ options: { core: 'http://core.test', key: 'tk_t', mirror: false, context: false } });
   const stop = await plugin.setup(ctx);
-  assert.deepEqual(reg.commands.map((c) => c.name), ['teknik', 'memory', 'remember', 'chats', 'crew', 'image', 'approvals']);
+  assert.deepEqual(reg.commands.map((c) => c.name), ['teknik', 'memory', 'remember', 'chats', 'crew', 'image', 'approvals', 'share', 'unshare']);
   assert.deepEqual(reg.tools.map((t) => t.name), ['teknik_web_search', 'teknik_fetch_url', 'teknik_remember', 'teknik_recall', 'teknik_crew_ask', 'teknik_project_files', 'teknik_schedule']);
   assert.ok(reg.tools.every((t) => t.options && t.options.codemode === false));
   assert.deepEqual(reg.websearch.map((p) => [p.id, p.name]), [['teknik', 'Teknik']]);
@@ -480,7 +480,7 @@ test('local mode: store adapter serves mirror, context and remember/recall; Core
   await tick(100);
   assert.deepEqual(reg.tools.map((t) => t.name), ['teknik_remember', 'teknik_recall']);
   assert.equal(reg.websearch.length, 0);
-  assert.equal(reg.commands.length, 7, 'commands are listed; Core-only ones explain themselves');
+  assert.equal(reg.commands.length, 9, 'commands are listed; Core-only ones explain themselves');
   const conv = store.s.convs.get('opencode:ses_L');
   assert.deepEqual(conv.messages.map((m) => m.content), ['prompt 1', 'answer 1']);
   const ev = { sessionID: 'ses_L', system: [] };
@@ -512,4 +512,191 @@ test('local mode: the store is loaded from a module path; a bad store turns the 
   const c = lib.clientFromStore(s);
   await assert.rejects(c.call('GET', '/api/crew'), /needs a Teknik Core/);
   assert.deepEqual(await c.call('GET', '/api/status'), { mode: 'local', features: {} });
+});
+
+// ---- live sharing (WP-R5a, docs/contracts.md section 35) ----
+
+test('live: the share option comes from options or, for one run, from TEKNIK_PLUGIN_OPTIONS', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tkcli-'));
+  assert.equal(lib.resolveConfig({}, {}, home).share, null, 'never shared unless asked');
+  assert.equal(lib.resolveConfig({ share: { mode: 'view' } }, {}, home).share, 'view');
+  assert.equal(lib.resolveConfig({ share: { } }, {}, home).share, 'full');
+  assert.equal(lib.resolveConfig({ share: true }, {}, home).share, 'full');
+  assert.equal(lib.resolveConfig({ share: 'nonsense' }, {}, home).share, null);
+  assert.equal(lib.resolveConfig({}, { TEKNIK_PLUGIN_OPTIONS: '{"share":{"mode":"full"}}' }, home).share, 'full');
+  assert.equal(lib.resolveConfig({}, { TEKNIK_PLUGIN_OPTIONS: 'not json' }, home).share, null);
+  assert.equal(lib.resolveConfig({ share: false }, { TEKNIK_PLUGIN_OPTIONS: '{"share":{"mode":"full"}}' }, home).share, null, 'the config option wins');
+});
+
+// A fake Core for live sharing: POST /api/live, POST events, and a host SSE stream the test writes commands into.
+function fakeLiveCore({ eventsStatus = () => 200 } = {}) {
+  const calls = []; const hosts = []; let n = 0;
+  const fetchImpl = async (url, opts = {}) => {
+    const u = new URL(url); const method = opts.method || 'GET';
+    const body = opts.body ? JSON.parse(opts.body) : undefined;
+    calls.push({ method, path: u.pathname + u.search, body });
+    const ok = (o, status = 200) => ({ ok: status < 300, status, text: async () => JSON.stringify(o) });
+    if (method === 'POST' && u.pathname === '/api/live') { n += 1; return ok({ id: `live${n}`.padEnd(22, 'x'), mode: body.mode, expires_idle_s: 120 }, 201); }
+    if (method === 'POST' && /\/events$/.test(u.pathname)) {
+      const st = eventsStatus(u.pathname, body);
+      return st === 200 ? ok({ ok: true, last_seq: 1 }) : ok({ error: { message: 'gone' } }, st);
+    }
+    if (method === 'GET' && /\/host$/.test(u.pathname)) {
+      let ctl;
+      const stream = new ReadableStream({ start(c) { ctl = c; } });
+      const h = { path: u.pathname + u.search, send: (cmd) => ctl.enqueue(new TextEncoder().encode(`event: command\ndata: ${JSON.stringify(cmd)}\n\n`)), close: () => { try { ctl.close(); } catch { /* closed */ } } };
+      hosts.push(h);
+      if (opts.signal) opts.signal.addEventListener('abort', () => { try { ctl.error(new Error('aborted')); } catch { /* closed */ } });
+      return { ok: true, status: 200, body: stream };
+    }
+    return ok({ error: { message: 'no route' } }, 404);
+  };
+  const events = () => calls.filter((c) => /\/events$/.test(c.path)).flatMap((c) => c.body.events);
+  return { fetchImpl, calls, hosts, events };
+}
+
+// An OpenCode context whose event stream the test feeds, recording prompt / reply / interrupt / create.
+function liveOpenCode(options) {
+  const reg = { commands: [], synthetic: [], prompts: [], replies: [], interrupts: [], created: 0 };
+  const pending = []; let wake = null;
+  const emit = (ev) => { pending.push(ev); if (wake) { wake(); wake = null; } };
+  const ctx = {
+    options, app: { version: '2.6.4' }, location: { directory: '/home/me/project' }, storage: lib.memoryStorage(),
+    session: {
+      get: async ({ sessionID }) => (sessionID === 'ses_child' ? { parentID: 'ses_root', agent: 'explore' } : {}),
+      hook: async () => {},
+      synthetic: async (x) => { reg.synthetic.push(x); return { data: x }; },
+      prompt: async (x) => { reg.prompts.push(x); return { data: {} }; },
+      interrupt: async (x) => { reg.interrupts.push(x); return { interrupted: true }; },
+      create: async () => { reg.created += 1; return { data: { id: 'ses_new' } }; },
+    },
+    permission: { assert: async () => {}, reply: async (x) => { reg.replies.push(x); } },
+    event: { subscribe: () => (async function* () { for (;;) { while (pending.length) yield pending.shift(); await new Promise((r) => { wake = r; }); } })() },
+    command: { transform: async (cb) => { cb({ add: (c) => reg.commands.push(c) }); } },
+  };
+  return { ctx, reg, emit };
+}
+const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 3000) { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('timed out'); await wait(10); } }
+
+test('live: --share registers with the Core, maps OpenCode events, and answers app commands', async () => {
+  const { createTeknikPlugin } = await import('../packages/opencode-plugin/index.js');
+  const core = fakeLiveCore();
+  const { ctx, reg, emit } = liveOpenCode({ core: 'http://core.test', key: 'tk_t', mirror: false, context: false, tools: false, websearch: false, share: { mode: 'full' } });
+  const stop = await createTeknikPlugin({ fetch: core.fetchImpl }).setup(ctx);
+  const created = await until(() => core.calls.find((c) => c.method === 'POST' && c.path === '/api/live'));
+  assert.deepEqual(created.body, { kind: 'code', mode: 'full', title: 'OpenCode in project', agent: { name: 'opencode', version: '2.6.4' }, folder: '/home/me/project', host: os.hostname() });
+  await until(() => core.hosts.length);
+  const id = 'live1'.padEnd(22, 'x');
+  assert.equal(core.hosts[0].path, `/api/live/${id}/host`);
+
+  emit({ type: 'session.inbox.enqueued', data: { sessionID: 'ses_root', item: { type: 'user', payload: { text: 'fix the tests' } } } });
+  emit({ type: 'session.execution.started', data: { sessionID: 'ses_root' } });
+  emit({ type: 'session.text.delta', data: { sessionID: 'ses_root', assistantMessageID: 'msg_a', ordinal: 0, delta: 'On it.' } });
+  emit({ type: 'session.text.ended', data: { sessionID: 'ses_root', assistantMessageID: 'msg_a', ordinal: 0, text: 'On it.' } });
+  emit({ type: 'session.tool.called', data: { sessionID: 'ses_root', assistantMessageID: 'msg_a', id: 'call_1', name: 'edit', input: { file: 'a.js' } } });
+  emit({ type: 'permission.asked', data: { id: 'per_1', sessionID: 'ses_root', action: 'edit', resources: ['a.js'], metadata: { diff: 'x'.repeat(5000) } } });
+  emit({ type: 'session.tool.called', data: { sessionID: 'ses_child', assistantMessageID: 'msg_c', id: 'call_2', name: 'grep', input: { q: 'x' } } });
+  emit({ type: 'session.inbox.enqueued', data: { sessionID: 'ses_other_root', item: { type: 'user', payload: { text: 'not this one' } } } });
+  await until(() => core.events().some((e) => e.type === 'permission'));
+  await until(() => core.events().some((e) => e.subagent));
+  const ev = core.events();
+  assert.deepEqual(ev.slice(0, 2).map((e) => e.type), ['hello', 'status']);
+  assert.deepEqual(ev[0], { type: 'hello', agent: 'opencode', version: '2.6.4', folder: '/home/me/project', host: os.hostname(), model: '' });
+  assert.deepEqual(ev.find((e) => e.type === 'user_message'), { type: 'user_message', text: 'fix the tests', from: 'terminal' });
+  assert.deepEqual(ev.find((e) => e.type === 'status' && e.state === 'busy'), { type: 'status', state: 'busy' });
+  assert.deepEqual(ev.find((e) => e.type === 'text'), { type: 'text', part_id: 'msg_a:0', delta: 'On it.' });
+  assert.deepEqual(ev.find((e) => e.type === 'text_end'), { type: 'text_end', part_id: 'msg_a:0' });
+  assert.deepEqual(ev.find((e) => e.type === 'tool' && e.call_id === 'call_1'), { type: 'tool', call_id: 'call_1', name: 'edit', input_preview: '{"file":"a.js"}', status: 'running' });
+  const perm = ev.find((e) => e.type === 'permission');
+  assert.equal(perm.request_id, 'per_1'); assert.equal(perm.action, 'edit'); assert.deepEqual(perm.resources, ['a.js']);
+  assert.equal(perm.metadata_preview.length, 4000, 'metadata preview is cut');
+  assert.equal(ev.find((e) => e.subagent).subagent, 'explore', 'a subagent tool call is marked with its agent');
+  assert.ok(!ev.some((e) => e.text === 'not this one'), 'another root session is not shared');
+
+  // App commands: a message, an approval, an interrupt. Each runs once (by seq).
+  core.hosts[0].send({ seq: 1, type: 'message', id: 'm1', text: 'also run lint' });
+  core.hosts[0].send({ seq: 1, type: 'message', id: 'm1', text: 'also run lint' });
+  core.hosts[0].send({ seq: 2, type: 'permission_reply', request_id: 'per_1', reply: 'always' });
+  core.hosts[0].send({ seq: 3, type: 'interrupt' });
+  await until(() => reg.interrupts.length);
+  assert.deepEqual(reg.prompts, [{ sessionID: 'ses_root', text: 'also run lint' }]);
+  assert.deepEqual(reg.replies, [{ sessionID: 'ses_root', requestID: 'per_1', decision: 'always' }]);
+  assert.deepEqual(reg.interrupts, [{ sessionID: 'ses_root' }]);
+  // OpenCode then reports them: the app's message and the app's answer are marked as from the app.
+  emit({ type: 'session.inbox.enqueued', data: { sessionID: 'ses_root', item: { type: 'user', payload: { text: 'also run lint' } } } });
+  emit({ type: 'permission.replied', data: { sessionID: 'ses_root', requestID: 'per_1', reply: 'always' } });
+  emit({ type: 'permission.asked', data: { id: 'per_2', sessionID: 'ses_root', action: 'bash', resources: ['ls'] } });
+  emit({ type: 'permission.replied', data: { sessionID: 'ses_root', requestID: 'per_2', reply: 'once' } });
+  emit({ type: 'session.execution.interrupted', data: { sessionID: 'ses_root', reason: 'user' } });
+  await until(() => core.events().some((e) => e.type === 'permission_resolved' && e.request_id === 'per_2'));
+  const ev2 = core.events();
+  assert.deepEqual(ev2.filter((e) => e.type === 'user_message').map((e) => e.from), ['terminal', 'app']);
+  assert.deepEqual(ev2.filter((e) => e.type === 'permission_resolved'), [
+    { type: 'permission_resolved', request_id: 'per_1', reply: 'always', by: 'app' },
+    { type: 'permission_resolved', request_id: 'per_2', reply: 'once', by: 'terminal' }]);
+
+  // /unshare: an end event, then nothing more is sent.
+  const unshare = reg.commands.find((c) => c.name === 'unshare');
+  await unshare.execute({ sessionID: 'ses_root', prompt: { text: '' } });
+  assert.match(reg.synthetic.pop().text, /Sharing stopped/);
+  assert.deepEqual(core.events().at(-1), { type: 'end', reason: 'unshared' });
+  const count = core.events().length;
+  emit({ type: 'session.text.delta', data: { sessionID: 'ses_root', assistantMessageID: 'msg_b', ordinal: 0, delta: 'later' } });
+  await wait(300);
+  assert.equal(core.events().length, count, 'nothing is sent after /unshare');
+  await stop();
+});
+
+test('live: /share view starts sharing from the session it was typed in; stop from the app ends it here', async () => {
+  const { createTeknikPlugin } = await import('../packages/opencode-plugin/index.js');
+  const core = fakeLiveCore();
+  const { ctx, reg, emit } = liveOpenCode({ core: 'http://core.test', key: 'tk_t', mirror: false, context: false, tools: false, websearch: false });
+  const stop = await createTeknikPlugin({ fetch: core.fetchImpl }).setup(ctx);
+  await wait(50);
+  assert.ok(!core.calls.some((c) => c.path === '/api/live'), 'nothing is shared until asked');
+  const share = reg.commands.find((c) => c.name === 'share');
+  await assert.rejects(share.execute({ sessionID: 'ses_root', prompt: { text: 'everyone' } }).catch((e) => { throw e; }), /Usage/);
+  await share.execute({ sessionID: 'ses_root', prompt: { text: 'view' } });
+  assert.equal(reg.synthetic.pop().text, 'Teknik live\n\nShared with http://core.test (your account). The app can watch. /unshare stops.');
+  assert.equal(core.calls.find((c) => c.path === '/api/live').body.mode, 'view');
+  await until(() => core.hosts.length);
+  // View-only: app messages and approvals are ignored even if they arrive.
+  core.hosts[0].send({ seq: 1, type: 'message', id: 'm', text: 'hi' });
+  core.hosts[0].send({ seq: 2, type: 'interrupt' });
+  emit({ type: 'session.inbox.enqueued', data: { sessionID: 'ses_root', item: { type: 'user', payload: { text: 'typed here' } } } });
+  await until(() => core.events().some((e) => e.type === 'user_message'));
+  assert.equal(reg.prompts.length + reg.interrupts.length, 0);
+  core.hosts[0].send({ seq: 3, type: 'stop', reason: 'stopped' });
+  await until(() => reg.synthetic.length);
+  assert.match(reg.synthetic[0].text, /stopped from the Teknik app/);
+  const unshare = reg.commands.find((c) => c.name === 'unshare');
+  await unshare.execute({ sessionID: 'ses_root', prompt: { text: '' } });
+  assert.match(reg.synthetic.pop().text, /not shared/);
+  await stop();
+});
+
+test('live: an app message with no session yet starts one; a forgotten session (Core restart, 404) shares again', async () => {
+  const { createTeknikPlugin } = await import('../packages/opencode-plugin/index.js');
+  let forget = false;
+  const core = fakeLiveCore({ eventsStatus: (p) => (forget && p.includes('live1') ? 404 : 200) });
+  const { ctx, reg, emit } = liveOpenCode({ core: 'http://core.test', key: 'tk_t', mirror: false, context: false, tools: false, websearch: false, share: 'full' });
+  const stop = await createTeknikPlugin({ fetch: core.fetchImpl }).setup(ctx);
+  await until(() => core.hosts.length);
+  core.hosts[0].send({ seq: 1, type: 'message', id: 'm', text: 'start something' });
+  await until(() => reg.prompts.length);
+  assert.equal(reg.created, 1);
+  assert.deepEqual(reg.prompts, [{ sessionID: 'ses_new', text: 'start something' }]);
+  forget = true;
+  emit({ type: 'session.text.delta', data: { sessionID: 'ses_new', assistantMessageID: 'm', ordinal: 0, delta: 'x' } });
+  await until(() => core.calls.filter((c) => c.path === '/api/live').length === 2);
+  await until(() => core.hosts.length === 2);
+  assert.match(core.hosts[1].path, /live2/);
+  await stop();
+  assert.deepEqual(core.events().at(-1), { type: 'end', reason: 'exit' }, 'closing OpenCode ends the share');
+});
+
+test('live: own-AI mode has no sharing; /share says it needs a Core', async () => {
+  const r = await lib.runCommand('share', '', { local: true }).catch((e) => e);
+  assert.match(r.message, /needs a Teknik Core/);
 });

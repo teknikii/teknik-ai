@@ -11,12 +11,14 @@ import { secondStepForm } from './js/security.js';
 import { createCrew } from './js/crew.js';
 import { createStudio } from './js/studio.js';
 import { createLinkPage } from './js/link.js';
+import { createLive } from './js/live.js'; // WP-R5a: live sessions page + sidebar list
 
 const $ = (sel) => document.querySelector(sel);
 let projectsUI = null; // set once the projects module is wired (below)
 let crewUI = null;     // Teknik Crew pages under /crew (core mode only)
 let studioUI = null;   // Image Studio under /images (core mode only)
 let linkUI = null;     // Link a device under /link (core mode only)
+let liveUI = null;     // WP-R5a: shared terminal sessions under /live/<id> (core mode only)
 const coarse = matchMedia('(pointer: coarse)').matches;
 
 const state = {
@@ -479,6 +481,7 @@ function routeFromLocation(push) {
   else if (/^\/images(\/|$)/.test(location.pathname) && studioUI && backendKind() !== 'local') { if (crewUI) crewUI.leave(); studioUI.open(location.pathname + location.search, { push }); }
   else if (/^\/link(\/|$)/.test(location.pathname) && linkUI && backendKind() !== 'local') linkUI.open(location.pathname + location.search, { push });
   else if (/^\/crew(\/|$)/.test(location.pathname) && crewUI && backendKind() !== 'local') crewUI.open(location.pathname + location.search, { push });
+  else if (/^\/live\/[A-Za-z0-9_-]{22}\/?$/.test(location.pathname) && liveUI && backendKind() !== 'local') liveUI.open(location.pathname, { push }); // WP-R5a
   else newChat({ push: false });
 }
 
@@ -753,6 +756,12 @@ linkUI = createLinkPage({
   onEnter: () => { if (crewUI) crewUI.leave(); if (studioUI) studioUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
   onDone: () => newChat(),
 });
+// WP-R5a: live sessions. Opening any other page replaces the thread, which closes the live page by itself.
+liveUI = createLive({
+  toast, thread: ui.thread, scroll: ui.scroll, setTitle, setDrawer, navEl: $('#live-nav'),
+  onEnter: () => { if (crewUI) crewUI.leave(); if (studioUI) studioUI.leave(); if (linkUI) linkUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
+  onDone: () => newChat(),
+});
 attachPrompts({ input: ui.input, composer: ui.composer, onChange: () => { autosize(); updateSend(); }, enabled: () => backendKind() !== 'local' });
 
 /* ---------- boot ---------- */
@@ -761,6 +770,7 @@ async function startApp() {
   crewUI.setEnabled(backendKind() !== 'local');
   studioUI.setEnabled(backendKind() !== 'local');
   linkUI.setEnabled(backendKind() !== 'local');
+  liveUI.setEnabled(backendKind() !== 'local'); liveUI.load(); // WP-R5a
   renderCodeNav();
   routeFromLocation(false);
   await Promise.all([

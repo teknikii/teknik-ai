@@ -67,7 +67,22 @@ export function resolveConfig(options = {}, env = process.env, home = homedir())
     store: options.store || null,
     commands: options.commands !== false,
     websearch: ws === false || ws === true || ws === 'default' ? ws : 'auto',
+    share: shareMode(options.share !== undefined ? options.share : envShare(env)),
   };
+}
+
+// Live sharing (docs/contracts.md section 35): `share: {mode}` (or "full" / "view" / true) starts sharing this
+// terminal session with the Core when OpenCode starts. `teknik code --share` puts it in TEKNIK_PLUGIN_OPTIONS for one
+// run only, so it is read from there too. null: not shared until /share.
+export function shareMode(v) {
+  if (v && typeof v === 'object') v = v.mode === undefined ? 'full' : v.mode;
+  if (v === true || v === 'full') return 'full';
+  if (v === 'view') return 'view';
+  return null;
+}
+function envShare(env) {
+  if (!env.TEKNIK_PLUGIN_OPTIONS) return undefined;
+  try { const o = JSON.parse(env.TEKNIK_PLUGIN_OPTIONS); return o && typeof o === 'object' ? o.share : undefined; } catch { return undefined; }
 }
 
 export function createClient({ core, key, fetchImpl = globalThis.fetch }) {
@@ -436,7 +451,25 @@ export const COMMANDS = {
     const body = list.map((a, n) => `${n + 1}. ${a.tool}${a.member ? ` for ${a.member.name}` : ''}${a.title ? ` in "${a.title}"` : ''}${a.live === false ? ' (paused)' : ''}\n   ${clip(JSON.stringify(a.arguments || {}), 300)}`).join('\n');
     return { title: `Teknik approvals (${list.length})`, body: `${body}\n\nAnswer with /approvals <number> allow|always|refuse` };
   } },
+  share: { description: 'share this session with your Teknik Core so the app can watch it [view]', core: true, run: async (args, { live, cfg, sessionID }) => {
+    if (!live) throw new Error('Sharing needs OpenCode 2.6 or later (session.prompt and permission.reply).');
+    const word = args.toLowerCase();
+    if (word && word !== 'view' && word !== 'full') throw new Error('Usage: /share, or /share view for watch-only');
+    const r = await live.start(word === 'view' ? 'view' : 'full', { sessionID });
+    return { title: 'Teknik live', body: shareNotice(cfg.core, r.mode) };
+  } },
+  unshare: { description: 'stop sharing this session with your Teknik Core', core: true, run: async (args, { live }) => {
+    if (!live || !live.active()) return { title: 'Teknik live', body: 'This session is not shared.' };
+    await live.stop('unshared');
+    return { title: 'Teknik live', body: 'Sharing stopped. The app no longer sees this session; it keeps running here.' };
+  } },
 };
+
+export function shareNotice(core, mode) {
+  return mode === 'view'
+    ? `Shared with ${core} (your account). The app can watch. /unshare stops.`
+    : `Shared with ${core} (your account). The app can send messages and approve. /unshare stops.`;
+}
 
 export async function runCommand(name, text, env) {
   const c = COMMANDS[name];
@@ -608,4 +641,254 @@ export function clientFromStore(store) {
     throw NEEDS_CORE('This');
   }
   return { call };
+}
+
+// ---- live sharing (docs/contracts.md section 35) ----
+// Shares one OpenCode session (the root session the user is in) with the user's own Core: OpenCode events become
+// live events (POST /api/live/:id/events), and commands from the app (GET /api/live/:id/host, an SSE stream) become
+// session.prompt, permission.reply and session.interrupt calls. Nothing here starts on its own: start() runs only
+// for `teknik code --share` or /share. stop() (/unshare, exit) ends it; so does "Stop sharing" in the app or revoking
+// the key (the Core closes the stream).
+//
+// hooks: prompt(sessionID, text), reply(sessionID, requestID, reply), interrupt(sessionID), createSession() -> id,
+//        rootOf(sessionID) -> {root, child, agent}, notice(sessionID, text) (optional)
+export const LIVE_EVENTS = ['session.inbox.enqueued', 'session.text.delta', 'session.text.ended', 'session.reasoning.delta',
+  'session.tool.called', 'session.tool.success', 'session.tool.failed', 'session.execution.started',
+  'session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted', 'permission.asked',
+  'permission.replied'];
+const PREVIEW = 4000;
+const preview = (v) => {
+  const t = typeof v === 'string' ? v : v == null ? '' : (() => { try { return JSON.stringify(v); } catch { return String(v); } })();
+  return t.length > PREVIEW ? t.slice(0, PREVIEW) : t;
+};
+
+// Reads an SSE body ({event, id, data}) from a fetch Response.
+export async function* readSSE(body) {
+  const dec = new TextDecoder();
+  let buf = '';
+  const reader = body.getReader ? body.getReader() : null;
+  const chunks = reader ? { async *[Symbol.asyncIterator]() { for (;;) { const { value, done } = await reader.read(); if (done) return; yield value; } } } : body;
+  for await (const chunk of chunks) {
+    buf += typeof chunk === 'string' ? chunk : dec.decode(chunk, { stream: true });
+    let i;
+    while ((i = buf.search(/\r?\n\r?\n/)) >= 0) {
+      const block = buf.slice(0, i);
+      buf = buf.slice(i).replace(/^\r?\n\r?\n/, '');
+      const ev = { event: 'message', id: null, data: [] };
+      for (const line of block.split(/\r?\n/)) {
+        if (line.startsWith('event:')) ev.event = line.slice(6).trim();
+        else if (line.startsWith('id:')) ev.id = line.slice(3).trim();
+        else if (line.startsWith('data:')) ev.data.push(line.slice(5).replace(/^ /, ''));
+      }
+      if (!ev.data.length) continue;
+      try { yield { event: ev.event, id: ev.id, data: JSON.parse(ev.data.join('\n')) }; } catch { /* not JSON */ }
+    }
+  }
+}
+
+export function createLiveShare({ api, core, key, fetchImpl = globalThis.fetch, hooks, info = {}, warn = () => {},
+  flushMs = 200, heartbeatMs = 45000, retryMs = [1000, 3000, 10000, 30000] }) {
+  let id = null; let mode = null; let bound = null; let stopping = false;
+  let hostAbort = null; let lastCmd = 0; let flushTimer = null; let beat = null; let posting = Promise.resolve();
+  let outbox = []; let state = 'idle'; let restarting = null;
+  const fromApp = new Map(); // text -> count of app messages still to see as user messages
+  const appReplies = new Set(); // request ids the app answered
+  const permSession = new Map(); // request id -> session id
+  const toolNames = new Map(); // call id -> tool name
+
+  const active = () => !!id;
+
+  async function register() {
+    const body = { kind: 'code', mode, title: info.title || `OpenCode in ${info.folder ? info.folder.split(/[\\/]/).filter(Boolean).pop() || info.folder : 'a terminal'}`,
+      agent: { name: 'opencode', version: info.version || null } };
+    if (info.folder) body.folder = info.folder;
+    if (info.host) body.host = info.host;
+    if (info.remote) body.remote = info.remote;
+    if (info.conversationId) body.conversation_id = info.conversationId;
+    const r = await api.call('POST', '/api/live', body);
+    id = r.id; lastCmd = 0;
+    queue({ type: 'hello', agent: 'opencode', version: info.version || '', folder: info.folder || '', host: info.host || '', model: info.model || '' });
+    queue({ type: 'status', state });
+    openHost();
+    return r;
+  }
+
+  async function start(m = 'full', { sessionID } = {}) {
+    if (active()) {
+      if (m === mode) return { id, mode, already: true };
+      await stop('mode_change');
+    }
+    mode = m === 'view' ? 'view' : 'full'; stopping = false;
+    if (sessionID) {
+      try { const k = await hooks.rootOf(sessionID); bound = k.root; } catch { bound = sessionID; }
+    }
+    const r = await register();
+    if (!beat) { beat = setInterval(() => { if (active()) queue({ type: 'status', state }); }, heartbeatMs); if (beat.unref) beat.unref(); }
+    return { id: r.id, mode: r.mode || mode };
+  }
+
+  // ---- events -> Core ----
+  function queue(ev) {
+    if (!active()) return;
+    outbox.push(ev);
+    if (outbox.length >= 50) flush();
+    else if (!flushTimer) { flushTimer = setTimeout(flush, flushMs); if (flushTimer.unref) flushTimer.unref(); }
+  }
+  function flush() {
+    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+    if (!outbox.length || !id) return posting;
+    const batch = outbox.splice(0, 200); const sid = id;
+    posting = posting.then(async () => {
+      try { await api.call('POST', `/api/live/${encodeURIComponent(sid)}/events`, { events: batch }); } catch (e) {
+        if (e.status === 404 && id === sid && !stopping) await reshare();
+        else if (e.status !== 404) warn(`live: could not send events (${e.message})`);
+      }
+    });
+    if (outbox.length) return flush();
+    return posting;
+  }
+  // The Core forgot the session (it restarted): share again with a new id.
+  function reshare() {
+    if (restarting) return restarting;
+    const m = mode;
+    closeHost(); id = null;
+    restarting = (async () => {
+      try { mode = m; await register(); warn('live: sharing again (the Core restarted)'); } catch (e) { warn(`live: could not share again (${e.message})`); }
+      finally { restarting = null; }
+    })();
+    return restarting;
+  }
+
+  async function belongs(sid) {
+    if (!sid) return null;
+    let k;
+    try { k = await hooks.rootOf(sid); } catch { k = { root: sid, child: false }; }
+    if (!bound && !k.child) bound = k.root;
+    return k.root === bound ? k : null;
+  }
+
+  async function onEvent(ev) {
+    if (!active() || !ev || typeof ev.type !== 'string') return;
+    const d = ev.data || {};
+    const k = await belongs(d.sessionID);
+    if (!k) return;
+    const sub = k.child ? (k.agent || 'subagent') : undefined;
+    const part = (x) => `${x.assistantMessageID || ''}:${x.ordinal ?? 0}`;
+    switch (ev.type) {
+      case 'session.inbox.enqueued': {
+        if (k.child) return;
+        const item = d.item || {};
+        if (item.type !== 'user') return;
+        const text = String((item.payload && item.payload.text) || '');
+        if (!text.trim()) return;
+        const n = fromApp.get(text) || 0;
+        if (n) { if (n > 1) fromApp.set(text, n - 1); else fromApp.delete(text); }
+        queue({ type: 'user_message', text, from: n ? 'app' : 'terminal' });
+        return;
+      }
+      case 'session.text.delta': if (!k.child) queue({ type: 'text', part_id: part(d), delta: String(d.delta || '') }); return;
+      case 'session.text.ended': if (!k.child) queue({ type: 'text_end', part_id: part(d) }); return;
+      case 'session.reasoning.delta': if (!k.child) queue({ type: 'reasoning', part_id: part(d), delta: String(d.delta || '') }); return;
+      case 'session.tool.called':
+        toolNames.set(d.id, d.name || 'tool');
+        queue({ type: 'tool', call_id: String(d.id), name: d.name || 'tool', input_preview: preview(d.input || {}), status: 'running', ...(sub ? { subagent: sub } : {}) });
+        return;
+      case 'session.tool.success':
+      case 'session.tool.failed': {
+        const ok = ev.type === 'session.tool.success';
+        const out = ok ? contentText(d.content) : contentText(d.error || d.content || d.message || 'failed');
+        queue({ type: 'tool', call_id: String(d.id), name: toolNames.get(d.id) || d.name || 'tool', input_preview: '', status: ok ? 'ok' : 'error', output_preview: preview(out), ...(sub ? { subagent: sub } : {}) });
+        toolNames.delete(d.id);
+        return;
+      }
+      case 'session.execution.started': if (!k.child) { state = 'busy'; queue({ type: 'status', state }); } return;
+      case 'session.execution.succeeded':
+      case 'session.execution.failed':
+      case 'session.execution.interrupted': if (!k.child) { state = 'idle'; queue({ type: 'status', state }); } return;
+      case 'permission.asked':
+        permSession.set(d.id, d.sessionID);
+        queue({ type: 'permission', request_id: String(d.id), action: String(d.action || ''), resources: Array.isArray(d.resources) ? d.resources.map(String) : [], metadata_preview: preview(d.metadata || {}) });
+        return;
+      case 'permission.replied':
+        permSession.delete(d.requestID);
+        queue({ type: 'permission_resolved', request_id: String(d.requestID), reply: d.reply, by: appReplies.delete(d.requestID) ? 'app' : 'terminal' });
+        return;
+      default:
+    }
+  }
+
+  // ---- commands from the Core ----
+  async function sessionForInput() {
+    if (bound) return bound;
+    bound = await hooks.createSession();
+    return bound;
+  }
+  async function onCommand(c) {
+    if (!c || typeof c.seq !== 'number' || c.seq <= lastCmd) return; // each command once
+    lastCmd = c.seq;
+    try {
+      if (c.type === 'message') {
+        if (mode === 'view') return;
+        const sid = await sessionForInput();
+        fromApp.set(c.text, (fromApp.get(c.text) || 0) + 1);
+        await hooks.prompt(sid, c.text);
+      } else if (c.type === 'permission_reply') {
+        if (mode === 'view') return;
+        const sid = permSession.get(c.request_id) || bound;
+        appReplies.add(c.request_id);
+        await hooks.reply(sid, c.request_id, c.reply);
+      } else if (c.type === 'interrupt') {
+        if (mode === 'view' || !bound) return;
+        await hooks.interrupt(bound);
+      } else if (c.type === 'stop') {
+        const sid = bound;
+        end();
+        if (hooks.notice && sid) await hooks.notice(sid, 'Sharing was stopped from the Teknik app. This session keeps running here.');
+      }
+    } catch (e) { warn(`live: ${c.type} failed (${e.message})`); }
+  }
+
+  function openHost() {
+    const sid = id;
+    const ac = new AbortController(); hostAbort = ac;
+    (async () => {
+      let attempt = 0;
+      while (id === sid && !ac.signal.aborted) {
+        let gone = false;
+        try {
+          const r = await fetchImpl(`${core}/api/live/${encodeURIComponent(sid)}/host${lastCmd ? `?after=${lastCmd}` : ''}`, {
+            headers: { authorization: `Bearer ${key}`, accept: 'text/event-stream' }, signal: ac.signal });
+          if (r.status === 404) gone = true;
+          else if (r.status === 401 || r.status === 403) { warn('live: the Core refused this key; sharing stopped'); end(); return; }
+          else if (r.ok && r.body) {
+            attempt = 0;
+            for await (const m of readSSE(r.body)) if (m.event === 'command') await onCommand(m.data);
+          }
+        } catch (e) { if (ac.signal.aborted) return; }
+        if (id !== sid || ac.signal.aborted) return;
+        if (gone) { if (!stopping) await reshare(); return; }
+        await new Promise((res) => { const t = setTimeout(res, retryMs[Math.min(attempt++, retryMs.length - 1)]); if (t.unref) t.unref(); });
+      }
+    })();
+  }
+  function closeHost() { if (hostAbort) { hostAbort.abort(); hostAbort = null; } }
+
+  // Local end: no more events or commands (the Core already ended it, or is being told).
+  function end() {
+    closeHost(); id = null; outbox = [];
+    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+    if (beat) { clearInterval(beat); beat = null; }
+  }
+
+  async function stop(reason = 'unshared') {
+    if (!active()) return;
+    stopping = true;
+    const sid = id;
+    outbox.push({ type: 'end', reason });
+    await flush();
+    await posting;
+    if (id === sid) end();
+  }
+
+  return { start, stop, onEvent, onCommand, active, mode: () => mode, id: () => id, bound: () => bound, flush: () => flush() };
 }
