@@ -197,7 +197,6 @@ const PENDING = {
 // "home reaches it" checks (its base command must still exist or be PENDING); each work package deletes its lines,
 // flips the entry to "has" and adds the feature id and home entry when it builds it.
 const NOT_BUILT = {
-  R601: 'WP-R6: teknik computers session',
 };
 // Commands reached from the home in another way than their own name.
 const HOME_OTHERWISE = { decide: 'the Approvals section decides with `teknik approvals allow|always|deny`' };

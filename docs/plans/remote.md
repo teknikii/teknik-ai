@@ -17,7 +17,7 @@ I worked this out by reading the repo: `core/nodes.js`, `core/agent.js`, `core/t
 4. **OpenCode 2.6.4 already has the pieces R5 needs.** The plugin context has `event.subscribe` (including `permission.asked` / `permission.replied`), `permission.reply({requestID, reply: once|always|reject})`, `session.prompt`, `session.interrupt` and `command.transform`. So R5 for `teknik code` lives in `packages/opencode-plugin`, and the terminal itself is not changed.
 5. **The Code view already goes through one adapter.** `desktop/code/src/adapter-tauri.js` holds the native boundary, and every panel, including the project AI tools in `project-ai.js`, calls it. A second adapter with the same interface (`adapter-remote.js`) makes the whole Code view work on a remote folder. The AI and the key stay in the local webview.
 6. **The parity guard needs to learn about this plan.** `test/parity-surfaces.test.js` only accepts refs matching `/^[ASEKCTMX]\d+$/`, read from `docs/plans/one-app.md` section 2. WP-R0 adds the letter `R` and also reads section 2 of this file. New commands go in `PENDING`, and new "gains" entries go in `NOT_BUILT`, until they are built.
-7. **OpenCode 2.6.4 has no `serve` command.** It has a background `service` and a private `--standalone` server. R6 starts with a short spike to pick the headless mode (section 9, WP-R6).
+7. **OpenCode 2.6.4 has no `serve` command.** It has a background `service` and a private `--standalone` server. R6 starts with a short spike to pick the headless mode (section 9, WP-R6). (Spike result, WP-R6: 2.6.4 does have `opencode serve`; `serve --stdio` is the headless mode. See section 9.)
 
 ---
 
@@ -450,6 +450,7 @@ Errors: 404 if the computer is not connected, 409 `not_supported` for an old eng
   - `{t:'session_stop', id}` kills it. Core revokes the key when the live session ends.
 - **`--headless`.** Spike first: confirm with OpenCode 2.6.4 which mode keeps the plugin loaded and accepts `session.prompt` with no TTY. Candidates are the background `service` or a `--standalone` private server driven by `run`. The nightly workflow then pins it.
 - **App.** On the computer's files page, a "Start a coding session here" button opens `#/live/<id>`. **CLI:** `teknik computers session <pc> <root:path> [--prompt]`.
+- **Built by WP-R6 (2026-12-20).** Spike: `teknik code --headless` runs `opencode serve --stdio --port 0`, waits for the plugin to share the folder, prints `{"live_id"}`, and sends the first message as live input. The nightly OpenCode workflow runs it against the pinned and latest OpenCode. Details and deviations are in contract section 36.
 
 ---
 

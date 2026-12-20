@@ -67,10 +67,14 @@ async function createApiKey(userName, keyName, scopes = null) {
 }
 
 // Same as createApiKey for a known user id, on any client (a transaction's client works). Returns {id, key}.
-async function insertApiKey(client, userId, keyName, scopes = null) {
+// expiresAt (a Date): the key stops working then (contracts section 36, migration 020); none = it never ends.
+async function insertApiKey(client, userId, keyName, scopes = null, { expiresAt = null } = {}) {
   const secret = newSecret('tk');
-  const r = await client.query('INSERT INTO api_keys (user_id, name, prefix, hash, scopes) VALUES ($1,$2,$3,$4,$5) RETURNING id',
-    [userId, keyName, secret.slice(0, 10), sha256(secret), normalizeScopes(scopes)]);
+  const r = expiresAt
+    ? await client.query('INSERT INTO api_keys (user_id, name, prefix, hash, scopes, expires_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
+      [userId, keyName, secret.slice(0, 10), sha256(secret), normalizeScopes(scopes), new Date(expiresAt)])
+    : await client.query('INSERT INTO api_keys (user_id, name, prefix, hash, scopes) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+      [userId, keyName, secret.slice(0, 10), sha256(secret), normalizeScopes(scopes)]);
   return { id: r.rows[0].id, key: secret };
 }
 
@@ -101,7 +105,7 @@ async function checkApiKey(req) {
   if (!token || !token.startsWith('tk_')) return null;
   const r = await db.query(
     `UPDATE api_keys k SET last_used_at = now() FROM users u
-     WHERE k.hash = $1 AND k.revoked_at IS NULL AND u.id = k.user_id
+     WHERE k.hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.id = k.user_id
      RETURNING k.id AS key_id, k.scopes, u.id AS user_id, u.name AS user_name`, [sha256(token)]);
   if (!r.rowCount) return null;
   const row = r.rows[0];
@@ -186,8 +190,25 @@ async function stopRevokeListener() {
   if (c) await c.end().catch(() => {});
 }
 
+// ---------- keys that end by themselves (contracts section 36) ----------
+// checkApiKey already refuses a key past expires_at; the sweep marks those revoked (the NOTIFY from migration 010 then
+// cuts their streams in every process, and this one is told at once). Hourly while a Core runs (nodes.attach).
+async function sweepExpiredKeys() {
+  const r = await db.query('UPDATE api_keys SET revoked_at = now() WHERE expires_at IS NOT NULL AND expires_at <= now() AND revoked_at IS NULL RETURNING id');
+  for (const row of r.rows) emitRevoke('key', row.id);
+  return r.rows.map((row) => Number(row.id));
+}
+let expiryTimer = null;
+function startKeyExpirySweep(everyMs = 60 * 60 * 1000) {
+  if (expiryTimer) return;
+  expiryTimer = setInterval(() => sweepExpiredKeys().catch((e) => console.error('[auth] key expiry sweep', e.message)), everyMs);
+  expiryTimer.unref();
+}
+function stopKeyExpirySweep() { clearInterval(expiryTimer); expiryTimer = null; }
+
 module.exports = { createApiKey, insertApiKey, createNodeToken, checkApiKey, checkNodeToken, ensureUser, sha256,
-  SCOPES, scopeFor, normalizeScopes, hasScope, onRevoke, emitRevoke, trackKeyRequest, startRevokeListener, stopRevokeListener };
+  SCOPES, scopeFor, normalizeScopes, hasScope, onRevoke, emitRevoke, trackKeyRequest, startRevokeListener, stopRevokeListener,
+  sweepExpiredKeys, startKeyExpirySweep, stopKeyExpirySweep };
 
 // ---------- passwords + web sessions (v0.2) ----------
 const SESSION_DAYS = 30;

@@ -1487,8 +1487,13 @@
         "computer"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik computers session <pc> <folder>"
+      },
+      "app": {
+        "pages": [
+          "computers"
+        ]
       }
     }
   ]

@@ -205,6 +205,9 @@ const SETTINGS = {
   tools: { get: (c) => (c.tools === false ? 'off' : 'on'), set: (v) => ({ tools: /^(on|true|1|yes)$/i.test(v) }), restart: true },
   mcp: { get: (c) => (c.mcp === false ? 'off' : 'on'), set: (v) => ({ mcp: /^(on|true|1|yes)$/i.test(v) }), restart: true },
   admin: { get: (c) => (c.admin === false ? 'off' : 'on'), set: (v) => ({ admin: /^(on|true|1|yes)$/i.test(v) }), restart: true },
+  // Coding sessions started from the app on this computer (contracts section 36): off unless turned on here. Read
+  // while running, so no restart; Core cannot change it.
+  sessions: { get: (c) => (c.sessions === true ? 'on' : 'off'), set: (v) => ({ sessions: /^(on|true|1|yes)$/i.test(v) }) },
   'models-dir': { get: () => common.paths().models },
 };
 function settingsGet() { const c = common.readConfig(); return Object.fromEntries(Object.entries(SETTINGS).map(([k, s]) => [k, s.get(c) ?? ''])); }

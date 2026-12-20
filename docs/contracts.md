@@ -1717,3 +1717,32 @@ started_at}]}`; `DELETE /api/computers/:name/sessions/:id` stops one.
 
 **Clients.** App: "Start a coding session here" on the computer's files page (confirm dialog), then `#/live/<id>`.
 CLI: `teknik computers session <pc> <root:path> [--prompt text]`.
+
+**Built by WP-R6 (2026-12-20).** Spike result: OpenCode 2.6.4 does have `opencode serve`. `teknik code --headless`
+runs `opencode serve --stdio --hostname 127.0.0.1 --port 0` in the folder. The server prints `{"url"}` on its first
+line, takes a random `OPENCODE_PASSWORD` (basic auth, user `opencode`), and exits when its stdin closes. The plugin
+loads when the folder is first used: `--headless` asks `GET /api/command` with `x-opencode-directory` until the
+plugin has shared itself. With `share:{mode:'full'}` in its options the plugin opens the live session, and
+`--headless` finds it in `GET /api/live` (kind `code`, this folder, started after the run began). It prints
+`{"live_id"}` on its first stdout line and sends the first message (`TEKNIK_SESSION_PROMPT`) as a live `message`
+input. It then follows `GET /api/live/:id` and stops OpenCode when the session ends or the key stops working.
+`--headless --probe` prints `{teknik, opencode}` versions (the engine's capability check).
+The config comes through `OPENCODE_CONFIG_CONTENT` (provider `teknik`, key `{env:TEKNIK_API_KEY}`, model
+`teknik/coder`). The plugin list holds `"-teknik"` plus the Teknik plugin entry. The `"-teknik"` entry drops a copy
+the user's own `opencode.json` may already load, because OpenCode keeps the first of two plugins with the same id.
+Differences from the text above:
+- `session_start` carries `{id, root, path, core, key, prompt, mode}`, and the engine resolves the folder itself
+  (codes `no_root`, `read_only`, `outside_root`, `not_found`).
+- The engine prefers the Core it is linked to (`engine.json` `core`) over `core` in the frame.
+- Core takes the live session whose key is the minted key. Any other live id is a failure (502).
+- The capability is `sessions: {on, opencode, teknik}` from the engine; Core keeps `sessions` (boolean) and
+  `session_info`.
+- The app asks only on folders it can change (read-only roots show no button). On a computer with sessions off it
+  says how to turn them on there.
+- Limits: 3 per computer (429 `too_many`); the user's live limit applies too.
+- Timeouts can be set with `TEKNIK_SESSION_START_TIMEOUT_S` (Core) and `TEKNIK_SESSION_CHILD_TIMEOUT_MS` (engine).
+- The OpenCode plugin's shared context reads `GET /api/settings` only when the key allows it, because a session key
+  has no `admin` scope. Custom instructions are therefore not in a session's context yet.
+Tests: `test/computer-sessions-core.test.js`, `test/engine-sessions.test.js` (fake `teknik`,
+`test/fixtures/fake-teknik.js`), `test/teknik-cli-sessions.test.js` (fake `opencode serve`),
+`test/computer-sessions-app.test.js` (390x844), and the nightly OpenCode workflow step against real OpenCode.

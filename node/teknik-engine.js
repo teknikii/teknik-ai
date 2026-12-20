@@ -345,6 +345,10 @@ function startNode(cfg, opts = {}) {
     : cfg.cfgFile ? () => { try { const j = JSON.parse(fs.readFileSync(cfg.cfgFile, 'utf8')); return Array.isArray(j.folders) ? j.folders : []; } catch { return cfg.folders || []; } }
       : () => cfg.folders || [];
   const files = require('./engine/files').createFiles({ wsReal, getFolders: folderSource, sandbox: () => state.sandbox, running: state.running });
+  // Coding sessions from the app (contracts section 36): off unless engine.json says `sessions: true` (cfg.sessions
+  // for an engine with no config file); only with tools on.
+  const sessions = require('./engine/sessions').createSessions({ send: (m) => send(m), wsReal, getFolders: folderSource, coreUrl: () => cfg.core, log,
+    isOn: () => !!cfg.tools && require('./engine/sessions').switchFrom(cfg.cfgFile, cfg.sessions)(), ...(opts.sessions || {}) });
   const capabilities = {
     tools: cfg.tools ? TOOL_NAMES : [],
     files: !!cfg.tools,
@@ -355,6 +359,7 @@ function startNode(cfg, opts = {}) {
     // Manage models from Teknik Core (engine_admin frames); the op list comes from node/engine/admin.js.
     models_admin: cfg.admin !== false,
     admin_ops: cfg.admin !== false ? (adminCtx ? adminCtx.list().map((o) => o.name) : adminOps()) : [],
+    sessions: sessions.capability(),
   };
   log(`teknik-core ${VERSION}: workspace ${wsReal}, tools ${cfg.tools ? 'on' : 'off'}, sandbox ${state.sandbox.kind}`);
   try { require('./engine/lifecycle').setLink(() => ({ ...st })); } catch { /* lifecycle module missing in very old installs */ }
@@ -455,12 +460,19 @@ function startNode(cfg, opts = {}) {
       let upd = null; try { upd = require('./engine/update').markConnected(VERSION); } catch { /* no update module */ }
       if (upd) { capabilities.update = { phase: upd.phase, from: upd.from, to: upd.to, error: upd.error || null, at: upd.finished_at || upd.at || null, kind: upd.kind || 'engine' }; if (upd.phase === 'healthy' || upd.phase === 'rolled_back') log(`update ${upd.from} -> ${upd.to}: ${upd.phase}${upd.error ? ` (${upd.error})` : ''}`); }
       if (cfg.tools) capabilities.roots = files.roots();
+      capabilities.sessions = sessions.capability();
       send({ t: 'hello', name: cfg.name, version: VERSION, models, capabilities });
+      // The teknik and OpenCode versions take a moment to look up; hello again once they are known (section 36).
+      sessions.refresh().then((ses) => { if (JSON.stringify(ses) !== JSON.stringify(capabilities.sessions)) { capabilities.sessions = ses; send({ t: 'hello', name: cfg.name, version: VERSION, models, capabilities }); } }).catch(() => {});
       clearInterval(modelTimer);
       modelTimer = setInterval(async () => {
         send({ t: 'models', models: await localModels() });
         // A folder added or removed on this computer: announce the new list (hello again replaces the old one).
-        if (cfg.tools) { const now = files.roots(); if (JSON.stringify(now) !== JSON.stringify(capabilities.roots)) { capabilities.roots = now; send({ t: 'hello', name: cfg.name, version: VERSION, models: await localModels(), capabilities }); } }
+        // So does turning coding sessions on or off here (section 36).
+        if (cfg.tools) {
+          const now = files.roots(); const ses = await sessions.refresh();
+          if (JSON.stringify(now) !== JSON.stringify(capabilities.roots) || JSON.stringify(ses) !== JSON.stringify(capabilities.sessions)) { capabilities.roots = now; capabilities.sessions = ses; send({ t: 'hello', name: cfg.name, version: VERSION, models: await localModels(), capabilities }); }
+        }
       }, 30000);
     });
     ws.on('message', (raw) => {
@@ -473,6 +485,7 @@ function startNode(cfg, opts = {}) {
       else if (msg.t === 'mcp_stop') mcpHost.stop(msg.id);
       else if (msg.t === 'engine_admin') handleAdmin(msg);
       else if (msg.t === 'files') handleFiles(msg);
+      else if (msg.t === 'session_start' || msg.t === 'session_stop') sessions.onFrame(msg); // section 36
     });
     ws.on('unexpected-response', (req, res) => {
       const why = `core refused the connection: HTTP ${res.statusCode}${res.statusCode === 401 ? ' (bad or revoked node token)' : ''}`;
@@ -507,6 +520,7 @@ function startNode(cfg, opts = {}) {
       stopped = true; clearTimeout(reconnectTimer); clearInterval(modelTimer);
       for (const kill of state.running) kill();
       mcpHost.stopAll();
+      sessions.stopAll();
       if (ws) { try { ws.close(1000); } catch { /* closed */ } }
     },
   };

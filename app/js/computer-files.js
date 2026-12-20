@@ -2,6 +2,8 @@
 // link lands here too). Browse the folders that computer allows, view and edit text files (saved only if nobody
 // changed the file meanwhile), see git changes and diffs, and run a command after a confirm. Mobile first (390x844).
 // Core mode, owner only. The sidebar lists the computers that can open folders, under "Your computers".
+// "Start a coding session here" (section 36, WP-R6) starts OpenCode in the open folder on that computer and opens its
+// live page (/live/<id>), when the computer turned sessions on.
 import { api } from './api.js';
 import { request } from './backend-core.js';
 import { el, ICONS } from './render.js';
@@ -143,7 +145,46 @@ export function createComputerFiles(ctx) {
       if (!r.entries.length) out.push(el('p', { class: 'pc-muted', text: 'This folder is empty.' }));
       if (r.truncated) out.push(el('p', { class: 'pc-muted', text: 'Only the first 2000 entries are shown.' }));
       if (rootInfo() && rootInfo().write) out.push(newFileButton());
+      out.push(...sessionBox());
       body.replaceChildren(...out);
+    }
+
+    // ----- a coding session in this folder (section 36) -----
+    function sessionBox() {
+      const info = rootInfo();
+      if (!info || !info.write) return [];
+      const pc = computers.find((c) => c.name === name);
+      if (!pc || !pc.sessions) {
+        return [el('p', { class: 'pc-muted pc-session-off', text: `To start coding sessions here from the app, turn them on on ${name}: teknik-core settings set sessions on` })];
+      }
+      const where = `${info.label}${dir ? `/${dir}` : ''}`;
+      const start = el('button', { type: 'button', class: 'btn btn-primary pc-session-start', text: 'Start a coding session here' });
+      const box = el('div', { class: 'pc-confirm', hidden: true, role: 'alertdialog', 'aria-label': 'Start a coding session' });
+      start.addEventListener('click', () => {
+        const first = el('textarea', { class: 'pc-cmd', rows: '2', placeholder: 'First message (optional)', 'aria-label': 'First message (optional)' });
+        const yes = el('button', { type: 'button', class: 'btn btn-primary', text: 'Start' });
+        const no = el('button', { type: 'button', class: 'btn', text: 'Cancel' });
+        const note = el('div', { 'aria-live': 'polite' });
+        box.replaceChildren(el('p', {}, 'Start a coding session in ', el('code', { text: where }), ` on ${name}? OpenCode runs there with your AI and can change files in this folder. You watch and steer it here, and approve what it asks.`),
+          first, el('div', { class: 'pc-actions' }, no, yes), note);
+        box.hidden = false; start.disabled = true;
+        no.addEventListener('click', () => { box.hidden = true; start.disabled = false; });
+        yes.addEventListener('click', async () => {
+          yes.disabled = true; no.disabled = true;
+          note.replaceChildren(el('p', { class: 'pc-muted', text: `Starting on ${name}...` }));
+          try {
+            const r = await api.post(`/api/computers/${enc(name)}/sessions`, { root, path: dir, prompt: first.value.trim() || undefined, mode: 'full', confirm: true });
+            ctx.toast(`Coding session started on ${name}`);
+            history.pushState({ live: r.live_id }, '', `/live/${enc(r.live_id)}`);
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { live: r.live_id } }));
+          } catch (e) {
+            yes.disabled = false; no.disabled = false;
+            note.replaceChildren(problem(e));
+          }
+        });
+        first.focus();
+      });
+      return [el('div', { class: 'pc-session' }, start, box)];
     }
 
     function newFileButton() {

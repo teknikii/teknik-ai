@@ -166,7 +166,7 @@ const COMMANDS = {
     if (!pos[0] || pos[0] === 'get') { const s = local.settingsGet(); return print(flags, s, Object.entries(s).map(([k, v]) => `${k.padEnd(11)}${v}`).join('\n')); }
     if (pos[0] === 'folders') return foldersCmd(pos.slice(1), flags);
     if (pos[0] === 'set' && pos[1]) { const r = await local.settingsSet(pos[1], pos[2] ?? '', { deleteOld: !!flags['delete-old'] }); return print(flags, r, Object.entries(r).map(([k, v]) => `${k}: ${v}`).join('\n')); }
-    throw new Error('teknik-core settings [get] | settings set <name|workspace|hf-token|backend|core|tools|mcp|admin|models-dir> <value> | settings folders [list|add <path> [--label L] [--read-only]|rm <path>]');
+    throw new Error('teknik-core settings [get] | settings set <name|workspace|hf-token|backend|core|tools|mcp|admin|sessions|models-dir> <value> | settings folders [list|add <path> [--label L] [--read-only]|rm <path>]');
   },
 
   async uninstall(argv) {

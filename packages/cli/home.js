@@ -130,6 +130,7 @@ function sectionList(commands, state = {}) {
     { label: 'Default computer for Hands-on', argv: ['computers', 'default'], ask: [q('Which computer? (Enter shows the current one)', { optional: true })], core: true },
     { label: 'Files on a computer', hint: 'the folders it lets you open', argv: ['computers', 'files'], ask: [q('Which computer?'), q('Which folder? (root:path, Enter lists the roots)', { optional: true, placeholder: 'workspace:' })], core: true },
     { label: 'Run a command on a computer', hint: 'asks before it runs', argv: ['computers', 'run', '--'], ask: [q('Which computer?'), q('Command')], core: true },
+    { label: 'Start a coding session on a computer', hint: 'OpenCode there, steered from here or the app', argv: ['computers', 'session'], ask: [q('Which computer?'), q('Which folder? (root:path)', { placeholder: 'workspace:app' })], core: true },
   ]);
 
   add('computer', 'This computer', 'Teknik Core on this computer (teknik-core): models, status, health and the dashboard.', [

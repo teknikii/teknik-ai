@@ -12,6 +12,12 @@
 //                                             (packages/cli/ssh/run.js, docs/contracts.md section 32). --install
 //                                             answers the "install teknik there?" question.
 //   teknik code --tunnel <id> [dir]           the remote side of --ssh (hidden; only the local side runs it)
+//   teknik code --headless [dir]              OpenCode with no terminal, shared live with the Core (what a computer runs
+//                                             for a session started from the app, docs/contracts.md section 36):
+//                                             `opencode serve --stdio` in the folder, the plugin from
+//                                             OPENCODE_CONFIG_CONTENT with share:{mode:'full'}; prints {"live_id":".."}
+//                                             once shared; ends when the live session ends or on SIGTERM.
+//                                             --probe prints {"teknik", "opencode"} versions instead.
 //   teknik-code ...                           the older command: `teknik code --compat`, parsed exactly as before
 //
 // The OpenCode config (~/.config/opencode/opencode.json, JSONC allowed) keeps everything else the user has there: a
@@ -26,6 +32,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const { Config, dirs, files, writeAtomic, checkUrl, cleanUrl, checkName } = require('../config');
 const { CliError, EXIT, usage, notSetUp } = require('../errors');
@@ -96,6 +103,9 @@ function parseArgs(argv, { compat = false } = {}) {
       case '--install': o.install = flag(); break;
       case '--node-from-nodejs-org': o.nodeFromNodejs = flag(); break;
       case '--tunnel': o.tunnel = value(); break;
+      // WP-R6: a session on this computer started from the app (docs/contracts.md section 36).
+      case '--headless': o.headless = flag(); break;
+      case '--probe': o.probe = flag(); break;
       case '--json': if (ours) o.json = flag(); else o.opencode.push(a); break;
       case '--yes': case '-y': if (ours) o.yes = true; else o.opencode.push(a); break;
       default: o.opencode.push(a);
@@ -109,6 +119,13 @@ function parseArgs(argv, { compat = false } = {}) {
   if (o.ssh && (o.setup || o.desktop || o.tunnel)) throw usage(`--ssh does not go with ${o.setup ? '--setup' : o.desktop ? '--desktop' : '--tunnel'}.`);
   if (o.tunnel && (o.setup || o.desktop)) throw usage('--tunnel is only run by `teknik code --ssh`.');
   if (o.ssh) require('../ssh/target').parseTarget(o.ssh); // exit 2 before anything runs
+  if (o.probe && !o.headless) throw usage('--probe goes with --headless.');
+  if (o.headless) {
+    const other = o.setup ? '--setup' : o.desktop ? '--desktop' : o.ssh ? '--ssh' : o.tunnel ? '--tunnel' : o.continueId ? '--continue' : o.review ? '--review' : null;
+    if (other) throw usage(`--headless does not go with ${other}.`);
+    if (o.share === 'view') throw usage('A headless session is steered from the app, so it is shared in full (--share or no --share).');
+    o.share = 'full';
+  }
   return o;
 }
 
@@ -608,6 +625,139 @@ async function launch(ctx, o) {
   return undefined;
 }
 
+// ---------- headless: a session started from the app (docs/contracts.md section 36, WP-R6) ----------
+//
+// Spike result (OpenCode 2.6.4): `opencode serve --stdio --hostname 127.0.0.1 --port 0` runs with no terminal and
+// prints {"url"} on its first line; it ends when its stdin closes, so it never outlives this process. Plugins load
+// when a folder is first used: one request (GET /api/command, the server's own cwd as the folder) loads the Teknik
+// plugin, which shares itself with the Core (share:{mode:'full'}) and runs what the app sends with session.prompt
+// (the first app message creates the OpenCode session). OPENCODE_PASSWORD is ours and random, and the server only
+// listens on 127.0.0.1.
+const CLI_VERSION = (() => { try { return require('../package.json').version; } catch { return 'dev'; } })();
+const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (t.unref) t.unref(); });
+
+// OPENCODE_CONFIG_CONTENT for a headless run: the `teknik` provider on this Core with the key from the environment, and
+// the Teknik plugin sharing the session. "-teknik" first drops a Teknik plugin the user's own opencode.json loads
+// (two plugins with the same id would keep the first one, which does not share).
+function headlessConfig({ core, pluginSpec: spec, pluginOptions = {}, existing }) {
+  let cfg = {};
+  if (existing) { try { cfg = parseConfig(existing).cfg || {}; } catch { throw usage('OPENCODE_CONFIG_CONTENT is set but is not JSON.'); } }
+  const plugins = (Array.isArray(cfg.plugins) ? cfg.plugins : []).filter((p) => !(p && (p === spec || p.package === spec)));
+  return {
+    ...cfg,
+    providers: {
+      ...(cfg.providers || {}),
+      teknik: { ...coreProvider(core, '{env:TEKNIK_API_KEY}') },
+    },
+    model: cfg.model || 'teknik/coder',
+    plugins: [...plugins, '-teknik', { package: spec, options: { ...pluginOptions, core, keyEnv: 'TEKNIK_API_KEY', share: { mode: 'full' } } }],
+  };
+}
+
+async function coreFetch(core, key, method, p, body, { timeoutMs = 15000 } = {}) {
+  const r = await fetch(`${core}${p}`, {
+    method, signal: AbortSignal.timeout(timeoutMs),
+    headers: { authorization: `Bearer ${key}`, 'user-agent': UA, accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let j = null; try { j = await r.json(); } catch { /* empty */ }
+  return { status: r.status, json: j };
+}
+
+async function headless(ctx, o) {
+  const env = ctx.env;
+  if (o.probe) {
+    const oc = findOpencode(env);
+    ctx.say(JSON.stringify({ teknik: CLI_VERSION, opencode: oc ? opencodeVersion(oc.file, env) : null }));
+    return undefined;
+  }
+  const profile = activeProfile(ctx, o);
+  if (!profile || profile.kind !== 'core') throw new CliError('A headless session needs a Teknik Core (TEKNIK_CORE and TEKNIK_API_KEY, or `teknik login`).', { type: 'needs_core', exit: EXIT.needsCore });
+  const words = o.opencode.filter((w) => w !== '--standalone');
+  if (words.length > 1 || (words[0] && words[0].startsWith('-'))) throw usage('--headless takes one folder and no OpenCode options.');
+  let folder = path.resolve(ctx.cwd || process.cwd(), words[0] || '.');
+  try { folder = fs.realpathSync(folder); if (!fs.statSync(folder).isDirectory()) throw new Error('not a folder'); } catch { throw new CliError(`There is no folder ${folder} on this computer.`, { type: 'no_folder' }); }
+  const oc = findOpencode(env);
+  if (!oc) throw new CliError('OpenCode is not installed on this computer. Run `teknik code --setup` here first.', { type: 'no_opencode' });
+  const core = cleanUrl(profile.core); const key = profile.api_key;
+  const poll = Number(env.TEKNIK_HEADLESS_POLL_MS) || 10000;
+  const password = crypto.randomBytes(24).toString('base64url');
+  const cfg = headlessConfig({ core, pluginSpec: pluginSpec(env), pluginOptions: extraPluginOptions(env), existing: env.OPENCODE_CONFIG_CONTENT });
+  const child = { ...env, TEKNIK_CORE: core, TEKNIK_API_KEY: key, OPENCODE_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(cfg) };
+  for (const k of ['TEKNIK_PROFILE', 'TEKNIK_SESSION_PROMPT', 'OPENCODE_SERVER_PASSWORD']) delete child[k];
+  const prompt = typeof env.TEKNIK_SESSION_PROMPT === 'string' ? env.TEKNIK_SESSION_PROMPT.trim() : '';
+
+  const started = Date.now();
+  const srv = spawn(oc.file, ['serve', '--stdio', '--hostname', '127.0.0.1', '--port', '0'], { cwd: folder, env: child, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true, shell: WIN && /\.(cmd|bat)$/i.test(oc.file) });
+  srv.stdin.on('error', () => {});
+  let exited = null;
+  const exitP = new Promise((resolve) => srv.on('exit', (code, signal) => { exited = code === null ? pt.signalCode(signal) : code; resolve(exited); }));
+  srv.on('error', () => {});
+  let stopping = false;
+  const shutdown = () => {
+    if (stopping) return; stopping = true;
+    try { srv.stdin.end(); } catch { /* closed */ } // --stdio: the server ends when its stdin closes
+    const t = setTimeout(() => { try { srv.kill('SIGTERM'); } catch { /* gone */ } }, 3000); if (t.unref) t.unref();
+    const k = setTimeout(() => { try { srv.kill('SIGKILL'); } catch { /* gone */ } }, 8000); if (k.unref) k.unref();
+  };
+  const onSignal = () => shutdown();
+  process.once('SIGTERM', onSignal); process.once('SIGINT', onSignal);
+  const fail = (msg, type = 'headless_failed') => { shutdown(); return new CliError(msg, { type }); };
+  try {
+    // 1. The server's address.
+    const url = await new Promise((resolve, reject) => {
+      let buf = '';
+      const t = setTimeout(() => reject(fail('OpenCode did not start in time.')), Number(env.TEKNIK_HEADLESS_START_MS) || 60000);
+      srv.stdout.on('data', (d) => {
+        buf += d.toString('utf8');
+        const nl = buf.indexOf('\n'); if (nl < 0) return;
+        clearTimeout(t);
+        let u = null; try { u = JSON.parse(buf.slice(0, nl)).url; } catch { /* not JSON */ }
+        if (typeof u === 'string' && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(u)) resolve(u.replace(/\/$/, '')); else reject(fail('OpenCode did not say where it listens.'));
+      });
+      exitP.then((c) => { clearTimeout(t); reject(fail(`OpenCode ended (${c}) before it started.`)); });
+    });
+    srv.stdout.resume();
+    // 2. Using the folder loads the plugin, which shares the session; find it in GET /api/live (this key's newest
+    //    open OpenCode session in this folder).
+    const basic = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`;
+    let liveId = null;
+    const deadline = Date.now() + (Number(env.TEKNIK_HEADLESS_SHARE_MS) || 45000);
+    while (!liveId && Date.now() < deadline && exited === null && !stopping) {
+      try { await fetch(`${url}/api/command`, { headers: { authorization: basic, 'x-opencode-directory': encodeURIComponent(folder) }, signal: AbortSignal.timeout(10000) }); } catch { /* still loading */ }
+      const r = await coreFetch(core, key, 'GET', '/api/live').catch(() => null);
+      if (r && (r.status === 401 || r.status === 403)) throw fail(`The Core refused this key (HTTP ${r.status}).`, 'refused');
+      const mine = r && r.status === 200 && r.json && Array.isArray(r.json.data)
+        ? r.json.data.filter((x) => x.state !== 'ended' && x.kind === 'code' && x.folder === folder && Date.parse(x.started_at) >= started - 5000) : [];
+      if (mine.length) liveId = mine[0].id; else await sleep(1000);
+    }
+    if (!liveId) throw fail(exited !== null ? `OpenCode ended (${exited}) before the session was shared.` : 'The session was not shared with the Core in time (is the Teknik plugin installed? Run `teknik code --setup`).');
+    ctx.stdout.write(`${JSON.stringify({ live_id: liveId })}\n`);
+    ctx.note(`Shared with ${core} (your account) as live session ${liveId}. The app can send messages and approve. Ctrl+C stops.`);
+    // 3. The first message, as if typed in the app.
+    if (prompt) {
+      const r = await coreFetch(core, key, 'POST', `/api/live/${encodeURIComponent(liveId)}/input`, { type: 'message', text: prompt }).catch((e) => ({ status: 0, json: { error: { message: e.message } } }));
+      if (r.status !== 202) ctx.note(`Could not send the first message (${(r.json && r.json.error && r.json.error.message) || `HTTP ${r.status}`}).`);
+    }
+    // 4. Run until the live session ends, OpenCode exits, or a signal.
+    while (exited === null && !stopping) {
+      await Promise.race([exitP, sleep(poll)]);
+      if (exited !== null || stopping) break;
+      const r = await coreFetch(core, key, 'GET', `/api/live/${encodeURIComponent(liveId)}`).catch(() => null);
+      if (r && (r.status === 404 || r.status === 401 || r.status === 403 || (r.status === 200 && r.json && r.json.state === 'ended'))) {
+        ctx.note('The live session ended, so this session stops.');
+        shutdown();
+      }
+    }
+    shutdown();
+    await exitP;
+    ctx.exitCode = stopping ? 0 : exited;
+    return undefined;
+  } finally {
+    process.removeListener('SIGTERM', onSignal); process.removeListener('SIGINT', onSignal);
+  }
+}
+
 async function setup(ctx, o) {
   const env = ctx.env;
   const profile = await setupProfile(ctx, o);
@@ -688,9 +838,11 @@ TEKNIK_PLUGIN_OPTIONS, TEKNIK_OPENCODE_BIN.`,
     ssh: { type: 'string', value: 'user@host[:/path]', desc: 'run OpenCode on another computer; the AI key stays here' },
     install: { type: 'boolean', desc: 'with --ssh: install teknik there without asking' },
     'node-from-nodejs-org': { type: 'boolean', desc: 'with --ssh: allow fetching Node.js from nodejs.org there' },
+    headless: { type: 'boolean', desc: 'no terminal: OpenCode shared live with your Core (what a computer runs for a session started from the app)' },
+    probe: { type: 'boolean', desc: 'with --headless: print the teknik and OpenCode versions as JSON' },
   },
   features: FEATURES,
-  complete(ctx, words) { return words.length ? [] : ['--continue', '--review', '--share', '--desktop', '--setup', '--ssh', '--profile']; },
+  complete(ctx, words) { return words.length ? [] : ['--continue', '--review', '--share', '--desktop', '--setup', '--ssh', '--headless', '--profile']; },
   async run(ctx) {
     const compat = ctx.args[0] === '--compat';
     const o = parseArgs(compat ? ctx.args.slice(1) : ctx.args, { compat });
@@ -715,6 +867,7 @@ TEKNIK_PLUGIN_OPTIONS, TEKNIK_OPENCODE_BIN.`,
       openDesktop(app, folder, { env: ctx.env });
       return out({ desktop: app, folder }, `Opening ${folder} in Teknik.`);
     }
+    if (o.headless) return headless(ctx, o);
     if (o.tunnel) return require('../ssh/run').tunnelLaunch(ctx, o, { ensureOpencode, reviewConfig, pluginSpec, extraPluginOptions });
     if (o.ssh) return require('../ssh/run').sshLaunch(ctx, o, { activeProfile, CORE_MODELS });
     return launch(ctx, o);
@@ -722,5 +875,5 @@ TEKNIK_PLUGIN_OPTIONS, TEKNIK_OPENCODE_BIN.`,
   // for tests and other commands
   parseArgs, stripJsonc, parseConfig, mergeConfig, syncConfig, coreProvider, profileConfig, findLocalStore,
   findOpencode, opencodeVersion, wantedVersion, installOpencode, opencodeConfigFile, wrapperScript, writeWrapper, binDir,
-  findDesktop, openDesktop, launchPlan, reviewConfig, folderOf, OPENCODE_VERSION, PLUGIN_SPEC, CORE_MODELS,
+  findDesktop, openDesktop, launchPlan, reviewConfig, folderOf, OPENCODE_VERSION, PLUGIN_SPEC, CORE_MODELS, headlessConfig,
 };
