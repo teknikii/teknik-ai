@@ -105,6 +105,7 @@ function forwardHeaders(req, extra) {
 }
 
 // Streams one request to base + p and the answer back unchanged (minus hop-by-hop headers).
+const QUIET = Symbol('quiet socket');
 function forward(req, res, { base, p, query, headers, body }) {
   let url;
   try { url = new URL(cleanUrl(base) + p + query); } catch { err(res, 502, 'upstream_unreachable', 'the address in this profile is not valid'); return; }
@@ -118,6 +119,10 @@ function forward(req, res, { base, p, query, headers, body }) {
     r.on('error', () => { try { res.destroy(); } catch { /* gone */ } });
   });
   up.on('error', (e) => err(res, 502, 'upstream_unreachable', `could not reach the AI on this computer's side (${e.code || e.message})`));
+  // An upstream that answers before reading the whole body (a 413, say) can fail the rest of the upload on the socket
+  // after the answer arrived and Node has detached this request from it (macOS: EPIPE / ECONNRESET). Uncaught, that
+  // would end the whole teknik process. Once per socket, as keep-alive agents reuse them.
+  up.on('socket', (s) => { if (!s[QUIET]) { s[QUIET] = true; s.on('error', () => {}); } });
   res.on('close', () => { if (!res.writableFinished) up.destroy(); });
   up.end(body);
 }

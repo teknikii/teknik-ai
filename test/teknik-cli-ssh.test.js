@@ -51,9 +51,14 @@ function request(url, { method = 'GET', headers = {}, body } = {}) {
       res.on('end', () => { const text = Buffer.concat(parts).toString('utf8'); let json = null; try { json = JSON.parse(text); } catch { /* text */ } resolve({ status: res.statusCode, headers: res.headers, text, json }); });
     });
     req.on('error', reject);
+    // The proxy answers 413 before reading a too-large body. On macOS the rest of the upload then fails on the socket
+    // (EPIPE or ECONNRESET) after the answer has arrived and Node has detached the request from it; without a listener
+    // that error is uncaught and fails the whole file. Once per socket, as the keep-alive agent reuses them.
+    req.on('socket', (s) => { if (!s[QUIET]) { s[QUIET] = true; s.on('error', () => {}); } });
     req.end(data);
   });
 }
+const QUIET = Symbol('quiet socket');
 
 // A fake Core: records every request (method, url, authorization, body); answers chat as SSE in two parts.
 async function fakeCore() {
