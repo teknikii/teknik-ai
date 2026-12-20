@@ -12,7 +12,7 @@ const NAME_RE = /^[\w.@-]{1,80}$/;
 function engineOr404(req, res, name) {
   if (!req.user || req.user.userName !== OWNER()) { error(res, 403, 'only the owner can manage computers', 'forbidden'); return null; }
   if (!NAME_RE.test(name)) { error(res, 400, 'bad computer name', 'invalid_request'); return null; }
-  const n = nodes.byName(name);
+  const n = nodes.byName(name, { userId: req.user.userId }); // only the owner's own computers (contracts section 31)
   if (!n) { error(res, 404, `the computer "${name}" is not connected`, 'not_found'); return null; }
   if (!n.capabilities.models_admin) { error(res, 409, 'Teknik Core on this computer does not allow remote model management (update it, or it was turned off with "admin": false)', 'not_supported'); return null; }
   return n;
@@ -56,7 +56,7 @@ function engineView(n) {
 function register(router) {
   router.add('GET', '/api/engines', async (req, res) => {
     if (req.user.userName !== OWNER()) return error(res, 403, 'only the owner can manage computers', 'forbidden');
-    const online = nodes.list().map(engineView);
+    const online = nodes.list({ userId: req.user.userId }).map(engineView); // the owner's own computers, not other users'
     // Engines that are restarting after an update are briefly offline: keep them in the list.
     const away = [...pending.entries()].filter(([name, p]) => !online.some((e) => e.name === name) && Date.now() - p.t < 5 * 60 * 1000)
       .map(([name, p]) => ({ name, offline: true, version: p.from, models: [], ops: [], last_update: { phase: p.phase, to: p.to, from: p.from, at: p.at } }));
