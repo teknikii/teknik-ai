@@ -29,6 +29,7 @@ COPY bin ./bin
 COPY app ./app
 COPY node ./node
 COPY computer ./computer
+COPY install ./install
 COPY --from=extension /src/dist ./dist
 RUN mkdir -p /data/files && chown -R node:node /data
 USER node

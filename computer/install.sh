@@ -6,8 +6,11 @@
 #   curl -fsSL __TEKNIK_CORE_URL__/install/engine.sh | bash -s -- --token tn_xxx
 #   (it asks which models to install; --all, --models or --main/--coder/--quick are for scripts)
 #   (the old address /install/node.sh serves the same script)
+# This is also the "Teknik Core on this computer" step of the one installer (install/teknik.sh --core-here), which
+# runs it with flags: given a token and a model choice (or --skip-models) it asks nothing.
 #
 # Options:
+#   --core URL           the Teknik Core to join (filled in when a Core serves this script; needed when run from a checkout)
 #   --token TOKEN        token from the Teknik Core this computer joins (required on first install; later runs reuse it)
 #   --models LIST        recommended models for these roles: main,coder,quick (fast = quick)
 #   --main X / --coder X / --quick X   a recommended id (qwen3-8b) or any Hugging Face GGUF repo:
@@ -41,6 +44,7 @@ OLD_NODE_CFG="$HOME/.config/teknik/node.json"   # before the Teknik Engine renam
 while [ $# -gt 0 ]; do
   case "$1" in
     --token) TOKEN="$2"; shift 2;;
+    --core) CORE_URL="${2%/}"; shift 2;;
     --models) MODELS="$2"; CHOSEN=1; shift 2;;
     --main|--coder|--quick|--fast) PICKS+=("$1" "$2"); CHOSEN=1; shift 2;;
     --voice) VOICE=1; CHOSEN=1; shift;;
@@ -60,6 +64,10 @@ done
 
 say()  { printf '\n\033[1;33m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;31m!!\033[0m %s\n' "$*"; }
+case "$CORE_URL" in
+  http://*|https://*) ;;
+  *) echo "Which Teknik Core should this computer join? Pass --core https://your-core (or download this script from your Core: <core>/install/core.sh)."; exit 1;;
+esac
 for f in "$ENGINE_CFG" "$OLD_NODE_CFG"; do
   if [ -z "$TOKEN" ] && [ -f "$f" ]; then TOKEN="$(grep -o '"token": *"[^"]*"' "$f" | cut -d'"' -f4 || true)"; fi
 done
