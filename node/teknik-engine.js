@@ -65,9 +65,36 @@ function loadConfig() {
 // Core sends {t:'mcp_start', id, command, args, env}; we spawn it (no shell) in the workspace folder and relay
 // newline-delimited JSON-RPC both ways: {t:'mcp_msg', id, data} in and out, {t:'mcp_stop', id} to end it,
 // and we report {t:'mcp_exit', id, code, stderr} when it stops.
+// Sandbox (security S2): when shell commands run in bubblewrap, MCP servers do too: the whole filesystem read-only,
+// the workspace read-write, and a private writable HOME ($TEKNIK_HOME/mcp-home, so npx/uvx caches work without
+// touching the user's real home or caches). A broken sandbox refuses to start MCP servers, like pc_shell.
 const MCP_MAX = 16;
 const MCP_LINE_MAX = 4 * 1024 * 1024;
-function createMcpHost(send, cwd) {
+function mcpSpawnArgs(sandbox, cwd, command, args, mcpHome) {
+  if (!sandbox || sandbox.kind !== 'bwrap') return [command, args, null];
+  const home = mcpHome || path.join(process.env.TEKNIK_HOME || path.join(os.homedir(), '.local', 'share', 'teknik'), 'mcp-home');
+  return [sandbox.bin, [
+    '--ro-bind', '/', '/',
+    '--dev', '/dev',
+    '--proc', '/proc',
+    '--tmpfs', '/tmp',
+    '--bind', home, home,
+    '--bind', cwd, cwd,
+    '--chdir', cwd,
+    '--unshare-pid',
+    '--die-with-parent',
+    '--new-session',
+    '--setenv', 'HOME', home,
+    '--setenv', 'XDG_CACHE_HOME', path.join(home, '.cache'),
+    '--setenv', 'XDG_CONFIG_HOME', path.join(home, '.config'),
+    '--setenv', 'XDG_DATA_HOME', path.join(home, '.local', 'share'),
+    '--setenv', 'npm_config_cache', path.join(home, '.npm'),
+    '--setenv', 'TEKNIK_SANDBOX', 'bwrap',
+    '--', command, ...args,
+  ], home];
+}
+
+function createMcpHost(send, cwd, getSandbox = () => ({ kind: 'none' }), opts = {}) {
   const procs = new Map();
   function stop(id) {
     const p = procs.get(id);
@@ -84,8 +111,12 @@ function createMcpHost(send, cwd) {
     const args = Array.isArray(msg.args) ? msg.args.map(String) : [];
     const env = { ...process.env };
     for (const [k, v] of Object.entries(msg.env && typeof msg.env === 'object' ? msg.env : {})) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) env[k] = String(v);
+    const sandbox = getSandbox() || { kind: 'none' };
+    if (sandbox.kind === 'broken') { send({ t: 'mcp_exit', id, code: null, error: 'the sandbox is not working on this computer, so MCP servers are not started (see teknik-core doctor)' }); return; }
+    const [cmd, argv, home] = mcpSpawnArgs(sandbox, cwd, msg.command, args, opts.mcpHome);
+    if (home) { try { fs.mkdirSync(home, { recursive: true, mode: 0o700 }); } catch (e) { send({ t: 'mcp_exit', id, code: null, error: `could not prepare the sandbox home: ${e.message}` }); return; } }
     let child;
-    try { child = spawn(msg.command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
+    try { child = spawn(cmd, argv, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
     catch (e) { send({ t: 'mcp_exit', id, code: null, error: `could not start: ${e.message}` }); return; }
     const p = { child, stderr: '', buf: '', stopping: false };
     procs.set(id, p);
@@ -312,7 +343,9 @@ function startNode(cfg, opts = {}) {
   try { require('./engine/lifecycle').setLink(() => ({ ...st })); } catch { /* lifecycle module missing in very old installs */ }
 
   let ws = null; let backoff = 1000; let modelTimer = null;
-  const mcpHost = createMcpHost((m) => send(m), wsReal);
+  // MCP servers use the same sandbox as shell commands; with tools off, the sandbox is still detected for them.
+  let mcpSandbox = null;
+  const mcpHost = createMcpHost((m) => send(m), wsReal, () => (cfg.tools ? state.sandbox : (mcpSandbox = mcpSandbox || detectSandbox(cfg.sandbox, wsReal))));
   const active = new Map(); // id -> AbortController
 
   async function localModels() {
@@ -455,4 +488,4 @@ function main(argv = process.argv.slice(2)) {
 }
 
 if (require.main === module) main();
-module.exports = { main, startNode, startEngine: startNode, loadConfig, resolveInside, bwrapArgs, detectSandbox, runTool, looksBinary, createMcpHost, ALLOWED, VERSION };
+module.exports = { main, startNode, startEngine: startNode, loadConfig, resolveInside, bwrapArgs, detectSandbox, runTool, looksBinary, createMcpHost, mcpSpawnArgs, ALLOWED, VERSION };

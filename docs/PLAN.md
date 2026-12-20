@@ -213,7 +213,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - Versioning: one version for the whole repo (semver), changelog on teknik.sh.
 - **Done when:** teknik.sh/download offers real installers for every platform.
 
-### Phase 8: Security and operations (G10, G11, G12) [mostly DONE 2026-12-19: key scopes, instant revoke, sandbox warning, health cron + /api/admin/health, docs/security.md threat model, S8 safe-fetch ranges, S10 audit log (Settings > Activity), S11 file quotas; open: S2 MCP sandbox on PC, S6 encrypted offsite backups]
+### Phase 8: Security and operations (G10, G11, G12) [mostly DONE 2026-12-19: key scopes, instant revoke, sandbox warning, health cron + /api/admin/health, docs/security.md threat model, S8 safe-fetch ranges, S10 audit log (Settings > Activity), S11 file quotas; S2 MCP sandbox on the PC fixed 2026-12-20; open: S6 encrypted offsite backups (offsite paused by owner)]
 - Passkeys or TOTP for web login; per-key scopes; drop live node sockets on revoke.
 - Backups of `teknik_ai` and `data/files` into the existing pg_dump/offsite routine.
 - Health monitoring of teknik-ai, teknik-site, searxng; error reporting.

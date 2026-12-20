@@ -100,7 +100,7 @@ Install: `sudo install -m 755 ops/teknik-health.sh /usr/local/sbin/teknik-health
 | # | Gap | Risk | Recommendation |
 |---|---|---|---|
 | S1 | Prompt injection: a web page, email or file can tell the model to call tools | AI tries an action the owner did not mean | Approvals stay on for every outward/PC tool; never auto-approve `mail_send`/`pc_shell` on crew members that read untrusted mail; show the tool input in full on approval cards (done) |
-| S2 | stdio MCP servers on the PC start without bubblewrap (plain spawn in the workspace) | an MCP server runs with full user access | Run them through the same bwrap wrapper as `pc_shell` (node/teknik-node.js) |
+| S2 | ~~stdio MCP servers on the PC start without bubblewrap~~ FIXED 2026-12-20: they run in the same bwrap sandbox as `pc_shell` (read-only root, workspace + a private HOME `$TEKNIK_HOME/mcp-home` writable, no shell); a broken sandbox refuses to start them; `test/mcp-sandbox.test.js` | only when the sandbox is `none` (no bwrap), as with shell commands; the app warns | |
 | S3 | Core compromise = PC tool access (approvals are enforced in Core) | full Hands-on mode power to whoever owns Core | Optional node-side confirmation/allowlist; keep 2FA on; keep Core patched |
 | S4 | API keys skip 2FA by design | a leaked full-access key is as strong as a session (except security settings) | Use scoped keys (chat-only for tools that only chat); revoke unused keys |
 | S5 | Login throttle uses `X-Forwarded-For` | spoofable if Core were exposed without nginx | Core binds 127.0.0.1; self-host compose keeps Core behind Caddy; trust XFF only from the proxy |
