@@ -42,14 +42,16 @@ function listen(handler) {
 const close = (s) => new Promise((r) => { s.close(() => r()); if (s.closeAllConnections) s.closeAllConnections(); });
 
 function request(url, { method = 'GET', headers = {}, body } = {}) {
+  const data = body === undefined ? undefined : (Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body)));
   return new Promise((resolve, reject) => {
-    const req = http.request(url, { method, headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers } }, (res) => {
+    // content-length always: Node sends DELETE bodies without one otherwise.
+    const req = http.request(url, { method, headers: { ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}), ...headers } }, (res) => {
       const parts = [];
       res.on('data', (d) => parts.push(d));
       res.on('end', () => { const text = Buffer.concat(parts).toString('utf8'); let json = null; try { json = JSON.parse(text); } catch { /* text */ } resolve({ status: res.statusCode, headers: res.headers, text, json }); });
     });
     req.on('error', reject);
-    req.end(body === undefined ? undefined : (Buffer.isBuffer(body) ? body : JSON.stringify(body)));
+    req.end(data);
   });
 }
 
