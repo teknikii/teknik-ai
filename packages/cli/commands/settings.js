@@ -84,7 +84,13 @@ const settings = {
       }
       return terminalPrefs(ctx);
     }
-    const { core } = A.coreFor(ctx, 'Core settings (terminal settings: `teknik settings terminal`)');
+    // Own AI: instructions and the default model live on this computer (packages/cli/local); permissions and chat
+    // history are Core settings.
+    const p = ctx.config.require(ctx.flags.profile);
+    const coreOnly = act === 'permissions' || (act === 'set' && /^(history|summarize)$/.test(rest[0] || ''));
+    const { core } = p.kind === 'local' && !coreOnly
+      ? { core: await require('../local').clientFor(ctx) }
+      : A.coreFor(ctx, 'Core settings (terminal settings: `teknik settings terminal`)');
     switch (act) {
       case 'show': return core.get('/api/settings');
       case 'instructions': {

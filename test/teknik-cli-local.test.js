@@ -120,6 +120,99 @@ test('own AI: clientFor gives a Core-shaped client that chats with the provider,
   assert.deepEqual(full.messages.map((m) => m.role), ['user', 'assistant', 'user', 'assistant', 'tool', 'assistant', 'user', 'assistant']);
 });
 
+test('own AI, no Core: teknik ask, chat, chats, memory and projects work through clientFor (WP-T3)', async () => {
+  const d = tmpDirs();
+  await ownAi(d);
+  const ok = async (argv, opts) => { const r = await run(argv, d, opts); assert.equal(r.code, 0, `${argv.join(' ')}: ${r.out}${r.err}`); return r; };
+
+  // ask: one answer, a picture goes inside the message (there is no file store), a text file as text.
+  let r = await ok(['ask', 'first question']);
+  assert.match(r.out, /You said: first question/);
+  const png = path.join(d.root, 'dot.png');
+  fs.mkdirSync(d.root, { recursive: true });
+  fs.writeFileSync(png, Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108020000009077053e0000000c4944415408d763f8cfc0000003010100c9fe92ef0000000049454e44ae426082', 'hex'));
+  fs.writeFileSync(path.join(d.root, 'notes.txt'), 'the notes\n');
+  r = await ok(['ask', 'look at these', '-f', png, '-f', path.join(d.root, 'notes.txt'), '--json']);
+  assert.match(r.json.content, /You said:/);
+  const sent = (await providerRequests()).filter((x) => x.path === '/v1/chat/completions').pop().body.messages.find((m) => m.role === 'user' && Array.isArray(m.content));
+  assert.ok(sent.content.some((p) => p.type === 'image_url' && /^data:image\/png;base64,/.test(p.image_url.url)), JSON.stringify(sent).slice(0, 300));
+  assert.ok(sent.content.some((p) => p.type === 'text' && /File notes\.txt:[\s\S]*the notes/.test(p.text)));
+
+  // chat: lines on stdin are messages; --last continues the newest chat.
+  r = await ok(['chat', '--json'], { stdin: Readable.from(['hello from chat\n', 'and again\n']) });
+  assert.equal(r.json.replies.length, 2);
+  assert.match(r.json.replies[1].content, /You said: and again/);
+  const chatId = r.json.conversation_id;
+  r = await ok(['chat', '--last', '--json'], { stdin: Readable.from(['one more\n']) });
+  assert.equal(r.json.conversation_id, chatId);
+
+  // chats: list (paged here), search, show, rename, export, delete.
+  r = await ok(['chats', '--json', '--limit', '2']);
+  assert.equal(r.json.data.length, 2);
+  assert.equal(r.json.data[0].id, chatId);
+  r = await ok(['chats', 'search', 'first', '--json']);
+  assert.deepEqual(r.json.data.map((c) => c.title), ['first question']);
+  r = await ok(['chats', 'show', chatId.slice(0, 8), '--json']);
+  assert.deepEqual(r.json.messages.filter((m) => m.role === 'user').map((m) => m.content), ['hello from chat', 'and again', 'one more']);
+  await ok(['chats', 'rename', chatId, 'Renamed here']);
+  r = await ok(['chats', 'export', chatId, '--format', 'md']);
+  assert.match(r.out, /^# Renamed here/m);
+  r = await ok(['chats', '--json']);
+  assert.equal(r.json.data.length, 3);
+  const firstId = r.json.data.find((c) => c.title === 'first question').id;
+  await ok(['chats', 'delete', firstId, '--yes']);
+  assert.equal((await ok(['chats', '--json'])).json.data.length, 2);
+
+  // memory: add, list, search, edit, forget, overview.
+  await ok(['memory', 'add', 'My cat is called Pixel']);
+  await ok(['memory', 'add', 'I work nights']);
+  r = await ok(['memory', '--json']);
+  assert.equal(r.json.data.length, 2);
+  r = await ok(['memory', 'list', 'Pixel', '--json']);
+  assert.deepEqual(r.json.data.map((m) => m.text), ['My cat is called Pixel']);
+  await ok(['memory', 'edit', String(r.json.data[0].id), 'My cat is called Byte']);
+  r = await ok(['memory', 'overview', '--json']);
+  assert.deepEqual(r.json.memories.map((m) => m.text).sort(), ['I work nights', 'My cat is called Byte']);
+  const night = r.json.memories.find((m) => m.text === 'I work nights');
+  await ok(['memory', 'forget', String(night.id), '--yes']);
+  assert.deepEqual((await ok(['memory', '--json'])).json.data.map((m) => m.text), ['My cat is called Byte']);
+
+  // projects: create, instructions, a file (kept in the project), download it back, move a chat in, delete.
+  r = await ok(['projects', 'create', 'Garden', '--instructions', 'Answer like a gardener.', '--json']);
+  const proj = r.json.id;
+  await ok(['projects', 'add-file', 'Garden', path.join(d.root, 'notes.txt')]);
+  r = await ok(['projects', 'show', 'Garden', '--json']);
+  assert.equal(r.json.instructions, 'Answer like a gardener.');
+  assert.deepEqual(r.json.files.map((f) => [f.name, f.kind]), [['notes.txt', 'text']]);
+  const out = path.join(d.root, 'back.txt');
+  await ok(['projects', 'download', 'Garden', 'notes.txt', '-o', out]);
+  assert.equal(fs.readFileSync(out, 'utf8'), 'the notes\n');
+  await ok(['projects', 'move', chatId, 'Garden']);
+  r = await ok(['projects', 'chats', 'Garden', '--json']);
+  assert.deepEqual(r.json.data.map((c) => c.id), [chatId]);
+  await ok(['ask', 'in the garden', '--project', proj]);
+  const sys = JSON.stringify((await providerRequests()).filter((x) => x.path === '/v1/chat/completions').pop().body.messages[0]);
+  assert.match(sys, /Answer like a gardener\./);
+  assert.match(sys, /the notes/);
+  await ok(['projects', 'delete', 'Garden', '--yes']);
+  assert.deepEqual((await ok(['projects', '--json'])).json.data, []);
+
+  // settings: instructions and the default model are kept here and go into the next chat.
+  await ok(['settings', 'set', 'instructions', 'Sign every answer with a dot.']);
+  r = await ok(['settings', '--json']);
+  assert.equal(r.json.instructions, 'Sign every answer with a dot.');
+  assert.equal(r.json.default_model, 'mine::mock-llama');
+  assert.equal((await ok(['settings', 'instructions', '--json'])).json.instructions, 'Sign every answer with a dot.');
+  await ok(['ask', 'with instructions']);
+  assert.match(JSON.stringify((await providerRequests()).filter((x) => x.path === '/v1/chat/completions').pop().body.messages[0]), /Sign every answer with a dot\./);
+
+  // What only a Core has still says so.
+  for (const argv of [['approvals'], ['open', chatId], ['crew'], ['images'], ['settings', 'permissions'], ['settings', 'set', 'history', '20']]) {
+    const x = await run([...argv, '--json'], d);
+    assert.equal(x.code, 4, argv.join(' ')); assert.equal(x.json.error.type, 'needs_core');
+  }
+});
+
 test('own AI: Core-only paths and streams say "needs a Teknik Core" (exit 4); a Core profile gets the Core client', async () => {
   const d = tmpDirs();
   await ownAi(d);

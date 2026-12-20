@@ -154,6 +154,28 @@ class Term extends EventEmitter {
 
   write(s) { if (this.output && this.output.write) this.output.write(s); }
 
+  // Give the terminal to something else for a while (a command, another program) and take it back after. Unlike
+  // stop(), the input stream stays open, so the caller can read from it meanwhile (cooked mode, cursor shown).
+  suspend() {
+    if (!this.started || this.suspended) return;
+    this.suspended = true;
+    this.input.removeListener('data', this._onData);
+    this.write(`\x1b[0m\x1b[?25h${this.alt ? '\x1b[?1049l' : ''}`);
+    if (this.input.setRawMode) { try { this.input.setRawMode(false); } catch { /* closed */ } }
+  }
+
+  resume() {
+    if (!this.suspended) return;
+    this.suspended = false;
+    if (this.input.setRawMode) { try { this.input.setRawMode(true); } catch { /* closed */ } }
+    if (this.input.setEncoding) this.input.setEncoding('utf8');
+    this.input.removeListener('data', this._onData);
+    this.input.on('data', this._onData);
+    if (this.input.resume) this.input.resume();
+    this.write(`${this.alt ? '\x1b[?1049h' : ''}\x1b[?25l\x1b[2J`);
+    this.render();
+  }
+
   feed(data) {
     for (const k of parseKeys(data)) {
       if (k.ctrl && k.name === 'c') { this.emit('interrupt'); this.stop(); if (this.listenerCount('interrupt') === 0) process.exit(130); return; }
@@ -196,6 +218,7 @@ class Term extends EventEmitter {
   // Draw the whole screen: the topmost non-overlay view, then any overlays above it.
   render() {
     if (!this.started && !process.env.TEKNIK_TUI_TEST) return;
+    if (this.suspended) return;
     const W = this.cols; const H = this.rows;
     let base = this.stack.length - 1;
     while (base > 0 && this.stack[base].overlay) base--;
@@ -556,7 +579,7 @@ function appFrame(term, opts) {
     render(W, H) {
       const S = term.style;
       const status = opts.status ? opts.status() : '';
-      const head = `${S.title(' Teknik Core ')} ${status}`;
+      const head = `${S.title(opts.brand || ' Teknik Core ')} ${status}`;
       const navW = Math.min(18, Math.max(14, ...opts.sections.map((s) => s.title.length + 4)));
       const bodyH = H - 4; const contentW = W - navW - 3;
       const content = opts.draw(opts.sections[sel].id, contentW, bodyH, focus === 'content') || [];
@@ -568,7 +591,7 @@ function appFrame(term, opts) {
         out.push(`${padTo(nav, navW)} ${S.muted('|')} ${cut(content[r] || '', contentW)}`);
       }
       out.push(S.muted('-'.repeat(W)));
-      const hints = focus === 'nav' ? ['Up/Down sections', 'Enter or Right open', 'q quit'] : (opts.hints ? opts.hints(opts.sections[sel].id) : []).concat(['Esc or Left back to menu']);
+      const hints = focus === 'nav' ? (opts.navHints || ['Up/Down sections', 'Enter or Right open', 'q quit']) : (opts.hints ? opts.hints(opts.sections[sel].id) : []).concat(['Esc or Left back to menu']);
       out.push(footer(term, hints));
       return out;
     },
@@ -578,6 +601,7 @@ function appFrame(term, opts) {
         else if (k.name === 'down' || k.name === 'tab') sel = (sel + 1) % opts.sections.length;
         else if (k.name === 'enter' || k.name === 'right') { focus = 'content'; if (opts.onEnter) opts.onEnter(opts.sections[sel].id); }
         else if (k.name === 'q' || k.name === 'escape') { if (opts.onQuit) opts.onQuit(); }
+        else if (opts.navKey && opts.navKey(k)) { /* handled by the app */ }
         else { const i = opts.sections.findIndex((s) => s.key && s.key === k.ch); if (i >= 0) { sel = i; if (opts.onEnter) opts.onEnter(opts.sections[sel].id); } }
         return;
       }
@@ -591,5 +615,5 @@ function appFrame(term, opts) {
 
 module.exports = {
   Term, canTui, parseKeys, makeStyle, strip, vlen, cut, padTo, wrap, fmtBytes, fmtTime, ListModel,
-  select, multiselect, input, confirm, message, search, progress, table, appFrame, lineEditor, overlayBox,
+  select, multiselect, input, confirm, message, search, progress, table, appFrame, lineEditor, overlayBox, listKeys,
 };

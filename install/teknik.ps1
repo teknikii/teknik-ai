@@ -131,9 +131,16 @@ function Copy-FromCheckout($root, $stage) {
     New-Item -ItemType Directory -Force -Path (Split-Path $out -Parent) | Out-Null
     Copy-Item $_.FullName $out
   }
-  $v = Join-Path $stage 'vendor\providers'
-  New-Item -ItemType Directory -Force -Path $v | Out-Null
-  foreach ($f in 'index.js', 'package.json') { $p = Join-Path $root "packages\providers\$f"; if (Test-Path $p) { Copy-Item $p (Join-Path $v $f) } }
+  # vendor/<package>: what the command loads at run time (CLI_VENDOR in core/api/system.js).
+  foreach ($f in 'providers/index.js', 'providers/package.json', 'local-core/index.js', 'local-core/package.json', 'local-store/index.js',
+      'local-store/package.json', 'cloud-client/index.js', 'cloud-client/package.json', 'tui/index.js') {
+    $p = Join-Path $root ("packages/" + $f)
+    if (Test-Path $p) {
+      $out = Join-Path $stage ("vendor/" + $f)
+      New-Item -ItemType Directory -Force -Path (Split-Path $out -Parent) | Out-Null
+      Copy-Item $p $out
+    }
+  }
 }
 
 function Get-FromFeed($feed, $stage) {

@@ -333,15 +333,19 @@ find_node() {
   NODE_BIN="$TEKNIK_HOME/node/bin/node"
 }
 
-# Copies what a Core's /install/cli-manifest.json lists (packages/cli plus vendor/providers) out of a checkout.
+# Copies what a Core's /install/cli-manifest.json lists (packages/cli plus vendor/<package> for what it loads at run
+# time; the list is CLI_VENDOR in core/api/system.js) out of a checkout.
 copy_cli_from_checkout() { # root stage
   local root="$1" stage="$2" f
   (cd "$root/packages/cli" && find . \( -name node_modules -o -name test -o -name tests -o -name vendor -o -name '.?*' \) -prune -o \
       -type f \( -name '*.js' -o -name package.json \) ! -name '*.test.js' -print) | while IFS= read -r f; do
     f="${f#./}"; mkdir -p "$stage/$(dirname "$f")"; cp "$root/packages/cli/$f" "$stage/$f"
   done
-  mkdir -p "$stage/vendor/providers"
-  for f in index.js package.json; do [ -f "$root/packages/providers/$f" ] && cp "$root/packages/providers/$f" "$stage/vendor/providers/$f"; done
+  for f in providers/index.js providers/package.json local-core/index.js local-core/package.json local-store/index.js \
+      local-store/package.json cloud-client/index.js cloud-client/package.json tui/index.js; do
+    [ -f "$root/packages/$f" ] || continue
+    mkdir -p "$stage/vendor/$(dirname "$f")"; cp "$root/packages/$f" "$stage/vendor/$f"
+  done
   return 0
 }
 

@@ -12,7 +12,8 @@ Run it from a checkout with `node packages/cli/bin/teknik.js`, or `npm link` in 
 | File | What |
 |---|---|
 | `bin/teknik.js` | entry point, Ctrl+C handling |
-| `router.js` | loads every file in `commands/`, parses options, `--help`, `--json`, exit codes, `--features --json` |
+| `router.js` | loads every file in `commands/`, parses options, `--help`, `--json`, exit codes, `--features --json`; plain `teknik` on a terminal opens the home |
+| `home.js` | the full-screen home (below), built on `packages/tui` (`vendor/tui` in an installed copy) |
 | `config.js` | `cli.json`, `credentials.json` (600), import of the old `code.env` / `code.key`, compatibility files |
 | `core.js` | Core client (Bearer key, Core error format, server-sent events reader) |
 | `render.js` | colour rules, tables, key/value lists, messages and tool cards |
@@ -68,10 +69,24 @@ for await (const { event, data } of client.sse('POST', `/api/conversations/${con
 ```
 
 `client.local` is true for own AI. `get/post/patch/del/request/sse` take the Core's paths and give its answers:
-conversations (list, search with `?q=`, get, rename, delete), messages, memories, projects, settings and status.
-Anything else throws `needsCore` (exit 4, "Crew needs a Teknik Core"). History lives in `$TEKNIK_HOME/local`
-(`packages/local-store`), so `teknik chat`, `teknik ask`, `teknik chats` and `teknik code` (through the OpenCode
-plugin's local mode) share it. `teknik sync` and `teknik export` / `teknik import` work on it with any profile.
+conversations (list, search with `?q=`, get, rename, delete), messages, memories, projects (with their files, kept in
+the project), settings and status. Anything else throws `needsCore` (exit 4, "Crew needs a Teknik Core"). History lives
+in `$TEKNIK_HOME/local` (`packages/local-store`), so `teknik chat`, `teknik ask`, `teknik chats`, `teknik memory`,
+`teknik projects` and `teknik code` (through the OpenCode plugin's local mode) share it. `chat.js` has
+`clientOf(ctx)` for the chat commands, and `subcommands.js` `backend(ctx, feature, {local: true})` opens the own-AI
+client on first use. `teknik sync` and `teknik export` / `teknik import` work on it with any profile.
+
+## The home screen
+
+Plain `teknik` on a terminal opens a full-screen home: one section per area (Chats, Code, Crew, Approvals, Projects,
+Memory, Schedules, Images, Voice and web, Computers, This computer, Tools, connectors, Settings, Sync and backup,
+Server). Each entry is a `teknik` command line (`sectionList()` in `home.js`); Enter hands the terminal to that
+command (questions it needs first come up as small boxes) and takes it back after a key press, so the home can never
+do less than the commands. Drawn by the home itself: recent chats (Enter continues one), the approvals waiting for
+your OK with their count on the menu, and deciding one. `:` runs any command line, `r` checks again, `q` leaves.
+Entries for commands this copy does not have are left out. Without a terminal (a pipe, `TEKNIK_NO_TUI=1`,
+`TERM=dumb`) plain `teknik` prints help. A new command needs an entry there: `test/parity-surfaces.test.js` checks
+that every command and every registry entry with a terminal command is reachable from the home.
 
 ## Passthroughs
 
