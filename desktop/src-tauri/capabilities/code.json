@@ -23,6 +23,10 @@
     "allow-lsp-send",
     "allow-lsp-stop",
     "allow-git-run",
+    "allow-code-credentials-get",
+    "allow-code-credentials-set",
+    "allow-code-credentials-clear",
+    "allow-code-host-name",
     "allow-check-updates",
     "allow-get-auto-updates",
     "allow-set-auto-updates"

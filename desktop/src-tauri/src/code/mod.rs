@@ -5,6 +5,7 @@
 //! they had in editor/src-tauri, so the web side (`adapter-tauri.js`) is unchanged. Only `code-*` windows may call
 //! them (capabilities/code.json and the app manifest in build.rs). The main window, which may show a remote Teknik
 //! Core page, gets none of them.
+pub mod credentials;
 pub mod fs;
 pub mod git;
 pub mod lsp;
