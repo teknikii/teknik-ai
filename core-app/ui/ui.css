@@ -74,3 +74,6 @@ details summary { cursor: pointer; margin-top: 10px; }
 .start-error h2 { margin: 0 0 8px; }
 .start-error .cta-row { display: flex; gap: 10px; margin: 16px 0; flex-wrap: wrap; }
 .start-error pre { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+.indent { padding-left: 26px; } section.card { margin-bottom: 14px; } select { max-width: 100%; }
+.row.mem > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+[data-step] .grid > *, [data-step] .field { min-width: 0; } [data-step] select, [data-step] input:not([type]) { width: 100%; min-width: 0; box-sizing: border-box; text-overflow: ellipsis; }

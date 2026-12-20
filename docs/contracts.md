@@ -127,11 +127,22 @@ tools needing approval are denied in non-stream mode.
 |---|---|---|
 | GET | `/api/memories?q=` | -> `{data:[{id,text,created_at}]}` |
 | POST | `/api/memories` | `{text}` |
+| PATCH | `/api/memories/:id` | `{text}` -> `{id,text,created_at}` (404 if not yours, 400 if empty) |
 | DELETE | `/api/memories/:id` | |
-| GET | `/api/settings` | -> `{instructions:"", auto_approve:[], default_model:"teknik"}` |
-| PATCH | `/api/settings` | any of the above |
+| GET | `/api/memories/overview` | -> `{memories:[...], projects:[{id,name,instructions}], crew:[{id,name,notes:[]}]}`: everything Teknik remembers (projects with instructions, Crew members with notes) |
+| GET | `/api/settings` | -> `{instructions:"", auto_approve:[], default_model:"main", aliases:{}, history:{recent:0, summarize:false}}` |
+| PATCH | `/api/settings` | any of the above; `history:{recent, summarize}` |
 
 `instructions` (the owner's custom instructions) and all memories are added to every conversation's system prompt.
+
+**Chat history policy** (`history`, Phase 15). `recent`: how many of the newest messages are sent word for word
+(0 = all, else 4 to 10000). The cut always falls on a user message, so a tool call and its result are never split.
+Older messages are left out, or, with `summarize: true` (opt-in), replaced by a rolling summary the Quick model
+(`quick`) writes: one per conversation in `conversation_summaries` (migration 014: `conversation_id`,
+`upto_message_id`, `summary`, `model`, `updated_at`), extended only with the messages after `upto_message_id` when
+the cut moves. The summary goes into the system prompt ("Summary of the earlier part of this chat"). Tool calls that
+need approval (`pc_shell`, `pc_write_file`) and their results are never summarized: they stay word for word, in
+order, before the recent part. If the Quick model fails, the turn goes on without a summary and nothing is cached.
 
 ## 7. Schedules
 
@@ -623,3 +634,68 @@ Local-only CLI (not remote): `backend <vulkan|rocm|cuda|cpu>`, `components add|r
 `pair <code> [--core URL]`, `settings [get] | set <name|workspace|hf-token|backend|core|tools|mcp|admin|models-dir>`
 (models-dir copies, checks size + sha256, switches, rolls back if the model server fails), `uninstall` (asks what
 to keep; `--yes [--delete-models] [--keep-config]`).
+
+
+## 23. One app, two front ends: the shared ops layer (Phase 15)
+
+Everything a Teknik Core does is a **shared action** in `packages/core-ops` (MIT, no dependencies), shipped with
+the headless Core as `engine/core-ops.js` and `engine/core-client.js` (the terminal UI as `engine/tui.js`; older
+updaters accept these paths). Each action is `{id, title, section, remote, local}`:
+
+- `remote`: the engine admin op (`node/engine/admin.js` registry): the CLI (`teknik-core ops`), the full-screen
+  dashboard, and the Core over the node link (`engine_admin`). `ops.list` returns each op with `{action, title,
+  section, local}` when it is a dashboard action.
+- `local`: the desktop app's control route (`core-app/runtime/control.js`, `x-teknik-control` token).
+
+Sections, in order: Home, Models, Memory, Context, Connections, Logs, Health, Settings.
+
+| Action | Engine op | Desktop route |
+|---|---|---|
+| status / server.start / server.stop / server.restart | `engine.status`, `swap.start`, `swap.stop`, `swap.restart` | `GET /state`, `POST /engine/start|stop|restart` |
+| models.list / role / add / search / delete / rescan | `models.list`, `models.assign`, `models.add`, `models.search`, `models.delete`, `models.rescan` | `GET /models`, `POST /models/:id/role`, `POST /hf/add`, `GET /hf/search`, `DELETE /models/:id`, `POST /models/rescan` |
+| models.folders | `models.folders {action: add|remove|primary, path}` | `GET /folders`, `POST /folders/add|remove|primary {path}` |
+| extras.set | `extras.get`, `extras.set {voice, images, imageModel: zimage|chroma}` (a job) | `GET /extras`, `POST /extras` |
+| memory.list / add / edit / forget | `memory.list {q, view: overview}`, `memory.add {text}`, `memory.edit {id, text}`, `memory.forget {id}` | `GET /memory?q=&view=overview`, `POST /memory`, `PATCH /memory/:id`, `DELETE /memory/:id` |
+| context.get / context.set | `context.get {preview:{id, ctx, kvCache}}`, `context.set {id, ctx, kvCache, flashAttn}` | `GET /context`, `POST /context` |
+| history.get / history.set | `history.get`, `history.set {recent, summarize}` | `GET /history-policy`, `POST /history-policy` |
+| connection.status | `connection.status` | `GET /connection` |
+| logs.get | `logs.get` | `GET /logs` |
+| health.check | `doctor.run` | `GET /health` |
+| settings.get / settings.set | `settings.get`, `settings.set {name, hfToken, coreApiKey}` (tokens returned masked) | `GET /core-settings`, `POST /core-settings` |
+
+Memory and chat history live in the Core: the headless Core calls the Core it joined with the Teknik API key saved
+in `engine.json` (`coreApiKey`; `settings.set`); the desktop app in local mode mints its own key
+(`settings.localApiKey`), in attach mode uses the key saved in Settings (`attach.apiKey`).
+
+**Context.** Per model: `ctx`, `kvCache` (`f16`, `q8_0`, `q4_0`; `-ctk/-ctv`), `flashAttn` (`auto`, `on`, `off`;
+`-fa`), stored in the model store tuning. The estimate (`hf-models` `contextEstimate`) uses the same numbers as the
+fit check: weights on the GPU (minus layers kept in RAM) + image reader + KV bytes per token for the cache type x
+ctx + 1 GB overhead, against 92% of GPU memory -> `{weights, mmproj, kv, total, vram, fits: gpu|partial|over, label}`.
+Changing it restarts the model server safely: the engine's `applyConfig` puts the old config back if the server does
+not come up; the desktop app puts the old tuning back and restarts.
+
+**Models already on this computer.** The model store looks in every known folder before downloading: its own, the
+headless installer's (`~/.local/share/teknik/models` or `$TEKNIK_HOME/models`), the desktop app's data folder, and
+folders the user added (`modelFolders`; `TEKNIK_NO_SHARED_FOLDERS=1` turns the shared ones off). A file with the same
+name and size counts as the same; it is hard-linked into the store on the same disk, else used where it is
+(`locations` in the store entry, never copied). Its sha256 is checked later (`verifyReused`) against Hugging Face's
+`lfs.oid`. Deleting such a model never deletes the user's own copy. `rescan` adopts every GGUF in those folders
+(not `image/`, `whisper/`, `kokoro/` or non-chat architectures), with `guess: {family, role}` from the GGUF header;
+guesses never assign roles, they only preselect in the pickers. Voice and image files (`hf-models/extras.js`) are
+found the same way.
+
+**First-run choices** (`SETUP_STEPS`): roles, extras, folder, name, review, the same in the installer picker
+(`teknik-core models setup`, full screen) and the desktop wizard (`GET /setup/plan`, `POST /setup/apply`). Per role
+the sources are (`ROLE_SOURCES`): Found on this computer, Recommended for you, Search Hugging Face, Uncensored,
+None. Found models are preselected first. Installed extras start checked; an installed Chroma1-HD is the
+preselected image model. Nothing downloads before the review is confirmed. The picker's choices JSON may carry
+`name` and `modelsDir` (the installer then skips its own name question and downloads there).
+
+**Terminal UI** (`packages/tui`): keys come from `/dev/tty` as a raw-mode `tty.ReadStream` (works when stdin is a
+pipe, as in `curl ... | bash`), alternate screen, the terminal is always given back (exit, Ctrl+C, crash), `NO_COLOR`
+and `TERM=dumb` respected, `TEKNIK_NO_TUI=1` or no terminal falls back to numbered prompts and flags.
+`teknik-core` with no arguments in a terminal (not under a service manager: no `INVOCATION_ID`) opens the dashboard;
+`teknik-core run` (what the service runs) and every other command are unchanged.
+
+`test/parity.test.js` fails when the TUI and the desktop app differ in actions, sections or setup steps, or when an
+action has no engine op or desktop route.

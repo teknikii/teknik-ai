@@ -19,6 +19,10 @@ const INSTALL_FILES = {
   // The Engine's commands (every node/engine/*.js) and the shared Hugging Face model layer.
   ...Object.fromEntries(jsIn(path.join(config.ROOT, 'node', 'engine')).map((n) => [`engine-${n}.js`, path.join(config.ROOT, 'node', 'engine', `${n}.js`)])),
   ...Object.fromEntries(jsIn(path.join(config.ROOT, 'packages', 'hf-models')).map((n) => [`hf-models-${n}.js`, path.join(config.ROOT, 'packages', 'hf-models', `${n}.js`)])),
+  // The terminal UI (picker + dashboard); installed as engine/tui.js so updaters from before it existed accept it.
+  'tui-index.js': path.join(config.ROOT, 'packages', 'tui', 'index.js'),
+  'core-ops-index.js': path.join(config.ROOT, 'packages', 'core-ops', 'index.js'),
+  'core-ops-client.js': path.join(config.ROOT, 'packages', 'core-ops', 'client.js'),
   'teknik-tts.js': path.join(config.ROOT, 'home-pc', 'teknik-tts.js'),
   'tts-package.json': path.join(config.ROOT, 'home-pc', 'tts-package.json'),
 };
@@ -28,6 +32,9 @@ function engineDest(name) {
   if (name === 'teknik-engine.js' || name === 'package.json') return name;
   let m = name.match(/^engine-([\w-]+\.js)$/); if (m) return `engine/${m[1]}`;
   m = name.match(/^hf-models-([\w-]+\.js)$/); if (m) return `hf-models/${m[1]}`;
+  if (name === 'tui-index.js') return 'engine/tui.js';
+  if (name === 'core-ops-index.js') return 'engine/core-ops.js';
+  if (name === 'core-ops-client.js') return 'engine/core-client.js';
   return null;
 }
 let manifestCache = null;
@@ -43,7 +50,7 @@ function engineManifest() {
   if (manifestCache && manifestCache.key === key) return manifestCache.value;
   let version = 'dev'; try { version = JSON.parse(fs.readFileSync(path.join(config.ROOT, 'node', 'package.json'), 'utf8')).version; } catch { /* dev */ }
   let changelog = '';
-  try { changelog = require('child_process').execFileSync('git', ['-C', config.ROOT, 'log', '-1', '--format=%s', '--', 'node', 'packages/hf-models'], { encoding: 'utf8', timeout: 3000 }).trim(); } catch { /* not a git checkout */ }
+  try { changelog = require('child_process').execFileSync('git', ['-C', config.ROOT, 'log', '-1', '--format=%s', '--', 'node', 'packages/hf-models', 'packages/tui', 'packages/core-ops'], { encoding: 'utf8', timeout: 3000 }).trim(); } catch { /* not a git checkout */ }
   const value = { version, files, changelog, generated_at: new Date().toISOString() };
   manifestCache = { key, value };
   return value;

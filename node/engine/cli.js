@@ -4,6 +4,12 @@
 const commands = new Map(); // name -> {describe, main(argv)}
 function registerCommand(name, describe, main) { commands.set(name, { describe, main }); }
 
+// The full-screen dashboard (also what `teknik-core` with no arguments opens in a terminal).
+registerCommand('ui', 'the full-screen dashboard: Home, Models, Memory, Context, Connections, Logs, Health, Settings', async () => {
+  const T = require('./common').requireTui();
+  if (!T.canTui()) { console.error('teknik-core ui needs a terminal. Use the commands instead (teknik-core help).'); process.exitCode = 1; return; }
+  await require('./dashboard').start();
+});
 registerCommand('models', 'install, swap, edit, replace and delete models', (argv) => require('./models-cli').main(argv));
 registerCommand('ops', 'list the admin operations this computer supports (used by the Teknik Core it joined)', async (argv) => {
   const ops = require('./admin').listOps();
@@ -14,7 +20,8 @@ registerCommand('ops', 'list the admin operations this computer supports (used b
 require('./lifecycle-cli').register(registerCommand);
 
 function help() {
-  const lines = ['teknik-core: Teknik Core for this computer, without a window (runs your models; can join another Teknik Core)', '', '  teknik-core [run]              start it (what the service runs)'];
+  const lines = ['teknik-core: Teknik Core for this computer, without a window (runs your models; can join another Teknik Core)', '',
+    '  teknik-core                    the dashboard (in a terminal); otherwise starts it like run', '  teknik-core run                start it (what the service runs)'];
   for (const [n, c] of commands) lines.push(`  teknik-core ${n.padEnd(17)}${c.describe}`);
   lines.push('  teknik-core version', '', 'Add --help to a command for its options, --json for machine-readable output.');
   return lines.join('\n');

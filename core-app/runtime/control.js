@@ -28,7 +28,8 @@ function createControl(app) {
       // Recommended (curated) list, then every model in the registry (incl. any Hugging Face model you added).
       const data = catalog.CATALOG.map((m) => {
         const p = catalog.plan(m, app.hw);
-        return { id: m.id, name: m.name, blurb: m.blurb, vision: !!m.vision, size: catalog.totalBytes(m), fits: p.fits, fitLabel: p.label, curated: true,
+        let found = null; if (!inst.has(m.id)) { try { found = app.engine.foundOnDisk(require('../../packages/hf-models/store').curatedChoice(m)); } catch { found = null; } }
+        return { id: m.id, name: m.name, blurb: m.blurb, vision: !!m.vision, size: catalog.totalBytes(m), fits: p.fits, fitLabel: p.label, curated: true, found,
           installed: inst.has(m.id), default: roles.main === m.id, roles: roleOf(m.id), downloading: dl(m.id) };
       });
       const yours = app.engine.storeList().filter((e) => !catalog.byId(e.id)).map((e) => ({ id: e.id, name: e.name, repo: e.repo, quant: e.quant, vision: !!e.mmproj, size: e.size,
@@ -57,6 +58,31 @@ function createControl(app) {
     ['POST', /^\/attach\/disconnect$/, async () => app.disconnect()],
     ['POST', /^\/core\/password$/, async (m, b) => app.setPassword(b.password)],
     ['GET', /^\/open$/, async () => ({ url: await app.openUrl() })],
+    // Shared dashboard ops (packages/core-ops ACTIONS `local`): Memory, Context, history policy, connection, health, settings.
+    ['GET', /^\/memory$/, async (m, b, url) => { const c = await app.coreApi(); return url.searchParams.get('view') === 'overview' ? c.memoryOverview() : { memories: await c.memories({ q: url.searchParams.get('q') || '' }) }; }],
+    ['POST', /^\/memory$/, async (m, b) => (await app.coreApi()).addMemory(String(b.text || ''))],
+    ['PATCH', /^\/memory\/(\d+)$/, async (m, b) => (await app.coreApi()).editMemory(m[1], String(b.text || ''))],
+    ['DELETE', /^\/memory\/(\d+)$/, async (m) => (await app.coreApi()).forgetMemory(m[1])],
+    ['GET', /^\/context$/, async () => app.contextList()],
+    ['POST', /^\/context$/, async (m, b) => app.contextSet(b)],
+    ['GET', /^\/history-policy$/, async () => (await app.coreApi()).history()],
+    ['POST', /^\/history-policy$/, async (m, b) => (await app.coreApi()).setHistory({ ...(b.recent !== undefined ? { recent: Number(b.recent) } : {}), ...(b.summarize !== undefined ? { summarize: !!b.summarize } : {}) })],
+    ['GET', /^\/connection$/, async () => app.connection()],
+    ['GET', /^\/health$/, async () => app.health()],
+    ['GET', /^\/core-settings$/, async () => app.coreSettings()],
+    ['POST', /^\/core-settings$/, async (m, b) => app.setCoreSettings(b)],
+    // First run: the same choices as the installer picker; nothing downloads until /setup/apply (review step).
+    ['GET', /^\/setup\/plan$/, async () => app.setupPlan()],
+    ['POST', /^\/setup\/apply$/, async (m, b) => app.setupApply(b)],
+    // Models already on this computer, and where models live.
+    ['POST', /^\/models\/rescan$/, async () => app.engine.rescan()],
+    ['GET', /^\/folders$/, async () => ({ modelsDir: app.engine.modelsDir, folders: app.engine.folders() })],
+    ['POST', /^\/folders\/add$/, async (m, b) => app.engine.addFolder(b.path)],
+    ['POST', /^\/folders\/remove$/, async (m, b) => app.engine.removeFolder(b.path)],
+    ['POST', /^\/folders\/primary$/, async (m, b) => app.engine.setModelsDir(b.path)],
+    // Voice and Images, now or later (Models page).
+    ['GET', /^\/extras$/, async () => app.engine.extrasState()],
+    ['POST', /^\/extras$/, async (m, b) => { app.engine.installExtras(b).catch((e) => app.engine.log(`extras: ${e.message}`)); return { started: true, extras: { voice: !!b.voice, images: !!b.images, imageModel: b.imageModel || 'zimage' } }; }],
   ];
 
   const server = http.createServer(async (req, res) => {
@@ -81,7 +107,7 @@ function createControl(app) {
     }
     send(res, 404, { error: 'not found' });
   });
-  return { server, token, async listen(port = 0) { await new Promise((r) => server.listen(port, '127.0.0.1', r)); return server.address().port; } };
+  return { server, token, routes, async listen(port = 0) { await new Promise((r) => server.listen(port, '127.0.0.1', r)); return server.address().port; } };
 }
 
 module.exports = { createControl };

@@ -50,8 +50,8 @@
           el('div', { class: 'big', text: running ? 'Your AI is running' : e.status === 'starting' ? 'Starting your AI' : e.status === 'error' ? 'Your AI stopped' : 'Your AI is stopped' }),
           el('div', { class: 'muted', text: m ? `${m.name}${e.error ? `: ${e.error}` : ''}` : 'No model yet. Pick one under Models.' })),
         el('div', { class: 'row' },
-          running ? el('button', { class: 'btn', onclick: act(() => api('POST', '/engine/stop')) }, 'Stop') : el('button', { class: 'btn primary', disabled: !s.models.installed.length || e.status === 'starting', onclick: act(() => api('POST', '/engine/start')) }, 'Start'),
-          el('button', { class: 'btn', disabled: !running, onclick: act(() => api('POST', '/engine/restart'), 'Restarted') }, 'Restart'),
+          running ? el('button', { class: 'btn', 'data-action': 'server.stop', onclick: act(() => api('POST', '/engine/stop')) }, 'Stop') : el('button', { class: 'btn primary', 'data-action': 'server.start', disabled: !s.models.installed.length || e.status === 'starting', onclick: act(() => api('POST', '/engine/start')) }, 'Start'),
+          el('button', { class: 'btn', 'data-action': 'server.restart', disabled: !running, onclick: act(() => api('POST', '/engine/restart'), 'Restarted') }, 'Restart'),
           s.mode === 'local' ? el('button', { class: 'btn primary', onclick: act(openTeknik) }, 'Open Teknik') : null)),
       el('div', { class: 'stats' },
         el('div', { class: 'stat' }, el('div', { class: 'muted small', text: 'Speed' }), el('div', { class: 'v', text: s.speed.lastTps ? `${s.speed.lastTps} tok/s` : '-' }), el('div', { class: 'muted small', text: `${s.speed.requests} ${Number(s.speed.requests) === 1 ? 'answer' : 'answers'}` })),
@@ -62,7 +62,7 @@
       ? el('div', { class: 'card' }, el('h3', { text: 'This computer is your Teknik Core' }), el('p', { class: 'muted', text: 'Your chats, Crew and tools live here, and this computer runs the models. Open Teknik to chat; your phone can use it too (Connections).' }))
       : el('div', { class: 'card' }, el('h3', { text: `Joined ${s.attach ? s.attach.core : 'your Teknik Core'}` }),
         el('p', { class: 'muted', text: s.node && s.node.connected ? `This computer ("${s.attach.name}") runs the models for that Teknik Core.` : `Not connected right now${s.node && s.node.lastError ? `: ${s.node.lastError}` : ''}. It retries on its own.` }));
-    return [...header('Home'), card, el('div', { style: 'height:14px' }), where];
+    return [el('div', { hidden: true, 'data-action': 'status' }), ...header('Home'), card, el('div', { style: 'height:14px' }), where];
   }
 
   function modelCard(m) {
@@ -71,7 +71,7 @@
     return el('div', { class: 'card model' },
       el('div', { class: 'row' }, el('h3', { text: m.name }), m.default ? el('span', { class: 'badge ok', text: 'Default' }) : null, m.vision ? el('span', { class: 'badge', text: 'Reads images' }) : null),
       el('div', { class: 'muted small', text: m.blurb }),
-      el('div', { class: 'row small' }, el('span', { class: `badge ${badge[0]}`, text: badge[1] }), el('span', { class: 'muted', text: fmtBytes(m.size) }), models.recommended === m.id ? el('span', { class: 'badge ok', text: 'Recommended' }) : null),
+      el('div', { class: 'row small' }, el('span', { class: `badge ${badge[0]}`, text: badge[1] }), el('span', { class: 'muted', text: fmtBytes(m.size) }), models.recommended === m.id ? el('span', { class: 'badge ok', text: 'Recommended' }) : null, m.found ? el('span', { class: 'badge ok', text: 'Found on this computer' }) : null),
       p && !p.finished && !p.error ? el('div', {}, el('div', { class: 'meter' }, el('span', { style: `width:${pct(p.done, p.total)}%` })),
         el('div', { class: 'progress', text: p.verifying ? 'Checking the file...' : `${fmtBytes(p.done || 0)} of ${fmtBytes(p.total || m.size)}${p.bps ? `, ${fmtBytes(p.bps)}/s` : ''}` })) : null,
       el('div', { class: 'row' },
@@ -79,7 +79,8 @@
           ? [!m.default ? el('button', { class: 'btn', onclick: act(() => api('POST', `/models/${m.id}/default`), `${m.name} is now the default`) }, 'Make default') : null,
             el('button', { class: 'btn danger', onclick: act(async () => { if (confirm(`Delete ${m.name}? You can download it again later.`)) await api('DELETE', `/models/${m.id}`); }) }, 'Delete')]
           : p && !p.finished && !p.error ? el('button', { class: 'btn', onclick: act(() => api('POST', `/models/${m.id}/cancel`)) }, 'Cancel')
-            : el('button', { class: 'btn primary', disabled: m.fits === 'no', onclick: act(() => api('POST', `/models/${m.id}/download`)) }, 'Download')));
+            : m.found ? el('button', { class: 'btn primary', title: m.found[0], onclick: act(() => api('POST', `/models/${m.id}/download`), `${m.name} is ready (used where it is, nothing downloaded)`) }, 'Use the copy already on this computer')
+              : el('button', { class: 'btn primary', 'data-action': 'models.add', disabled: m.fits === 'no', onclick: act(() => api('POST', `/models/${m.id}/download`)) }, 'Download')));
   }
 
   // ---------- Models: yours (roles, edit, delete), recommended, and any model on Hugging Face ----------
@@ -91,7 +92,7 @@
   function roleButtons(m) {
     return el('div', { class: 'row small' }, el('span', { class: 'muted', text: 'Use as' }), ['main', 'coder', 'fast'].map((r) => {
       const on = (m.roles || []).includes(r);
-      return el('button', { class: `chip${on ? ' on' : ''}`, 'aria-pressed': on ? 'true' : 'false', disabled: !m.installed || on, onclick: act(() => api('POST', `/models/${m.id}/role`, { role: r }), `${m.name} is now the ${ROLE_LABEL[r]} model`) }, ROLE_LABEL[r]);
+      return el('button', { class: `chip${on ? ' on' : ''}`, 'data-action': 'models.role', 'aria-pressed': on ? 'true' : 'false', disabled: !m.installed || on, onclick: act(() => api('POST', `/models/${m.id}/role`, { role: r }), `${m.name} is now the ${ROLE_LABEL[r]} model`) }, ROLE_LABEL[r]);
     }));
   }
   function yourCard(m) {
@@ -105,7 +106,7 @@
         el('button', { class: 'btn', onclick: act(() => api('POST', `/models/${m.id}/cancel`)) }, 'Cancel')) : roleButtons(m),
       !downloading && m.installed ? el('div', { class: 'row' },
         el('button', { class: 'btn', onclick: () => { sheet = { kind: 'edit', model: m, tuning: (models.tuning || {})[m.id] || {} }; render(); } }, 'Edit'),
-        el('button', { class: 'btn danger', onclick: act(async () => {
+        el('button', { class: 'btn danger', 'data-action': 'models.delete', onclick: act(async () => {
           const held = (m.roles || []).map((r) => ROLE_LABEL[r]).join(' and ');
           if (confirm(`Delete ${m.name} (${fmtBytes(m.size)})?${held ? ` It is your ${held} model; another model takes over.` : ''} You can download it again later.`)) await api('DELETE', `/models/${m.id}`);
         }) }, 'Delete')) : null);
@@ -161,6 +162,12 @@
           el('input', { type: 'radio', name: 'quant', value: q.quant, checked: q.recommended, onchange: () => { pick = q; } }),
           el('strong', { text: q.quant }), el('span', { class: 'muted', text: fmtBytes(q.size) }), fitBadge(q.plan.fits, q.plan.label),
           q.recommended ? el('span', { class: 'badge ok', text: 'Recommended' }) : null))) : null,
+        // In the first-run wizard a pick only fills the role; the review step downloads it.
+        d && wiz.searchFor && wiz.sel ? el('div', { class: 'row' }, el('button', { class: 'btn primary', onclick: () => {
+          if (pick.plan.fits === 'no' && !confirm('That one is too big for this computer. Pick it anyway?')) return;
+          wiz.sel.roles[wiz.searchFor] = { kind: 'hf', repo: it.id, quant: pick.quant, name: `${it.id.split('/')[1].replace(/-GGUF$/i, '')} (${pick.quant})`, size: pick.size, fitLabel: pick.plan.label, fits: pick.plan.fits };
+          sheet = null; wiz.searchFor = null; render();
+        } }, `Use for ${ROLE_LABEL[wiz.searchFor]}`), el('button', { class: 'btn', onclick: close }, 'Close')) :
         d ? el('div', { class: 'row' }, role, el('button', { class: 'btn primary', onclick: act(async () => {
           if (pick.plan.fits === 'no' && !confirm('That one is too big for this computer. Download it anyway?')) return;
           await api('POST', '/hf/add', { repo: it.id, quant: pick.quant, role: role.value || undefined }); sheet = null;
@@ -169,19 +176,48 @@
     return el('div', { class: 'sheet-back', onclick: (ev) => { if (ev.target === ev.currentTarget) close(); } }, el('div', { class: 'sheet card', role: 'dialog', 'aria-modal': 'true' }, body));
   }
 
+  // Voice and Images: add them any time (also when skipped in the first-run wizard).
+  let extras = null; let folders = null;
+  function extrasCard() {
+    if (!extras) { api('GET', '/extras').then((x) => { extras = x; render(); }).catch(() => {}); return null; }
+    const inst = extras.installed || {}; const sel = { voice: extras.voice || inst.voice, images: extras.images || inst.images, imageModel: extras.imageModel };
+    const v = el('input', { type: 'checkbox', checked: !!sel.voice }); const im = el('input', { type: 'checkbox', checked: !!sel.images });
+    const radio = (k, t) => el('label', { class: 'toggle' }, el('input', { type: 'radio', name: 'm-img', checked: sel.imageModel === k, onchange: () => { extras.imageModel = k; } }), `${t} (${inst[k] ? 'installed' : fmtBytes(extras.sizes[k])})`);
+    return el('div', {}, el('h2', { text: 'Voice and Images' }), el('div', { class: 'card' },
+      el('label', { class: 'toggle' }, v, `Voice: talk and listen, on the CPU (${inst.voice ? 'installed' : fmtBytes(extras.sizes.voice)})`),
+      el('label', { class: 'toggle' }, im, 'Images: make pictures'), el('div', { class: 'indent' }, radio('zimage', 'Z-Image Turbo, fast'), radio('chroma', 'Chroma1-HD, uncensored, better people')),
+      extras.downloading && extras.downloading.length ? el('p', { class: 'muted small', text: `Downloading: ${extras.downloading.map((d) => d.replace(/^extra:/, '')).join(', ')}` }) : null,
+      el('button', { class: 'btn primary', 'data-action': 'extras.set', onclick: act(async () => { await api('POST', '/extras', { voice: v.checked, images: im.checked, imageModel: extras.imageModel }); extras = null; }, 'Saved. Missing files download in the background.') }, 'Save')));
+  }
+  // Where models live: new downloads go to the models folder; other folders are searched for models already there.
+  function foldersCard() {
+    if (!folders) { api('GET', '/folders').then((x) => { folders = x; render(); }).catch(() => {}); return null; }
+    const add = el('input', { placeholder: '/mnt/Storage2TB/models' });
+    return el('div', {}, el('h2', { text: 'Models folder' }), el('div', { class: 'card' },
+      el('p', { class: 'muted small', text: 'New models download into the models folder. Models in the other folders are used where they are, never copied.' }),
+      el('div', { 'data-action': 'models.folders' }, folders.folders.map((f) => el('div', { class: 'row small' }, el('span', { class: 'code', text: f.path }), f.primary ? el('span', { class: 'badge ok', text: 'Models folder' }) : null,
+        el('span', { class: 'muted', text: `${f.models} models${f.free != null ? `, ${fmtBytes(f.free)} free` : ''}` }),
+        !f.primary ? el('button', { class: 'btn', onclick: act(async () => { await api('POST', '/folders/primary', { path: f.path }); folders = null; }, 'New models go here now') }, 'Use for new models') : null,
+        f.added ? el('button', { class: 'btn', onclick: act(async () => { if (confirm('Stop using models from this folder? The files stay where they are.')) { await api('POST', '/folders/remove', { path: f.path }); folders = null; } }) }, 'Remove') : null))),
+      el('div', { class: 'row' }, add, el('button', { class: 'btn', onclick: act(async () => { const r = await api('POST', '/folders/add', { path: add.value }); folders = null; toast(r.adopted.length ? `Found ${r.adopted.length} models` : 'Folder added'); }) }, 'Add folder'),
+        el('button', { class: 'btn', onclick: act(async () => { await api('POST', '/folders/primary', { path: add.value }); folders = null; }, 'New models go there now') }, 'Make it the models folder'),
+        el('button', { class: 'btn', 'data-action': 'models.rescan', onclick: act(async () => { const r = await api('POST', '/models/rescan'); folders = null; toast(r.adopted.length ? `Found: ${r.adopted.join(', ')}` : 'Nothing new found'); }) }, 'Find models on this computer'))));
+  }
+
   function pageModels() {
     if (!models) return [...header('Models'), el('p', { class: 'muted', text: 'Loading...' })];
     const yours = [...models.data.filter((m) => m.installed || m.downloading || (progress[m.id] && !progress[m.id].finished && !progress[m.id].error)), ...(models.yours || [])];
     const rec = models.data.filter((m) => !yours.includes(m));
     const q = el('input', { type: 'search', placeholder: 'Search Hugging Face: qwen3 coder, llama 3.1 8b, gemma 3...', value: hfQuery, oninput: (ev) => { hfQuery = ev.target.value; }, onkeydown: (ev) => { if (ev.key === 'Enter') runSearch(false); } });
     const token = el('input', { type: 'password', placeholder: 'hf_... (only for gated models)', autocomplete: 'off' });
-    return [...header('Models', 'Pick the model for each role. Any GGUF model on Hugging Face works; Teknik shows what fits this computer.'),
+    return [el('div', { hidden: true, 'data-action': 'models.list' }), ...header('Models', 'Pick the model for each role. Any GGUF model on Hugging Face works; Teknik shows what fits this computer.'),
       el('h2', { text: 'Your models' }),
       yours.length ? el('div', { class: 'grid' }, yours.map(yourCard)) : el('p', { class: 'muted', text: 'No models yet. Download a recommended one or search below.' }),
       el('h2', { text: 'Recommended for you' }), el('div', { class: 'grid' }, rec.map(modelCard)),
+      extrasCard(), foldersCard(),
       el('h2', { text: 'Find on Hugging Face' }),
       el('div', { class: 'card' },
-        el('div', { class: 'row' }, q, el('button', { class: 'btn primary', disabled: hfBusy, onclick: () => runSearch(false) }, 'Search'),
+        el('div', { class: 'row' }, q, el('button', { class: 'btn primary', 'data-action': 'models.search', disabled: hfBusy, onclick: () => runSearch(false) }, 'Search'),
           el('button', { class: 'btn', disabled: hfBusy, onclick: () => runSearch(true) }, 'Uncensored')),
         el('p', { class: 'muted small', text: 'Results are never filtered. 18+ and Uncensored badges come from the model tags and names.' }),
         hfBusy ? el('p', { class: 'muted', text: 'Searching...' }) : null,
@@ -192,7 +228,9 @@
   }
 
   function pageConnections() {
-    const s = state; const ep = s.endpoint; const out = [...header('Connections')];
+    const s = state; const ep = s.endpoint; const out = [el('div', { hidden: true, 'data-action': 'connection.status' }), ...header('Connections')];
+    if (conn) out.push(el('p', { class: 'muted small', text: conn.core ? `${conn.mode === 'attach' ? 'Joined' : 'Your Core'}: ${conn.core} (${conn.connected ? 'connected' : 'not connected'})` : 'Not linked to a Core' }));
+    else api('GET', '/connection').then((c) => { conn = c; render(); }).catch(() => {});
     if (s.mode === 'local') {
       const pw = el('input', { type: 'password', autocomplete: 'new-password', placeholder: 'At least 10 characters' });
       out.push(el('div', { class: 'card' }, el('h3', { text: 'Your phone and other devices' }),
@@ -218,13 +256,75 @@
     return out;
   }
 
+  let conn = null;
+
+  // ---------- Memory: what Teknik remembers (your memories, project instructions, Crew notes) ----------
+  let mem = null; let memQ = ''; let memErr = null;
+  async function loadMem() {
+    try { const [o, list] = await Promise.all([api('GET', '/memory?view=overview'), memQ ? api('GET', `/memory?q=${encodeURIComponent(memQ)}`) : null]); mem = { ...o, memories: list ? list.memories : o.memories }; memErr = null; }
+    catch (e) { memErr = e.message; mem = { memories: [], projects: [], crew: [] }; }
+    render();
+  }
+  function pageMemory() {
+    if (!mem) { loadMem(); return [...header('Memory'), el('p', { class: 'muted', text: 'Loading...' })]; }
+    const add = el('input', { placeholder: 'Something Teknik should remember about you' });
+    const q = el('input', { type: 'search', placeholder: 'Search memories', value: memQ, onkeydown: (ev) => { if (ev.key === 'Enter') { memQ = ev.target.value; mem = null; render(); } } });
+    return [...header('Memory', 'What Teknik remembers about you, your projects and your Crew. It is sent with every chat.'),
+      memErr ? el('p', { class: 'error', text: memErr }) : null,
+      el('div', { class: 'card' }, el('div', { class: 'row' }, add, el('button', { class: 'btn primary', 'data-action': 'memory.add', onclick: act(async () => { if (add.value.trim()) { await api('POST', '/memory', { text: add.value }); mem = null; } }, 'Remembered') }, 'Remember')),
+        el('div', { class: 'row', 'data-action': 'memory.list' }, q)),
+      el('h2', { text: 'Your memories' }),
+      mem.memories.length ? el('div', { class: 'card' }, mem.memories.map((m) => el('div', { class: 'row mem' }, el('span', { text: m.text }),
+        el('button', { class: 'btn', 'data-action': 'memory.edit', onclick: act(async () => { const t = prompt('Change this memory', m.text); if (t && t.trim() && t !== m.text) { await api('PATCH', `/memory/${m.id}`, { text: t }); mem = null; } }, 'Saved') }, 'Edit'),
+        el('button', { class: 'btn danger', 'data-action': 'memory.forget', onclick: act(async () => { if (confirm('Forget this?')) { await api('DELETE', `/memory/${m.id}`); mem = null; } }, 'Forgotten') }, 'Forget')))) : el('p', { class: 'muted', text: memQ ? 'Nothing matches.' : 'Nothing yet. Teknik also remembers things when you ask it to in a chat.' }),
+      mem.projects.length ? [el('h2', { text: 'Project instructions' }), el('div', { class: 'card' }, mem.projects.map((p) => el('div', {}, el('strong', { text: p.name }), el('p', { class: 'muted small', text: p.instructions }))))] : null,
+      mem.crew.length ? [el('h2', { text: 'Crew notes' }), el('div', { class: 'card' }, mem.crew.map((c) => el('div', {}, el('strong', { text: c.name }), el('ul', {}, c.notes.map((n) => el('li', { class: 'small', text: n }))))))] : null];
+  }
+
+  // ---------- Context: per model context, KV cache, flash attention, GPU memory; and the chat history policy ----------
+  let ctx = null; let hist = null; let histErr = null;
+  function pageContext() {
+    if (!ctx) { api('GET', '/context').then((c) => { ctx = c; render(); }).catch((e) => toast(e.message, true)); api('GET', '/history-policy').then((h) => { hist = h; render(); }).catch((e) => { histErr = e.message; }); return [...header('Context'), el('p', { class: 'muted', text: 'Loading...' })]; }
+    const rows = ctx.models.map((m) => {
+      const c = el('input', { type: 'number', min: 512, step: 1024, value: m.ctx });
+      const kv = el('select', {}, ctx.kvTypes.map((k) => el('option', { value: k, selected: m.kvCache === k, text: { f16: 'f16 (most exact)', q8_0: 'q8_0 (half the memory)', q4_0: 'q4_0 (smallest)' }[k] })));
+      const fa = el('select', {}, ctx.flashAttn.map((k) => el('option', { value: k, selected: m.flashAttn === k, text: `Flash attention: ${k}` })));
+      const e = m.estimate;
+      return el('div', { class: 'card' }, el('h3', { text: m.name }), el('div', { class: 'muted small', text: `${m.roles.map((r) => ROLE_LABEL[r]).join(', ') || 'no role'}${m.ctxTrain ? `, trained for ${m.ctxTrain} tokens` : ''}` }),
+        el('div', { class: 'row' }, el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Context (tokens)' }), c), el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'KV cache' }), kv), el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Flash attention' }), fa)),
+        el('div', { class: 'meter' }, el('span', { style: `width:${Math.min(100, Math.round((e.total / (e.vram || e.total)) * 100))}%` })),
+        el('div', { class: `small ${e.fits === 'over' ? 'error' : 'muted'}`, text: `${e.label} (model ${fmtBytes(e.weights)}, context ${fmtBytes(e.kv)})` }),
+        el('button', { class: 'btn primary', 'data-action': 'context.set', onclick: act(async () => { ctx = await api('POST', '/context', { id: m.id, ctx: Number(c.value), kvCache: kv.value, flashAttn: fa.value }); }, 'Saved. The model server restarted with it.') }, 'Save and restart'));
+    });
+    const recent = el('input', { type: 'number', min: 0, value: hist ? hist.recent : 0 });
+    const summ = el('input', { type: 'checkbox', checked: !!(hist && hist.summarize) });
+    return [el('div', { hidden: true, 'data-action': 'context.get' }), ...header('Context', 'How much each model can read at once, and how much of a chat is sent to it.'),
+      el('h2', { text: 'Chat history' }),
+      el('div', { class: 'card', 'data-action': 'history.get' }, histErr ? el('p', { class: 'error', text: histErr }) : null,
+        el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Newest messages sent word for word (0 = all)' }), recent),
+        el('label', { class: 'toggle' }, summ, 'Summarize older messages with the Quick model (instead of leaving them out)'),
+        el('p', { class: 'muted small', text: 'Tool approvals are always sent word for word.' }),
+        el('button', { class: 'btn', 'data-action': 'history.set', onclick: act(async () => { hist = await api('POST', '/history-policy', { recent: Number(recent.value), summarize: summ.checked }); }, 'Saved') }, 'Save')),
+      el('h2', { text: 'Models' }), ctx.models.length ? el('div', { class: 'grid' }, rows) : el('p', { class: 'muted', text: 'Download a model first.' })];
+  }
+
+  // ---------- Health ----------
+  let health = null;
+  function pageHealth() {
+    if (!health) { api('GET', '/health').then((h) => { health = h; render(); }).catch((e) => toast(e.message, true)); return [...header('Health'), el('p', { class: 'muted', text: 'Checking...' })]; }
+    return [...header('Health', health.ok ? 'Everything looks good.' : 'Something needs a look.'),
+      el('div', { class: 'card', 'data-action': 'health.check' }, health.checks.map((c) => el('div', { class: 'row' }, el('span', { class: `badge ${c.ok ? 'ok' : 'warn'}`, text: c.ok ? 'OK' : 'Check' }), el('strong', { text: c.title }), el('span', { class: 'muted small', text: c.detail })))),
+      el('button', { class: 'btn', onclick: () => { health = null; render(); } }, 'Check again')];
+  }
+
   function pageLogs() {
     const box = el('div', { class: 'logs', id: 'logbox' }, logs.slice(-500).map((l) => el('div', {}, el('span', { class: 'src', text: `${l.t.slice(11, 19)} ${l.src} ` }), l.line)));
     setTimeout(() => { box.scrollTop = box.scrollHeight; });
     return [...header('Logs', 'What the engine is doing. Copy them when you ask for help.'),
-      el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => copy(logs.map((l) => `${l.t} ${l.src} ${l.line}`).join('\n')) }, 'Copy logs')), el('div', { style: 'height:10px' }), box];
+      el('div', { class: 'row' }, el('button', { class: 'btn', 'data-action': 'logs.get', onclick: () => copy(logs.map((l) => `${l.t} ${l.src} ${l.line}`).join('\n')) }, 'Copy logs')), el('div', { style: 'height:10px' }), box];
   }
 
+  let coreSettings = null;
   function pageSettings() {
     const s = state; const st = s.settings;
     const backend = el('select', { onchange: act(() => api('POST', '/settings', { engine: { backend: backend.value || null } }), 'Saved. The engine downloads the matching build next start.') },
@@ -238,7 +338,16 @@
         el('div', { class: 'row' }, el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Context (tokens)' }), ctx), el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Expert layers in RAM (--n-cpu-moe)' }), ncm)),
         el('button', { class: 'btn', onclick: act(() => api('POST', '/settings', { tuning: { [id]: { ...(ctx.value ? { ctx: Number(ctx.value) } : {}), ...(ncm.value !== '' ? { nCpuMoe: Number(ncm.value) } : {}) } } }), 'Saved') }, 'Save'));
     });
-    return [...header('Settings'),
+    const cs = coreSettings;
+    if (!cs) api('GET', '/core-settings').then((x) => { coreSettings = x; render(); }).catch(() => {});
+    const nm = el('input', { value: cs ? cs.name || '' : '' }); const hft = el('input', { type: 'password', placeholder: cs && cs.hfToken ? cs.hfToken : 'hf_... (only for gated models)', autocomplete: 'off' });
+    const ak = el('input', { type: 'password', placeholder: cs && cs.coreApiKey ? cs.coreApiKey : 'tk_... (Teknik: Settings, API keys)', autocomplete: 'off' });
+    return [el('div', { hidden: true, 'data-action': 'settings.get' }), ...header('Settings'),
+      el('div', { class: 'card' }, el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Name for this computer' }), nm),
+        el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Hugging Face token' }), hft),
+        s.mode === 'attach' ? el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Teknik API key (for Memory and chat history from your Core)' }), ak) : null,
+        el('button', { class: 'btn', 'data-action': 'settings.set', onclick: act(async () => { coreSettings = await api('POST', '/core-settings', { name: nm.value, ...(hft.value ? { hfToken: hft.value } : {}), ...(ak.value ? { coreApiKey: ak.value } : {}) }); }, 'Saved') }, 'Save')),
+      el('div', { style: 'height:14px' }),
       el('div', { class: 'card' },
         el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: st.autoStart, onchange: act(() => api('POST', '/settings', { engine: { autoStart: !st.autoStart } })) }), 'Start the AI when Teknik Core starts'),
         tauri ? (() => {
@@ -252,28 +361,117 @@
   }
 
   // ---------- first run ----------
-  let wiz = { step: 0, choice: null };
+  // The same steps and choices as the installer picker (packages/core-ops SETUP_STEPS): models per role
+  // (Found on this computer, Recommended for you, Search Hugging Face, Uncensored, None), Voice and Images
+  // with the image model, the models folder, a name, then a review. Nothing downloads before "Download and set up".
+  const WIZARD_STEPS_SHOWN = ['roles', 'extras', 'folder', 'name', 'review'];
+  let wiz = { step: 0, choice: null, plan: null, sel: null, searchFor: null };
+  async function loadPlan() {
+    const plan = await api('GET', '/setup/plan');
+    const ex = plan.extras || {};
+    const roles = {};
+    for (const r of ['main', 'coder', 'fast']) roles[r] = plan.picks[r] ? { ...plan.picks[r] } : { kind: 'none' };
+    wiz.plan = plan;
+    wiz.sel = { roles, voice: !!(ex.voice || (ex.installed && ex.installed.voice)), images: !!(ex.images || (ex.installed && ex.installed.images)),
+      imageModel: ex.imageModel || (ex.installed && ex.installed.imageModel) || 'zimage', modelsDir: plan.modelsDir, name: plan.name };
+  }
+  const optKey = (o) => `${o.kind}:${o.id || o.repo || ''}`;
+  function wizTotal() {
+    const sel = wiz.sel; const ex = wiz.plan.extras || {}; const inst = ex.installed || {};
+    let t = 0;
+    for (const o of Object.values(sel.roles)) if (o && (o.kind === 'curated' && !o.found || o.kind === 'hf')) t += o.size || 0;
+    if (sel.voice && !inst.voice) t += (ex.sizes || {}).voice || 0;
+    if (sel.images && !inst[sel.imageModel]) t += (ex.sizes || {})[sel.imageModel] || 0;
+    return t;
+  }
+  function wizRole(r) {
+    const plan = wiz.plan; const sel = wiz.sel; const opts = plan.roles[r] || [];
+    const cur = sel.roles[r];
+    const found = opts.filter((o) => o.source === 'found'); const rec = opts.filter((o) => o.source !== 'found');
+    const label = (o) => `${o.name}  (${o.kind === 'installed' && !o.external ? 'installed' : o.found || o.external ? 'on this computer, no download' : fmtBytes(o.size)})  ${o.fitLabel || ''}`;
+    const src = Object.fromEntries((plan.sources || []).map((x) => [x.id, x.title]));
+    const selEl = el('select', { 'aria-label': `${ROLE_LABEL[r]} model`, onchange: (ev) => {
+      const v = ev.target.value;
+      if (v === 'none') sel.roles[r] = { kind: 'none' };
+      else if (v === 'search' || v === 'uncensored') { wiz.searchFor = r; hfResults = null; if (v === 'uncensored') runSearch(true); render(); return; }
+      else sel.roles[r] = { ...opts.find((o) => optKey(o) === v) };
+      render();
+    } },
+    found.length ? el('optgroup', { label: src.found || 'Found on this computer' }, found.map((o) => el('option', { value: optKey(o), selected: cur && optKey(cur) === optKey(o), text: label(o) }))) : null,
+    el('optgroup', { label: src.recommended || 'Recommended for you' }, rec.map((o) => el('option', { value: optKey(o), selected: cur && optKey(cur) === optKey(o), text: label(o) }))),
+    cur && cur.kind === 'hf' ? el('option', { value: optKey(cur), selected: true, text: `${cur.name}  (${fmtBytes(cur.size)})` }) : null,
+    el('option', { value: 'search', text: `${src.search || 'Search Hugging Face'}...` }),
+    el('option', { value: 'uncensored', text: `${src.uncensored || 'Uncensored models'}...` }),
+    el('option', { value: 'none', selected: !cur || cur.kind === 'none', text: src.none || 'None for this role' }));
+    return el('label', { class: 'field' }, el('span', { class: 'small muted', text: ROLE_LABEL[r] }), selEl,
+      cur && cur.fitLabel ? el('div', { class: 'row small' }, fitBadge(cur.fits || (cur.kind === 'installed' ? 'gpu' : ''), cur.fitLabel)) : null);
+  }
+  function wizSearch() {
+    const r = wiz.searchFor; if (!r) return null;
+    const q = el('input', { type: 'search', placeholder: 'qwen3 coder, llama 3.1 8b, gemma 3...', value: hfQuery, oninput: (ev) => { hfQuery = ev.target.value; }, onkeydown: (ev) => { if (ev.key === 'Enter') runSearch(false); } });
+    return el('div', { class: 'card' }, el('h3', { text: `Pick a model for ${ROLE_LABEL[r]}` }),
+      el('div', { class: 'row' }, q, el('button', { class: 'btn primary', disabled: hfBusy, onclick: () => runSearch(false) }, 'Search'), el('button', { class: 'btn', disabled: hfBusy, onclick: () => runSearch(true) }, 'Uncensored'),
+        el('button', { class: 'btn', onclick: () => { wiz.searchFor = null; render(); } }, 'Cancel')),
+      hfBusy ? el('p', { class: 'muted', text: 'Searching...' }) : null,
+      hfResults ? el('div', { class: 'hf-list' }, hfResults.items.length ? hfResults.items.map(hfRow) : el('p', { class: 'muted', text: 'No GGUF models found.' })) : null);
+  }
   function wizard() {
-    const steps = el('div', { class: 'steps' }, [0, 1, 2].map((i) => el('span', { class: i <= wiz.step ? 'on' : '' })));
+    const steps = el('div', { class: 'steps' }, [0, 1, 2, 3].map((i) => el('span', { class: i <= wiz.step ? 'on' : '' })));
     if (wiz.step === 0) {
       return [el('h1', { text: 'Welcome to Teknik Core' }), el('p', { class: 'muted', text: 'Teknik Core for your computer: run your own AI here. Nothing goes through anyone else.' }), steps,
         el('div', { class: 'grid' },
-          el('button', { class: 'choice', onclick: act(async () => { await api('POST', '/setup/local'); wiz.step = 1; }) }, el('h3', { text: 'Use this computer as your Teknik Core' }), el('p', { class: 'muted', text: 'Your brain and your models both live here: chats, Crew, tools and the AI itself. Best for most people.' })),
+          el('button', { class: 'choice', onclick: act(async () => { await api('POST', '/setup/local'); await loadPlan(); wiz.step = 1; }) }, el('h3', { text: 'Use this computer as your Teknik Core' }), el('p', { class: 'muted', text: 'Your brain and your models both live here: chats, Crew, tools and the AI itself. Best for most people.' })),
           el('button', { class: 'choice', onclick: () => { wiz.choice = 'attach'; render(); } }, el('h3', { text: 'Join another Teknik Core' }), el('p', { class: 'muted', text: 'You already run Teknik Core on a server (like ai.teknik.sh). This computer runs the models for it and lends it the GPU. Pair with a code.' }))),
         wiz.choice === 'attach' ? attachForm() : null];
     }
+    if (!wiz.plan || !wiz.sel) { loadPlan().then(render).catch((e) => toast(e.message, true)); return [el('h1', { text: 'Checking this computer' }), steps, el('p', { class: 'muted', text: 'Looking for models already on this computer...' })]; }
+    const plan = wiz.plan; const sel = wiz.sel; const ex = plan.extras || {}; const inst = ex.installed || {};
+    const total = wizTotal(); const over = plan.freeDisk != null && total > plan.freeDisk;
+    const totalLine = el('p', { class: over ? 'error' : 'muted', 'data-total': String(total), text: `Download: ${fmtBytes(total)}${plan.freeDisk != null ? `, free disk ${fmtBytes(plan.freeDisk)}` : ''}${over ? '. More than your free disk.' : ''}` });
     if (wiz.step === 1) {
-      const rec = models && models.data.find((m) => m.id === models.recommended);
-      return [el('h1', { text: 'Pick a model' }), el('p', { class: 'muted', text: `We checked this computer: ${state.hardware.gpu ? `${state.hardware.gpu.name}, ${fmtBytes(state.hardware.gpu.vramTotal)} GPU memory` : 'no usable GPU, models run on the CPU'}, ${fmtBytes(state.hardware.ramTotal)} RAM.` }), steps,
-        rec ? el('div', { class: 'card' }, el('h3', { text: `Recommended: ${rec.name}` }), el('p', { class: 'muted', text: rec.blurb }),
-          el('button', { class: 'btn primary', onclick: act(async () => { await api('POST', `/models/${rec.id}/download`); wiz.step = 2; }) }, `Download ${rec.name} (${fmtBytes(rec.size)})`)) : null,
-        el('p', { class: 'muted small' }, 'Want another one? ', el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); wiz.step = 3; page = 'models'; render(); } }, 'See all models'))];
+      const hwText = `${state.hardware.gpu ? `${state.hardware.gpu.name}, ${fmtBytes(state.hardware.gpu.vramTotal)} GPU memory` : 'no usable GPU, models run on the CPU'}, ${fmtBytes(state.hardware.ramTotal)} RAM`;
+      const folder = el('input', { value: sel.modelsDir, oninput: (ev) => { sel.modelsDir = ev.target.value.trim(); } });
+      const name = el('input', { value: sel.name, oninput: (ev) => { sel.name = ev.target.value; } });
+      const imgRadio = (k, title, what) => el('label', { class: 'toggle' }, el('input', { type: 'radio', name: 'imgmodel', checked: sel.imageModel === k, onchange: () => { sel.imageModel = k; sel.images = true; render(); } }),
+        `${title} (${inst[k] ? 'installed' : fmtBytes((ex.sizes || {})[k] || 0)}): ${what}`);
+      return [el('h1', { text: 'Choose your models' }), el('p', { class: 'muted', text: `This computer: ${hwText}.` }), steps,
+        el('section', { 'data-step': 'roles', class: 'card' }, el('h3', { text: 'Models' }), el('p', { class: 'muted small', text: 'One model per role. Models already on this computer are used where they are, never downloaded again.' }),
+          el('div', { class: 'grid' }, ['main', 'coder', 'fast'].map(wizRole))),
+        wizSearch(), sheetView(),
+        el('section', { 'data-step': 'extras', class: 'card' }, el('h3', { text: 'Extras' }),
+          el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: sel.voice, onchange: () => { sel.voice = !sel.voice; render(); } }), `Voice: talk and listen, runs on the CPU (${inst.voice ? 'installed' : fmtBytes((ex.sizes || {}).voice || 0)})`),
+          el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: sel.images, onchange: () => { sel.images = !sel.images; render(); } }), 'Images: make pictures'),
+          el('div', { class: 'indent' }, imgRadio('zimage', 'Z-Image Turbo', 'fast, about 8 GB of GPU memory'), imgRadio('chroma', 'Chroma1-HD', 'uncensored, better people, slower, about 10 GB'))),
+        el('section', { 'data-step': 'folder', class: 'card' }, el('h3', { text: 'Models folder' }), el('p', { class: 'muted small', text: 'Where new models are downloaded (a big disk like /mnt/Storage2TB/models is fine). Models in other known folders stay where they are.' }), folder,
+          (plan.folders || []).length ? el('p', { class: 'muted small', text: `Also looking in: ${plan.folders.filter((f) => !f.primary).map((f) => f.path).join(', ') || 'no other folders'}` }) : null),
+        el('section', { 'data-step': 'name', class: 'card' }, el('h3', { text: 'Name' }), el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Name for this computer in Teknik' }), name)),
+        totalLine,
+        el('div', { class: 'row' }, el('button', { class: 'btn primary', onclick: () => { wiz.step = 2; wiz.searchFor = null; render(); } }, 'Review'),
+          el('button', { class: 'btn', onclick: () => { wiz.step = 0; render(); } }, 'Back'))];
     }
-    const d = models && models.data.find((m) => m.downloading || progress[m.id]);
-    const p = d ? (progress[d.id] || d.downloading) : null;
-    const done = state.models.installed.length > 0;
+    if (wiz.step === 2) {
+      const line = (k, v) => el('div', { class: 'row' }, el('strong', { text: k }), el('span', { text: v }));
+      const roleText = (o) => (!o || o.kind === 'none' ? 'none' : `${o.name} (${o.kind === 'installed' && !o.external ? 'installed' : o.found || o.external ? 'on this computer, no download' : fmtBytes(o.size || 0)})`);
+      return [el('h1', { text: 'Review' }), steps,
+        el('section', { 'data-step': 'review', class: 'card' },
+          line('Main', roleText(sel.roles.main)), line('Coder', roleText(sel.roles.coder)), line('Quick', roleText(sel.roles.fast)),
+          line('Voice', sel.voice ? (inst.voice ? 'yes (installed)' : 'yes') : 'no'),
+          line('Images', sel.images ? `${sel.imageModel === 'chroma' ? 'Chroma1-HD' : 'Z-Image Turbo'}${inst[sel.imageModel] ? ' (installed)' : ''}` : 'no'),
+          line('Folder', sel.modelsDir), line('Name', sel.name || '-'), totalLine,
+          el('div', { class: 'row' },
+            el('button', { class: 'btn primary', onclick: act(async () => {
+              if (over && !confirm('That is more than your free disk. Continue anyway?')) return;
+              const roles = Object.fromEntries(Object.entries(sel.roles).map(([r, o]) => [r, !o || o.kind === 'none' ? { kind: 'none' } : o.kind === 'hf' ? { kind: 'hf', repo: o.repo, quant: o.quant } : { kind: o.kind, id: o.id }]));
+              await api('POST', '/setup/apply', { roles, voice: sel.voice, images: sel.images, imageModel: sel.imageModel, modelsDir: sel.modelsDir, name: sel.name });
+              wiz.step = 3;
+            }) }, 'Download and set up'),
+            el('button', { class: 'btn', onclick: () => { wiz.step = 1; render(); } }, 'Back')))];
+    }
+    const active = Object.entries(progress).filter(([, p]) => p && !p.finished && !p.error && p.total);
+    const done = state.models.installed.length > 0 && !active.length && !(state.setup && state.setup.running);
     return [el('h1', { text: done ? 'All set' : 'Downloading' }), steps,
-      p && !done ? el('div', { class: 'card' }, el('div', { class: 'meter' }, el('span', { style: `width:${pct(p.done, p.total)}%` })), el('div', { class: 'progress', text: `${fmtBytes(p.done || 0)} of ${fmtBytes(p.total || 0)}${p.bps ? `, ${fmtBytes(p.bps)}/s` : ''}` }), el('p', { class: 'muted small', text: 'You can close this window; the download keeps going in the tray.' })) : null,
+      active.length ? el('div', { class: 'card' }, active.map(([id, p]) => el('div', {}, el('div', { class: 'small', text: id.replace(/^extra:/, '') }), el('div', { class: 'meter' }, el('span', { style: `width:${pct(p.done, p.total)}%` })), el('div', { class: 'progress', text: `${fmtBytes(p.done || 0)} of ${fmtBytes(p.total || 0)}${p.bps ? `, ${fmtBytes(p.bps)}/s` : ''}` }))),
+        el('p', { class: 'muted small', text: 'You can close this window; the downloads keep going in the tray.' })) : null,
       done && tauri && !state.settings.autostartAsked ? (() => {
         const box = el('input', { type: 'checkbox', checked: true });
         wiz.autostartBox = box;
@@ -281,7 +479,7 @@
       })() : null,
       done ? el('div', { class: 'row' }, el('button', { class: 'btn primary', onclick: act(async () => {
         if (wiz.autostartBox) { await tauri.invoke('set_autostart', { enabled: wiz.autostartBox.checked }).catch(() => {}); await api('POST', '/settings', { autostartAsked: true }); }
-        await api('POST', '/engine/start'); wiz.step = 3; page = 'home';
+        await api('POST', '/engine/start'); wiz.step = 4; page = 'home';
       }) }, 'Start my AI')) : null];
   }
   function attachForm() {
@@ -291,7 +489,7 @@
       el('p', { class: 'muted small', text: 'In Teknik (connected to your Core): Settings, Install, Make a pairing code.' }),
       el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Core address' }), core),
       el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Pairing code' }), code),
-      el('button', { class: 'btn primary', onclick: act(async () => { await api('POST', '/setup/attach', { core: core.value, code: code.value }); wiz.step = 1; }, 'Paired') }, 'Pair'));
+      el('button', { class: 'btn primary', onclick: act(async () => { await api('POST', '/setup/attach', { core: core.value, code: code.value }); await loadPlan(); wiz.step = 1; }, 'Paired') }, 'Pair'));
   }
 
   // ---------- render loop ----------
@@ -299,10 +497,10 @@
     const main = $('#main'); const nav = $('#nav');
     $('#pill').dataset.state = state.engine.status;
     $('#pill-text').textContent = { running: 'Running', starting: 'Starting', error: 'Error', stopped: 'Stopped' }[state.engine.status] || state.engine.status;
-    const inWizard = !state.mode || (wiz.step > 0 && wiz.step < 3);
+    const inWizard = !state.mode || (wiz.step > 0 && wiz.step < 4);
     nav.hidden = inWizard;
     for (const b of nav.querySelectorAll('button')) b.setAttribute('aria-current', b.dataset.page === page ? 'page' : 'false');
-    const content = inWizard ? wizard() : ({ home: pageHome, models: pageModels, connections: pageConnections, logs: pageLogs, settings: pageSettings }[page] || pageHome)();
+    const content = inWizard ? wizard() : ({ home: pageHome, models: pageModels, memory: pageMemory, context: pageContext, connections: pageConnections, logs: pageLogs, health: pageHealth, settings: pageSettings }[page] || pageHome)();
     main.replaceChildren(...[content].flat().filter(Boolean));
   }
   async function refresh() {
@@ -312,7 +510,8 @@
 
   $('#nav').addEventListener('click', async (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
-    page = b.dataset.page; if (page === 'logs') logs = (await api('GET', '/logs')).data; render();
+    page = b.dataset.page; if (page === 'memory') mem = null; if (page === 'context') ctx = null; if (page === 'health') health = null; if (page === 'connections') conn = null;
+    if (page === 'logs') logs = (await api('GET', '/logs')).data; render();
   });
 
   function events() {
@@ -364,7 +563,7 @@
     else { const q = new URLSearchParams(location.search); C = { control: q.get('control'), token: q.get('token') }; }
     if (!C || !C.control) return; // waitForRuntime already showed why
     await refresh();
-    if (state && state.mode) wiz.step = 3;
+    if (state && state.mode) wiz.step = 4;
     render(); events();
     setInterval(() => { if (!document.hidden && page === 'home') refresh(); }, 4000);
   }

@@ -15,6 +15,10 @@ function buildTree(dir, version, { old = false } = {}) {
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ ...pkg, version }, null, 2));
   for (const f of fs.readdirSync(path.join(repo, 'node', 'engine')).filter((n) => n.endsWith('.js'))) fs.copyFileSync(path.join(repo, 'node', 'engine', f), path.join(dir, 'engine', f));
   for (const f of fs.readdirSync(path.join(repo, 'packages', 'hf-models')).filter((n) => n.endsWith('.js'))) fs.copyFileSync(path.join(repo, 'packages', 'hf-models', f), path.join(dir, 'hf-models', f));
+  // Shipped next to the engine files (as the manifest installs them): the terminal UI and the shared action list.
+  fs.copyFileSync(path.join(repo, 'packages', 'tui', 'index.js'), path.join(dir, 'engine', 'tui.js'));
+  fs.copyFileSync(path.join(repo, 'packages', 'core-ops', 'index.js'), path.join(dir, 'engine', 'core-ops.js'));
+  fs.copyFileSync(path.join(repo, 'packages', 'core-ops', 'client.js'), path.join(dir, 'engine', 'core-client.js'));
   // An Engine from before the lifecycle work: no lifecycle ops (so no engine.update).
   if (old) fs.writeFileSync(path.join(dir, 'engine', 'lifecycle.js'), "'use strict';\nmodule.exports = { setLink() {} };\n");
   fs.symlinkSync(path.join(repo, 'node_modules'), path.join(dir, 'node_modules'));

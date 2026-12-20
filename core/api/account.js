@@ -244,6 +244,23 @@ function register(router) {
     const r = await db.query('INSERT INTO memories (user_id, text) VALUES ($1, $2) RETURNING id, text, created_at', [req.user.userId, text]);
     json(res, 201, r.rows[0]);
   });
+  // Edit a memory's text.
+  router.add('PATCH', '/api/memories/:id', async (req, res, { id }) => {
+    const b = await readJson(req);
+    const text = String(b.text || '').trim().slice(0, 1000);
+    if (!text) return error(res, 400, 'text required', 'invalid_request');
+    const r = await db.query('UPDATE memories SET text = $3 WHERE id = $1 AND user_id = $2 RETURNING id, text, created_at', [Number(id) || 0, req.user.userId, text]);
+    if (!r.rowCount) return error(res, 404, 'memory not found', 'not_found');
+    json(res, 200, r.rows[0]);
+  });
+  // Everything Teknik remembers, in one place: your memories, each project's instructions, each Crew member's notes.
+  router.add('GET', '/api/memories/overview', async (req, res) => {
+    const uid = req.user.userId;
+    const mine = await db.query('SELECT id, text, created_at FROM memories WHERE user_id = $1 ORDER BY id DESC LIMIT 500', [uid]);
+    const proj = await db.query("SELECT id, name, instructions FROM projects WHERE user_id = $1 AND instructions <> '' ORDER BY updated_at DESC LIMIT 200", [uid]);
+    const crew = await db.query("SELECT id, name, notes FROM crew_members WHERE user_id = $1 AND jsonb_array_length(notes) > 0 ORDER BY id LIMIT 200", [uid]);
+    json(res, 200, { memories: mine.rows, projects: proj.rows, crew: crew.rows });
+  });
   router.add('DELETE', '/api/memories/:id', async (req, res, { id }) => {
     const r = await db.query('DELETE FROM memories WHERE id = $1 AND user_id = $2', [Number(id) || 0, req.user.userId]);
     if (!r.rowCount) return error(res, 404, 'memory not found', 'not_found');

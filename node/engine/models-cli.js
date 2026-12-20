@@ -21,6 +21,7 @@ const HELP = `teknik-core models: manage the models this computer runs
   teknik-core models add (--curated <id> | --repo <owner/name> [--quant Q4_K_M | --file path]) [--role main|coder|quick]
   teknik-core models apply                 rewrite the llama-swap config and restart (rolls back if it fails)
   teknik-core models setup [--out f]       the installer's picker (asks; writes the choices as JSON)
+                             [--defaults] [--voice] [--images] [--image-model zimage|chroma] [--name N]
   teknik-core models install --choices f   download and assign what setup chose
 
   Changes restart the model server unless --no-restart. Search results are never filtered.`;
@@ -79,14 +80,17 @@ async function setupChoices(flags) {
   if (flags.models && flags.models !== true) { for (const k of ['main', 'coder', 'fast']) delete defaults[k]; for (const r of String(flags.models).split(',')) { const role = r.trim() === 'quick' ? 'fast' : r.trim(); defaults[role] = { main: 'qwen3-vl-30b', coder: 'qwen3-coder-30b', fast: 'gpt-oss-20b' }[role]; } }
   const scripted = flags.defaults || flags.models || flags.main || flags.coder || flags.quick || flags.fast || !tty.canAsk();
   let result;
+  const have = common.installedExtras();
   if (scripted) {
-    result = { roles: {}, voice: !!flags.voice, images: !!flags.images, imageModel: flags['image-model'] || 'zimage' };
+    // Extras already on this computer stay on (never silently dropped).
+    result = { roles: {}, voice: !!flags.voice || have.voice, images: !!flags.images || have.images, imageModel: (flags['image-model'] !== true && flags['image-model']) || have.imageModel || 'zimage' };
     for (const r of ['main', 'coder', 'fast']) {
       const f = flagPick(flags[r === 'fast' ? (flags.quick ? 'quick' : 'fast') : r]);
       if (f) result.roles[r] = f; else if (defaults[r]) result.roles[r] = { kind: 'curated', id: defaults[r] };
     }
   } else {
-    result = await picker.setup({ hw, st, voice: !!flags.voice, images: !!flags.images, imageModel: flags['image-model'] || 'zimage' });
+    result = await picker.setup({ hw, st, voice: !!flags.voice, images: !!flags.images, imageModel: flags['image-model'] || 'zimage', imageModelExplicit: !!flags['image-model'] && flags['image-model'] !== true,
+      name: typeof flags.name === 'string' ? flags.name : common.readConfig().name || require('os').hostname(), modelsDir: st.dir });
     tty.close();
     if (!result) return null;
   }
@@ -99,10 +103,17 @@ async function setupChoices(flags) {
     else if (p.kind === 'hf') roles[r] = { kind: 'hf', choice: p.choice };
     else if (p.kind === 'hf-ref') roles[r] = { kind: 'hf', choice: await admin.resolveChoice({ repo: p.repo, file: p.file, quant: p.quant, role: r }) };
   }
-  return { roles, voice: result.voice, images: result.images, imageModel: result.imageModel || 'zimage' };
+  return { roles, voice: result.voice, images: result.images, imageModel: result.imageModel || 'zimage', ...(result.name ? { name: result.name } : {}), ...(result.modelsDir ? { modelsDir: result.modelsDir } : {}) };
 }
 
 async function install(choices, flags) {
+  // A new models folder chosen in the picker: new downloads go there; models in the old one stay usable.
+  if (choices.modelsDir) {
+    const old = common.paths().models;
+    require('fs').mkdirSync(choices.modelsDir, { recursive: true });
+    const folders = new Set(common.readConfig().modelFolders || []); folders.add(old); folders.delete(choices.modelsDir);
+    common.writeConfig({ modelsDir: choices.modelsDir, modelFolders: [...folders] });
+  }
   const st = common.store(); st.rescan();
   const { curatedChoice } = common.requireHf('store');
   const H = common.requireHf();

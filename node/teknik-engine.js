@@ -443,6 +443,11 @@ function adminOps() { try { return require('./engine/admin').listOps().map((o) =
 function main(argv = process.argv.slice(2)) {
   // `teknik-core <command>` runs a command; no command (or `run`) starts the Engine.
   if (argv.length && argv[0] !== 'run') return require('./engine/cli').main(argv);
+  // No arguments in a terminal (not under systemd or another service manager): open the dashboard.
+  if (!argv.length && process.stdout.isTTY && !process.env.INVOCATION_ID && !process.env.TEKNIK_NO_TUI) {
+    let ok = false; try { ok = require('./engine/common').requireTui().canTui(); } catch { /* old install */ }
+    if (ok) return require('./engine/cli').main(['ui']);
+  }
   const cfg = loadConfig();
   if (!cfg.token) { console.error(`No token. Pair this computer (teknik-core pair <code>) or put the token in ${cfg.cfgFile} (or TEKNIK_ENGINE_TOKEN).`); process.exit(1); }
   const node = startNode(cfg);

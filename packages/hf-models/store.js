@@ -13,6 +13,30 @@ const curated = require('./curated');
 const ROLE_IDS = ['main', 'coder', 'fast'];
 const normRole = (r) => { const x = String(r || '').toLowerCase(); return x === 'quick' ? 'fast' : x; };
 const SKIP_DIRS = new Set(['whisper', 'image', 'kokoro', '.partial']);
+// GGUF architectures that are not chat models (image diffusion, text encoders, speech).
+const NON_LLM_ARCH = /^(flux|chroma|sd[0-9x]*|t5|t5encoder|clip|lumina|wan|whisper|qwen_image|z_image|bert|nomic-bert)$/i;
+
+// Reads a local GGUF header (the first MBs) -> {arch, name, blockCount, ...} or null.
+function readLocalInfo(file) {
+  let fd; try { fd = fs.openSync(file, 'r'); } catch { return null; }
+  try {
+    for (let n = 4 * 1024 * 1024; n <= 96 * 1024 * 1024; n *= 2) {
+      const buf = Buffer.alloc(n); const got = fs.readSync(fd, buf, 0, n, 0);
+      try { const h = hf.parseHeader(buf.subarray(0, got)); return { ...hf.infoFromKv(h.kv), name: h.kv['general.name'] || null }; }
+      catch (e) { if (e.message !== 'need more bytes' || got < n) return null; }
+    }
+    return null;
+  } finally { fs.closeSync(fd); }
+}
+// A suggestion only (shown preselected in pickers): coder in the name -> Coder, reads images -> Main,
+// small -> Quick, else Main.
+function guessRole(file, info, vision, bytes) {
+  const n = `${file} ${(info && info.name) || ''}`.toLowerCase();
+  if (/coder|code/.test(n)) return 'coder';
+  if (vision || /\bvl\b|-vl-|vision/.test(n)) return 'main';
+  if (bytes && bytes < 6e9) return 'fast';
+  return 'main';
+}
 
 // llama-server flags a person may add in "extra args". Values must be plain tokens; nothing that
 // changes paths, ports, hosts, keys or loads other files.
@@ -50,6 +74,15 @@ class ModelStore {
     this.o = opts;
   }
 
+  // Every folder Teknik looks in for models: its own first, then the extra ones (the installer's folder,
+  // folders the user added like /mnt/Storage2TB/models). opts.folders: array or () => array.
+  folders() {
+    const extra = typeof this.o.folders === 'function' ? this.o.folders() : (this.o.folders || []);
+    const seen = new Set(); const out = [];
+    for (const d of [this.dir, ...extra]) { if (!d) continue; const r = path.resolve(d); if (!seen.has(r)) { seen.add(r); out.push(r); } }
+    return out;
+  }
+
   load() {
     let m = { version: 1, models: {}, roles: { main: null, coder: null, fast: null } };
     try { m = { ...m, ...JSON.parse(fs.readFileSync(this.file, 'utf8')) }; } catch { /* new store */ }
@@ -64,6 +97,12 @@ class ModelStore {
   }
 
   filePath(entry, rel) {
+    // A file used in place from another known folder (never copied): its absolute path is stored.
+    if (entry.locations && entry.locations[rel]) {
+      const abs = path.resolve(entry.locations[rel]);
+      if (!this.folders().some((d) => abs.startsWith(d + path.sep)) || !/\.gguf$/i.test(abs)) throw new Error('bad model path');
+      return abs;
+    }
     const base = entry.flat ? this.dir : path.join(this.dir, entry.id);
     const p = path.resolve(base, rel);
     if (!p.startsWith(path.resolve(this.dir) + path.sep)) throw new Error('bad model path');
@@ -111,6 +150,14 @@ class ModelStore {
     const p = entry.info && entry.info.blockCount ? hf.bestCtx(desc, hw) : hf.planFor(desc, hw, { ctx: entry.ctx || 8192 });
     return { ctx: p.ctx, nCpuMoe: p.nCpuMoe, ngl: p.ngl, kvQ8: p.ngl > 0 && !entry.kvLight, fit: p.fits, fitLabel: p.label };
   }
+  // The context page: ctx, KV cache type, flash attention and the GPU memory it needs.
+  contextOf(entry, hw = this.o.hw, override = {}) {
+    const desc = { weights: entry.files.reduce((a, f) => a + f.size, 0), mmproj: entry.mmproj && entry.tuning.vision !== false ? entry.mmproj.size : 0, info: entry.info, layers: (entry.info && entry.info.blockCount) || entry.layers || 32, moe: entry.info ? entry.info.expertCount > 1 : !!entry.moe, kvLight: !!entry.kvLight };
+    const t = { ...entry.tuning, ...override };
+    const kvCache = t.kvCache || (t.kvQ8 && !(entry.info && /gpt-oss/i.test(entry.info.arch || '')) ? 'q8_0' : 'f16');
+    return { id: entry.id, name: entry.name, ctx: t.ctx, ctxTrain: (entry.info && entry.info.ctxTrain) || entry.ctx || null, kvCache, flashAttn: t.flashAttn || 'auto', nCpuMoe: t.nCpuMoe, ngl: t.ngl,
+      estimate: hf.contextEstimate(desc, hw, { ctx: t.ctx, kvCache, nCpuMoe: t.nCpuMoe, ngl: t.ngl }) };
+  }
   edit(id, patch = {}) {
     const m = this.load(); const e = m.models[id];
     if (!e) throw Object.assign(new Error(`no model ${id}`), { status: 404 });
@@ -122,6 +169,8 @@ class ModelStore {
     if (t.nCpuMoe !== undefined) { e.tuning.nCpuMoe = num(t.nCpuMoe, 0, 512); e.tuning.auto = false; }
     if (t.ngl !== undefined) { e.tuning.ngl = num(t.ngl, 0, 999); e.tuning.auto = false; }
     if (t.kvQ8 !== undefined) e.tuning.kvQ8 = !!t.kvQ8;
+    if (t.kvCache !== undefined) { if (t.kvCache !== null && !hf.KV_TYPES[t.kvCache]) throw new Error('KV cache type is f16, q8_0 or q4_0'); e.tuning.kvCache = t.kvCache || undefined; }
+    if (t.flashAttn !== undefined) { if (!['auto', 'on', 'off'].includes(t.flashAttn)) throw new Error('flash attention is auto, on or off'); e.tuning.flashAttn = t.flashAttn; }
     if (t.vision !== undefined) e.tuning.vision = !!t.vision;
     if (t.extraArgs !== undefined) e.tuning.extraArgs = checkExtraArgs(t.extraArgs);
     this.save(m); return e;
@@ -151,8 +200,95 @@ class ModelStore {
     try { const s = fs.statfsSync(fs.existsSync(this.dir) ? this.dir : path.dirname(this.dir)); return s.bavail * s.bsize; } catch { return null; }
   }
 
+  // ---------- reuse files already on this computer ----------
+  // Every GGUF in the known folders: [{abs, rel (to its folder), folder, size, name}]. Cached briefly.
+  ggufsOnDisk({ fresh = false } = {}) {
+    if (!fresh && this._scan && Date.now() - this._scan.at < 5000) return this._scan.files;
+    const files = [];
+    const walk = (folder, dir, depth) => {
+      if (depth > 4) return;
+      let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const d of ents) {
+        const abs = path.join(dir, d.name);
+        if (d.isDirectory()) { if (!d.name.startsWith('.')) walk(folder, abs, depth + 1); continue; }
+        if (!/\.gguf$/i.test(d.name) || fs.existsSync(`${abs}.part`)) continue;
+        let st; try { st = fs.statSync(abs); } catch { continue; }
+        files.push({ abs, rel: path.relative(folder, abs), folder, size: st.size, name: d.name, dev: st.dev });
+      }
+    };
+    for (const f of this.folders()) walk(f, f, 0);
+    this._scan = { at: Date.now(), files };
+    return files;
+  }
+
+  // For a registered model (or a choice before it is added): which of its files are already on disk
+  // somewhere Teknik knows, matched by file name and size. -> {all, found:[{path, abs, size}], missingBytes}
+  findExisting(entryOrChoice) {
+    const e = entryOrChoice;
+    const want = [...(e.files || []), ...(e.mmproj ? [e.mmproj] : [])];
+    const disk = this.ggufsOnDisk();
+    const found = []; let missingBytes = 0;
+    for (const f of want) {
+      const name = path.basename(f.path);
+      // Same name and size; a projector (mmproj-F16.gguf is a common name) must also sit next to the found model.
+      let hit = disk.find((d) => d.name === name && (!f.size || d.size === f.size) && (!/mmproj/i.test(name) || !found.length || path.dirname(d.abs) === path.dirname(found[0].abs)));
+      if (hit) found.push({ path: f.path, abs: hit.abs, size: hit.size, dev: hit.dev, sha256: f.sha256 || null }); else missingBytes += f.size || 0;
+    }
+    return { all: found.length === want.length && want.length > 0, found, missingBytes };
+  }
+
+  // Use the copies already on this computer: a hard link into Teknik's folder when on the same disk,
+  // else the file is used where it is (never copied). sha256 is checked later (verifyReused).
+  reuseExisting(id) {
+    const m = this.load(); const e = m.models[id];
+    if (!e) throw Object.assign(new Error(`no model ${id}`), { status: 404 });
+    const r = this.findExisting(e);
+    let devHere = null; try { fs.mkdirSync(this.dir, { recursive: true }); devHere = fs.statSync(this.dir).dev; } catch { /* unknown */ }
+    const reused = [];
+    for (const f of r.found) {
+      const dest = (() => { const { locations, ...plain } = e; try { return this.filePath(plain, f.path); } catch { return null; } })();
+      if (dest && path.resolve(dest) === path.resolve(f.abs)) { reused.push({ path: f.path, how: 'already here' }); continue; }
+      let how = 'in place';
+      if (dest && f.dev === devHere) {
+        const made = !fs.existsSync(path.dirname(dest));
+        try { fs.mkdirSync(path.dirname(dest), { recursive: true }); if (!fs.existsSync(dest)) fs.linkSync(f.abs, dest); how = 'linked'; }
+        catch { how = 'in place'; if (made) { try { fs.rmdirSync(path.dirname(dest)); } catch { /* not empty */ } } }
+      }
+      if (how === 'in place') { e.locations = { ...(e.locations || {}), [f.path]: f.abs }; }
+      else if (e.locations) delete e.locations[f.path];
+      reused.push({ path: f.path, how, from: f.abs });
+    }
+    if (reused.length) { e.reused = { at: new Date().toISOString(), verified: false, files: reused.map((x) => x.path) }; this.save(m); }
+    return { reused, all: r.all, missingBytes: r.missingBytes };
+  }
+
+  // Checks the sha256 of reused files against the ones Hugging Face lists (lfs.oid). Slow on 20 GB, so
+  // it runs after the model is already usable. -> {ok, checked, mismatched:[path]}
+  async verifyReused(id) {
+    const crypto = require('crypto');
+    const m = this.load(); const e = m.models[id];
+    if (!e || !e.reused) return { ok: true, checked: 0, mismatched: [] };
+    const all = [...e.files, ...(e.mmproj ? [e.mmproj] : [])];
+    const mismatched = []; let checked = 0;
+    for (const rel of e.reused.files) {
+      const f = all.find((x) => x.path === rel); if (!f || !f.sha256) continue;
+      const h = crypto.createHash('sha256');
+      await new Promise((res, rej) => fs.createReadStream(this.filePath(e, rel)).on('data', (c) => h.update(c)).on('end', res).on('error', rej));
+      checked++;
+      if (h.digest('hex') !== f.sha256) mismatched.push(rel);
+    }
+    const m2 = this.load(); if (m2.models[id]) { m2.models[id].reused = { ...m2.models[id].reused, verified: !mismatched.length, mismatched }; this.save(m2); }
+    return { ok: !mismatched.length, checked, mismatched };
+  }
+
   // Downloads every file of a model (resumable, sha256-verified). opts: {onProgress({done,total}), signal}
+  // Files already on this computer (same name and size in a known folder) are reused, never downloaded
+  // again (opts.reuse === false turns that off).
   async download(id, opts = {}) {
+    if (opts.reuse !== false) {
+      const r = this.reuseExisting(id);
+      if (r.all && this.present(this.get(id))) { const e = this.get(id); if (opts.onProgress) opts.onProgress({ done: e.size, total: e.size, finished: true, reused: true }); return e; }
+    }
     if (!this.o.download) throw new Error('no downloader configured');
     const e = this.get(id);
     const files = [...e.files, ...(e.mmproj ? [e.mmproj] : [])];
@@ -170,6 +306,7 @@ class ModelStore {
     if (free !== null && missing > free) throw Object.assign(new Error(`not enough disk space: needs ${(missing / 1e9).toFixed(1)} GB, ${(free / 1e9).toFixed(1)} GB free`), { code: 'disk' });
     let base = 0;
     for (const x of plan) {
+      if (e.locations && e.locations[x.f.path] && fs.existsSync(x.dest)) { base += x.size; continue; }
       await this.o.download(x.url, x.dest, { sha256: x.sha256, size: x.size, signal: opts.signal, token: typeof this.o.token === 'function' ? this.o.token() : this.o.token,
         onProgress: (p) => opts.onProgress && opts.onProgress({ done: base + (p.done || 0), total, bps: p.bps, file: x.f.path, verifying: p.verifying }) });
       base += x.size;
@@ -200,6 +337,7 @@ class ModelStore {
     let freed = 0;
     for (const f of files) {
       if (e.flat && usedElsewhere.has(f.path)) continue;
+      if (e.locations && e.locations[f.path]) continue; // the user's own copy elsewhere: Teknik only stops using it
       const p = this.filePath(e, f.path);
       try { freed += fs.statSync(p).size; fs.rmSync(p, { force: true }); fs.rmSync(`${p}.part`, { force: true }); } catch { /* already gone */ }
     }
@@ -210,50 +348,65 @@ class ModelStore {
   }
 
   // ---------- rescan: adopt GGUF files already on disk ----------
+  // Looks in every known folder (Teknik's own, the installer's, the ones the user added). Files outside
+  // Teknik's folder are used where they are. Unknown models get a family and a role guess from their GGUF
+  // header (the guess is only a suggestion; roles are never changed for them). Image, voice and text
+  // encoder files (image/, whisper/, kokoro/, or a non-LLM architecture) are left alone.
   rescan() {
     const m = this.load();
     const known = new Set(Object.values(m.models).flatMap((e) => [...e.files, ...(e.mmproj ? [e.mmproj] : [])].map((f) => { try { return this.filePath(e, f.path); } catch { return ''; } })));
     const adopted = [];
-    const walk = (dir, rel = '') => {
+    const walk = (dir, rel = '', depth = 0) => {
       let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
       const out = [];
       for (const d of ents) {
-        if (d.isDirectory()) { if (!SKIP_DIRS.has(d.name)) out.push(...walk(path.join(dir, d.name), path.join(rel, d.name))); continue; }
+        if (d.isDirectory()) { if (!SKIP_DIRS.has(d.name) && !d.name.startsWith('.') && depth < 4) out.push(...walk(path.join(dir, d.name), path.join(rel, d.name), depth + 1)); continue; }
         if (/\.gguf$/i.test(d.name) && !fs.existsSync(path.join(dir, `${d.name}.part`))) out.push({ abs: path.join(dir, d.name), rel: path.join(rel, d.name), size: fs.statSync(path.join(dir, d.name)).size });
       }
       return out;
     };
-    const found = walk(this.dir).filter((f) => !known.has(f.abs));
-    const groups = hf.groupQuants(found.map((f) => ({ path: f.rel, size: f.size, sha256: null })));
-    for (const g of groups.quants) {
-      const top = g.first.split(path.sep)[0];
-      const inOwnDir = g.first.includes(path.sep) && m.models[top];
-      if (inOwnDir) continue;
-      const cur = curated.CATALOG.find((c) => c.files.some((f) => !f.mmproj && path.basename(f.file) === path.basename(g.first)));
-      const folder = path.dirname(g.first);
-      const mm = groups.mmproj.find((x) => path.dirname(x.path) === folder && (!cur || cur.files.some((f) => f.mmproj && path.basename(f.file) === path.basename(x.path))));
-      const id = cur ? cur.id : slug(path.basename(g.first).replace(/-\d{5}-of-\d{5}\.gguf$/i, ''));
-      if (m.models[id]) continue;
-      const entry = {
-        id, name: cur ? cur.name : path.basename(g.first).replace(/\.gguf$/i, ''), repo: cur ? cur.files[0].repo : null, quant: g.quant,
-        // Sizes: the catalog's for a recommended model (same file), else what is on disk.
-        files: g.files.map((f) => ({ path: f.path, size: (cur && cur.files.find((c) => !c.mmproj && path.basename(c.file) === path.basename(f.path)) || {}).size || f.size, sha256: null })),
-        mmproj: (cur ? cur.vision : true) && mm ? { path: mm.path, size: (cur && (cur.files.find((c) => c.mmproj) || {}).size) || mm.size, sha256: null } : null,
-        model: g.first, size: 0, info: null, layers: cur ? cur.layers : null, moe: cur ? !!cur.moe : false, kvLight: cur ? !!cur.kvLight : false, ctx: cur ? cur.ctx : null,
-        source: 'adopted', flat: true, addedAt: new Date().toISOString(), tuning: { auto: true, ctx: 8192, nCpuMoe: 0, ngl: 99, kvQ8: true, vision: true, extraArgs: [] },
-      };
-      entry.size = entry.files.reduce((x, f) => x + f.size, 0) + (entry.mmproj ? entry.mmproj.size : 0);
-      entry.tuning = { ...entry.tuning, ...this.autoTuning(entry) };
-      // A model already in its own folder named after it (Teknik Core for your computer) keeps that layout.
-      if (folder && folder !== '.' && !folder.includes(path.sep) && folder === id) {
-        const strip = (x) => ({ ...x, path: x.path.slice(folder.length + 1) });
-        entry.files = entry.files.map(strip); if (entry.mmproj) entry.mmproj = strip(entry.mmproj);
-        entry.model = entry.model.slice(folder.length + 1); entry.flat = false;
+    const own = path.resolve(this.dir);
+    for (const folder of this.folders()) {
+      const external = folder !== own;
+      const found = walk(folder).filter((f) => !known.has(f.abs));
+      const groups = hf.groupQuants(found.map((f) => ({ path: f.rel, size: f.size, sha256: null })));
+      for (const g of groups.quants) {
+        const top = g.first.split(path.sep)[0];
+        if (!external && g.first.includes(path.sep) && m.models[top]) continue;
+        const cur = curated.CATALOG.find((c) => c.files.some((f) => !f.mmproj && path.basename(f.file) === path.basename(g.first)));
+        const info = cur ? null : readLocalInfo(path.join(folder, g.first));
+        if (!cur && info && info.arch && NON_LLM_ARCH.test(info.arch)) continue; // a diffusion model or text encoder
+        const dirOf = path.dirname(g.first);
+        const mm = groups.mmproj.find((x) => path.dirname(x.path) === dirOf && (!cur || cur.files.some((f) => f.mmproj && path.basename(f.file) === path.basename(x.path))));
+        let id = cur ? cur.id : slug(path.basename(g.first).replace(/-\d{5}-of-\d{5}\.gguf$/i, ''));
+        if (m.models[id]) { if (cur || m.models[id].source !== 'adopted') continue; id = `${id}-${adopted.length + 2}`; if (m.models[id]) continue; }
+        const entry = {
+          id, name: cur ? cur.name : (info && info.name && !/^models?$/i.test(info.name) ? `${info.name} (${g.quant})` : path.basename(g.first).replace(/\.gguf$/i, '')), repo: cur ? cur.files[0].repo : null, quant: g.quant,
+          files: g.files.map((f) => ({ path: f.path, size: (cur && cur.files.find((c) => !c.mmproj && path.basename(c.file) === path.basename(f.path)) || {}).size || f.size, sha256: null })),
+          mmproj: (cur ? cur.vision : true) && mm ? { path: mm.path, size: (cur && (cur.files.find((c) => c.mmproj) || {}).size) || mm.size, sha256: null } : null,
+          model: g.first, size: 0, info: info && info.blockCount ? info : null, layers: cur ? cur.layers : (info && info.blockCount) || null, moe: cur ? !!cur.moe : !!(info && info.expertCount > 1), kvLight: cur ? !!cur.kvLight : false, ctx: cur ? cur.ctx : null,
+          source: 'adopted', flat: true, addedAt: new Date().toISOString(), tuning: { auto: true, ctx: 8192, nCpuMoe: 0, ngl: 99, kvQ8: true, vision: true, extraArgs: [] },
+        };
+        if (!cur) entry.guess = { family: (info && info.arch) || null, role: guessRole(g.first, info, !!mm, g.files.reduce((x, f) => x + f.size, 0)) };
+        entry.size = entry.files.reduce((x, f) => x + f.size, 0) + (entry.mmproj ? entry.mmproj.size : 0);
+        if (external) {
+          entry.locations = Object.fromEntries([...entry.files, ...(entry.mmproj ? [entry.mmproj] : [])].map((f) => [f.path, path.join(folder, f.path)]));
+          entry.folder = folder;
+        } else if (dirOf && dirOf !== '.' && !dirOf.includes(path.sep) && dirOf === id) {
+          // A model already in its own folder named after it (Teknik Core for your computer) keeps that layout.
+          const strip = (x) => ({ ...x, path: x.path.slice(dirOf.length + 1) });
+          entry.files = entry.files.map(strip); if (entry.mmproj) entry.mmproj = strip(entry.mmproj);
+          entry.model = entry.model.slice(dirOf.length + 1); entry.flat = false;
+        }
+        entry.tuning = { ...entry.tuning, ...this.autoTuning(entry) };
+        m.models[id] = entry; adopted.push(id);
+        for (const f of [...entry.files, ...(entry.mmproj ? [entry.mmproj] : [])]) { try { known.add(this.filePath(entry, f.path)); } catch { /* skip */ } }
+        // Roles only for models in Teknik's own folder (as before); models found elsewhere are offered, not assigned.
+        if (cur && !external) for (const r of cur.roles) if (!m.roles[r]) m.roles[r] = id;
       }
-      m.models[id] = entry; adopted.push(id);
-      if (cur) for (const r of cur.roles) if (!m.roles[r]) m.roles[r] = id;
     }
     if (adopted.length) this.save(m);
+    this._scan = null;
     return adopted;
   }
 

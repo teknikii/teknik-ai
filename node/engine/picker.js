@@ -9,18 +9,8 @@ const hf = () => common.requireHf();
 const fmtN = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 const badges = (l) => [l && l.vision ? 'vision' : null, l && l.uncensored ? 'Uncensored' : null, l && l.adult ? '18+' : null, l && l.gated ? 'needs token' : null].filter(Boolean).map((x) => `[${x}]`).join(' ');
 
-// Curated + installed options for a role, with fit for this machine.
-function roleOptions(role, hw, st) {
-  const H = hf(); const cur = H.curated;
-  const installed = st.list().filter((e) => e.present);
-  const out = installed.map((e) => ({ kind: 'installed', id: e.id, name: e.name, size: e.size, vision: !!e.mmproj, fitLabel: e.tuning && e.tuning.fitLabel || '', note: 'installed' }));
-  for (const c of cur.forRole(role).concat(cur.CATALOG.filter((x) => !x.roles.includes(role)))) {
-    if (out.some((o) => o.id === c.id)) continue;
-    const p = H.planFor(cur.descOf(c), hw, { ctx: c.ctx });
-    out.push({ kind: 'curated', id: c.id, name: c.name, size: cur.totalBytes(c), vision: !!c.vision, fitLabel: p.label, fits: p.fits, note: c.roles.includes(role) ? '' : `(made for ${c.roles.map(common.roleLabel).join(', ')})` });
-  }
-  return out;
-}
+const { roleOptions: sharedRoleOptions, initialPicks: sharedInitialPicks } = common.requireHf('setup');
+const roleOptions = (role, hw, st) => sharedRoleOptions(role, hw, st);
 
 async function pickRepo(results, title) {
   let page = results;
@@ -86,8 +76,8 @@ async function pickForRole(role, hw, st, current) {
   }
 }
 
-// The installer's first screen: one model per role plus voice/images. -> {roles:{main,coder,fast}, voice, images}
-async function setup({ hw, st, defaults = { main: 'qwen3-vl-30b', fast: 'gpt-oss-20b' }, voice = false, images = false, imageModel = 'zimage' }) {
+// The numbered version of the installer's first screen, for dumb terminals and typed-answer tests (TEKNIK_TTY_IN).
+async function setupNumbered({ hw, st, defaults = { main: 'qwen3-vl-30b', fast: 'gpt-oss-20b' }, voice = false, images = false, imageModel = 'zimage' }) {
   const H = hf(); const cur = H.curated;
   const pick = {};
   const installedRoles = st.roles();
@@ -136,4 +126,163 @@ async function setup({ hw, st, defaults = { main: 'qwen3-vl-30b', fast: 'gpt-oss
   return { roles: pick, voice: extras.voice.on, images: extras.images.on, imageModel: imgModel };
 }
 
-module.exports = { setup, pickForRole, pickRepo, pickQuant, roleOptions };
+
+// ======================================================================= full-screen picker (packages/tui)
+// Arrow keys everywhere: roles list -> Enter opens a role sheet (installed / recommended / Search Hugging Face /
+// Uncensored / none) -> quant list with size and fit. Extras are checkboxes (installed ones start checked), the
+// image model is a radio, the download total and free disk show live, and a review screen ends it.
+const { IMAGE_MODELS, VOICE } = common.requireHf('extras');
+const ROLES = ['main', 'coder', 'fast'];
+
+const initialPicks = (o) => sharedInitialPicks(o);
+
+// Hugging Face search results as list items.
+const repoItems = (items) => items.map((it) => ({ label: it.id, hint: `${fmtN(it.downloads)} downloads  ${fmtN(it.likes)} likes  ${(it.updated || '').slice(0, 10)}`, badge: badges(it.labels), value: it }));
+
+async function tuiPickQuant(T, term, repoItem, hw, role) {
+  let d;
+  try { d = await term.work(`Reading ${repoItem.id}`, () => hf().describeRepo(repoItem.id, hw, { token: common.readConfig().hfToken, model: { id: repoItem.id, tags: repoItem.tags, pipeline_tag: repoItem.pipeline } })); }
+  catch (e) { term.toast(e.message, 'error'); return null; }
+  const i = d.info;
+  const help = [i ? `${i.arch}, ${i.blockCount} layers${i.expertCount > 1 ? `, ${i.expertCount} experts (MoE)` : ''}, trained for ${i.ctxTrain} tokens of context` : '', d.mmproj ? `Reads images (adds the ${common.fmtGB(d.mmproj.size)} image reader).` : ''].filter(Boolean).join('  ');
+  for (;;) {
+    const rec = d.quants.find((q) => q.recommended);
+    const row = await T.select(term, {
+      title: `${repoItem.id}  ${badges(repoItem.labels)}`, help, initial: rec, filter: false,
+      items: d.quants.map((q) => ({ label: pad(q.quant, 10) + pad(common.fmtGB(q.size), 10) + pad(q.plan.label, 32) + (q.plan.ctx ? `ctx ${q.plan.ctx}` : ''), badge: q.recommended ? term.style.good('recommended') : q.plan.fits === 'no' ? term.style.bad('too big') : '', value: q })),
+    });
+    if (!row) return null;
+    if (row.plan.fits === 'no' && !(await T.confirm(term, { title: 'Too big for this computer', message: `${row.quant} needs more memory than this computer has. Pick it anyway?`, default: false }))) continue;
+    const choice = hf().choiceFrom(repoItem.id, row, d.mmproj, role, d.info);
+    choice.labels = repoItem.labels; choice.name = `${repoItem.id.split('/')[1].replace(/-GGUF$/i, '')} (${row.quant})`;
+    return { kind: 'hf', choice, name: choice.name, size: choice.size, fitLabel: row.plan.label };
+  }
+}
+
+// One role: -> pick object, {kind:'none'}, or undefined (keep).
+async function tuiPickForRole(T, term, role, hw, st, current, { startWith = null } = {}) {
+  const token = () => common.readConfig().hfToken;
+  let first = startWith;
+  for (;;) {
+    const opts = roleOptions(role, hw, st);
+    const SRC = Object.fromEntries(common.requireCoreOps().ROLE_SOURCES.map((x) => [x.id, x.title]));
+    const items = [];
+    const row = (o) => ({ label: pad(o.name, 28) + pad(o.kind === 'installed' && !o.external ? 'installed' : o.found || o.external ? 'on disk, no download' : common.fmtGB(o.size), 22) + pad(o.vision ? 'reads images' : '', 14) + (o.fitLabel || ''), hint: o.note || '', value: { pick: o } });
+    const found = opts.filter((o) => o.source === 'found'); const rec = opts.filter((o) => o.source !== 'found');
+    if (found.length) items.push({ heading: true, label: SRC.found }, ...found.map(row));
+    items.push({ heading: true, label: SRC.recommended }, ...rec.map(row));
+    items.push({ heading: true, label: 'More' });
+    items.push({ label: `${SRC.search} (any GGUF model, live)`, value: { act: 'search' } });
+    items.push({ label: `${SRC.uncensored} (abliterated, uncensored, heretic variants)`, value: { act: 'uncensored' } });
+    items.push({ label: SRC.none, value: { act: 'none' } });
+    const v = first ? { act: first } : await T.select(term, { title: `${common.roleLabel(role)} model`, help: current ? `Now: ${current.name}. Enter picks, Esc keeps it as is.` : 'Enter picks, Esc keeps it as is.', items });
+    first = null;
+    if (!v) return undefined;
+    if (v.pick) return v.pick;
+    if (v.act === 'none') return { kind: 'none' };
+    let item;
+    if (v.act === 'search') {
+      item = await T.search(term, { title: 'Search Hugging Face', help: 'Any GGUF model, for example: qwen3 coder, llama 3.1 8b, gemma 3. Results are never filtered.', debounce: 350,
+        source: async (q) => (q.trim().length < 2 ? [] : repoItems((await hf().search(q, { token: token() })).items)) });
+    } else {
+      let all = null;
+      item = await T.search(term, { title: 'Uncensored models', help: 'Shown as found, never filtered. Type to narrow the list.', runEmpty: true, initialQuery: '', debounce: 120,
+        source: async (q) => { if (!all) all = repoItems((await hf().searchUncensored({ token: token() })).items); const f = q.trim().toLowerCase(); return f ? all.filter((x) => x.label.toLowerCase().includes(f)) : all; } });
+    }
+    if (!item) continue;
+    const p = await tuiPickQuant(T, term, item, hw, role);
+    if (p) return p;
+  }
+}
+
+async function setupTui({ hw, st, defaults, voice, images, imageModel, name, modelsDir, term: givenTerm }) {
+  const T = common.requireTui();
+  const term = givenTerm || T.Term.open().start();
+  const S = term.style;
+  const pick = initialPicks({ hw, st, defaults });
+  const ex = { voice: !!voice, images: !!images };
+  let img = IMAGE_MODELS[imageModel] ? imageModel : 'zimage';
+  let compName = name || '';
+  let folder = modelsDir || st.dir;
+  const installed = common.installedExtras();
+  let last = null;
+  const total = () => ROLES.reduce((a, r) => a + (pick[r] && pick[r].kind !== 'none' ? pick[r].size || 0 : 0), 0)
+    + (ex.voice && !installed.voice ? VOICE.size : 0) + (ex.images && !(img === 'chroma' ? installed.chroma : installed.zimage) ? IMAGE_MODELS[img].size : 0);
+  const over = () => hw.freeDisk !== null && hw.freeDisk !== undefined && total() > hw.freeDisk;
+  const hwLine = `${hw.gpu || 'No GPU found (models run on the CPU, slowly)'}, ${Math.round(hw.vramBytes / 1073741824)} GB GPU memory, ${Math.round(hw.ramBytes / 1073741824)} GB RAM, ${hw.freeDisk !== null && hw.freeDisk !== undefined ? `${Math.round(hw.freeDisk / 1e9)} GB free disk` : 'free disk unknown'}`;
+  try {
+    for (;;) {
+      const items = () => {
+        const out = [{ heading: true, label: 'Models (one per role; Enter to change)' }];
+        for (const r of ROLES) { const p = pick[r]; out.push({ label: pad(common.roleLabel(r), 8) + (p && p.kind !== 'none' ? pad(p.name, 32) + pad(p.kind === 'installed' ? 'installed' : p.found ? 'on disk' : common.fmtGB(p.size), 11) + (p.fitLabel || '') : S.muted('none')), value: { role: r } }); }
+        out.push({ heading: true, label: '' }, { heading: true, label: 'Extras (Space to check)' });
+        out.push({ label: `${ex.voice ? S.accent('[x]') : '[ ]'} ${pad('Voice (Whisper + Kokoro)', 30)}${pad(installed.voice ? 'installed' : common.fmtGB(VOICE.size), 11)}talk and listen; runs on the CPU`, value: { toggle: 'voice' } });
+        out.push({ label: `${ex.images ? S.accent('[x]') : '[ ]'} ${pad('Images', 30)}${pad(installed.images ? 'installed' : '', 11)}make pictures`, value: { toggle: 'images' } });
+        for (const k of ['zimage', 'chroma']) {
+          const m = IMAGE_MODELS[k]; const have = k === 'chroma' ? installed.chroma : installed.zimage;
+          out.push({ label: `    ${img === k ? S.accent('(*)') : '( )'} ${pad(m.name, 26)}${pad(have ? 'installed' : common.fmtGB(m.size), 11)}${m.what}`, value: { radio: k } });
+        }
+        out.push({ heading: true, label: '' }, { label: `Models folder: ${folder}`, hint: 'new downloads go here; models in other known folders are used where they are', value: { folder: true } });
+        out.push({ label: `Name for this computer: ${compName || S.muted('(Enter to set)')}`, value: { name: true } });
+        out.push({ heading: true, label: '' }, { label: S.bold('Review and install'), value: { review: true } }, { label: 'Quit without installing', value: { quit: true } });
+        return out;
+      };
+      const v = await T.select(term, {
+        title: 'Set up Teknik Core', help: `Your computer: ${hwLine}`, filter: false, qQuits: false,
+        items: items(), initialWhere: (x) => last && JSON.stringify(x) === last,
+        keys: ['Up/Down move', 'Enter open', 'Space check', 'Esc quit'],
+        below: () => [`Download: ${S.bold(common.fmtGB(total()))}${hw.freeDisk != null ? `   Free disk: ${common.fmtGB(hw.freeDisk)}` : ''}${over() ? `   ${S.bad('More than your free disk')}` : hw.freeDisk != null ? `   ${S.good('Fits')}` : ''}`],
+        onKey: (k, cur, ctl) => {
+          if (k.name !== 'space' || !cur) return false;
+          const x = cur.value;
+          if (x.toggle) ex[x.toggle] = !ex[x.toggle];
+          else if (x.radio) { img = x.radio; ex.images = true; }
+          else return false;
+          ctl.setItems(items()); return true;
+        },
+      });
+      if (v) last = JSON.stringify(v);
+      if (v === null || (v && v.quit)) return null;
+      if (v.role) { const p = await tuiPickForRole(T, term, v.role, hw, st, pick[v.role] && pick[v.role].kind !== 'none' ? pick[v.role] : null); if (p !== undefined) pick[v.role] = p; continue; }
+      if (v.toggle) { ex[v.toggle] = !ex[v.toggle]; continue; }
+      if (v.radio) { img = v.radio; ex.images = true; continue; }
+      if (v.folder) {
+        const n = await T.input(term, { title: 'Models folder', message: 'Where new models are downloaded, for example /mnt/Storage2TB/models.\nModels already on this computer are found and used where they are.', value: folder,
+          validate: (x) => (!require('path').isAbsolute(x.trim().replace(/^~/, require('os').homedir())) ? 'Give a full path, starting with /' : null) });
+        if (n !== null) folder = require('path').resolve(n.trim().replace(/^~/, require('os').homedir()));
+        continue;
+      }
+      if (v.name) { const n = await T.input(term, { title: 'Name for this computer', message: 'Shown in Teknik next to its models.', value: compName }); if (n !== null) compName = n.trim(); continue; }
+      if (v.review) {
+        const lines = ROLES.map((r) => `${pad(common.roleLabel(r), 8)}${pick[r] && pick[r].kind !== 'none' ? `${pick[r].name} (${pick[r].kind === 'installed' ? 'installed' : pick[r].found ? 'on this computer, no download' : common.fmtGB(pick[r].size)})` : 'none'}`);
+        lines.push(`Voice   ${ex.voice ? (installed.voice ? 'yes (installed)' : 'yes') : 'no'}`, `Images  ${ex.images ? IMAGE_MODELS[img].name + ((img === 'chroma' ? installed.chroma : installed.zimage) ? ' (installed)' : '') : 'no'}`);
+        lines.push(`Folder  ${folder}`);
+        if (compName) lines.push(`Name    ${compName}`);
+        lines.push('', `Download: ${common.fmtGB(total())}${hw.freeDisk != null ? `, free disk ${common.fmtGB(hw.freeDisk)}` : ''}${over() ? '  MORE THAN YOUR FREE DISK' : ''}`);
+        const go = await T.select(term, { title: 'Review', help: lines.join('\n'), filter: false, items: [{ label: 'Install', value: 'install' }, { label: 'Back', value: 'back' }] });
+        if (go !== 'install') continue;
+        if (over() && !(await T.confirm(term, { title: 'Not enough free disk', message: `This needs ${common.fmtGB(total())} and ${common.fmtGB(hw.freeDisk)} is free. Continue anyway?`, default: false }))) continue;
+        return { roles: pick, voice: ex.voice, images: ex.images, imageModel: img, name: compName || undefined, modelsDir: folder !== st.dir ? folder : undefined };
+      }
+    }
+  } finally { if (!givenTerm) term.stop(); }
+}
+
+// The installer's first screen: one model per role plus voice and images, then a review.
+// -> {roles:{main,coder,fast}, voice, images, imageModel, name?} or null (quit)
+async function setup(opts) {
+  const installed = common.installedExtras();
+  const o = { defaults: { main: 'qwen3-vl-30b', fast: 'gpt-oss-20b' }, ...opts };
+  // Installed extras start checked (never silently dropped); an installed Chroma makes it the default image model.
+  o.voice = !!o.voice || installed.voice;
+  o.images = !!o.images || installed.images;
+  if (!o.imageModelExplicit && installed.imageModel) o.imageModel = installed.imageModel;
+  const T = common.requireTui();
+  if (!process.env.TEKNIK_TTY_IN && T.canTui()) return setupTui(o);
+  return setupNumbered(o);
+}
+
+// The setup steps this picker shows (from the shared list in packages/core-ops; the parity test checks it).
+const SETUP_STEPS_SHOWN = ['roles', 'extras', 'folder', 'name', 'review'];
+
+module.exports = { SETUP_STEPS_SHOWN, setup, setupTui, setupNumbered, pickForRole, pickRepo, pickQuant, roleOptions, tuiPickForRole, IMAGE_MODELS };

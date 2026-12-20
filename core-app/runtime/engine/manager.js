@@ -34,13 +34,18 @@ class Engine extends EventEmitter {
     super();
     this.o = opts;
     this.dir = path.join(opts.dataDir, 'engine');
-    this.modelsDir = path.join(opts.dataDir, 'models');
+    // Where new downloads go: the "Models folder" setting, else <data>/models.
+    this.modelsDir = opts.settings().modelsDir || path.join(opts.dataDir, 'models');
     this.state = { status: 'stopped', error: null, since: null, running: [] };
     this.logs = [];
     this.child = null;
     this.downloads = new Map(); // id -> {done,total,bps,abort}
     this.rel = opts.releases || releases;
+    // Models already on this computer (the headless installer's folder, folders added in Settings) are
+    // found and reused instead of downloaded again.
+    const { knownFolders } = require('../../../packages/hf-models/folders');
     this.store = new ModelStore(this.modelsDir, { download: opts.download || hfDownload, hw: opts.hw, token: () => opts.settings().hfToken,
+      folders: () => knownFolders({ extra: opts.settings().modelFolders || [] }),
       resolve: (repo, file) => (this.rel.hfFile ? this.rel.hfFile(repo, file) : Promise.resolve(null)) });
     this.migrate();
   }
@@ -53,8 +58,8 @@ class Engine extends EventEmitter {
       const s = this.o.settings(); const r = this.store.roles(); const ids = new Set(this.store.list().map((e) => e.id));
       if (!r.main && s.defaultModel && ids.has(s.defaultModel)) this.store.assign(s.defaultModel, 'main');
       for (const role of ['coder', 'fast']) if (!this.store.roles()[role] && s.roles && s.roles[role] && ids.has(s.roles[role])) this.store.assign(s.roles[role], role);
-      // A computer with models always has a Main model.
-      if (!this.store.roles().main && this.installed().length) this.store.assign(this.installed()[0], 'main');
+      // A computer with models always has a Main model; on first run the wizard asks instead.
+      if (s.mode && !this.store.roles().main && this.installed().length) this.store.assign(this.installed()[0], 'main');
       for (const [id, t] of Object.entries(s.tuning || {})) if (ids.has(id) && t && Object.keys(t).length) { try { this.store.edit(id, { tuning: t }); } catch { /* ignore old values */ } }
     } catch (e) { this.log(`model registry: ${e.message}`); }
   }
@@ -104,7 +109,7 @@ class Engine extends EventEmitter {
   installed() { return this.store.list().filter((e) => e.present).map((e) => e.id); }
   storeList() { return this.store.list(); }
 
-  async downloadEntry(id, name) {
+  async downloadEntry(id, name, { autoMain = true } = {}) {
     if (this.downloads.has(id)) return;
     const ac = new AbortController();
     const e = this.store.get(id);
@@ -113,7 +118,7 @@ class Engine extends EventEmitter {
     try {
       await this.store.download(id, { signal: ac.signal, onProgress: (p) => { st.done = p.done; st.bps = p.bps; this.emit('progress', { id, done: p.done, total: p.total, bps: p.bps, verifying: p.verifying }); } });
       this.log(`downloaded ${name}`);
-      if (!this.store.roles().main) this.store.assign(id, 'main');
+      if (autoMain && !this.store.roles().main) this.store.assign(id, 'main');
       this.emit('progress', { id, done: e.size, total: e.size, finished: true });
       this.emit('models');
     } catch (err) {
@@ -124,20 +129,22 @@ class Engine extends EventEmitter {
   }
 
   // A recommended (curated) model.
-  async downloadModel(id) {
+  async downloadModel(id, opts = {}) {
     const m = catalog.byId(id);
-    if (!m) { if (this.entry(id)) return this.downloadEntry(id, this.entry(id).name); throw new Error(`unknown model ${id}`); }
+    if (!m) { if (this.entry(id)) return this.downloadEntry(id, this.entry(id).name, opts); throw new Error(`unknown model ${id}`); }
     if (!this.entry(id)) this.store.add(curatedChoice(m), { id, name: m.name });
-    return this.downloadEntry(id, m.name);
+    return this.downloadEntry(id, m.name, opts);
   }
 
   // Any GGUF repo on Hugging Face: {repo, quant|file, role?, vision?}. Returns the new model id; downloads in the background.
-  async addFromHf({ repo, quant, file, role, vision }) {
+  async addFromHf({ repo, quant, file, role, vision, wait = false }) {
     const d = await hf.describeRepo(String(repo), this.o.hw, { token: this.o.settings().hfToken });
     const row = file ? d.quants.find((q) => q.files.some((f) => f.path === file)) : quant ? d.quants.find((q) => q.quant.toUpperCase() === String(quant).toUpperCase()) : d.quants.find((q) => q.recommended);
     if (!row) throw Object.assign(new Error('that quantization is not in the repo'), { status: 400 });
     const e = this.store.add(hf.choiceFrom(String(repo), row, vision === false ? null : d.mmproj, role || null, d.info));
-    this.downloadEntry(e.id, e.name).then(() => { if (role) return this.setRole(e.id, role); }).catch(() => {});
+    const job = this.downloadEntry(e.id, e.name, { autoMain: !role }).then(() => { if (role) return this.setRole(e.id, role); });
+    if (wait) { await job; return e.id; }
+    job.catch(() => {});
     return e.id;
   }
 
@@ -164,6 +171,117 @@ class Engine extends EventEmitter {
     return { main, coder: inst.includes(r.coder) ? r.coder : main, fast: inst.includes(r.fast) ? r.fast : main };
   }
 
+  // ---------- models folder + models already on this computer ----------
+  folders() {
+    return this.store.folders().map((dir) => {
+      let free = null; try { const st = fs.statfsSync(dir); free = st.bavail * st.bsize; } catch { /* unknown */ }
+      const models = this.store.list().filter((e) => e.present && (dir === path.resolve(this.modelsDir) ? !e.locations : Object.values(e.locations || {}).some((p) => p.startsWith(dir + path.sep)))).length;
+      return { path: dir, primary: dir === path.resolve(this.modelsDir), added: (this.o.settings().modelFolders || []).map((d) => path.resolve(d)).includes(dir), models, free };
+    });
+  }
+  addFolder(dir) {
+    const d = path.resolve(String(dir || ''));
+    if (!fs.existsSync(d) || !fs.statSync(d).isDirectory()) throw Object.assign(new Error('that folder does not exist'), { status: 400 });
+    const list = new Set((this.o.settings().modelFolders || []).map((x) => path.resolve(x))); list.add(d);
+    this.o.saveSettings({ modelFolders: [...list] });
+    const adopted = this.store.rescan(); this.emit('models'); return { adopted, folders: this.folders() };
+  }
+  removeFolder(dir) {
+    const d = path.resolve(String(dir || ''));
+    if (d === path.resolve(this.modelsDir)) throw Object.assign(new Error('that is where new models go; pick another models folder first'), { status: 400 });
+    // Models used from that folder are forgotten (files stay where they are).
+    const m = this.store.load(); const held = Object.keys(m.roles).filter((r) => m.roles[r] && m.models[m.roles[r]] && Object.values(m.models[m.roles[r]].locations || {}).some((p) => p.startsWith(d + path.sep)));
+    for (const [id, e] of Object.entries(m.models)) if (Object.values(e.locations || {}).some((p) => p.startsWith(d + path.sep))) delete m.models[id];
+    for (const r of held) m.roles[r] = null;
+    this.store.save(m);
+    this.o.saveSettings({ modelFolders: (this.o.settings().modelFolders || []).filter((x) => path.resolve(x) !== d) });
+    this.emit('models'); return { folders: this.folders(), unassigned: held };
+  }
+  // New downloads go to `dir`. Nothing is copied: models already downloaded stay where they are and keep
+  // working (their old folder stays a known folder).
+  setModelsDir(dir) {
+    const d = path.resolve(String(dir || ''));
+    fs.mkdirSync(d, { recursive: true });
+    const old = path.resolve(this.modelsDir);
+    if (d === old) return { folders: this.folders() };
+    const m = this.store.load();
+    for (const e of Object.values(m.models)) {
+      if (e.locations && Object.keys(e.locations).length >= e.files.length + (e.mmproj ? 1 : 0)) continue;
+      const loc = { ...(e.locations || {}) };
+      for (const f of [...e.files, ...(e.mmproj ? [e.mmproj] : [])]) if (!loc[f.path]) { try { loc[f.path] = this.store.filePath(e, f.path); } catch { /* skip */ } }
+      e.locations = loc;
+    }
+    const folders = new Set((this.o.settings().modelFolders || []).map((x) => path.resolve(x))); folders.add(old); folders.delete(d);
+    this.o.saveSettings({ modelsDir: d, modelFolders: [...folders] });
+    this.modelsDir = d; this.store.dir = d; this.store.file = path.join(d, 'teknik-models.json'); this.store._scan = null;
+    const existing = (() => { try { return JSON.parse(fs.readFileSync(this.store.file, 'utf8')); } catch { return null; } })();
+    if (existing && existing.models) { for (const [id, e] of Object.entries(m.models)) if (!existing.models[id]) existing.models[id] = e; existing.roles = { ...m.roles, ...Object.fromEntries(Object.entries(existing.roles || {}).filter(([, v]) => v)) }; this.store.save(existing); }
+    else this.store.save(m);
+    this.store.rescan(); this.emit('models');
+    return { folders: this.folders() };
+  }
+  rescan() { const adopted = this.store.rescan(); if (adopted.length) this.emit('models'); return { adopted }; }
+  // A model the store could use without downloading (same files already in a known folder).
+  foundOnDisk(entryOrChoice) { const r = this.store.findExisting(entryOrChoice); return r.all ? r.found.map((f) => f.abs) : null; }
+
+  // ---------- extras: voice (whisper.cpp + Kokoro) and images (stable-diffusion.cpp) ----------
+  extraBins() {
+    const find = (sub, name) => findFile(path.join(this.dir, sub), exe(name));
+    const tts = path.join(this.dir, 'tts', 'teknik-tts.js');
+    return { whisper: find('whisper', 'whisper-server'), sd: find('sd', 'sd-server'), tts: fs.existsSync(tts) && fs.existsSync(path.join(this.dir, 'tts', 'node_modules', 'kokoro-js')) ? tts : null };
+  }
+  extrasState() {
+    const ex = require('../../../packages/hf-models/extras');
+    const b = this.extraBins(); const s = this.o.settings().extras || {};
+    const inst = ex.installed(this.store.folders(), { whisper: b.whisper, tts: b.tts });
+    return { voice: !!s.voice, images: !!s.images, imageModel: s.imageModel || inst.imageModel || 'zimage', installed: inst, bins: { whisper: !!b.whisper, sd: !!b.sd, tts: !!b.tts },
+      sizes: { voice: ex.VOICE.size, zimage: ex.IMAGE_MODELS.zimage.size, chroma: ex.IMAGE_MODELS.chroma.size },
+      missing: ex.missingBytes({ voice: true, images: false }, this.store.folders()), downloading: [...this.downloads.keys()].filter((k) => k.startsWith('extra:')) };
+  }
+  // choice: {voice, images, imageModel}. Downloads what is missing (files already on disk are used where they are).
+  async installExtras(choice) {
+    const ex = require('../../../packages/hf-models/extras');
+    const want = { voice: !!choice.voice, images: !!choice.images, imageModel: choice.imageModel === 'chroma' ? 'chroma' : 'zimage' };
+    this.o.saveSettings({ extras: want });
+    const hw = this.o.hw; const tmp = path.join(this.dir, 'downloads');
+    const getBin = async (what, sub, repo, re) => {
+      const a = await this.rel.ghAsset(repo, re);
+      const file = path.join(tmp, a.name);
+      await download(a.url, file, { sha256: a.sha256, size: a.size, onProgress: (p) => this.emit('progress', { id: `extra:${what}`, ...p }) });
+      const out = path.join(this.dir, sub); fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
+      const tarBin = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : (/\.zip$/.test(a.name) && process.platform === 'linux' ? 'bsdtar' : 'tar');
+      try { execFileSync(tarBin, ['-xf', file, '-C', out], { windowsHide: true }); } catch (e) { if (/\.zip$/.test(a.name) && process.platform !== 'win32') execFileSync('unzip', ['-q', '-o', file, '-d', out]); else throw e; }
+      fs.rmSync(file, { force: true });
+      if (process.platform !== 'win32') for (const n of ['whisper-server', 'sd-server']) { const b = findFile(out, n); if (b) fs.chmodSync(b, 0o755); }
+      this.log(`installed ${what} ${a.tag || ''}`.trim());
+    };
+    const b = this.extraBins();
+    if (want.voice && !b.whisper) await getBin('voice server', 'whisper', 'ggml-org/whisper.cpp', ex.whisperAssetRe(hw.platform, hw.arch));
+    if (want.images && !b.sd) await getBin('image server', 'sd', 'leejet/stable-diffusion.cpp', ex.sdAssetRe(hw.platform, hw.arch, hw.backend === 'cuda' ? 'cuda' : 'vulkan'));
+    if (want.voice && !b.tts) await this.installTts().catch((e) => this.log(`spoken replies (Kokoro) not installed: ${e.message}`));
+    for (const f of ex.plan(want, this.store.folders()).filter((x) => !x.have)) {
+      const id = `extra:${path.basename(f.dest)}`; const dest = path.join(this.modelsDir, f.dest);
+      const meta = await this.rel.hfFile(f.repo, f.path).catch(() => null);
+      const st = { done: 0, total: f.size, bps: 0, abort: () => {} }; this.downloads.set(id, st);
+      try { await download(meta ? meta.url : `https://huggingface.co/${f.repo}/resolve/main/${f.path}?download=true`, dest, { sha256: meta && meta.sha256, size: meta ? meta.size : undefined, token: this.o.settings().hfToken, onProgress: (p) => { st.done = p.done; this.emit('progress', { id, ...p }); } }); }
+      finally { this.downloads.delete(id); }
+      this.log(`downloaded ${f.dest}`);
+    }
+    this.emit('models');
+    if (this.state.status === 'running') await this.restart();
+    return this.extrasState();
+  }
+  // Kokoro needs npm (it comes with Node); without it voice is speech to text only, and the app says so.
+  async installTts() {
+    const npm = [path.join(path.dirname(process.execPath), process.platform === 'win32' ? 'npm.cmd' : 'npm')].find((x) => fs.existsSync(x));
+    const src = [path.join(__dirname, '..', '..', '..', 'home-pc'), path.join(__dirname, '..', '..', 'home-pc')].find((d) => fs.existsSync(path.join(d, 'teknik-tts.js')));
+    if (!npm || !src) throw new Error('npm or teknik-tts.js is missing in this build');
+    const out = path.join(this.dir, 'tts'); fs.mkdirSync(out, { recursive: true });
+    fs.copyFileSync(path.join(src, 'teknik-tts.js'), path.join(out, 'teknik-tts.js'));
+    fs.copyFileSync(path.join(src, 'tts-package.json'), path.join(out, 'package.json'));
+    execFileSync(npm, ['install', '--omit=dev', '--silent', '--no-audit', '--no-fund'], { cwd: out, windowsHide: true, timeout: 600000 });
+  }
+
   // ---------- llama-swap config ----------
   // One entry per installed model (named by id; the endpoint maps main/coder/quick to ids), tuning from the registry.
   swapConfig() {
@@ -173,6 +291,13 @@ class Engine extends EventEmitter {
       const e = this.store.get(id);
       const args = hf.serverArgs({ tuning: e.tuning, info: e.info }, this.store.paths(e)).concat(e.tuning.extraArgs || []);
       lines.push(`  ${q(id)}:`, `    cmd: ${q([q(server), '--host 127.0.0.1 --port ${PORT}', ...args.map((a) => (/^[\w.:/=+,|-]+$/.test(a) ? a : q(a)))].join(' '))}`);
+    }
+    const ex = require('../../../packages/hf-models/extras');
+    const want = this.o.settings().extras || {};
+    if (want.voice || want.images) {
+      const inst = ex.installed(this.store.folders());
+      const e = ex.swapEntries(want, { ...this.extraBins(), node: process.execPath, models: this.modelsDir, threads: Math.max(1, Math.floor(require('os').cpus().length / 2)) }, inst.files);
+      if (e.yaml) lines.push(e.yaml);
     }
     const def = this.roles().main;
     if (def) lines.push('hooks:', '  on_startup:', '    preload:', `      - ${q(def)}`);

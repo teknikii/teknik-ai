@@ -252,6 +252,11 @@ export async function request(method, path, body) {
       }
     }
     if ((m = p.match(/^\/api\/memories\/(\d+)$/)) && method === 'DELETE') { await store.deleteMemory(Number(m[1])); return { deleted: true }; }
+    if ((m = p.match(/^\/api\/memories\/(\d+)$/)) && method === 'PATCH') {
+      const text = String((body && body.text) || '').trim().slice(0, 1000);
+      if (!text) throw new ApiError('text required', 400, 'invalid_request');
+      await store.deleteMemory(Number(m[1])); return store.addMemory(text);
+    }
     if (p === '/api/projects') {
       if (method === 'GET') return { data: await projectSummaries() };
       if (method === 'POST') {

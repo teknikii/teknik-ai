@@ -6,8 +6,13 @@ const crypto = require('crypto');
 const common = require('./common');
 
 const ops = new Map(); // name -> {handler(args, ctx), destructive, describe}
+// Dashboard metadata ({id, title, section, local}) comes from the shared action list (packages/core-ops), so
+// the TUI and the desktop app show the same actions.
 function registerOp(name, handler, meta = {}) { ops.set(name, { handler, destructive: !!meta.destructive, describe: meta.describe || '' }); }
-function listOps() { return [...ops.entries()].map(([name, o]) => ({ name, destructive: o.destructive, describe: o.describe })); }
+function listOps() {
+  let byRemote = () => null; try { byRemote = common.requireCoreOps().byRemote; } catch { /* old install */ }
+  return [...ops.entries()].map(([name, o]) => { const a = byRemote(name); return { name, destructive: o.destructive, describe: o.describe, ...(a ? { action: a.id, title: a.title, section: a.section, local: a.local } : {}) }; });
+}
 
 // Long operations (downloads) run as jobs; callers poll jobs.get.
 const jobs = new Map(); // id -> {id, op, status:'running'|'done'|'error', progress:{done,total,bps}, result, error, startedAt}
@@ -120,6 +125,8 @@ async function resolveChoice(a) {
 
 module.exports = { registerOp, run, listOps, startJob, jobs, resolveChoice, defaultCtx, ops };
 
-// Lifecycle ops (status, updates, doctor, logs, bench, bug report) register themselves here.
+// Lifecycle ops (status, updates, doctor, logs, bench, bug report) register themselves here, then the
+// dashboard ops (memory, context, history, connection, settings, folders, extras).
 require('./lifecycle');
+require('./dashboard-ops');
 

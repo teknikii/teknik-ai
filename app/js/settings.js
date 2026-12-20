@@ -83,11 +83,16 @@ export class Settings {
     }
     if (s.default_model && ![...sel.options].some((o) => o.value === s.default_model)) sel.append(el('option', { value: s.default_model, text: s.default_model }));
     sel.value = s.default_model || 'main';
+    // Chat history policy (Core only): newest messages word for word, older ones summarized or left out.
+    const h = s.history || { recent: 0, summarize: false };
+    const recent = el('input', { class: 'input', type: 'number', min: '0', id: 'set-history-recent', value: String(h.recent || 0) });
+    let summarizeOn = !!h.summarize;
+    const summarize = toggle(summarizeOn, (v) => { summarizeOn = v; }, 'Summarize older messages');
     const note = el('span', { class: 'saved-note', hidden: true, text: 'Saved' });
     const saveBtn = el('button', { type: 'button', class: 'btn btn-primary', text: 'Save' });
     saveBtn.addEventListener('click', async () => {
       saveBtn.disabled = true;
-      try { await this.save({ instructions: ta.value, default_model: sel.value }); note.hidden = false; setTimeout(() => { note.hidden = true; }, 2000); }
+      try { await this.save({ instructions: ta.value, default_model: sel.value, ...(this.local ? {} : { history: { recent: Number(recent.value) || 0, summarize: summarizeOn } }) }); note.hidden = false; setTimeout(() => { note.hidden = true; }, 2000); }
       catch (e) { this.toast(e.message, 'error'); } finally { saveBtn.disabled = false; }
     });
     return el('div', { class: 'panel' },
@@ -96,6 +101,9 @@ export class Settings {
       el('label', { class: 'field' }, el('span', { text: 'Custom instructions' }), ta,
         el('span', { class: 'hint', text: 'Teknik reads these before every reply, along with everything in Memory.' })),
       el('label', { class: 'field' }, el('span', { text: 'Default model' }), sel),
+      this.local ? null : el('label', { class: 'field' }, el('span', { text: 'Chat history: newest messages sent word for word (0 = all)' }), recent,
+        el('span', { class: 'hint', text: 'Long chats stay fast and fit the model. Tool approvals are always sent word for word.' })),
+      this.local ? null : el('div', { class: 'field' }, el('div', { class: 'row' }, summarize, el('span', { text: 'Summarize older messages with the Quick model instead of leaving them out' }))),
       el('div', { class: 'panel-actions' }, saveBtn, note));
   }
 
@@ -136,7 +144,13 @@ export class Settings {
         del.addEventListener('click', async () => {
           try { await api.del(`/api/memories/${m.id}`); await load(); } catch (e) { this.toast(e.message, 'error'); }
         });
-        list.append(el('div', { class: 'row' }, el('div', { class: 'row-main' }, el('div', { class: 'text', text: m.text }), el('small', { text: fmtDate(m.created_at) })), el('div', { class: 'row-actions' }, del)));
+        const edit = el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Edit memory', title: 'Edit', html: ICONS.edit || ICONS.pencil || 'Edit' });
+        edit.addEventListener('click', async () => {
+          const t = prompt('Change this memory', m.text);
+          if (!t || !t.trim() || t === m.text) return;
+          try { await api.patch(`/api/memories/${m.id}`, { text: t.trim() }); await load(); } catch (e) { this.toast(e.message, 'error'); }
+        });
+        list.append(el('div', { class: 'row' }, el('div', { class: 'row-main' }, el('div', { class: 'text', text: m.text }), el('small', { text: fmtDate(m.created_at) })), el('div', { class: 'row-actions' }, edit, del)));
       }
     };
     const input = el('input', { class: 'input', placeholder: 'Something Teknik should always know', 'aria-label': 'New memory' });

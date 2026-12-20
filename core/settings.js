@@ -1,6 +1,10 @@
 'use strict';
 const db = require('./db');
-const DEFAULTS = { instructions: '', auto_approve: [], default_model: 'main', aliases: {} };
+// history: how a chat's earlier messages go to the model. recent = how many of the newest messages are sent
+// word for word (0 = all of them); summarize = older ones are replaced by a rolling summary made by the Quick
+// model (off: they are left out). Tool approvals are always sent word for word.
+const HISTORY_DEFAULTS = { recent: 0, summarize: false };
+const DEFAULTS = { instructions: '', auto_approve: [], default_model: 'main', aliases: {}, history: HISTORY_DEFAULTS };
 // Old role ids saved before the 2026-12 rename read as the new ones.
 const OLD_ROLE = { teknik: 'main', 'teknik-code': 'coder', 'teknik-fast': 'quick' };
 const APPROVABLE = ['pc_shell', 'pc_write_file'];
@@ -8,6 +12,7 @@ const APPROVABLE = ['pc_shell', 'pc_write_file'];
 async function get(userId) {
   const r = await db.query('SELECT settings FROM users WHERE id = $1', [userId]);
   const out = { ...DEFAULTS, ...(r.rows[0] ? r.rows[0].settings : {}) };
+  out.history = { ...HISTORY_DEFAULTS, ...(out.history || {}) };
   if (OLD_ROLE[out.default_model]) out.default_model = OLD_ROLE[out.default_model];
   if (out.aliases) {
     // Mappings saved under old role names show under the new role id.
@@ -24,6 +29,16 @@ async function patch(userId, body) {
   if (typeof body.instructions === 'string') next.instructions = body.instructions.slice(0, 8000);
   if (Array.isArray(body.auto_approve)) next.auto_approve = body.auto_approve.filter((t) => APPROVABLE.includes(t));
   if (typeof body.default_model === 'string' && body.default_model) next.default_model = (OLD_ROLE[body.default_model] || body.default_model).slice(0, 100);
+  if (body.history && typeof body.history === 'object') {
+    const h = { ...cur.history };
+    if (body.history.recent !== undefined) {
+      const n = Number(body.history.recent);
+      if (!Number.isInteger(n) || n < 0 || n > 10000 || (n > 0 && n < 4)) throw Object.assign(new Error('history.recent is 0 (all) or 4 to 10000 messages'), { status: 400, type: 'invalid_request' });
+      h.recent = n;
+    }
+    if (body.history.summarize !== undefined) h.summarize = !!body.history.summarize;
+    next.history = h;
+  }
   if (body.aliases && typeof body.aliases === 'object') {
     // {main: {provider_id, model} | null}: which provider:model a role uses when no Engine serves it.
     const config = require('./config');
@@ -46,4 +61,4 @@ async function patch(userId, body) {
   return next;
 }
 
-module.exports = { get, patch, DEFAULTS };
+module.exports = { get, patch, DEFAULTS, HISTORY_DEFAULTS };

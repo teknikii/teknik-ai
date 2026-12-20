@@ -331,9 +331,32 @@ function serverArgs(choice, paths) {
   a.push('-ngl', String(t.ngl ?? 99));
   if (t.nCpuMoe > 0) a.push('--n-cpu-moe', String(t.nCpuMoe));
   a.push('-c', String(t.ctx || 8192));
-  if (t.kvQ8 && !(choice.info && /gpt-oss/i.test(choice.info.arch || ''))) a.push('-ctk', 'q8_0', '-ctv', 'q8_0');
+  // KV cache: an explicit choice (Context page) wins; else the automatic q8_0 (not for gpt-oss, where it is slower).
+  if (t.kvCache && t.kvCache !== 'f16') a.push('-ctk', t.kvCache, '-ctv', t.kvCache);
+  else if (!t.kvCache && t.kvQ8 && !(choice.info && /gpt-oss/i.test(choice.info.arch || ''))) a.push('-ctk', 'q8_0', '-ctv', 'q8_0');
+  if (t.flashAttn === 'on' || t.flashAttn === 'off') a.push('-fa', t.flashAttn);
   a.push('--jinja');
   return a;
+}
+
+// Bytes per KV cache element for each llama.cpp cache type.
+const KV_TYPES = { f16: 2, q8_0: 1.0625, q4_0: 0.5625 };
+// GPU memory for a model at a context and KV cache type, with the same numbers as planFor.
+// desc: as for planFor. -> {weights, mmproj, kv, overhead, total, vram, fits:'gpu'|'partial'|'over', label}
+function contextEstimate(desc, hw, { ctx = 8192, kvCache = 'q8_0', nCpuMoe = 0, ngl = 99 } = {}) {
+  const { vram } = normHw(hw);
+  const perElem = kvPerToken(desc, false) / 2; // elements per token
+  const kv = perElem * (KV_TYPES[kvCache] || KV_TYPES.q8_0) * ctx;
+  const layers = desc.layers || (desc.info && desc.info.blockCount) || 32;
+  // Layers kept on the CPU (n-cpu-moe for MoE experts, or ngl below the layer count) take their weights off the GPU.
+  const offFrac = Math.min(1, Math.max(0, (nCpuMoe || 0) / layers) * (desc.moe ? 0.9 : 1) + Math.max(0, layers - Math.min(ngl ?? 99, layers)) / layers);
+  const weights = (desc.weights || 0) * (1 - offFrac);
+  const total = weights + (desc.mmproj || 0) + kv + OVERHEAD;
+  const budget = vram * 0.92;
+  const fits = !vram ? 'over' : total <= budget ? 'gpu' : (offFrac > 0 || desc.moe) && kv + OVERHEAD < budget ? 'partial' : 'over';
+  const g = (b) => `${(b / GB).toFixed(1)} GB`;
+  const label = !vram ? 'No GPU: runs on the CPU' : fits === 'gpu' ? `Fits: ${g(total)} of ${g(vram)} GPU memory` : fits === 'partial' ? `${g(total)} needed, ${g(vram)} GPU memory: more layers must stay in RAM` : `Too big: ${g(total)} needed, ${g(vram)} GPU memory`;
+  return { weights, mmproj: desc.mmproj || 0, kv, overhead: OVERHEAD, total, vram, fits, label };
 }
 
 function clearCache() { cache.clear(); }
@@ -341,5 +364,5 @@ function clearCache() { cache.clear(); }
 module.exports = {
   HF, GB, search, searchUncensored, UNCENSORED_QUERIES, listFiles, groupQuants, quantOf, QUALITY,
   parseHeader, infoFromKv, readHeader, planFor, bestCtx, planQuants, describeRepo, choiceFrom, serverArgs,
-  labels, suggestedRole, kvPerToken, hfGet, clearCache, curated,
+  labels, suggestedRole, kvPerToken, hfGet, clearCache, curated, contextEstimate, KV_TYPES,
 };

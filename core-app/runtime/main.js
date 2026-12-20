@@ -122,6 +122,42 @@ class App extends EventEmitter {
     return this.snapshot();
   }
 
+  // ---------- first-run model choices (same steps and options as the installer picker) ----------
+  // Nothing downloads here: this only describes the choices.
+  setupPlan() {
+    const setup = require('../../packages/hf-models/setup');
+    const st = this.engine.store; st.rescan();
+    const hw = { ...this.hw, vramBytes: (this.hw.gpu && this.hw.gpu.vramTotal) || 0, ramBytes: this.hw.ramTotal, gpu: this.hw.gpu && this.hw.gpu.name, freeDisk: st.freeBytes() };
+    const roles = Object.fromEntries(setup.ROLES.map((r) => [r, setup.roleOptions(r, hw, st).map((o) => ({ ...o, choice: undefined }))]));
+    const picks = setup.initialPicks({ hw, st, defaults: { main: 'qwen3-vl-30b', fast: 'gpt-oss-20b' } });
+    const ops = require('../../packages/core-ops');
+    return { steps: ops.SETUP_STEPS, sources: ops.ROLE_SOURCES, roles, picks, extras: this.engine.extrasState(), folders: this.engine.folders(), modelsDir: this.engine.modelsDir,
+      name: this.settings.get().attach.name || os.hostname(), freeDisk: st.freeBytes() };
+  }
+  // b: {roles:{main:{kind:'installed'|'curated'|'hf'|'none', id?, repo?, quant?}}, voice, images, imageModel, modelsDir, name}
+  // Called by the wizard's review step ("Download and set up"); starts the downloads in the background.
+  async setupApply(b = {}) {
+    const e = this.engine;
+    if (b.modelsDir && require('path').resolve(b.modelsDir) !== require('path').resolve(e.modelsDir)) e.setModelsDir(b.modelsDir);
+    if (b.name) this.settings.patch({ attach: { ...this.settings.get().attach, name: String(b.name).slice(0, 60) } });
+    const jobs = [];
+    for (const [role, p] of Object.entries(b.roles || {})) {
+      if (!['main', 'coder', 'fast'].includes(role) || !p) continue;
+      if (p.kind === 'none') { try { e.store.assign(null, role); } catch { /* fine */ } continue; }
+      if (p.kind === 'installed') { e.store.assign(p.id, role); continue; }
+      if (p.kind === 'curated') jobs.push(e.downloadModel(p.id, { autoMain: false }).then(() => e.store.assign(p.id, role)));
+      else if (p.kind === 'hf') jobs.push(e.addFromHf({ repo: p.repo, quant: p.quant, file: p.file, role, wait: true }));
+    }
+    if (b.voice || b.images || (this.settings.get().extras && (this.settings.get().extras.voice || this.settings.get().extras.images))) jobs.push(e.installExtras({ voice: !!b.voice, images: !!b.images, imageModel: b.imageModel }));
+    this.setupState = { running: true, errors: [] };
+    Promise.allSettled(jobs).then((rs) => {
+      for (const r of rs) if (r.status === 'rejected') { e.log(`setup: ${r.reason && r.reason.message}`); this.setupState.errors.push(String(r.reason && r.reason.message)); }
+      this.setupState.running = false; e.emit('models'); this.emit('changed');
+    });
+    this.emit('changed');
+    return { started: jobs.length };
+  }
+
   async setupAttach({ core, code, name }) {
     let url;
     try { url = new URL(/^https?:\/\//.test(core || '') ? core : `https://${core}`); } catch { throw Object.assign(new Error('that server address is not valid'), { status: 400 }); }
@@ -182,6 +218,7 @@ class App extends EventEmitter {
     const ep = this.endpoint;
     const lanIp = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
     return {
+      setup: this.setupState || null,
       version: require(path.join(__dirname, '..', 'package.json')).version,
       mode: s.mode, hardware: this.hw, live, engine: { ...this.engine.state, installed: this.engine.engineInstalled() },
       models: { installed: this.engine.installed(), default: roles.main, roles, recommended: catalog.recommend(this.hw) },
@@ -210,6 +247,67 @@ class App extends EventEmitter {
     let text = 'Teknik Core';
     try { text = this.statusText(); } catch (e) { this.log(`status: ${e.message}`); }
     emit({ event: 'status', text, state: this.engine.state.status });
+  }
+
+  // ---------- shared dashboard ops (same actions as `teknik-core`, see packages/core-ops) ----------
+  // The Core this app talks to for memory and chat settings: the local one (with a key minted here), or the
+  // one it joined (with the API key the owner saves in Settings).
+  async coreApi() {
+    const { coreClient } = require('../../packages/core-ops/client');
+    const s = this.settings.get();
+    if (s.mode === 'local' && this.core) {
+      let key = s.localApiKey;
+      const ok = key && (await this.core.db.query('SELECT 1 FROM api_keys WHERE hash = $1 AND revoked_at IS NULL', [this.core.auth.sha256(key)]).catch(() => ({ rowCount: 0 }))).rowCount;
+      if (!ok) { key = await this.core.auth.createApiKey('owner', 'Teknik Core app (this computer)'); this.settings.patch({ localApiKey: key }); }
+      return coreClient({ url: this.coreUrl, key });
+    }
+    if (s.mode === 'attach') return coreClient({ url: s.attach.core, key: s.attach.apiKey });
+    return coreClient({ url: null, key: null });
+  }
+  contextList() {
+    const st = this.engine.store; const hw = { ...this.hw, vramBytes: (this.hw.gpu && this.hw.gpu.vramTotal) || 0, ramBytes: this.hw.ramTotal };
+    return { models: st.list().filter((e) => e.present).map((e) => ({ ...st.contextOf(e, hw), roles: e.roles })), vram: hw.vramBytes, kvTypes: ['f16', 'q8_0', 'q4_0'], flashAttn: ['auto', 'on', 'off'] };
+  }
+  // Change ctx / KV cache / flash attention; if the model server does not come back, the old values return.
+  async contextSet(b) {
+    const st = this.engine.store; const before = { ...st.get(String(b.id)).tuning };
+    const tuning = {}; if (b.ctx !== undefined) tuning.ctx = Number(b.ctx); if (b.kvCache !== undefined) tuning.kvCache = b.kvCache; if (b.flashAttn !== undefined) tuning.flashAttn = b.flashAttn;
+    try { await this.engine.editModel(String(b.id), { tuning }); }
+    catch (e) {
+      st.edit(String(b.id), { tuning: { ctx: before.ctx, kvCache: before.kvCache || null, flashAttn: before.flashAttn || 'auto' } });
+      if (this.engine.state.status !== 'running' && this.engine.installed().length) await this.engine.start().catch(() => {});
+      throw Object.assign(new Error(`the model server did not start with that, so the old values are back: ${e.message}`), { status: 409 });
+    }
+    return this.contextList();
+  }
+  health() {
+    const e = this.engine; const s = this.settings.get(); const free = e.store.freeBytes();
+    const roles = e.store.roles();
+    const checks = [
+      { id: 'gpu', title: 'Graphics card', ok: !!this.hw.gpu, detail: this.hw.gpu ? `${this.hw.gpu.name}, ${(this.hw.gpu.vramTotal / 1e9).toFixed(1)} GB` : 'No GPU found: models run on the CPU, slowly' },
+      { id: 'runtime', title: 'Model runtime', ok: e.engineInstalled(), detail: e.engineInstalled() ? 'llama.cpp and llama-swap installed' : 'Downloads on first start' },
+      { id: 'models', title: 'Models', ok: e.installed().length > 0, detail: `${e.installed().length} installed` },
+      { id: 'main', title: 'Main model', ok: !!roles.main && e.isInstalled(roles.main), detail: roles.main || 'No Main model: pick one under Models' },
+      { id: 'server', title: 'Model server', ok: e.state.status === 'running', detail: e.state.status + (e.state.error ? `: ${e.state.error}` : '') },
+      { id: 'disk', title: 'Free disk', ok: free === null || free > 5e9, detail: free === null ? 'unknown' : `${(free / 1e9).toFixed(1)} GB free in ${e.modelsDir}` },
+      { id: 'core', title: s.mode === 'attach' ? 'Link to your Core' : 'Teknik Core', ok: s.mode === 'attach' ? !!(this.node && this.node.connected) : !!this.core, detail: s.mode === 'attach' ? s.attach.core : this.coreUrl || 'not running' },
+    ];
+    return { ok: checks.every((c) => c.ok), checks };
+  }
+  connection() {
+    const s = this.settings.get();
+    return { mode: s.mode, core: s.mode === 'attach' ? s.attach.core : this.coreUrl || null, name: s.attach.name, connected: s.mode === 'attach' ? !!(this.node && this.node.connected) : !!this.core, apiKey: s.mode === 'local' ? true : !!s.attach.apiKey };
+  }
+  coreSettings() {
+    const s = this.settings.get(); const mask = (v) => (v ? `${String(v).slice(0, 6)}...${String(v).slice(-4)}` : null);
+    return { name: s.attach.name, core: this.connection().core, modelsDir: this.engine.modelsDir, modelFolders: s.modelFolders || [], hfToken: mask(s.hfToken), coreApiKey: mask(s.attach.apiKey) };
+  }
+  setCoreSettings(b) {
+    const s = this.settings.get();
+    if (typeof b.name === 'string' && b.name.trim()) this.settings.patch({ attach: { ...this.settings.get().attach, name: b.name.trim().slice(0, 60) } });
+    if (b.hfToken !== undefined) this.settings.patch({ hfToken: b.hfToken ? String(b.hfToken).trim() : null });
+    if (b.coreApiKey !== undefined) this.settings.patch({ attach: { ...this.settings.get().attach, apiKey: b.coreApiKey ? String(b.coreApiKey).trim() : null } });
+    void s; return this.coreSettings();
   }
 
   async shutdown() {

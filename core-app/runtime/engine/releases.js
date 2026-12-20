@@ -61,4 +61,12 @@ async function hfFile(repo, file) {
   return { url: `${HF}/${repo}/resolve/main/${encodeURIComponent(file)}?download=true`, size: f.size, sha256: f.lfs && f.lfs.oid ? f.lfs.oid : null };
 }
 
-module.exports = { llamaCpp, llamaSwap, hfFile, llamaAssetName };
+// Latest release asset of `repo` whose name matches `re` (voice and image servers).
+async function ghAsset(repo, re) {
+  if (!re) throw new Error(`${repo} has no build for this computer`);
+  const rels = await json(`${GH}/repos/${repo}/releases?per_page=10`);
+  for (const rel of rels) { const a = rel.assets.find((x) => re.test(x.name)); if (a) return { tag: rel.tag_name, url: a.browser_download_url, name: a.name, sha256: digestOf(a), size: a.size }; }
+  throw new Error(`no ${repo} build found for this computer`);
+}
+
+module.exports = { llamaCpp, llamaSwap, hfFile, llamaAssetName, ghAsset };

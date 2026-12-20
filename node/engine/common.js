@@ -14,6 +14,22 @@ function requireHf(name = 'index') {
   throw new Error('hf-models is missing; reinstall Teknik Core');
 }
 
+// The terminal UI library: shipped as engine/tui.js in an install (so older updaters accept it), packages/tui in the repo.
+function requireTui() {
+  const tries = [path.join(__dirname, 'tui.js'), path.join(__dirname, '..', '..', 'packages', 'tui', 'index.js')];
+  for (const t of tries) if (fs.existsSync(t)) return require(t);
+  throw new Error('the terminal UI is missing; reinstall Teknik Core');
+}
+
+// The shared list of setup steps and dashboard actions (engine/core-ops.js in an install); 'client' is the
+// Teknik Core API client (engine/core-client.js).
+function requireCoreOps(name = 'index') {
+  const tries = name === 'client' ? [path.join(__dirname, 'core-client.js'), path.join(__dirname, '..', '..', 'packages', 'core-ops', 'client.js')]
+    : [path.join(__dirname, 'core-ops.js'), path.join(__dirname, '..', '..', 'packages', 'core-ops', 'index.js')];
+  for (const t of tries) if (fs.existsSync(t)) return require(t);
+  throw new Error('core-ops is missing; reinstall Teknik Core');
+}
+
 const expandHome = (p) => (p && p.startsWith('~') ? path.join(os.homedir(), p.slice(1)) : p);
 
 function paths() {
@@ -110,6 +126,7 @@ function hardware() {
   if (process.env.TEKNIK_FAKE_VRAM_GB) { vram = Number(process.env.TEKNIK_FAKE_VRAM_GB) * 1073741824; gpu = gpu || 'Test GPU'; }
   let free = null;
   try { const p = paths().models; fs.mkdirSync(p, { recursive: true }); const s = fs.statfsSync(p); free = s.bavail * s.bsize; } catch { /* unknown */ }
+  if (process.env.TEKNIK_FAKE_FREE_DISK_GB) free = Number(process.env.TEKNIK_FAKE_FREE_DISK_GB) * 1e9;
   return { vramBytes: vram, ramBytes: os.totalmem(), gpu, freeDisk: free };
 }
 
@@ -118,7 +135,19 @@ function store(opts = {}) {
   const { ModelStore } = requireHf('store');
   const { download } = requireHf('download');
   const cfg = readConfig();
-  return new ModelStore(opts.dir || paths().models, { download, hw: opts.hw || hardware(), token: process.env.HF_TOKEN || cfg.hfToken || undefined });
+  const { knownFolders } = requireHf('folders');
+  // Also look in the desktop app's folder and any folders added with `teknik-core models folders add`.
+  return new ModelStore(opts.dir || paths().models, { download, hw: opts.hw || hardware(), token: process.env.HF_TOKEN || cfg.hfToken || undefined,
+    folders: () => knownFolders({ extra: readConfig().modelFolders || [] }) });
+}
+
+// What is already installed of the extras, so the picker starts with them checked (never silently dropped).
+// voice: the whisper model file or the Kokoro TTS folder; images: the Z-Image Turbo or Chroma1-HD file.
+function installedExtras(p = paths()) {
+  const has = (...f) => { try { return fs.statSync(path.join(...f)).size > 0; } catch { return false; } };
+  const { knownFolders } = requireHf('folders');
+  const folders = [p.models, ...knownFolders({ extra: readConfig().modelFolders || [] })];
+  return requireHf('extras').installed(folders, { whisper: has(p.home, 'whisper', 'whisper-server'), tts: has(p.home, 'tts', 'teknik-tts.js') });
 }
 
 // ---------- llama-swap config: build + apply safely ----------
@@ -144,4 +173,4 @@ async function applyConfig({ restart = true, st = store() } = {}) {
 const fmtGB = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 const roleLabel = (r) => ({ main: 'Main', coder: 'Coder', fast: 'Quick' })[r] || r;
 
-module.exports = { CORE_UNIT, LEGACY_UNITS, unitDir, engineUnit, requireHf, paths, readConfig, writeConfig, configFile, findFile, service, swapHealthy, hardware, store, readExtras, buildConfig, applyConfig, expandHome, fmtGB, roleLabel, SERVICES };
+module.exports = { CORE_UNIT, LEGACY_UNITS, unitDir, engineUnit, requireHf, requireTui, requireCoreOps, installedExtras, paths, readConfig, writeConfig, configFile, findFile, service, swapHealthy, hardware, store, readExtras, buildConfig, applyConfig, expandHome, fmtGB, roleLabel, SERVICES };

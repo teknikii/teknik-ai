@@ -168,6 +168,11 @@ HF="https://huggingface.co"
 fetch() { # repo path-in-repo [local-name]
   local out="$MODELS_DIR/${3:-$(basename "$2")}"
   if [ -f "$out" ] && [ ! -f "$out.part" ]; then echo "have $(basename "$out")"; return; fi
+  # Already in the previous models folder (the picker moved new downloads elsewhere): link it, never copy.
+  local prev="${FIRST_MODELS_DIR:-$MODELS_DIR}/${3:-$(basename "$2")}"
+  if [ "$prev" != "$out" ] && [ -f "$prev" ] && [ ! -f "$prev.part" ]; then
+    mkdir -p "$(dirname "$out")"; ln "$prev" "$out" 2>/dev/null || ln -s "$prev" "$out"; echo "have $(basename "$out") (from $(dirname "$prev"))"; return
+  fi
   echo "downloading $(basename "$out")"
   mkdir -p "$(dirname "$out")"; touch "$out.part"
   curl -fL -C - --retry 5 --progress-bar -o "$out" "$HF/$1/resolve/main/$2?download=true"
@@ -192,7 +197,14 @@ if [ "$SKIP_MODELS" = 0 ]; then
   VOICE="$("$NODE_BIN" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).voice ? 1 : 0' "$CHOICES")"
   IMAGES="$("$NODE_BIN" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).images ? 1 : 0' "$CHOICES")"
   IMAGE_MODEL="$("$NODE_BIN" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).imageModel || "zimage"' "$CHOICES")"
-  if [ "$CHOSEN" = 0 ] && [ "$ASSUME_YES" = 0 ] && { : < /dev/tty; } 2>/dev/null; then
+  PICKED_DIR="$("$NODE_BIN" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).modelsDir || ""' "$CHOICES")"
+  if [ -n "$PICKED_DIR" ]; then FIRST_MODELS_DIR="$MODELS_DIR"; MODELS_DIR="$PICKED_DIR"; export TEKNIK_MODELS_DIR="$MODELS_DIR"; mkdir -p "$MODELS_DIR"; fi
+  PICKED_NAME="$("$NODE_BIN" -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).name || ""' "$CHOICES")"
+  if [ -n "$PICKED_NAME" ]; then
+    # The full-screen picker already asked for the name (same screen as the models).
+    NAME="$PICKED_NAME"
+    TE_NAME="$NAME" "$NODE_BIN" -e 'const fs=require("fs");const f=process.argv[1];const c=JSON.parse(fs.readFileSync(f,"utf8"));c.name=process.env.TE_NAME;fs.writeFileSync(f,JSON.stringify(c,null,2),{mode:0o600})' "$ENGINE_CFG"
+  elif [ "$CHOSEN" = 0 ] && [ "$ASSUME_YES" = 0 ] && { : < /dev/tty; } 2>/dev/null; then
     printf '  Name for this computer in Teknik [%s]: ' "$NAME"; IFS= read -r n < /dev/tty || n=""; [ -n "$n" ] && NAME="$n"
     TE_NAME="$NAME" "$NODE_BIN" -e 'const fs=require("fs");const f=process.argv[1];const c=JSON.parse(fs.readFileSync(f,"utf8"));c.name=process.env.TE_NAME;fs.writeFileSync(f,JSON.stringify(c,null,2),{mode:0o600})' "$ENGINE_CFG"
   fi

@@ -60,13 +60,29 @@ async function buildSystem(user, conv) {
 }
 
 // Rebuild the OpenAI message list from storage. Images only for the last 4 user messages.
-async function buildMessages(user, conv) {
+// The chat history policy (settings.history) decides how much is sent: the newest `recent` messages word for
+// word; older ones are summarized (opt-in, cached per conversation) or left out. The cut always falls on a user
+// message (a tool call and its result are never split), and tool approvals are never summarized away.
+async function buildMessages(user, conv, { history } = {}) {
   const r = await db.query(
-    `SELECT role, content, tool_calls, tool_call_id, name, partial, crew_id FROM messages WHERE conversation_id = $1 ORDER BY id`, [conv.id]);
-  const rows = r.rows.filter((m) => !(m.role === 'assistant' && m.partial && !partsText(m.content) && !m.tool_calls));
+    `SELECT id, role, content, tool_calls, tool_call_id, name, partial, crew_id FROM messages WHERE conversation_id = $1 ORDER BY id`, [conv.id]);
+  let rows = r.rows.filter((m) => !(m.role === 'assistant' && m.partial && !partsText(m.content) && !m.tool_calls));
+  const policy = history || (await settings.get(user.userId)).history || {};
+  let summary = null; let kept = [];
+  if (policy.recent > 0 && rows.length > policy.recent) {
+    let cut = rows.length - policy.recent;
+    while (cut > 0 && rows[cut].role !== 'user') cut--; // start the verbatim part at a user message
+    if (cut > 0) {
+      const older = rows.slice(0, cut);
+      kept = approvalRows(older); // tool approvals stay word for word
+      if (policy.summarize) summary = await rollingSummary(user, conv, older.filter((m) => !kept.includes(m))).catch((e) => { console.error('[agent] summary', e.message); return null; });
+      rows = [...kept, ...rows.slice(cut)];
+    }
+  }
   const userIdx = rows.map((m, i) => (m.role === 'user' ? i : -1)).filter((i) => i >= 0);
   const keepImages = new Set(userIdx.slice(-4));
-  const out = [{ role: 'system', content: await buildSystem(user, conv) }];
+  const sys = await buildSystem(user, conv);
+  const out = [{ role: 'system', content: summary ? `${sys}\n\nSummary of the earlier part of this chat (older messages are not shown):\n${summary}` : sys }];
   for (let i = 0; i < rows.length; i++) {
     const m = rows[i];
     if (m.role === 'user') {
@@ -88,6 +104,45 @@ async function buildMessages(user, conv) {
   const answered = new Set(out.filter((m) => m.role === 'tool').map((m) => m.tool_call_id));
   for (const m of out) if (m.tool_calls) { m.tool_calls = m.tool_calls.filter((t) => answered.has(t.id)); if (!m.tool_calls.length) delete m.tool_calls; }
   return out;
+}
+
+// Older messages that were tool calls needing the owner's approval (and their results), in order.
+function approvalRows(older) {
+  const ids = new Set();
+  for (const m of older) if (m.role === 'assistant' && m.tool_calls) for (const t of m.tool_calls) if (tools.NEEDS_APPROVAL.has(t.name)) ids.add(t.id);
+  return older.filter((m) => (m.role === 'assistant' && m.tool_calls && m.tool_calls.some((t) => ids.has(t.id))) || (m.role === 'tool' && ids.has(m.tool_call_id)))
+    .map((m) => (m.role === 'assistant' ? { ...m, content: '', tool_calls: m.tool_calls.filter((t) => ids.has(t.id)) } : m));
+}
+
+// One summary per conversation, rolled forward: the cached one plus the messages after it, summarized again
+// by the Quick model only when the cut moved. Returns the summary text.
+async function rollingSummary(user, conv, older) {
+  if (!older.length) return null;
+  const lastId = Number(older[older.length - 1].id);
+  const c = await db.query('SELECT upto_message_id, summary FROM conversation_summaries WHERE conversation_id = $1', [conv.id]);
+  const cached = c.rows[0];
+  if (cached && Number(cached.upto_message_id) >= lastId) return cached.summary;
+  const fresh = older.filter((m) => !cached || Number(m.id) > Number(cached.upto_message_id));
+  const transcript = fresh.map((m) => {
+    if (m.role === 'tool') return `Tool ${m.name || ''} result: ${partsText(m.content).slice(0, 600)}`;
+    const t = partsText(m.content);
+    const calls = m.tool_calls && m.tool_calls.length ? ` (used ${m.tool_calls.map((x) => x.name).join(', ')})` : '';
+    return `${m.role === 'user' ? 'Owner' : 'Assistant'}: ${t.slice(0, 2000)}${calls}`;
+  }).join('\n');
+  const prompt = [
+    { role: 'system', content: 'You keep a running summary of a chat between the owner and their assistant. Keep facts, decisions, names, numbers, open questions and what the owner asked for. Plain sentences, at most 250 words. Do not add anything that was not said.' },
+    { role: 'user', content: `${cached ? `Summary so far:\n${cached.summary}\n\n` : ''}New messages:\n${transcript}\n\nWrite the updated summary.` },
+  ];
+  const up = await upstream.send('/v1/chat/completions', { model: 'quick', messages: prompt, stream: false, max_tokens: 600, temperature: 0.2 }, null, { userId: user.userId });
+  if (up.status >= 400) throw new Error(`summary model: ${await readError(up)}`);
+  let body = ''; for await (const ch of up.body) body += Buffer.from(ch).toString('utf8');
+  const j = JSON.parse(body);
+  const text = String((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '').trim();
+  if (!text) throw new Error('the summary model answered with nothing');
+  await db.query(`INSERT INTO conversation_summaries (conversation_id, upto_message_id, summary, model, updated_at) VALUES ($1,$2,$3,$4, now())
+    ON CONFLICT (conversation_id) DO UPDATE SET upto_message_id = EXCLUDED.upto_message_id, summary = EXCLUDED.summary, model = EXCLUDED.model, updated_at = now()`,
+  [conv.id, lastId, text, up.target || 'quick']);
+  return text;
 }
 
 async function readError(up) {
@@ -214,4 +269,4 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
   return { ...last, tool_events: toolEvents };
 }
 
-module.exports = { runTurn, resolveApproval, waitApproval, buildMessages, partsText };
+module.exports = { runTurn, resolveApproval, waitApproval, buildMessages, partsText, rollingSummary };
