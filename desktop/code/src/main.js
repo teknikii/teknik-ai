@@ -10,8 +10,12 @@ import { loadSettings, saveSettings, openSettings, providerFrom, aiConfigured, i
 import { el, icon, dialog, toast, relPath, baseName } from './ui.js';
 import { GitPanel } from './git-panel.js';
 import { commandPalette, picker, listProjectFiles, shortcutsDialog } from './palette.js';
+import { isFarewell, startFarewell } from './farewell.js';
+import { loadShared } from './ai-config.js';
 
 const adapter = window.__TAURI__ ? createTauriAdapter() : createMockAdapter();
+// The old Teknik Code app's farewell build has one window and opens folders in place (no Code windows).
+if (isFarewell()) delete adapter.openFolderWindow;
 let settings = loadSettings();
 let root = null;
 const $ = (id) => document.getElementById(id);
@@ -258,7 +262,11 @@ if (adapter.kind === 'mock') $('welcome-note').textContent = 'You are running Te
 document.body.classList.toggle('ai-open', !$('ai').hidden);
 renderTabs(); updateStatus();
 // The Teknik Core sign-in is read from the app (not localStorage), so the AI label settles a moment after start.
-initAi(adapter, settings).then(() => { ai.refresh(); updateStatus(); }).catch(() => {});
+const aiReady = initAi(adapter, settings).then(() => { ai.refresh(); updateStatus(); }).catch(() => {});
+
+// Farewell build of the old Teknik Code app only: hand the settings over to Teknik and show the banner.
+// After initAi: a Core key an older version kept in localStorage is in the credentials file by then.
+if (isFarewell()) aiReady.then(() => startFarewell({ invoke: window.__TAURI__.core.invoke, getSettings: () => settings, loadShared, toast })).catch(() => {});
 
 // test and debugging hook
 window.__teknik = { adapter, editor, openFolder, openFile, toggleTerminal, ai, git, commands: COMMANDS, showSide, settings: () => settings };

@@ -39,6 +39,11 @@
     openTeknik: 'open_teknik',
     getAutostart: 'get_autostart', setAutostart: 'set_autostart', // {enabled}
     checkUpdates: 'check_updates',
+    // Farewell build (core-app/src-tauri/src/farewell.rs): Teknik Core now runs inside Teknik.
+    farewellInfo: 'farewell_info', // -> {download_url|null, moved}
+    farewellDownload: 'farewell_open_download',
+    farewellMove: 'farewell_move', // asks first; -> false when cancelled, else the app quits
+    farewellStay: 'farewell_stay', // after a move: run here again (refused while Teknik serves the port)
   };
   const native = (name, args) => tauri.invoke(NATIVE[name], args);
   const SECTIONS = ['home', 'models', 'memory', 'context', 'connections', 'logs', 'health', 'settings'];
@@ -725,7 +730,33 @@
       el('pre', { class: 'logbox small', text: lines.slice(-30).join('\n') || 'No output from the runtime yet.' })));
   }
 
+  // ---------- farewell (the old tray app only) ----------
+  // The banner, and after "Move to Teknik" a page that says where Teknik Core went. Returns true when moved.
+  async function farewell() {
+    let info = null;
+    try { info = await native('farewellInfo'); } catch { return false; } // an older shell without the farewell
+    const url = info && info.download_url;
+    const download = url ? el('button', { class: 'btn', title: url, onclick: () => native('farewellDownload').catch((e) => toast(String(e), true)) }, 'Download Teknik') : null;
+    if (info && info.moved) {
+      $('#main').replaceChildren(el('div', { class: 'card', 'data-farewell': 'moved' },
+        el('h2', { text: 'Teknik Core has moved to Teknik' }),
+        el('p', { class: 'muted', text: 'Teknik runs Teknik Core for you now, with the same chats, settings and models from this computer. Open Teknik to use them. You can uninstall this app.' }),
+        el('div', { class: 'row' }, download,
+          el('button', { class: 'btn', onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; try { await native('farewellStay'); location.reload(); } catch (e) { toast(String(e), true); b.disabled = false; } } }, 'Keep using it here'))));
+      return true;
+    }
+    const banner = el('div', { class: 'card', 'data-farewell': 'banner', style: 'max-width:960px;margin:16px auto 0;border-color:var(--accent)' },
+      el('h3', { text: 'Teknik Core is now part of Teknik' }),
+      el('p', { class: 'muted', text: 'Teknik runs Teknik Core on this computer and adds chat and the Code view in one app. Your chats, settings and models stay where they are and Teknik picks them up.' }),
+      el('div', { class: 'row' },
+        el('button', { class: 'btn primary', onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; try { if (await native('farewellMove')) $('#main').replaceChildren(el('p', { class: 'muted center', text: 'Moving to Teknik. Open Teknik once it is installed.' })); } catch (e) { toast(String(e), true); } b.disabled = false; } }, 'Move to Teknik'),
+        download));
+    document.body.insertBefore(banner, $('#main'));
+    return false;
+  }
+
   async function boot() {
+    if (tauri && !inTeknik && await farewell()) return;
     if (tauri) C = await waitForRuntime();
     else { const q = new URLSearchParams(location.search); C = { control: q.get('control'), token: q.get('token') }; }
     if (!C || !C.control) return; // waitForRuntime already showed why

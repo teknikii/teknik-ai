@@ -45,3 +45,8 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# One-time import from the old Teknik Core app (src/migrate.rs): turns "Start with my computer" back on when the old
+# app had it on. A separate table so it merges cleanly with the Core here dependencies (same crate and version).
+[target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
+tauri-plugin-autostart = "2.7.0"

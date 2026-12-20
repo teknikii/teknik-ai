@@ -175,6 +175,8 @@ pub fn main_window<'a, R: Runtime, M: Manager<R>>(
         .on_page_load(|w, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
                 sync(&w);
+                #[cfg(desktop)]
+                crate::migrate::on_page_load(&w); // old Teknik Code settings, once (WP-D7)
             }
         })
 }

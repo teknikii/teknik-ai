@@ -1,0 +1,24 @@
+{
+  "format": "teknik-handoff",
+  "schema": 1,
+  "from": "sh.teknik.code",
+  "app_version": "0.8.0",
+  "written_at": "2026-12-20T10:00:00Z",
+  "settings": {
+    "ai": { "mode": "core", "providerId": "p1", "model": "small", "coreUrl": "https://core.example.net", "coreModel": "coder" },
+    "editor": { "fontSize": 15, "wrap": true, "theme": "dark", "tabSize": 4, "insertSpaces": true, "fontFamily": "", "autosave": "delay" },
+    "lsp": true,
+    "servers": {}
+  },
+  "recent_folders": ["/home/me/site", "/home/me/notes"],
+  "own_ai": {
+    "providers": [
+      { "id": "p1", "preset": "custom", "kind": "openai", "name": "My server", "baseUrl": "https://ai.example.net/v1", "model": "small", "tools": true, "thinking": false, "models": [] }
+    ],
+    "activeProvider": "p1",
+    "settings": { "instructions": "", "default_model": null, "tools": true }
+  },
+  "core": { "url": "https://core.example.net" },
+  "secrets": { "file": "credentials.json", "sections": ["code", "own_ai_keys"] },
+  "updates": { "auto": true, "url": null }
+}

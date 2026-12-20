@@ -17,6 +17,9 @@ use tauri_plugin_shell::{
     ShellExt,
 };
 
+/// Farewell build: Teknik Core now runs inside Teknik (hand-off file, "Move to Teknik").
+mod farewell;
+
 #[derive(Default, Clone, Serialize)]
 struct RuntimeInfo {
     control: String,
@@ -66,7 +69,10 @@ fn open_url_window(app: &AppHandle, url: &str) {
 
 /// Address and token of the runtime's control API, for the dashboard.
 #[tauri::command]
-fn runtime_info(state: tauri::State<Shell>) -> Result<RuntimeInfo, String> {
+fn runtime_info(state: tauri::State<Shell>, moved: tauri::State<farewell::Moved>) -> Result<RuntimeInfo, String> {
+    if moved.0.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("moved".into());
+    }
     if let Some(info) = state.info.lock().unwrap().clone() {
         return Ok(info);
     }
@@ -232,6 +238,11 @@ fn start_runtime(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
 fn quit(app: &AppHandle) {
     *app.state::<Shell>().quitting.lock().unwrap() = true;
+    // No runtime (moved to Teknik, or it never started): nothing to wait for.
+    if app.state::<Shell>().child.lock().unwrap().is_none() {
+        app.exit(0);
+        return;
+    }
     send(app, "quit");
     // If the runtime does not exit in time, leave anyway.
     let handle = app.clone();
@@ -250,7 +261,19 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(Shell::default())
-        .invoke_handler(tauri::generate_handler![runtime_info, runtime_log, open_teknik, set_autostart, get_autostart, check_updates])
+        .manage(farewell::Moved::default())
+        .invoke_handler(tauri::generate_handler![
+            runtime_info,
+            runtime_log,
+            open_teknik,
+            set_autostart,
+            get_autostart,
+            check_updates,
+            farewell::farewell_info,
+            farewell::farewell_open_download,
+            farewell::farewell_move,
+            farewell::farewell_stay
+        ])
         .setup(|app| {
             let minimized = std::env::args().any(|a| a == "--minimized");
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -312,7 +335,11 @@ pub fn run() {
             }
             tray.build(app)?;
 
-            if let Err(e) = start_runtime(app.handle()) {
+            // After "Move to Teknik" the runtime is not started here: Teknik uses the same folder now.
+            let moved = farewell::on_start(app.handle());
+            if moved {
+                eprintln!("[farewell] moved to Teknik: the runtime is not started here");
+            } else if let Err(e) = start_runtime(app.handle()) {
                 let msg = format!("could not launch the Teknik Core runtime: {e}");
                 eprintln!("[runtime] {msg}");
                 *app.state::<Shell>().fatal.lock().unwrap() = Some(msg);
