@@ -53,13 +53,13 @@ test('extension own-AI mode end to end', { skip: !canRun && 'no Chromium/puppete
     const extId = new URL(swT.url()).host;
     const sw = async (fn, ...args) => (await (await browser.waitForTarget((x) => x.type() === 'service_worker' && x.url().endsWith('/background.js'))).worker()).evaluate(fn, ...args);
 
-    // 1. Options: pick "Your own AI", an OpenAI-compatible server.
+    // 1. Options: pick "Just chat" (own AI), an OpenAI-compatible server.
     const opts = await browser.newPage(); watch(opts, 'options');
     await opts.setViewport({ width: 760, height: 760, deviceScaleFactor: 2 });
     await opts.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
     await opts.goto(`chrome-extension://${extId}/options.html`);
-    await opts.waitForSelector('#tab-local');
-    await opts.click('#tab-local');
+    await opts.waitForSelector('#choice-chat');
+    await opts.click('#choice-chat');
     await opts.waitForSelector('#loc-preset');
     assert.match(await opts.$eval('#loc-help', (n) => n.textContent), /OLLAMA_ORIGINS="chrome-extension:\/\/\*"/);
     await opts.select('#loc-preset', 'custom');

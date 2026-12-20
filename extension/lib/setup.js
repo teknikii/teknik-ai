@@ -1,22 +1,43 @@
-// Connection form (core URL + API key), used by the side panel's first run and the options page.
+// First run and settings: the same equal choices as every Teknik app (packages/connect, copied here as
+// lib/connect.js), used by the side panel and the options page. Nothing is preselected and no server is built in:
+//   Just chat                  the user's own provider key or a model server on their computer (lib/local.js)
+//   Connect to a Teknik Core   any address the user types; sign in by approving this browser in Teknik
+//                              (device link, docs/contracts.md section 25), or paste an API key (older Cores)
+// Keys stay in this browser's extension storage.
 'use strict';
 
-function renderSetup(container, opts = {}) {
+// Choice ids from packages/connect mapped to the extension's stored mode.
+const CHOICE_MODE = { chat: 'local', core: 'core' };
+
+async function renderSetup(container, opts = {}) {
+  const choices = TeknikConnect.choices({ desktop: false });
   container.innerHTML = `
-    <div class="mode-tabs" role="tablist">
-      <button role="tab" id="tab-core" class="tab">Teknik Core</button>
-      <button role="tab" id="tab-local" class="tab">Your own AI</button>
+    <div class="setup choose">
+      <h2>How do you want to use Teknik?</h2>
+      <div class="choices" role="radiogroup" aria-label="How do you want to use Teknik?"></div>
     </div>
     <div id="mode-body"></div>`;
+  const group = container.querySelector('.choices');
   const body = container.querySelector('#mode-body');
-  const tabs = { core: container.querySelector('#tab-core'), local: container.querySelector('#tab-local') };
-  const show = (mode) => {
-    for (const [k, b] of Object.entries(tabs)) b.setAttribute('aria-selected', String(k === mode));
-    if (mode === 'local') renderLocalSetup(body, opts); else renderCoreSetup(body, opts);
-  };
-  tabs.core.addEventListener('click', () => show('core'));
-  tabs.local.addEventListener('click', () => show('local'));
-  TeknikApi.mode().then(show);
+  const buttons = {};
+  for (const c of choices) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'choice'; b.id = `choice-${c.id}`;
+    b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', 'false');
+    const t = document.createElement('strong'); t.textContent = c.title;
+    const d = document.createElement('span'); d.className = 'muted small'; d.textContent = c.blurb;
+    b.append(t, d);
+    b.addEventListener('click', () => show(c.id));
+    group.append(b);
+    buttons[c.id] = b;
+  }
+  function show(id) {
+    for (const [k, b] of Object.entries(buttons)) b.setAttribute('aria-checked', String(k === id));
+    if (CHOICE_MODE[id] === 'local') renderLocalSetup(body, opts); else renderCoreSetup(body, opts);
+  }
+  // Only a choice the person already made is shown open; a first run starts with none picked.
+  const saved = await TeknikApi.savedMode();
+  if (saved) show(saved === 'local' ? 'chat' : 'core');
 }
 
 // Your own AI: an OpenAI-compatible server or Anthropic, called straight from the extension.
@@ -24,7 +45,6 @@ async function renderLocalSetup(container, { onSaved } = {}) {
   const presets = await TeknikLocal.presets();
   container.innerHTML = `
     <div class="setup">
-      <h2>Use your own AI</h2>
       <p class="muted small">Teknik talks straight to the AI you pick: a model on your computer or a cloud provider with your key. Chats and keys stay in this browser.</p>
       <label for="loc-preset">Provider</label>
       <select id="loc-preset">${presets.map((p) => `<option value="${p.id}">${p.name}</option>`).join('')}</select>
@@ -91,53 +111,123 @@ async function renderLocalSetup(container, { onSaved } = {}) {
   btn.addEventListener('click', save);
 }
 
-function renderCoreSetup(container, { onSaved, intro } = {}) {
+function renderCoreSetup(container, { onSaved } = {}) {
   container.innerHTML = `
     <div class="setup">
-      <h2>Connect to Teknik</h2>
-      <p class="muted small">${intro || 'Paste an API key from Teknik (Settings, then API keys). It stays in this browser only.'}</p>
-      <label for="setup-url">Core URL</label>
-      <input id="setup-url" type="url" spellcheck="false" autocomplete="off" placeholder="https://your-core.example.com">
-      <label for="setup-key">API key</label>
-      <input id="setup-key" type="password" spellcheck="false" autocomplete="off" placeholder="tk_...">
+      <p class="muted small">You sign in by approving this browser in Teknik. No key to copy.</p>
+      <label for="setup-url">Teknik Core address</label>
+      <input id="setup-url" type="url" spellcheck="false" autocomplete="off" placeholder="https://teknik.example.com">
       <div class="row">
-        <button class="primary" id="setup-save">Test and save</button>
-        <span class="msg-line" id="setup-msg"></span>
+        <button class="primary" id="setup-connect">Connect</button>
+        <span class="msg-line" id="setup-msg" role="status"></span>
+      </div>
+      <div class="link-box hidden" id="link-box">
+        <p class="small">Approve this browser in Teknik. Check that Teknik shows this code:</p>
+        <p class="link-code" id="link-code"></p>
+        <div class="row">
+          <a class="button primary" id="link-open" target="_blank" rel="noopener">Open Teknik to approve</a>
+          <button class="ghost" id="link-cancel">Cancel</button>
+        </div>
+      </div>
+      <p class="small"><button class="linkish" id="use-key">Use an API key instead</button></p>
+      <div class="key-box hidden" id="key-box">
+        <label for="setup-key">API key</label>
+        <input id="setup-key" type="password" spellcheck="false" autocomplete="off" placeholder="tk_...">
+        <p class="muted small">Make one in Teknik: Settings, then API keys. It stays in this browser only.</p>
+        <div class="row"><button class="primary" id="setup-save">Test and save</button></div>
       </div>
     </div>`;
-  const url = container.querySelector('#setup-url');
-  const key = container.querySelector('#setup-key');
-  const msg = container.querySelector('#setup-msg');
-  const btn = container.querySelector('#setup-save');
-  TeknikApi.settings().then((s) => { url.value = s.coreUrl; key.value = s.apiKey; });
+  const $ = (id) => container.querySelector(`#${id}`);
+  const url = $('setup-url'); const key = $('setup-key'); const msg = $('setup-msg');
+  const connectBtn = $('setup-connect'); const saveBtn = $('setup-save');
+  const linkBox = $('link-box'); const keyBox = $('key-box');
+  let ctrl = null;
+  const say = (text, kind = '') => { msg.className = `msg-line ${kind}`.trim(); msg.textContent = text; };
+  const showKey = () => { keyBox.classList.remove('hidden'); $('use-key').parentElement.classList.add('hidden'); };
+  TeknikApi.settings().then((s) => {
+    url.value = s.coreUrl;
+    key.value = s.apiKey;
+  });
 
-  async function save() {
-    const coreUrl = url.value.trim().replace(/\/+$/, '') || TEKNIK_DEFAULT_CORE;
-    const apiKey = key.value.trim();
-    msg.className = 'msg-line'; msg.textContent = '';
-    if (!/^https?:\/\//.test(coreUrl)) { msg.className = 'msg-line err'; msg.textContent = 'The URL must start with https://'; return; }
-    if (!/^tk_\S+$/.test(apiKey)) { msg.className = 'msg-line err'; msg.textContent = 'API keys start with tk_'; return; }
-    // Ask for access to this one Core address (no Core is built in); must happen straight from the click.
+  // Checks the typed address and asks the browser for access to that one site. The permission prompt must
+  // come straight from the click, so nothing is awaited before it.
+  async function prepare() {
+    const n = TeknikConnect.normalizeAddress(url.value);
+    if (!n) { say('Type the address of your Teknik Core.', 'err'); return null; }
+    if (n.error) { say(n.error, 'err'); return null; }
     let granted = false;
-    try { const u = new URL(coreUrl); granted = await chrome.permissions.request({ origins: [`${u.protocol}//${u.hostname}/*`] }); }
-    catch (e) { msg.className = 'msg-line err'; msg.textContent = e.message; return; }
-    if (!granted) { msg.className = 'msg-line err'; msg.textContent = 'Teknik needs permission to talk to your Core.'; return; }
-    btn.disabled = true; msg.textContent = 'Checking...';
+    try { const u = new URL(n.url); granted = await chrome.permissions.request({ origins: [`${u.protocol}//${u.hostname}/*`] }); }
+    catch (e) { say(e.message, 'err'); return null; }
+    if (!granted) { say('Teknik needs permission to talk to your Teknik Core.', 'err'); return null; }
+    url.value = n.url;
+    return n.url;
+  }
+
+  const connected = (who) => {
+    say(`Connected as ${typeof who === 'string' ? who : (who && who.name) || 'owner'}.`, 'ok'); // Core sends {user:{name}}
+  };
+
+  async function connect() {
+    if (ctrl) return;
+    say('');
+    const core = await prepare();
+    if (!core) return;
+    connectBtn.disabled = true; say('Checking...');
     try {
-      const me = await TeknikApi.check(coreUrl, apiKey);
-      await TeknikApi.saveSettings(coreUrl, apiKey);
+      await TeknikConnect.checkCore(core);
+    } catch (e) {
+      say(TeknikConnect.checkMessage(e, core), 'err'); connectBtn.disabled = false; return;
+    }
+    ctrl = new AbortController();
+    say('Waiting for approval...');
+    try {
+      const got = await TeknikApi.signIn(core, {
+        signal: ctrl.signal,
+        onCode: (c) => {
+          $('link-code').textContent = c.user_code;
+          // Open the address this browser already reaches, not the Core's own idea of its address.
+          $('link-open').href = `${core}/link?code=${encodeURIComponent(c.user_code)}`;
+          linkBox.classList.remove('hidden');
+        },
+      });
+      connected(got.user);
+      if (onSaved) onSaved(got);
+    } catch (e) {
+      const stopped = ctrl.signal.aborted;
+      say(stopped ? 'Sign-in stopped.' : TeknikConnect.deviceLinkMessage(e), stopped ? '' : 'err');
+      if (e.code === 'not_supported') showKey();
+    } finally {
+      ctrl = null; linkBox.classList.add('hidden'); connectBtn.disabled = false;
+    }
+  }
+
+  async function saveKey() {
+    say('');
+    const apiKey = key.value.trim();
+    if (!/^tk_\S+$/.test(apiKey)) {
+      const n = TeknikConnect.normalizeAddress(url.value);
+      say(n && n.error ? n.error : 'API keys start with tk_', 'err'); return;
+    }
+    const core = await prepare();
+    if (!core) return;
+    saveBtn.disabled = true; say('Checking...');
+    try {
+      const me = await TeknikApi.check(core, apiKey);
+      await TeknikApi.saveSettings(core, apiKey);
       await chrome.storage.local.set({ mode: 'core' });
-      msg.className = 'msg-line ok';
-      const who = typeof me.user === 'string' ? me.user : (me.user && me.user.name) || 'owner'; // Core sends {user:{name}}
-      msg.textContent = `Connected as ${who}.`;
+      connected(me.user);
       if (onSaved) onSaved(me);
     } catch (e) {
-      msg.className = 'msg-line err';
-      msg.textContent = e.status === 401 ? 'That key was not accepted.' : e.message;
-    } finally { btn.disabled = false; }
+      say(e.status === 401 ? 'That key was not accepted.' : e.message, 'err');
+    } finally { saveBtn.disabled = false; }
   }
-  btn.addEventListener('click', save);
-  key.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+
+  connectBtn.addEventListener('click', connect);
+  url.addEventListener('keydown', (e) => { if (e.key === 'Enter' && keyBox.classList.contains('hidden')) connect(); });
+  $('link-cancel').addEventListener('click', () => { if (ctrl) ctrl.abort(); });
+  $('use-key').addEventListener('click', showKey);
+  saveBtn.addEventListener('click', saveKey);
+  key.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveKey(); });
 }
 
 self.renderSetup = renderSetup;

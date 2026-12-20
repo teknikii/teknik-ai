@@ -35,6 +35,9 @@ function createMockCore() {
         <h1>Gardening notes</h1><p id="p1">Tomatoes need about six hours of sun a day.</p><p>Water deeply twice a week.</p></body></html>`);
     }
     if (p === '/__log') return json(res, 200, log);
+    // An older Teknik Core: it answers /health but has no device link (/api/device/* is 404 below).
+    if (p === '/health') return json(res, 200, { ok: true, service: 'teknik-core', version: '0.2.0' });
+    if (p.startsWith('/api/device/')) return err(res, 404, `no route for ${req.method} ${p}`, 'not_found');
 
     if ((req.headers.authorization || '') !== 'Bearer tk_test') return err(res, 401, 'missing or invalid API key', 'unauthorized');
 
