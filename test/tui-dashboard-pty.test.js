@@ -85,7 +85,8 @@ test('teknik-core with no arguments opens the dashboard; every section works and
     assert.ok(coreCalls.every((c) => c.endsWith('Bearer tk_testkey_123456')), 'memory calls use the saved API key');
     // Context: change the history policy, see the GPU estimate
     await p.press('esc', 'down', 'enter');
-    s = await p.waitFor('GPU memory'); shot('dash-context');
+    // Both parts load on their own (models from this computer, chat history from Core): wait for both.
+    s = await p.waitFor(/^(?=[\s\S]*GPU memory)(?=[\s\S]*Every message is sent word for word)/); shot('dash-context');
     assert.match(s, /gpt-oss 20B\s+ctx \d+/); assert.match(s, /Every message is sent word for word/);
     await p.press('h'); await p.waitFor('How many of the newest messages');
     await p.press('backspace', '2', '0', 'enter'); await p.waitFor('Summarize them with the Quick model');
