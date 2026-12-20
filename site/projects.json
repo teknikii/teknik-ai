@@ -176,7 +176,8 @@
         "LICENSE",
         "CONTRIBUTING.md",
         "CODE_OF_CONDUCT.md",
-        "SECURITY.md"
+        "SECURITY.md",
+        "packages/features"
       ],
       "readme": "README.md"
     },
