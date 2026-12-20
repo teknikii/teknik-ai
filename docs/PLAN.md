@@ -78,6 +78,7 @@ opposite: one repo, one API, one install, one set of apps that share history, me
 | https://teknik.sh/code | GitHub-style browser of our repos (tree, blob, raw, commits, diffs, ZIP) | same, reads bare mirrors in `site/data/repos/` |
 | https://chat.teknik.sh | Teknik on the web (public), browser-only "your own AI" mode | nginx static from `app/`, no backend |
 | https://ai.teknik.sh | Owner's private Teknik Core + web app (login) | `teknik-ai.service`, `127.0.0.1:3420`, code in `core/` + `app/` |
+| https://cloud.teknik.sh | Teknik Cloud: free E2E sync + backup API | `teknik-cloud.service`, `127.0.0.1:3430`, code in `cloud/`, db `teknik_cloud`, data + settings in `/srv/apps/teknik-cloud/` (outside the checkout) |
 | (internal) | SearXNG for the web_search tool | Docker `teknik-searxng`, `127.0.0.1:8888` |
 
 Everything is on the cloud server (aarch64, 4 cores, 23 GB RAM, no GPU). The owner's home PC (RX 6900 XT 16 GB,
@@ -253,7 +254,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - CLI = a real full-screen TUI (dependency-free): arrow keys, Space to toggle, Enter, Esc, / to search with live filtering, progress bars, live status; `teknik-core` with no arguments opens the dashboard with the same sections as the app; the installer uses the same screens; every action also scriptable (`--json`).
 - **Done when:** anything doable in the desktop app is doable in the TUI and vice versa, tested side by side.
 
-### Phase 9: Teknik Cloud: free, end-to-end encrypted sync + backup [BUILT 2026-12-20, not deployed]
+### Phase 9: Teknik Cloud: free, end-to-end encrypted sync + backup [LIVE 2026-12-20 09:50 UTC at https://cloud.teknik.sh, v0.6.0; server-wide cap set to 2 GB in /srv/apps/teknik-cloud/cloud.env because the disk is at 95%]
 Owner decision 2026-12-20: free sync + backup, never AI. Built (contracts section 24, `cloud/README.md`):
 - `cloud/server.js` + `cloud/migrations/001_init.sql` + `cloud/cli.js` (migrate, stats, idle, quota, delete): accounts (username + password, scrypt), per-device bearer tokens with revoke, sign-up proof of work + per-address rate limits, `/v1/changes` + `PUT /v1/items` (optimistic `base_rev`, 409 with the server copy), streamed backups with retention, per-account quota + global cap (507), usage endpoint, idle-account CLI.
 - `packages/cloud-client` (browser + Node): PBKDF2 + AES-256-GCM, key check, proof-of-work solver, HTTP client, two-way sync engine (last writer wins, tombstones, conflict retry). Copied into `app/js/cloud/` by `bin/sync-providers.sh` (drift test).

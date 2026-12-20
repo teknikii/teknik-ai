@@ -9,18 +9,19 @@ APP=/srv/apps/teknik-ai
 OUT_DIR=${TEKNIK_HEALTH_DIR:-$APP/data/health}
 OUT=$OUT_DIR/status.json
 BACKUPS=/srv/backups/teknik-ai
-DOMAINS=${TEKNIK_HEALTH_DOMAINS:-"ai.teknik.sh chat.teknik.sh teknik.sh"}
+DOMAINS=${TEKNIK_HEALTH_DOMAINS:-"ai.teknik.sh chat.teknik.sh teknik.sh cloud.teknik.sh"}
 CERT_WARN_DAYS=14; DISK_WARN_PCT=90; BACKUP_MAX_HOURS=8
 mkdir -p "$OUT_DIR"
 
 checks=()   # name|ok|detail
 add() { checks+=("$1|$2|${3//|//}"); }
 
-for svc in teknik-ai teknik-site; do
+for svc in teknik-ai teknik-site teknik-cloud; do
   st=$(systemctl is-active "$svc" 2>/dev/null); [ "$st" = active ] && add "$svc" true "active" || add "$svc" false "$st"
 done
 code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:3420/health); [ "$code" = 200 ] && add core-http true "200" || add core-http false "http $code"
 code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:3410/); [ "$code" = 200 ] && add site-http true "200" || add site-http false "http $code"
+code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:3430/health); [ "$code" = 200 ] && add cloud-http true "200" || add cloud-http false "http $code"
 st=$(docker inspect -f '{{.State.Status}}' teknik-searxng 2>/dev/null || echo missing); [ "$st" = running ] && add searxng true running || add searxng false "$st"
 if pg_isready -q -h 127.0.0.1 -p 5432; then add postgres true ready; else add postgres false "not ready"; fi
 for d in $DOMAINS; do
