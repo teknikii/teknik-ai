@@ -4,6 +4,8 @@
 //! working exactly as in a browser, with no CORS issues.
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
+#[cfg(desktop)] mod core_here; // Core pack (WP-D6a); runtime, tray, autostart come with WP-D6b
+
 #[cfg(desktop)]
 use tauri::{
     menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, SubmenuBuilder},

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // Teknik Core desktop runtime. Started by the Tauri shell as a Node sidecar (or by hand for development):
-//   node core-app/runtime/main.js --data <user data dir> [--resources <folder with core/ app/ node/ ...>]
+//   node packages/core-runtime/main.js --data <user data dir> [--resources <folder with core/ app/ node/ ...>]
 // It runs:
 //   - the engine (llama.cpp + llama-swap) and the local AI endpoint
 //   - in "local" mode: Teknik Core itself (embedded PGlite database), with this computer's model runtime linked to it
@@ -231,7 +231,8 @@ class App extends EventEmitter {
     const lanIp = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
     return {
       setup: this.setupState || null,
-      version: require(path.join(__dirname, '..', 'package.json')).version,
+      // The repo's (or the Core pack's teknik/) package.json: the same version as the app (version lock).
+      version: require(path.join(__dirname, '..', '..', 'package.json')).version,
       mode: s.mode, hardware: this.hw, live, engine: { ...this.engine.state, installed: this.engine.engineInstalled() },
       models: { installed: this.engine.installed(), default: roles.main, roles, recommended: catalog.recommend(this.hw) },
       speed: { ...this.stats },

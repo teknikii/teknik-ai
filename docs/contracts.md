@@ -1090,14 +1090,21 @@ signed one by one.
 ```
 pack.json            {"format":"teknik-core-pack","version":"0.8.0","target":"linux-x86_64","node":"20.20.2"}
 node/bin/node        (node/node.exe on Windows; a universal binary is not needed: one pack per macOS arch)
-teknik/              the Core runtime bundle (same contents as core-app's bundle/teknik today)
+teknik/              the Core runtime bundle (same contents as core-app's bundle/teknik today, laid out like the
+                     repo: core/, app/, packages/ incl. packages/core-runtime/, migrations/, node/, node_modules/)
 ```
 `pack.json` must match the manifest's `version` and the target, else the pack is rejected.
+Built by `node desktop/scripts/prepare-core-pack.mjs build --out <dir>` (all six targets on one Linux runner: the
+bundle is pure JavaScript and WebAssembly, only Node differs) and checked by `... verify --dir <dir> --pubkey <key>`.
+In CI (`apps.yml` job `core-pack`) a v* tag signs with the GitHub secrets `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (the updater key; no separate pack key, so the app needs no second public
+key); other runs sign with a throwaway key made in the job.
 
-**Running.** Rust starts `node/bin/node teknik/runtime/main.js` with `std::process::Command` (no shell plugin) and the
-same environment the Core app sets today (`TEKNIK_DB=pglite`, `TEKNIK_PGLITE_DIR`, `TEKNIK_ENV_FILE`,
-`TEKNIK_DESKTOP_SECRET`, port, data dir). After an app update the old pack keeps running until the new one is verified,
-then restarts it at a quiet moment or next start. No pack is ever downloaded unless the owner turned the choice on.
+**Running.** Rust starts `node/bin/node teknik/packages/core-runtime/main.js --data <data dir> --resources teknik`
+with `std::process::Command` (no shell plugin) and the same environment the Core app sets today (`TEKNIK_DB=pglite`,
+`TEKNIK_PGLITE_DIR`, `TEKNIK_ENV_FILE`, `TEKNIK_DESKTOP_SECRET`, port, data dir). After an app update the old pack
+keeps running until the new one is verified, then restarts it at a quiet moment or next start. No pack is ever
+downloaded unless the owner turned the choice on.
 
 ## 30. The `teknik` command: config files and conventions (2026-12-20, one-app plan)
 

@@ -24,6 +24,12 @@ tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-updater = "2.14.1"
 tauri-plugin-dialog = "2.9.0"
 tokio = { version = "1", features = ["time", "sync"] }
+# Core pack (core_here::pack): signed manifest check, sha256, safe unpacking of the .tar.gz
+minisign-verify = "0.2"
+base64 = "0.22"
+sha2 = "0.10"
+flate2 = "1"
+tar = "0.4"
 
 [profile.release]
 codegen-units = 1

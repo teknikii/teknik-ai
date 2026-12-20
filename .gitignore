@@ -7,3 +7,6 @@ data/
 
 # local Claude Code worktrees/settings
 .claude/
+
+# Core pack build output (desktop/scripts/prepare-core-pack.mjs)
+/core-pack/

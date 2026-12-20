@@ -10,11 +10,11 @@ const http = require('http');
 const crypto = require('crypto');
 const { ROOT, HW } = require('./core-app-helpers');
 
-const hardware = require(path.join(ROOT, 'core-app/runtime/engine/hardware.js'));
-const catalog = require(path.join(ROOT, 'core-app/runtime/engine/catalog.js'));
-const { download } = require(path.join(ROOT, 'core-app/runtime/engine/download.js'));
-const releases = require(path.join(ROOT, 'core-app/runtime/engine/releases.js'));
-const { Engine } = require(path.join(ROOT, 'core-app/runtime/engine/manager.js'));
+const hardware = require(path.join(ROOT, 'packages/core-runtime/engine/hardware.js'));
+const catalog = require(path.join(ROOT, 'packages/core-runtime/engine/catalog.js'));
+const { download } = require(path.join(ROOT, 'packages/core-runtime/engine/download.js'));
+const releases = require(path.join(ROOT, 'packages/core-runtime/engine/releases.js'));
+const { Engine } = require(path.join(ROOT, 'packages/core-runtime/engine/manager.js'));
 
 const GiB = 1024 ** 3;
 function fakeSys({ platform = 'linux', arch = 'x64', files = {}, dirs = {}, cmds = {}, ram = 64 * GiB } = {}) {
