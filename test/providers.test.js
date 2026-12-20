@@ -36,6 +36,23 @@ test('vendored copies are identical to packages/providers', () => {
   }
 });
 
+// The desktop Code view (desktop/code) has no copy: its providers.js re-exports packages/providers and esbuild
+// bundles the one source. Fails if someone pastes a copy back in or the re-export points elsewhere.
+test('the Code view uses packages/providers itself, not a copy', async () => {
+  const shim = path.join(ROOT, 'desktop/code/src/providers.js');
+  const code = fs.readFileSync(shim, 'utf8').split('\n').filter((l) => l.trim() && !l.trim().startsWith('//'));
+  assert.deepEqual(code, ["export * from '../../../packages/providers/index.js';"], 'desktop/code/src/providers.js must only re-export packages/providers');
+  // Node reads desktop/code as CommonJS, so load the shim as a module with its one import made absolute.
+  const spec = code[0].match(/'([^']+)'/)[1];
+  const abs = require('url').pathToFileURL(path.resolve(path.dirname(shim), spec)).href;
+  assert.equal(abs, require('url').pathToFileURL(path.join(ROOT, 'packages/providers/index.js')).href);
+  const viaShim = await import('data:text/javascript,' + encodeURIComponent(code[0].replace(spec, abs)));
+  assert.ok(Object.keys(P).length > 3);
+  assert.deepEqual(Object.keys(viaShim).sort(), Object.keys(P).sort());
+  for (const k of Object.keys(P)) assert.equal(viaShim[k], P[k], `${k} is not the packages/providers export`);
+  assert.ok(!fs.existsSync(path.join(ROOT, 'editor/web/src/providers.js')), 'stale editor copy of the providers is back');
+});
+
 test('lists models for both kinds', async () => {
   assert.deepEqual(await P.listModels(oai()), ['mock-llama', 'no-tools-model']);
   assert.deepEqual(await P.listModels(ant()), ['claude-mock']);

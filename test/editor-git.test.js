@@ -1,7 +1,7 @@
 'use strict';
-// Teknik Code editor, pure modules without a browser:
-// - web/src/git.js against the REAL git binary (the same argument lists the native git_run command receives)
-// - web/src/project-ai.js path containment and the tool loop with a scripted model
+// The Code view (desktop/code), pure modules without a browser:
+// - code/src/git.js against the REAL git binary (the same argument lists the native git_run command receives)
+// - code/src/project-ai.js path containment and the tool loop with a scripted model
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 
-const SRC = path.join(__dirname, '..', 'editor', 'web', 'src');
+const SRC = path.join(__dirname, '..', 'desktop', 'code', 'src');
 const load = (f) => import('data:text/javascript;charset=utf-8,' + encodeURIComponent(fs.readFileSync(path.join(SRC, f), 'utf8')));
 const hasGit = spawnSync('git', ['--version']).status === 0;
 

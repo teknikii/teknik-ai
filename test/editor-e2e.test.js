@@ -1,5 +1,5 @@
 'use strict';
-// Teknik Code editor, end to end in Chromium with the in-browser adapter (demo project, fake terminal):
+// The Code view (desktop/code, formerly the Teknik Code editor), end to end in Chromium with the in-browser adapter (demo project, fake terminal):
 // open folder, tree create/rename/delete, tabs, edit + save, search, terminal, AI edit with inline
 // Accept/Reject per change (OpenAI-compatible and Anthropic), Ask mode, settings persistence.
 // Also checks the LSP client against a fake language server over the same Transport the app uses.
@@ -14,10 +14,11 @@ const { spawn, execFileSync } = require('child_process');
 const PW = process.env.PLAYWRIGHT_CORE || '/tmp/claude-1001/-srv/3a895e85-f957-5a6e-a91d-0afd13916c91/scratchpad/appvendor/node_modules/playwright-core';
 const CHROME = process.env.CHROMIUM || '/usr/bin/chromium';
 const SHOTS = process.env.EDITOR_SHOTS || '';
-const ED = path.join(__dirname, '..', 'editor');
+const ED = path.join(__dirname, '..', 'desktop');
+const CODE = path.join(ED, 'code');
 const skip = !fs.existsSync(PW) || !fs.existsSync(CHROME) || !fs.existsSync(path.join(ED, 'node_modules', 'esbuild'));
 
-const MOCK_SRC = fs.readFileSync(path.join(ED, 'web', 'src', 'adapter-mock.js'), 'utf8');
+const MOCK_SRC = fs.readFileSync(path.join(CODE, 'src', 'adapter-mock.js'), 'utf8');
 const ORIGINAL = MOCK_SRC.match(/'src\/server\.js': "([^"]+)"/)[1].replace(/\\n/g, '\n');
 // Project mode: the fake model edits util.js in two places and adds a new file.
 const GREET = "import { titleCase } from './util.js';\n\nexport const greet = (name) => `Hello, ${titleCase(name)}`;\n";
@@ -77,7 +78,7 @@ function projectReply(j, res, cors) {
   res.end('data: [DONE]\n\n');
 }
 
-let browser, page, web, prov, provUrl, webUrl;
+let browser, page, web, prov, provUrl, webUrl, out;
 const errors = [];
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 const files = () => page.evaluate(() => Object.fromEntries(window.__teknik.adapter._files));
@@ -86,11 +87,12 @@ const editorText = () => page.evaluate(() => window.__teknik.editor.text());
 
 test.before(async () => {
   if (skip) return;
-  execFileSync(process.execPath, [path.join(ED, 'scripts', 'sync-providers.mjs')]);
-  execFileSync(process.execPath, [path.join(ED, 'scripts', 'build.mjs')], { cwd: ED });
+  // Build the Code view the way prepare-app does, into a temp folder so the test never touches desktop/dist.
+  out = fs.mkdtempSync(path.join(require('os').tmpdir(), 'tk-code-'));
+  execFileSync(process.execPath, [path.join(ED, 'scripts', 'build-code.mjs'), out], { cwd: ED });
   prov = provider(); provUrl = `http://127.0.0.1:${await listen(prov)}`;
   const probe = http.createServer(); const port = await listen(probe); await new Promise((r) => probe.close(r)); // a free port
-  web = spawn(process.execPath, [path.join(ED, 'dev', 'serve.mjs'), String(port)], { stdio: 'pipe' });
+  web = spawn(process.execPath, [path.join(ED, 'scripts', 'serve-code.mjs'), String(port), out], { stdio: 'pipe' });
   await new Promise((r) => web.stdout.once('data', r));
   webUrl = `http://127.0.0.1:${port}`;
   const { chromium } = require(PW);
@@ -104,7 +106,7 @@ test.before(async () => {
   }, provUrl);
   await page.goto(webUrl);
 });
-test.after(async () => { if (browser) await browser.close(); if (web) web.kill(); if (prov) { prov.closeAllConnections(); prov.close(); } });
+test.after(async () => { if (browser) await browser.close(); if (web) web.kill(); if (prov) { prov.closeAllConnections(); prov.close(); } if (out) fs.rmSync(out, { recursive: true, force: true }); });
 
 test('welcome screen, then open the folder', { skip }, async () => {
   assert.ok(await page.locator('#welcome-open').isVisible());

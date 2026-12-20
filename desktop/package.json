@@ -5,7 +5,9 @@
   "description": "Teknik native apps (Windows, macOS, Linux, Android) built with Tauri 2",
   "license": "MIT",
   "scripts": {
-    "prepare-app": "node scripts/copy-app.mjs",
+    "prepare-app": "node scripts/copy-app.mjs && npm run build:code",
+    "build:code": "node scripts/build-code.mjs",
+    "dev:code": "npm run build:code && node scripts/serve-code.mjs",
     "icons": "tauri icon ../app/icons/icon-512.png",
     "dev": "npm run prepare-app && tauri dev",
     "build": "npm run prepare-app && tauri build",
@@ -14,7 +16,36 @@
     "tauri": "tauri",
     "android:release": "npm run prepare-app && tauri android build --apk --target aarch64"
   },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-cpp": "6.0.3",
+    "@codemirror/lang-css": "6.3.1",
+    "@codemirror/lang-go": "6.0.1",
+    "@codemirror/lang-html": "6.4.12",
+    "@codemirror/lang-java": "6.0.3",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/lang-python": "6.2.1",
+    "@codemirror/lang-rust": "6.0.2",
+    "@codemirror/lang-sql": "6.10.0",
+    "@codemirror/lang-yaml": "6.1.4",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/lint": "6.9.8",
+    "@codemirror/lsp-client": "6.3.2",
+    "@codemirror/merge": "6.13.0",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@lezer/highlight": "1.2.5",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "dompurify": "3.5.1",
+    "marked": "15.0.12"
+  },
   "devDependencies": {
-    "@tauri-apps/cli": "2.13.1"
+    "@tauri-apps/cli": "2.13.1",
+    "esbuild": "0.28.2"
   }
 }
