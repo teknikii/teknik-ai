@@ -27,6 +27,39 @@ const INSTALL_FILES = {
   'tts-package.json': path.join(config.ROOT, 'computer', 'tts-package.json'),
 };
 
+// The `teknik` command (packages/cli) for install/teknik.sh, teknik.ps1 and `teknik update`. Every .js and
+// package.json under packages/cli (no tests, no node_modules), plus the shared provider layer as vendor/providers
+// (an installed copy loads it from there, see packages/cli/providers.js). name -> {file, dest}; dest is the place
+// inside $TEKNIK_HOME/cli. Names are flat because /install/files/:name is one path segment.
+const CLI_DIR = path.join(config.ROOT, 'packages', 'cli');
+const CLI_VENDOR = [
+  ['providers/index.js', path.join(config.ROOT, 'packages', 'providers', 'index.js')],
+  ['providers/package.json', path.join(config.ROOT, 'packages', 'providers', 'package.json')],
+];
+function cliFiles(root = CLI_DIR, vendor = CLI_VENDOR) {
+  const rels = [];
+  const walk = (dir, rel) => {
+    let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of ents.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (e.name.startsWith('.') || e.isSymbolicLink()) continue;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) { if (!['node_modules', 'test', 'tests', 'vendor'].includes(e.name)) walk(path.join(dir, e.name), r); continue; }
+      if ((e.name.endsWith('.js') || e.name === 'package.json') && !e.name.endsWith('.test.js')) rels.push([r, path.join(dir, e.name)]);
+    }
+  };
+  walk(root, '');
+  for (const [r, file] of vendor) if (fs.existsSync(file)) rels.push([`vendor/${r}`, file]);
+  const out = {};
+  for (const [dest, file] of rels) {
+    let name = `cli-${dest.replace(/\//g, '-')}`;
+    if (out[name]) name = `cli-${require('crypto').createHash('sha1').update(dest).digest('hex').slice(0, 8)}-${path.basename(dest)}`;
+    out[name] = { file, dest };
+  }
+  return out;
+}
+const CLI_FILES = cliFiles();
+for (const [name, f] of Object.entries(CLI_FILES)) INSTALL_FILES[name] = f.file;
+
 // name in INSTALL_FILES -> place inside the Engine's install folder (teknik-engine/)
 function engineDest(name) {
   if (name === 'teknik-engine.js' || name === 'package.json') return name;
@@ -38,6 +71,36 @@ function engineDest(name) {
   return null;
 }
 let manifestCache = null;
+let cliManifestCache = null;
+// The update feed for the `teknik` command (shape: packages/cli/README.md, "teknik update feed").
+function cliManifest() {
+  const crypto = require('crypto');
+  const files = [];
+  for (const [name, f] of Object.entries(CLI_FILES)) {
+    let buf; try { buf = fs.readFileSync(f.file); } catch { continue; }
+    files.push({ name, dest: f.dest, size: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex') });
+  }
+  const key = files.map((f) => f.sha256).join('');
+  if (cliManifestCache && cliManifestCache.key === key) return cliManifestCache.value;
+  let version = 'dev'; try { version = JSON.parse(fs.readFileSync(path.join(CLI_DIR, 'package.json'), 'utf8')).version; } catch { /* dev */ }
+  let changelog = '';
+  try { changelog = require('child_process').execFileSync('git', ['-C', config.ROOT, 'log', '-1', '--format=%s', '--', 'packages/cli', 'packages/providers'], { encoding: 'utf8', timeout: 3000 }).trim(); } catch { /* not a git checkout */ }
+  const value = { version, changelog, files, generated_at: new Date().toISOString() };
+  cliManifestCache = { key, value };
+  return value;
+}
+
+// The one installer and its steps. install/teknik.sh asks what to set up and runs each step from the Core it was
+// downloaded from; the old addresses are those steps, each still the same script with the same flags, so every
+// command in old docs keeps working. The same table sits in install/teknik.sh (test/installer-teknik.test.js).
+const INSTALL_STEPS = {
+  'core-here': { file: ['computer', 'install.sh'], fill: true },  // Teknik Core on this computer (headless, Linux)
+  code: { file: ['computer', 'code.sh'], fill: true },            // the coding agent (OpenCode wired to this Core)
+  server: { file: ['install', 'self-host.sh'], fill: false },     // a Teknik Core server with Docker
+};
+const INSTALL_ALIASES = { 'core.sh': 'core-here', 'engine.sh': 'core-here', 'node.sh': 'core-here', 'code.sh': 'code', 'self-host.sh': 'server' };
+const fillCore = (text) => text.replace(/__TEKNIK_CORE_URL__/g, config.publicUrl);
+
 function engineManifest() {
   const crypto = require('crypto');
   const files = [];
@@ -79,24 +142,30 @@ function register(router) {
     });
   });
 
-  // Teknik Core installer for a computer without a window. /install/core.sh is the name; /install/engine.sh and
-  // /install/node.sh are the old names (same script).
-  const engineInstaller = async (req, res) => {
-    const script = fs.readFileSync(path.join(config.ROOT, 'computer', 'install.sh'), 'utf8')
-      .replace(/__TEKNIK_CORE_URL__/g, config.publicUrl);
-    res.writeHead(200, { 'content-type': 'text/x-shellscript; charset=utf-8' });
-    res.end(script);
+  const sendScript = (res, text, type = 'text/x-shellscript; charset=utf-8') => {
+    res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' });
+    res.end(text);
   };
-  router.add('GET', '/install/core.sh', engineInstaller, { public: true });
-  router.add('GET', '/install/engine.sh', engineInstaller, { public: true });
-  router.add('GET', '/install/node.sh', engineInstaller, { public: true });
-
-  router.add('GET', '/install/code.sh', async (req, res) => {
-    const file = path.join(config.ROOT, 'computer', 'code.sh');
-    if (!fs.existsSync(file)) return error(res, 404, 'not available yet', 'not_found');
-    res.writeHead(200, { 'content-type': 'text/x-shellscript; charset=utf-8' });
-    res.end(fs.readFileSync(file, 'utf8').replace(/__TEKNIK_CORE_URL__/g, config.publicUrl));
+  // The one installer, with this Core's address filled in (the teknik.sh website copy has none and asks).
+  router.add('GET', '/install/teknik.sh', async (req, res) => {
+    sendScript(res, fillCore(fs.readFileSync(path.join(config.ROOT, 'install', 'teknik.sh'), 'utf8')));
   }, { public: true });
+  router.add('GET', '/install/teknik.ps1', async (req, res) => {
+    sendScript(res, fillCore(fs.readFileSync(path.join(config.ROOT, 'install', 'teknik.ps1'), 'utf8')), 'text/plain; charset=utf-8');
+  }, { public: true });
+  // The steps, at their old addresses: /install/core.sh (and the older /install/engine.sh, /install/node.sh) is
+  // Teknik Core on this computer, /install/code.sh the coding agent, /install/self-host.sh a server.
+  for (const [alias, step] of Object.entries(INSTALL_ALIASES)) {
+    router.add('GET', `/install/${alias}`, async (req, res) => {
+      const def = INSTALL_STEPS[step];
+      const file = path.join(config.ROOT, ...def.file);
+      if (!fs.existsSync(file)) return error(res, 404, 'not available yet', 'not_found');
+      const text = fs.readFileSync(file, 'utf8');
+      sendScript(res, def.fill ? fillCore(text) : text);
+    }, { public: true });
+  }
+  // The `teknik` command's files, for teknik.sh / teknik.ps1 and `teknik update` (files at /install/files/<name>).
+  router.add('GET', '/install/cli-manifest.json', async (req, res) => json(res, 200, cliManifest()), { public: true });
 
   router.add('GET', '/install/teknik-chrome.zip', async (req, res) => {
     const file = path.join(config.ROOT, 'dist', 'teknik-chrome.zip');
@@ -123,4 +192,4 @@ function register(router) {
   }, { public: true });
 }
 
-module.exports = { register, engineManifest, INSTALL_FILES };
+module.exports = { register, engineManifest, cliManifest, cliFiles, INSTALL_FILES, INSTALL_STEPS, INSTALL_ALIASES };

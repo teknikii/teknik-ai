@@ -1175,6 +1175,24 @@ has none), `local/` (own-AI store: `index.json`, `conversations/<id>.json`, `mem
 - `teknik login` uses section 25 with `client:'cli'`, `name:'teknik CLI (<hostname>)'`. It prints the code and
   `verify_url_complete`, opens it in the browser only when asked (`--open`), and polls.
 
+**Installing it (WP-I1).** `install/teknik.sh` (Linux, macOS) and `install/teknik.ps1` (Windows) ask what to set up,
+nothing preselected; each choice is also a flag: `--cli` (this command), `--code` (the coding agent), `--core-here`
+(Teknik Core on this computer, x86_64 Linux), `--server` (a Core server with Docker). Without a terminal and without
+a choice they exit 2 naming the flags; `--core-here` also needs an explicit model choice (`--main`, `--models`,
+`--all`, `--skip-models`), `--yes` never means "the defaults". A Core serves its copy at `/install/teknik.sh` and
+`/install/teknik.ps1` with its own address filled in (`__TEKNIK_CORE_URL__`); the website copy has none and asks
+(`--core URL`). Steps are the old addresses, unchanged scripts with the same flags (`INSTALL_ALIASES` in
+`core/api/system.js`, mirrored by `step_address` in teknik.sh): `/install/core.sh`, `/install/engine.sh`,
+`/install/node.sh` = `core-here` (`computer/install.sh`, which takes `--core URL` when not served by a Core),
+`/install/code.sh` = `code` (`computer/code.sh`), `/install/self-host.sh` = `server` (`install/self-host.sh`). Run
+from a checkout, teknik.sh uses the checkout's files. The command's files come from `<core>/install/cli-manifest.json`
+(the update feed shape in `packages/cli/README.md`; names `cli-<dest with / as ->`, files at `/install/files/<name>`,
+every `.js` and `package.json` under `packages/cli` plus `vendor/providers/{index.js,package.json}`), `--feed URL`,
+`--from-checkout DIR` or `--from-source` (`--repo`, `--branch`); they land in `$TEKNIK_HOME/cli` with `source.json`
+`{url, from, installed_at}` (`url` null when not from a feed) and a wrapper `~/.local/bin/teknik` (`TEKNIK_BIN_DIR`)
+or `%LOCALAPPDATA%\Teknik\bin\teknik.cmd`. Node: `TEKNIK_NODE`, else the system's if 20+, else
+`$TEKNIK_HOME/node` (fetched from nodejs.org when missing). `--dry-run` prints `plan:` lines and changes nothing.
+
 **The desktop app's own files** (Rust, `<app config dir>` of `sh.teknik.app`): `credentials.json` (mode 600,
 `{"version":1,"core":{"url":"..","api_key":"tk_..","key_id":7,"name":".."}}`, read by the Code view through
 `code_credentials_get/set/clear`, never localStorage), `code-recent.json` (section 28), `updates.json` (section 23),
