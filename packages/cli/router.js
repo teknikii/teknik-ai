@@ -1,7 +1,9 @@
 'use strict';
 // The `teknik` command router. Every file in commands/ is a command (or an array of commands):
 //   { name, summary, usage, flags: {name: {type:'boolean'|'string', short, desc, value}}, features: [registry ids],
-//     hidden, run(ctx) -> result, human(result, ctx) -> text }
+//     hidden, passthrough, run(ctx) -> result, human(result, ctx) -> text }
+// A passthrough command (teknik core, teknik server) gets every word after its name unparsed in ctx.args; only a
+// leading --help / -h is ours.
 // Later work packages add commands by adding files; nothing here needs to change.
 // Conventions (docs/contracts.md section 30): every command takes --help and --json. With --json the result is one
 // JSON value on stdout (lists as {data:[...]}), errors are {error:{message,type,code}} on stdout, and nothing else
@@ -113,7 +115,7 @@ function commandHelp(c) {
   const out = [`${c.usage || `teknik ${c.name}`}`, '', c.summary || ''];
   if (c.help) out.push('', c.help.trim());
   if (Object.keys(c.flags).length) out.push('', 'Options:', flagLines(c.flags));
-  out.push('', 'Every command also takes:', flagLines(GLOBAL_FLAGS));
+  if (!c.passthrough) out.push('', 'Every command also takes:', flagLines(GLOBAL_FLAGS));
   return out.join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
@@ -176,7 +178,9 @@ async function main(argv, io = {}) {
     const cmd = commands.get(name);
     if (!cmd) throw usage(`There is no command "${name}". Run \`teknik --help\` to see them.`);
     const argvRest = [...argv.slice(0, index), ...argv.slice(index + 1)];
-    const { flags, args, rest } = parseArgs(argvRest, { ...GLOBAL_FLAGS, ...cmd.flags });
+    const { flags, args, rest } = cmd.passthrough
+      ? { flags: /^(--help|-h)$/.test(argv[index + 1] || '') ? { help: true } : {}, args: argv.slice(index + 1), rest: [] }
+      : parseArgs(argvRest, { ...GLOBAL_FLAGS, ...cmd.flags });
     if (flags.help) { writeOut(commandHelp(cmd)); return EXIT.ok; }
     const config = io.config || new Config(env);
     let prefColor = 'auto';

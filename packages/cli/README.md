@@ -18,6 +18,7 @@ Run it from a checkout with `node packages/cli/bin/teknik.js`, or `npm link` in 
 | `render.js` | colour rules, tables, key/value lists, messages and tool cards |
 | `prompt.js` | numbered prompts on stderr; without a terminal a prompt is a usage error naming the option to pass |
 | `providers.js` | loads `packages/providers` (or `vendor/providers/index.js` in an installed copy) |
+| `passthrough.js` | finding and running another program with this terminal and its exit code (`teknik core`, `teknik server`) |
 | `commands/*.js` | one file per area |
 
 ## Adding a command
@@ -42,6 +43,15 @@ module.exports = {
 `exitCode`. Throw `CliError` / `usage()` / `notSetUp()` / `needsCore(feature)` from `errors.js` for the exit codes.
 The unit test checks that every feature id a command lists exists in the registry and that every registry entry
 naming the command is listed by it.
+
+## Passthroughs
+
+`teknik core ...` runs `teknik-core` (Teknik Core on this computer: PATH, then `$TEKNIK_HOME/teknik-engine`, then a
+checkout; `TEKNIK_CORE_BIN` overrides). `teknik server ...` runs the Core admin tool `bin/teknik.js` where the Core
+runs (`TEKNIK_SERVER_DIR`, this folder and above, the checkout teknik runs from, `/opt/teknik`), through
+`docker compose exec core` when a compose file's `core` service is running (`TEKNIK_SERVER_MODE=docker|node`
+overrides). Words after the command name go through unparsed (a command sets `passthrough: true`); only a leading
+`--help` is answered by `teknik`. The exit code is the program's (128 + signal number if it was killed).
 
 ## `teknik update` feed
 
