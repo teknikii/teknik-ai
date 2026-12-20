@@ -13,6 +13,8 @@ export function createTauriAdapter() {
       return Array.isArray(r) ? r[0] || null : r || null;
     },
     async defaultFolder() { return null; },
+    // One window per folder: Rust opens (or focuses) the folder's own window, with the picker when `pick`.
+    openFolderWindow: (folder, pick) => invoke('code_open_folder', { folder: folder || null, pick: !!pick }),
     checkUpdates: () => invoke('check_updates'),
     getAutoUpdates: () => invoke('get_auto_updates'),
     setAutoUpdates: (enabled) => invoke('set_auto_updates', { enabled }),

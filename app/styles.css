@@ -149,6 +149,19 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .src-badge { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 11.5px; font-weight: 600; vertical-align: middle; }
 .conv-item input.rename { flex: 1; margin: 2px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--accent); background: var(--panel-2); outline: none; min-width: 0; }
 .conv-empty { padding: 16px 12px; color: var(--muted); font-size: 14px; }
+/* Code view entry points (desktop app only: shown when window.teknikNative.features.code) */
+.code-nav { margin: 0 0 4px; }
+.code-nav-link, .code-recent { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; }
+.code-nav-link { font-weight: 550; }
+.code-recent { padding: 5px 10px 5px 40px; font-size: 13.5px; }
+.code-nav-link:hover, .code-recent:hover { background: var(--panel-2); color: var(--text); }
+.code-nav-icon, .code-recent-icon { display: inline-flex; flex: none; }
+.code-nav-icon svg { width: 20px; height: 20px; }
+.code-recent-icon svg { width: 16px; height: 16px; color: var(--muted); }
+.code-recent-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.open-in-code { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; padding: 2px 10px 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--text-2); font: inherit; font-size: 12.5px; font-weight: 600; vertical-align: middle; cursor: pointer; }
+.open-in-code:hover { background: var(--panel-2); color: var(--text); }
+.open-in-code .code-nav-icon svg { width: 14px; height: 14px; }
 .menu {
   position: fixed; z-index: 40; min-width: 160px; padding: 6px; border-radius: 14px;
   background: var(--panel); border: 1px solid var(--border); box-shadow: var(--shadow);

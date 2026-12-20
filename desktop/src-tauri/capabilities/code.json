@@ -27,6 +27,7 @@
     "allow-code-credentials-set",
     "allow-code-credentials-clear",
     "allow-code-host-name",
+    "allow-code-open-folder",
     "allow-check-updates",
     "allow-get-auto-updates",
     "allow-set-auto-updates"

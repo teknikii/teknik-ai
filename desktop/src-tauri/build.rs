@@ -23,6 +23,7 @@ const COMMANDS: &[&str] = &[
     "code_credentials_set",
     "code_credentials_clear",
     "code_host_name",
+    "code_open_folder",
     "check_updates",
     "get_auto_updates",
     "set_auto_updates",

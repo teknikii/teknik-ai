@@ -49,6 +49,9 @@ test('start page connects to a Teknik Core, remembers it, and refuses others', {
     assert.equal(await page.$eval('#url', (el) => el.value), '', 'no address is filled in for the user');
     assert.equal(await page.$eval('#url', (el) => el.placeholder), 'https://core.example.com');
     assert.equal(await page.evaluate(() => window.teknikNative && window.teknikNative.app), 'teknik', 'shim marks the page');
+    // v2 shim as the start page sees it in a plain browser (no app data filled in): marker only, every feature off.
+    assert.deepEqual(await page.evaluate(() => ({ v: window.teknikNative.apiVersion, f: { ...window.teknikNative.features }, r: window.teknikNative.recentFolders.length })),
+      { v: 2, f: { code: false, coreHere: false, coreHereOn: false }, r: 0 });
 
     // Public http is refused, local network http is allowed.
     await page.$eval('#url', (el) => { el.value = 'http://example.com'; });

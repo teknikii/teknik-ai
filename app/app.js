@@ -250,6 +250,38 @@ function groupLabel(d) {
 
 const SOURCE_LABEL = { cli: 'Terminal', editor: 'Code', chrome: 'Chrome', schedule: 'Scheduled' };
 
+/* ---------- desktop app: Code view entry points (window.teknikNative v2, docs/contracts.md section 28) ---------- */
+// The desktop app's shim works by navigation only: these calls ask the app to open the folder picker or a Code
+// window, and nothing comes back to the page. A browser, the phone app or an older desktop app (no apiVersion) has
+// no Code view, so nothing here shows.
+function nativeCode() {
+  const n = window.teknikNative;
+  return n && n.apiVersion >= 2 && n.features && n.features.code === true ? n : null;
+}
+// The project folder a terminal or Code conversation was started in (meta.folder), if any.
+function convFolder(c) {
+  const f = c && c.meta && c.meta.folder;
+  return typeof f === 'string' && f ? f : null;
+}
+const folderBase = (p) => String(p).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || String(p);
+function openInCode(c) { const n = nativeCode(); const f = convFolder(c); if (n && f) n.openCode(f); }
+
+function renderCodeNav() {
+  const nav = $('#code-nav');
+  const n = nativeCode();
+  if (!n) { nav.hidden = true; nav.replaceChildren(); return; }
+  const items = [el('button', { type: 'button', class: 'code-nav-link', title: 'Open a folder in Code', onclick: () => { setDrawer(false); n.openCode(); } },
+    el('span', { class: 'code-nav-icon', html: ICONS.terminal }), el('span', { text: 'Code' }))];
+  (n.recentFolders || []).slice(0, 5).forEach((r, i) => {
+    items.push(el('button', { type: 'button', class: 'code-recent', title: `Open ${r.name} in Code`, onclick: () => { setDrawer(false); n.openRecent(i); } },
+      el('span', { class: 'code-recent-icon', html: ICONS.folder }), el('span', { class: 'code-recent-name', text: r.name })));
+  });
+  nav.replaceChildren(...items);
+  nav.hidden = false;
+}
+// The app refreshes the recent folders when the window gets focus (a Code window may have opened meanwhile).
+window.addEventListener('teknik-native-change', () => { renderCodeNav(); renderConversations(); if (state.conv) setChatTitle(state.conv.title, state.conv.project_id); });
+
 function renderConversations() {
   ui.convList.replaceChildren();
   const visible = state.search ? state.conversations : state.conversations.filter((c) => !c.project_id);
@@ -281,6 +313,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(
 function openConvMenu(c, btn) {
   closeMenu();
   const node = el('div', { class: 'menu', role: 'menu' },
+    nativeCode() && convFolder(c) ? el('button', { role: 'menuitem', type: 'button', html: `${ICONS.terminal}<span>Open in Code</span>`, onclick: () => { closeMenu(); openInCode(c); } }) : null,
     el('button', { role: 'menuitem', type: 'button', html: `${ICONS.edit}<span>Rename</span>`, onclick: () => { closeMenu(); startRename(c); } }),
     el('button', { role: 'menuitem', type: 'button', class: 'danger', html: `${ICONS.trash}<span>Delete</span>`, onclick: () => { closeMenu(); deleteConversation(c); } }));
   document.body.append(node);
@@ -346,8 +379,18 @@ function projectName(id) { const p = id && projectsUI ? projectsUI.byId(id) : nu
 function setChatTitle(title, projectId) {
   const pn = projectName(projectId);
   setTitle(pn ? `${pn} / ${title || 'New chat'}` : title);
-  // Chats that started in Teknik Code (the terminal agent) carry a small Terminal badge in the header.
-  if (state.conv && state.conv.source === 'cli') ui.title.append(' ', el('span', { class: 'src-badge', title: 'Started in Teknik Code CLI', text: 'Terminal' }));
+  // Chats that started in the terminal or the Code view carry a small badge in the header, and "Open in Code" in
+  // the desktop app when they know their folder. Elsewhere the folder name shows in the badge's tooltip.
+  const c = state.conv;
+  if (!c) return;
+  const folder = convFolder(c);
+  const where = folder ? ` in ${folderBase(folder)}` : '';
+  if (c.source === 'cli') ui.title.append(' ', el('span', { class: 'src-badge', title: `Started in the terminal${where}`, text: 'Terminal' }));
+  if (c.source === 'editor') ui.title.append(' ', el('span', { class: 'src-badge', title: `Started in the Code view${where}`, text: 'Code' }));
+  if (folder && nativeCode()) {
+    ui.title.append(' ', el('button', { type: 'button', class: 'open-in-code', title: `Open ${folderBase(folder)} in Code`, onclick: () => openInCode(c) },
+      el('span', { class: 'code-nav-icon', html: ICONS.terminal }), el('span', { text: 'Open in Code' })));
+  }
 }
 
 const SUGGESTIONS = [
@@ -718,6 +761,7 @@ async function startApp() {
   crewUI.setEnabled(backendKind() !== 'local');
   studioUI.setEnabled(backendKind() !== 'local');
   linkUI.setEnabled(backendKind() !== 'local');
+  renderCodeNav();
   routeFromLocation(false);
   await Promise.all([
     refreshStatus(),
