@@ -1568,8 +1568,16 @@ without the sandbox it is refused with `read_only`. Without `confirm` or `base_s
 `create`, and the node's `exists` becomes 400 `confirm_required`. `list` shows hidden files. `git_status` only lists
 files under `path` (`-- .`), with paths relative to the root; `git_diff` of an untracked file shows it as all new.
 Roots are read from `engine.json` on every op and re-announced (a second `hello`) within 30 s of a change, so
-`teknik-core settings folders add|rm|list` (also `teknik-core folders ...`) needs no restart. The desktop app's
-in-process engine passes `cfg.folders` (none today), so it shares its workspace only.
+`teknik-core settings folders add|rm|list` (also `teknik-core folders ...`) needs no restart.
+
+Desktop (WP-R4b). The desktop app's in-process engine (`packages/core-runtime`) keeps its list in its own
+`settings.json` as `sharedFolders` (the `folders` shape) and passes it to `startNode` as `opts.folders()`. It is
+edited only in the This computer window, Settings > Shared folders (`#folders`), through the runtime's local
+control API (127.0.0.1, per-run token): `GET /shared-folders` -> `{workspace, folders}`, `POST /shared-folders/add
+{path, label?, readOnly?}`, `POST /shared-folders/remove {path}`, with the `foldersAdd` rules (the disk root and the
+home folder are refused, 400). A change is announced at once (`node.refreshRoots()`, a second `hello`). No
+`engine_admin` op reads or writes `sharedFolders` (`settings.set` keeps its own keys). The window has no native folder
+picker, so the folder is typed as a path.
 
 ## 35. Live sessions: watch and steer a terminal session from the app (2026-12-20, remote plan R5)
 

@@ -117,8 +117,37 @@ class App extends EventEmitter {
     const { startNode } = require(path.join(this.res, 'node', 'teknik-engine.js'));
     const s = this.settings.get();
     this.node = startNode({ core: core.replace(/\/$/, ''), token, backend: `http://127.0.0.1:${this.internalPort}`, name: s.mode === 'attach' ? s.attach.name : `${os.hostname()} (this computer)`,
-      workspace: this.workspace, tools: true, sandbox: 'auto', mcp: true }, { onStatus: () => this.pushStatus(), admin: this.adminOps() });
+      workspace: this.workspace, tools: true, sandbox: 'auto', mcp: true }, { onStatus: () => this.pushStatus(), admin: this.adminOps(), folders: () => this.settings.get().sharedFolders || [] });
   }
+
+  // ---------- shared folders (contracts section 34) ----------
+  // The folders the Teknik app may open on this computer, besides the workspace. Kept in settings.json
+  // `sharedFolders` (same shape as engine.json `folders`) and edited only here: the This computer window through the
+  // control API (127.0.0.1, per-run token). No engine_admin op and nothing else the Core sends can add one.
+  sharedFoldersApi() {
+    const f = require(path.join(this.res, 'node', 'engine', 'files.js'));
+    const read = () => ({ folders: this.settings.get().sharedFolders || [] });
+    const write = (p) => this.settings.patch({ sharedFolders: p.folders });
+    return { f, read, write };
+  }
+  sharedFolders() {
+    const { f, read } = this.sharedFoldersApi();
+    return { workspace: this.workspace, folders: f.foldersList(read) };
+  }
+  addSharedFolder(b = {}) {
+    const { f, read, write } = this.sharedFoldersApi();
+    try { f.foldersAdd(read, write, b.path, { label: b.label || null, readOnly: !!b.readOnly }); } catch (e) { throw Object.assign(e, { status: 400 }); }
+    this.announceRoots();
+    return this.sharedFolders();
+  }
+  removeSharedFolder(b = {}) {
+    const { f, read, write } = this.sharedFoldersApi();
+    try { f.foldersRemove(read, write, b.path); } catch (e) { throw Object.assign(e, { status: 400 }); }
+    this.announceRoots();
+    return this.sharedFolders();
+  }
+  // Tell the Core the new list now instead of at the next 30 s check.
+  announceRoots() { if (this.node && typeof this.node.refreshRoots === 'function') this.node.refreshRoots().catch(() => {}); }
 
   // The Core's admin pages (models, roles, folders, the model server) act on this app's Engine, never on a
   // headless install's folders or systemd services (see admin-ops.js).

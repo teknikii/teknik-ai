@@ -83,6 +83,10 @@ function createControl(app) {
     ['POST', /^\/folders\/add$/, async (m, b) => app.engine.addFolder(b.path)],
     ['POST', /^\/folders\/remove$/, async (m, b) => app.engine.removeFolder(b.path)],
     ['POST', /^\/folders\/primary$/, async (m, b) => app.engine.setModelsDir(b.path)],
+    // Shared folders: what the Teknik app may open on this computer besides the workspace (contracts section 34).
+    ['GET', /^\/shared-folders$/, async () => app.sharedFolders()],
+    ['POST', /^\/shared-folders\/add$/, async (m, b) => app.addSharedFolder(b)],
+    ['POST', /^\/shared-folders\/remove$/, async (m, b) => app.removeSharedFolder(b)],
     // Voice and Images, now or later (Models page).
     ['GET', /^\/extras$/, async () => app.engine.extrasState()],
     ['POST', /^\/extras$/, async (m, b) => { app.engine.installExtras(b).catch((e) => app.engine.log(`extras: ${e.message}`)); return { started: true, extras: { voice: !!b.voice, images: !!b.images, imageModel: b.imageModel || 'zimage' } }; }],
