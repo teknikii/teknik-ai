@@ -17,6 +17,7 @@ const NAV = [
   ['/code', 'Code'],
   ['/plugins', 'Plugins'],
   ['/cloud', 'Cloud'],
+  ['https://chat.teknik.sh/', 'Open Teknik'],
   ['/download', 'Download'],
 ];
 
@@ -52,7 +53,7 @@ function fingerprintImages(html) {
 
 function page({ title, description = 'Open-source AI tools you run with your own AI.', path = '/', body, wide = false, active = '', extraHead = '', scripts = [] }) {
   const fullTitle = title ? `${title} - Teknik` : 'Teknik: open-source AI tools, your own AI';
-  const nav = NAV.map(([href, label]) => `<a href="${href}"${href === '/download' ? ' class="nav-cta"' : ''}${active === href ? ' aria-current="page"' : ''}>${label}</a>`).join('');
+  const nav = NAV.map(([href, label]) => `<a href="${href}"${href === '/download' ? ' class="nav-cta"' : href.startsWith('https://') ? ' class="nav-cta nav-open"' : ''}${active === href ? ' aria-current="page"' : ''}>${label}</a>`).join('');
   return fingerprintImages(`<!doctype html>
 <html lang="en">
 <head>
@@ -93,7 +94,7 @@ ${body}
   <div class="wrap footer-row">
     <div class="footer-brand"><span class="logo-mark small" aria-hidden="true"></span><span>Teknik</span></div>
     <p>Open source under the MIT license. Bring your own AI: your API key or your own local model.</p>
-    <nav aria-label="Footer"><a href="/tools">Tools</a><a href="/docs">Docs</a><a href="/code">Code</a><a href="/plugins">Plugins</a><a href="/download">Download</a><a href="/roadmap">Roadmap</a><a href="/changelog">Changelog</a><a href="/help/local-ai">Local AI help</a><a href="/cloud">Cloud</a><a href="/legal/privacy">Privacy</a><a href="/legal/terms">Terms</a><a href="https://github.com/teknikii" rel="noopener">GitHub</a></nav>
+    <nav aria-label="Footer"><a href="https://chat.teknik.sh/">Open Teknik</a><a href="/tools">Tools</a><a href="/docs">Docs</a><a href="/code">Code</a><a href="/plugins">Plugins</a><a href="/download">Download</a><a href="/roadmap">Roadmap</a><a href="/changelog">Changelog</a><a href="/help/local-ai">Local AI help</a><a href="/cloud">Cloud</a><a href="/legal/privacy">Privacy</a><a href="/legal/terms">Terms</a><a href="https://github.com/teknikii" rel="noopener">GitHub</a></nav>
   </div>
 </footer>
 <script src="/static/site.js?v=${VERSION}" defer></script>

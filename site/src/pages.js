@@ -11,8 +11,7 @@ const TOOLS = [
     blurb: 'Streaming answers, code highlighting, image input, memory, Crew and a clean phone layout. On the web at chat.teknik.sh with your own API key or local model, or connected to your own Teknik Core on desktop and phone.',
     img: 'app-desktop-chat.webp', imgAlt: 'Teknik with a code answer',
     status: 'Teknik on the web: chat.teknik.sh',
-    open: { href: 'https://chat.teknik.sh/', label: 'Open Teknik on the web' },
-    more: { href: '/download', label: 'Desktop and phone apps' },
+    actions: [['https://chat.teknik.sh/', 'Open in your browser'], ['/download', 'Desktop and Android apps']],
     points: ['Works on desktop and phone, installable as an app', 'Your key and chats stay in your browser', 'Any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Ollama, llama.cpp, LM Studio, vLLM) or Anthropic'],
   },
   {
@@ -21,6 +20,7 @@ const TOOLS = [
     blurb: 'Teknik Core is what you install: on your computer it is a tray app that keeps your chats and runs your models. On a server it runs with Docker, and your computer joins it to run the models, connecting out so you never open a port at home. Every Teknik app then shares one history, one memory and one set of tools.',
     img: 'ext-02-approval.webp', imgAlt: 'A command waiting for approval in Hands-on mode, with Allow and Deny',
     status: 'Available',
+    actions: [['/download#teknik-core', 'Download for your computer'], ['/docs#server', 'Install on a server']],
     points: ['OpenAI-compatible API for any tool you already use', 'Hands-on mode: the AI works in a folder on your computer, you approve each command', 'Web search, memory, Crew, schedules, voice and image tools'],
   },
   {
@@ -29,6 +29,7 @@ const TOOLS = [
     blurb: 'Read the current page or a screenshot of it, ask about a selection from the right-click menu, and keep the chat in the side panel while you browse.',
     img: 'ext-04-page.webp', imgAlt: 'The Chrome side panel answering about the current page',
     status: 'Available, load unpacked',
+    actions: [['/download#chrome', 'Get the extension']],
     points: ['Use this page and Screenshot buttons', 'Right-click: Ask Teknik about selection, Summarize this page', 'Only reads a page when you ask it to'],
   },
   {
@@ -37,9 +38,16 @@ const TOOLS = [
     blurb: 'Teknik Code is a from-scratch desktop editor with git, a terminal and an AI panel that reviews every change with you. Teknik Code CLI is the same idea in your terminal, wired to your own models and your Teknik history.',
     img: 'app-settings-install.webp', imgAlt: 'Install commands in Teknik settings',
     status: 'Editor: in releases. CLI: available',
+    actions: [['/download#teknik-code', 'Download the editor'], ['/download#self-host', 'Install the CLI']],
     points: ['Reads, edits and runs code in your project', 'Uses any model you connect, local or hosted', 'MIT licensed, like everything here'],
   },
 ];
+
+// The buttons that take you to an app: first one is the main action.
+function actionRow(t, small = false) {
+  if (!t.actions || !t.actions.length) return '';
+  return `<div class="cta-row${small ? ' tight' : ''}">${t.actions.map(([href, label], i) => `<a class="btn${i === 0 ? ' primary' : ''}${small ? ' small' : ''}" href="${esc(href)}">${esc(label)}</a>`).join('')}</div>`;
+}
 
 // One row per app: name, what it is, links, and a picture (or the command, for Teknik Code).
 function appShot(t) {
@@ -57,6 +65,7 @@ function appList(tools, level = 'h3') {
     <${level}><a href="/tools/${t.slug}">${esc(t.name)}</a></${level}>
     <p class="app-kind">${esc(t.kind)}</p>
     <p>${esc(t.tagline)}</p>
+    ${actionRow(t, true)}
   </div>
   ${appShot(t)}
 </li>`).join('')}</ul>`;
@@ -105,6 +114,11 @@ function home() {
 <section class="top">
   <h1>AI apps that fit the setup you already have.</h1>
   <p class="lede">Teknik is open source and doesn't need our servers. Tell it where your AI runs and where your chats should live, and it shows you the steps.</p>
+  <div class="cta-row">
+    <a class="btn primary" href="https://chat.teknik.sh/">Open Teknik in your browser</a>
+    <a class="btn" href="/download">Download the apps</a>
+  </div>
+  <p class="cta-note">No account needed: your key and chats stay on your device. Every Teknik Core also serves this app at its own address, so you can <a href="/docs#server">run it yourself</a>.</p>
 </section>
 
 ${setupBuilder()}
@@ -182,7 +196,7 @@ function toolPage(slug) {
     <p class="lede">${esc(t.tagline)}</p>
     <p>${esc(t.blurb)}</p>
     <p class="status-line"><span class="status-pill">${esc(t.status)}</span></p>
-    ${t.open ? `<div class="cta-row"><a class="btn primary" href="${esc(t.open.href)}">${esc(t.open.label)}</a>${t.more ? `<a class="btn" href="${esc(t.more.href)}">${esc(t.more.label)}</a>` : ''}</div>` : ''}
+    ${actionRow(t)}
   </div>
   ${appShot(t).replace('class="app-shot', 'class="tool-shot app-shot').replace(' loading="lazy"', '')}
 </section>

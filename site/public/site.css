@@ -488,3 +488,10 @@ table.diff tr.meta .tx { color: var(--soft); font-style: italic; }
 @media (max-width: 900px) {
   .plan-jump:not([hidden]) { display: flex; align-items: center; justify-content: center; position: sticky; bottom: 14px; z-index: 5; min-height: 48px; margin: 4px 0 18px; border-radius: 12px; background: var(--panel); color: var(--panel-text); font-weight: 650; text-decoration: none; }
 }
+
+/* Header: "Open Teknik" pushes right, "Download" follows it. */
+.nav a.nav-open + a.nav-cta { margin-left: 0; }
+.nav a.nav-open { background: var(--teal); color: var(--on-teal); padding-inline: 14px; border-radius: 10px; }
+.nav a.nav-open:hover { background: var(--teal-h); color: var(--on-teal); }
+.cta-note { margin: 14px 0 0; font-size: 15px; color: var(--soft); max-width: 60ch; }
+.cta-row.tight { margin-top: 14px; gap: 8px; }
