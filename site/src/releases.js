@@ -19,24 +19,35 @@ const PLATFORMS = [
     note: 'Open the APK and allow installing apps from that source when Android asks. Updates install over the old version.' },
 ];
 
-// Teknik Code (desktop editor): added to the same release by .github/workflows/editor.yml.
-const EDITOR_PLATFORMS = [
-  { os: 'windows', label: 'Windows', detail: '64-bit installer', file: 'TeknikCode-windows-x64-setup.exe', alt: { file: 'TeknikCode-windows-x64.msi', label: '.msi' } },
-  { os: 'mac', label: 'macOS', detail: 'Universal (Apple Silicon and Intel)', file: 'TeknikCode-macos-universal.dmg' },
-  { os: 'linux', label: 'Linux', detail: 'AppImage for any distro', file: 'TeknikCode-linux-x86_64.AppImage', alt: { file: 'TeknikCode-linux-amd64.deb', label: '.deb' } },
-];
+// Teknik is one app now: the Code view and "Run Teknik Core on this computer" are inside it.
+// The Core pack (written by the core-pack job in .github/workflows/apps.yml): Teknik downloads it itself, next to
+// latest.json, only when its owner turns on Teknik Core on this computer (docs/contracts.md section 29).
+const CORE_PACK_TARGETS = ['linux-x86_64', 'linux-aarch64', 'windows-x86_64', 'windows-aarch64', 'darwin-aarch64', 'darwin-x86_64'];
+const CORE_PACK_FILES = [...CORE_PACK_TARGETS.map((t) => `TeknikCorePack-${t}.tar.gz`), 'core-pack.json', 'core-pack.json.sig'];
 
-// Teknik Core desktop app (runs your AI on this computer): added to the same release by .github/workflows/core-app.yml.
-const CORE_PLATFORMS = [
-  { os: 'windows', label: 'Windows', detail: '64-bit installer', file: 'TeknikCore-windows-x64-setup.exe', alt: { file: 'TeknikCore-windows-x64.msi', label: '.msi' } },
-  { os: 'mac', label: 'macOS', detail: 'Universal (Apple Silicon and Intel)', file: 'TeknikCore-macos-universal.dmg' },
-  { os: 'linux', label: 'Linux', detail: 'AppImage for any distro', file: 'TeknikCore-linux-x86_64.AppImage', alt: { file: 'TeknikCore-linux-amd64.deb', label: '.deb' } },
-];
+// The old separate apps: Teknik Code (editor.yml) and Teknik Core for your computer (core-app.yml). Their last
+// ("farewell") versions are in the same release as the merged Teknik and move people over to it. Not shown on
+// /download any more, but the names stay known so old links keep redirecting. Drop them two releases after the
+// merge (docs/plans/one-app.md 4.9).
+const RETIRED_APPS = [
+  { name: 'Teknik Code', prefix: 'TeknikCode', feed: 'latest-code.json' },
+  { name: 'Teknik Core', prefix: 'TeknikCore', feed: 'latest-core.json' },
+].map((a) => ({
+  ...a,
+  platforms: [
+    { os: 'windows', label: 'Windows', file: `${a.prefix}-windows-x64-setup.exe`, alt: `${a.prefix}-windows-x64.msi` },
+    { os: 'mac', label: 'macOS', file: `${a.prefix}-macos-universal.dmg` },
+    { os: 'linux', label: 'Linux', file: `${a.prefix}-linux-x86_64.AppImage`, alt: `${a.prefix}-linux-amd64.deb` },
+  ],
+}));
+const RETIRED_FILES = RETIRED_APPS.flatMap((a) => [...a.platforms.flatMap((p) => [p.file, p.alt]), `${a.prefix}-SHA256SUMS`, a.feed]);
 
 // Every file name /dl/<name> will redirect for (anything else is 404, so /dl cannot be used as an open redirect).
 const KNOWN_FILES = new Set([
-  ...PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), ...EDITOR_PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), ...CORE_PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), 'TeknikCore-SHA256SUMS', 'latest-core.json', 'latest-code.json',
-  'SHA256SUMS', 'TeknikCode-SHA256SUMS', 'teknik-chrome.zip', 'teknik-firefox.zip', 'latest.json',
+  ...PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]),
+  'SHA256SUMS', 'latest.json', 'teknik-chrome.zip', 'teknik-firefox.zip',
+  ...CORE_PACK_FILES,
+  ...RETIRED_FILES,
 ].filter(Boolean));
 
 const latestUrl = (file) => `https://github.com/${REPO}/releases/latest/download/${file}`;
@@ -86,4 +97,4 @@ function fmtSize(n) {
   return `${Math.max(1, Math.round(n / 1024))} KB`;
 }
 
-module.exports = { latest, PLATFORMS, EDITOR_PLATFORMS, CORE_PLATFORMS, KNOWN_FILES, latestUrl, fmtSize, REPO, _reset: () => { cache = { at: 0, value: null }; } };
+module.exports = { latest, PLATFORMS, CORE_PACK_TARGETS, CORE_PACK_FILES, RETIRED_APPS, KNOWN_FILES, latestUrl, fmtSize, REPO, _reset: () => { cache = { at: 0, value: null }; } };

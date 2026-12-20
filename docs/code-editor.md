@@ -1,9 +1,30 @@
-# Teknik Code, desktop editor (Phase 6)
+# Code: the editor inside Teknik (was Teknik Code, Phase 6)
+
+**Now part of Teknik (2026-12-20, one-app plan).** The Teknik Code editor is the **Code** view of the Teknik desktop
+app. Open a folder with File > Open folder... (Ctrl/Cmd+Shift+O), from Code in the chat sidebar, or with
+`teknik code --desktop <dir>`; each folder gets its own window. User guide: [desktop.md](desktop.md).
+
+| Then (`editor/`) | Now |
+|---|---|
+| `editor/web/` | `desktop/code/` (bundled into `desktop/dist/code/` by `desktop/scripts/build-code.mjs`) |
+| `editor/src-tauri/src/lib.rs` commands | `desktop/src-tauri/src/code/{fs,search,git,pty,lsp,credentials}.rs`, same names and arguments, only in `code-*` windows (`capabilities/code.json`) |
+| Own AI settings in localStorage | Own-AI mode shares the chat app's provider settings and history; Core mode signs in by device link, key in `<config>/credentials.json` |
+| Own update check, `latest-code.json` | Teknik's one updater (`latest.json`) |
+| `TeknikCode-*` downloads | One last farewell version (built by `.github/workflows/editor.yml` on the v0.8.0 tag) that hands its settings to Teknik; `editor/` and that workflow are deleted in v0.9.0 |
+
+Code conversations are saved in Teknik history with `source: "editor"` and the folder in `meta.folder` (contracts
+section 27), shown with a Code badge. Not yet tried on a real desktop since the merge: the PTY and language servers
+on Windows and macOS (CI builds and unit-tests them).
+
+The rest of this file is the original design (2026-12-18), kept for the reasoning. Paths in it refer to the old
+`editor/` layout.
+
+---
 
 Design for the Teknik Code desktop editor: written from scratch, MIT licensed, for Windows, macOS and Linux, with the
 same AI, memory and tools as every other Teknik app.
 
-Status: design, 2026-12-18. Owner decision needed: the stack (section 4). Versions below were checked on npm and
+Status at the time: design, 2026-12-18; option (b) was chosen and built. Versions below were checked on npm and
 crates.io on 2026-12-18.
 
 **License rule:** Zed (`/srv/apps/teknik-ai-refs/zed`, GPL-3.0) is reference for product ideas only. Never copy,

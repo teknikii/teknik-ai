@@ -1,5 +1,14 @@
 # Teknik Code, terminal (Phase 5)
 
+**Now `teknik code` (2026-12-20, one-app plan).** The coding agent is a command of the one `teknik` terminal command
+(`packages/cli`): `teknik code [dir] [--continue <id>] [--desktop] [--review]`. Install the command with
+`install/teknik.sh` (Linux, macOS) or `install/teknik.ps1` (Windows), or from your Core at
+`<core>/install/teknik.sh`; `<core>/install/code.sh` still works and installs the same. `teknik-code` stays as an
+alias, `--continue <id>` behaves as before, and plain `opencode` keeps working with the `teknik` provider. Without a
+Core, `teknik code` uses your own provider. `--desktop <dir>` opens the folder in the Code view of the Teknik desktop
+app ([desktop.md](desktop.md)). Config files: contracts section 30. The design and as-built notes below still
+describe the plugin; where they say `code.sh` or `teknik-code`, `teknik code` now does the same.
+
 Design for making the terminal half of Teknik Code part of the one Teknik ecosystem: a session started in the
 terminal shows up in Teknik (the app) with the same history, memory and tools, and can be continued there.
 

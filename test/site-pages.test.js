@@ -140,24 +140,23 @@ test('local AI help covers the Chrome prompt and each local server', async () =>
   assert.ok(!r.text.includes('—'), 'no em dashes');
 });
 
-test('download page: Teknik Code editor section from the same release', async () => {
+test('download page before the merged release: the old Teknik Code app stays one short line away', async () => {
   const r = await get('/download');
-  const sec = r.text.split('id="teknik-code"')[1].split('id="web-app"')[0];
-  assert.match(sec, /href="\/dl\/TeknikCode-windows-x64-setup\.exe"/);
-  assert.match(sec, /TeknikCode-windows-x64\.msi/);
-  assert.match(sec, /TeknikCode-macos-universal\.dmg/);
-  assert.match(sec, /TeknikCode-linux-x86_64\.AppImage/);
-  assert.doesNotMatch(sec, /Coming with the next release/, 'every platform has its main file');
-  assert.doesNotMatch(sec, /TeknikCode-linux-amd64\.deb/, 'an alternate that is not in the release gets no button');
-  assert.match(sec, /80\.0 MB|80 MB/);
+  const sec = r.text.split('id="teknik-code"')[1].split('id="cli"')[0];
+  assert.match(sec, /still has them as separate apps: Teknik Code \(<a href="\/dl\/TeknikCode-windows-x64-setup\.exe">Windows<\/a>/);
+  assert.match(sec, /href="\/dl\/TeknikCode-macos-universal\.dmg"/);
+  assert.match(sec, /href="\/dl\/TeknikCode-linux-x86_64\.AppImage"/);
+  assert.doesNotMatch(sec, /class="dl-card"/, 'no second set of download cards');
 });
 
-test('download page without editor builds says they come with the next release', async () => {
+test('download page with the Core pack in the release shows one app only', async () => {
   const pages = require('../site/src/pages');
-  const html = pages.download({ tag: 'v0.3.0', published: '2026-12-18T00:00:00Z', url: 'https://x', assets: { 'Teknik-windows-x64-setup.exe': { size: 1, url: 'u' } } });
-  const sec = html.split('id="teknik-code"')[1].split('id="web-app"')[0];
-  assert.match(sec, /Coming with the next release for Windows, macOS and Linux/);
-  assert.doesNotMatch(sec, /TeknikCode-/);
+  const assets = {};
+  for (const f of ['Teknik-windows-x64-setup.exe', 'core-pack.json', 'TeknikCode-windows-x64-setup.exe', 'TeknikCore-macos-universal.dmg']) assets[f] = { size: 1, url: 'u' };
+  const html = pages.download({ tag: 'v0.8.0', published: '2026-12-21T00:00:00Z', url: 'https://x', assets });
+  assert.doesNotMatch(html, /TeknikCode-|TeknikCore-/, 'farewell builds are not offered as downloads');
+  assert.match(html, /Run Teknik Core on this computer/);
+  assert.equal((html.match(/class="dl-card" data-os=/g) || []).length, 4, 'one card per platform: Windows, macOS, Linux, Android');
 });
 
 test('nav, footer and sitemap include the new pages; all new pages have no em dashes', async () => {

@@ -1,4 +1,29 @@
-# Teknik Core for your computer (desktop app)
+# Teknik Core on your computer (was the Teknik Core desktop app)
+
+**Now part of Teknik (2026-12-20, one-app plan).** The separate tray app is folded into the Teknik desktop app as
+the first-run choice **Run Teknik Core on this computer** (never on by default). User guide: [desktop.md](desktop.md).
+
+| Then (`core-app/`) | Now |
+|---|---|
+| Node 20 sidecar + `bundle/teknik` inside the installer | The **Core pack**: `TeknikCorePack-<target>.tar.gz` (Node + the runtime), downloaded only when the owner picks the choice, from next to the update feed (`core-pack.json` + `.sig`, signed with the updater key, sha256 per pack, version-locked to the app). Contracts section 29 |
+| `core-app/runtime/` | `packages/core-runtime/` (started from the pack: `node teknik/packages/core-runtime/main.js`) |
+| `core-app/ui/` | `desktop/computer/` (the "This computer" window) |
+| `core-app/src-tauri/` tray, autostart, sidecar | `desktop/src-tauri/src/core_here/{pack,runtime,tray,autostart}.rs` |
+| `latest-core.json`, `TeknikCore-*` downloads | Teknik's one updater (`latest.json`). One last farewell version (built by `.github/workflows/core-app.yml` on the v0.8.0 tag) offers "Move to Teknik"; Teknik adopts its data folder in place. `core-app/` and that workflow are deleted in v0.9.0 |
+
+Without a desktop: `teknik-core` (alias `teknik core`) keeps running Teknik Core on a Linux computer headless: it
+joins a Core and runs its models, with the same model, context and lifecycle commands. `teknik-core serve`, which
+runs the same Core-on-PGlite runtime headless for one person without Docker, is WP-X2 of the plan (in progress
+2026-12-20); check `teknik-core --help` on your version.
+
+Built and checked in CI (the `core-pack` job verifies, unpacks and starts a real pack on Linux x64). Not yet tried on a
+real desktop: the tray, "Start with my computer", the pack download on Windows and macOS, and the move from the old
+app.
+
+The rest of this file describes the runtime as built for the tray app (M1, M2). The runtime, engine, GPU and
+extras details still hold; paths under `core-app/` are now the ones in the table above.
+
+---
 
 An Ollama-like tray app that runs **Teknik Core on your own computer**: the brain (chats, Crew, tools, the web app)
 and the engine that runs your models. Server/Docker Core stays for always-on hosting; the desktop app can

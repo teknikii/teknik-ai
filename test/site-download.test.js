@@ -126,27 +126,110 @@ test('GitHub answers are cached, and a rate limit keeps the last good release', 
   assert.ok(!/Builds coming soon/.test(r.text));
 });
 
-test('site.js reveals the right button for each platform', () => {
+test('one app per OS: Code and Teknik Core are inside Teknik, old app names only as a note', async () => {
+  mode = 'ok'; releases()._reset();
+  RELEASE.assets.push(...['core-pack.json', 'core-pack.json.sig', 'TeknikCorePack-linux-x86_64.tar.gz', 'teknik-firefox.zip', 'TeknikCode-windows-x64-setup.exe', 'TeknikCore-linux-x86_64.AppImage']
+    .map((name) => ({ name, size: 1000, browser_download_url: `https://example.invalid/${name}` })));
+  try {
+    const r = await get('/download');
+    const main = r.text.split('<main')[1].split('</main>')[0];
+    assert.match(main, /includes Code \(the editor\) and, if you choose, Teknik Core on this computer/);
+    assert.equal((main.match(/class="dl-card" data-os=/g) || []).length, 4, 'one set of cards: Windows, macOS, Linux, Android');
+    assert.doesNotMatch(main, /TeknikCode-|TeknikCore-|TeknikCorePack-|core-pack\.json/, 'no old apps or pack files as downloads');
+    assert.match(main, /Already using the Teknik Code or Teknik Core app\? Their last update offers to move you to Teknik/);
+    // The terminal: the one installer for Linux, macOS and Windows, then teknik and teknik code.
+    const cli = main.split('id="cli"')[1].split('id="web-app"')[0];
+    assert.match(cli, /curl -fsSL https:\/\/teknik\.sh\/install\/teknik\.sh \| bash/);
+    assert.match(cli, /irm https:\/\/teknik\.sh\/install\/teknik\.ps1/);
+    assert.match(cli, /teknik code/);
+    // Chrome and Firefox, server, phone.
+    assert.ok(main.includes('href="/dl/teknik-chrome.zip"') && main.includes('href="/dl/teknik-firefox.zip"'));
+    assert.match(main, /about:debugging/);
+    assert.match(main, /teknik\.sh\/install\/self-host\.sh/);
+    assert.match(main, /data-os="android"/);
+    // Copy rules: no hosted Core or Cloud as a default, no em dashes, no emojis.
+    assert.doesNotMatch(main, /ai\.teknik\.sh|cloud\.teknik\.sh/);
+    assert.ok(!main.includes('\u2014'), 'no em dashes');
+    assert.doesNotMatch(main, /\p{Extended_Pictographic}/u, 'no emojis');
+    // Every /download#anchor the site links to lands on this page.
+    const ids = new Set([...r.text.matchAll(/ id="([\w-]+)"/g)].map((m) => m[1]));
+    for (const id of ['apps', 'teknik-code', 'teknik-core', 'cli', 'web-app', 'chrome', 'firefox', 'self-host']) assert.ok(ids.has(id), `#${id}`);
+    const srcs = ['site/src/pages.js', 'site/src/extra.js', 'site/src/layout.js', 'site/public/site.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')).join('\n');
+    const linked = [...srcs.matchAll(/\/download#([\w-]+)/g)].map((m) => m[1]);
+    assert.ok(linked.length >= 5);
+    for (const a of linked) assert.ok(ids.has(a), `/download#${a} has a target`);
+    for (const a of [...main.matchAll(/href="#([\w-]+)"/g)].map((m) => m[1])) assert.ok(ids.has(a), `#${a} has a target`);
+  } finally {
+    RELEASE.assets.splice(8);
+  }
+});
+
+test('/dl knows the Core pack and keeps the old app names for two releases', async () => {
+  mode = 'ok'; releases()._reset();
+  for (const f of ['core-pack.json', 'core-pack.json.sig', 'TeknikCorePack-darwin-aarch64.tar.gz', 'TeknikCore-linux-amd64.deb', 'latest-core.json', 'latest-code.json', 'TeknikCode-SHA256SUMS']) {
+    const r = await get(`/dl/${f}`);
+    assert.equal(r.status, 302, f);
+    assert.equal(r.location, `https://github.com/teknikii/teknik-ai/releases/latest/download/${f}`, f);
+  }
+  assert.equal((await get('/dl/TeknikCorePack-plan9-mips.tar.gz')).status, 404);
+});
+
+test('site.js reveals the right button and puts the visitor platform and browser first', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'site', 'public', 'site.js'), 'utf8');
+  const CHROME = 'Chrome/130.0.0.0 Safari/537.36';
   const cases = [
-    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130', 'Win32', 0, 'windows'],
-    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) Safari/605', 'MacIntel', 0, 'mac'],
-    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605', 'MacIntel', 5, 'ios'],
-    ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604', 'iPhone', 5, 'ios'],
-    ['Mozilla/5.0 (Linux; Android 15; Pixel 9) Chrome/130 Mobile', 'Linux armv81', 5, 'android'],
-    ['Mozilla/5.0 (X11; Linux x86_64) Firefox/133', 'Linux x86_64', 0, 'linux'],
+    // [user agent, platform, touch points, os, browser]
+    [`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ${CHROME}`, 'Win32', 0, 'windows', 'chrome'],
+    [`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ${CHROME} Edg/130.0`, 'Win32', 0, 'windows', 'chrome'],
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0', 'Win32', 0, 'windows', 'firefox'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15', 'MacIntel', 0, 'mac', 'safari'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15', 'MacIntel', 5, 'ios', 'safari'],
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0 Mobile/15E148 Safari/604.1', 'iPhone', 5, 'ios', 'safari'],
+    [`Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) ${CHROME} Mobile`, 'Linux armv81', 5, 'android', ''],
+    ['Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0', 'Linux x86_64', 0, 'linux', 'firefox'],
+    [`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) ${CHROME}`, 'Linux x86_64', 0, 'linux', 'chrome'],
   ];
-  for (const [ua, platform, touch, want] of cases) {
+  const makeRow = (attr, keys) => {
+    const row = { children: [], get firstElementChild() { return this.children[0] || null; },
+      insertBefore(el, ref) { this.children.splice(this.children.indexOf(el), 1); this.children.splice(this.children.indexOf(ref), 0, el); } };
+    for (const k of keys) row.children.push({ [attr]: k, parentNode: row, classList: { added: [], add(c) { this.added.push(c); } } });
+    return row;
+  };
+  for (const [ua, platform, touch, wantOs, wantBrowser] of cases) {
     const btns = ['windows', 'mac', 'linux', 'android', 'ios'].map((o) => ({ dataset: { os: o }, hidden: true }));
-    const cards = {}; for (const o of ['windows', 'mac', 'linux', 'android']) cards[o] = { classList: { added: [], add(c) { this.added.push(c); } } };
+    const osRow = makeRow('os', ['windows', 'mac', 'linux', 'android']);
+    const extRow = makeRow('browser', ['chrome', 'firefox', 'safari']);
     const document = {
-      querySelector: (sel) => { const m = sel.match(/^\.dl-card\[data-os="(\w+)"\]$/); return m ? cards[m[1]] || null : null; },
+      querySelector: (sel) => {
+        const m = sel.match(/^\.dl-card\[data-(os|browser)="(\w*)"\]$/);
+        if (!m) return null;
+        return (m[1] === 'os' ? osRow : extRow).children.find((c) => c[m[1]] === m[2]) || null;
+      },
       querySelectorAll: (sel) => (sel === '.dl-primary' ? btns : []),
       getElementById: () => null, addEventListener: () => {},
     };
     vm.runInNewContext(src, { document, navigator: { userAgent: ua, platform, maxTouchPoints: touch }, window: {}, location: { pathname: '/download' }, console });
-    const shown = btns.filter((b) => !b.hidden).map((b) => b.dataset.os);
-    assert.deepEqual(shown, [want], ua);
-    if (cards[want]) assert.deepEqual(cards[want].classList.added, ['mine']);
+    assert.deepEqual(btns.filter((b) => !b.hidden).map((b) => b.dataset.os), [wantOs], ua);
+    const marked = (row, attr) => row.children.filter((c) => c.classList.added.includes('mine')).map((c) => c[attr]);
+    if (wantOs !== 'ios') {
+      assert.deepEqual(marked(osRow, 'os'), [wantOs], `${ua}: os card`);
+      assert.equal(osRow.children[0].os, wantOs, `${ua}: os card first`);
+    }
+    assert.deepEqual(marked(extRow, 'browser'), wantBrowser ? [wantBrowser] : [], `${ua}: extension card`);
+    assert.equal(extRow.children[0].browser, wantBrowser || 'chrome', `${ua}: extension order`);
   }
+});
+
+test('without JavaScript every extension is listed, nothing hidden, anchors kept', async () => {
+  mode = 'ok'; releases()._reset();
+  const r = await get('/download');
+  const ext = r.text.split('class="dl-grid dl-ext"')[1].split('id="self-host"')[0];
+  for (const [id, b] of [['chrome', 'chrome'], ['firefox', 'firefox'], ['safari', 'safari']]) assert.match(ext, new RegExp(`class="dl-card" id="${id}" data-browser="${b}"`));
+  assert.doesNotMatch(ext, /\shidden[\s>]/, 'no hidden extension cards');
+  assert.match(ext, /about:debugging/); assert.match(ext, /Load Temporary Add-on/); assert.match(ext, /No Safari version/);
+  // Sign-in matches the extension: the two choices, a code approved in Teknik, key paste as fallback.
+  assert.match(r.text, /choose Just chat \(your own AI key\) or Connect to a Teknik Core\. With a Core, the extension shows a code that you approve in Teknik under Settings, API keys/);
+  const docs = await get('/docs');
+  assert.doesNotMatch(docs.text, /enter your Core address and an API key/);
+  assert.match(docs.text, /shows a code that you approve in Teknik/);
 });

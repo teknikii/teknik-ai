@@ -17,10 +17,10 @@ const TOOLS = [
   {
     slug: 'core', name: 'Teknik Core', kind: 'For your computer or a server',
     tagline: 'The brain: your chats, Crew, memory and tools, on your own computer or a server.',
-    blurb: 'Teknik Core is what you install: on your computer it is a tray app that keeps your chats and runs your models. On a server it runs with Docker, and your computer joins it to run the models, connecting out so you never open a port at home. Every Teknik app then shares one history, one memory and one set of tools.',
+    blurb: 'Teknik Core is the part that keeps your chats and runs your models. On your computer it runs inside the Teknik app when you choose "Run Teknik Core on this computer". On a server it runs with Docker, and your computer joins it to run the models, connecting out so you never open a port at home. Every Teknik app then shares one history, one memory and one set of tools.',
     img: 'ext-02-approval.webp', imgAlt: 'A command waiting for approval in Hands-on mode, with Allow and Deny',
     status: 'Available',
-    actions: [['/download#teknik-core', 'Download for your computer'], ['/docs#server', 'Install on a server']],
+    actions: [['/download#teknik-core', 'Get Teknik for your computer'], ['/docs#server', 'Install on a server']],
     points: ['OpenAI-compatible API for any tool you already use', 'Hands-on mode: the AI works in a folder on your computer, you approve each command', 'Web search, memory, Crew, schedules, voice and image tools'],
   },
   {
@@ -33,12 +33,12 @@ const TOOLS = [
     points: ['Use this page and Screenshot buttons', 'Right-click: Ask Teknik about selection, Summarize this page', 'Only reads a page when you ask it to'],
   },
   {
-    slug: 'code', name: 'Teknik Code', kind: 'Desktop editor and Teknik Code CLI',
-    tagline: 'A fast desktop code editor with your own AI, and Teknik Code CLI for the terminal.',
-    blurb: 'Teknik Code is a from-scratch desktop editor with git, a terminal and an AI panel that reviews every change with you. Teknik Code CLI is the same idea in your terminal, wired to your own models and your Teknik history.',
+    slug: 'code', name: 'Teknik Code', kind: 'The Code view in Teknik, and teknik code in the terminal',
+    tagline: 'A code editor with your own AI inside the Teknik desktop app, and the same in your terminal.',
+    blurb: 'Code is part of the Teknik desktop app: open a project folder and get an editor with git, a terminal and an AI panel that reviews every change with you. In a terminal, teknik code does the same job, wired to your own models and your Teknik history.',
     img: 'app-settings-install.webp', imgAlt: 'Install commands in Teknik settings',
-    status: 'Editor: in releases. CLI: available',
-    actions: [['/download#teknik-code', 'Download the editor'], ['/download#self-host', 'Install the CLI']],
+    status: 'In the Teknik desktop app and the teknik command',
+    actions: [['/download#teknik-code', 'Get Teknik'], ['/download#cli', 'Install the teknik command']],
     points: ['Reads, edits and runs code in your project', 'Uses any model you connect, local or hosted', 'MIT licensed, like everything here'],
   },
 ];
@@ -52,7 +52,7 @@ function actionRow(t, small = false) {
 // One row per app: name, what it is, links, and a picture (or the command, for Teknik Code).
 function appShot(t) {
   if (t.slug === 'code') return `<div class="app-shot ink-block" aria-hidden="true"><pre><code>$ cd my-project
-$ teknik-code</code></pre></div>`;
+$ teknik code</code></pre></div>`;
   if (t.slug === 'teknik') {
     return `<div class="app-shot crop-bottom"><picture><source srcset="/static/img/app-desktop-chat.webp" media="(prefers-color-scheme: dark)"><img src="/static/img/app-desktop-light.webp" alt="${esc(t.imgAlt)}" width="1600" height="1000" loading="lazy"></picture></div>`;
   }
@@ -155,13 +155,13 @@ const INSTALL = {
 <ul class="checks"><li>OpenAI and OpenRouter API keys</li><li>Ollama (<code>OLLAMA_ORIGINS</code> must allow the page)</li><li>llama.cpp <code>llama-server</code>, LM Studio, vLLM and other OpenAI-compatible servers</li></ul>`,
   core: () => `
 <h2>Teknik Core for your computer</h2>
-<p>A tray app for Windows, macOS and Linux, like Ollama: it keeps your chats, Crew and tools, downloads models that fit your GPU and runs them. Get it from <a href="/download#teknik-core">Download</a>.</p>
+<p>Part of the Teknik app for Windows, macOS and Linux: choose "Run Teknik Core on this computer" and it keeps your chats, Crew and tools, downloads models that fit your GPU and runs them, from the tray if you like. Get Teknik from <a href="/download#teknik-core">Download</a>.</p>
 <h2>Teknik Core for servers</h2>
 <p>One command on a fresh Ubuntu or Debian server. It installs Docker if needed, asks for a domain (optional) and a password, and starts Teknik Core with PostgreSQL and private web search. Point your domain at the server first to get HTTPS automatically.</p>
 ${codeBlock('curl -fsSL https://teknik.sh/install/self-host.sh | bash', 'Server')}
 <p>It prints your web address, an API key and a computer token once. Run the same command again to upgrade. Prefer no Docker? See the <a href="/docs#server">docs</a>.</p>
 <h2>Join your computer to it</h2>
-<p>A computer with a GPU runs the models for your server and dials out to it. Easiest: install Teknik Core on that computer, choose "Join another Teknik Core", then pair it with a code from Settings. On a Linux machine without a desktop, your Core serves an installer for Teknik Core without a window:</p>
+<p>A computer with a GPU runs the models for your server and dials out to it. Easiest: install Teknik on that computer, choose Run Teknik Core on this computer, then "Use this computer's GPU for another Teknik Core" and pair it with a code from Settings. On a Linux machine without a desktop, your Core serves an installer for Teknik Core without a window:</p>
 ${codeBlock('curl -fsSL https://YOUR-CORE/install/core.sh | bash -s -- --token tn_...', 'Teknik Core without a window (Linux)')}
 <p>Add <code>--voice</code> or <code>--images</code> for speech and image generation. See the <a href="/docs#engine">docs</a> for VRAM tuning.</p>
 <h2>Use it from anything</h2>
@@ -172,16 +172,17 @@ ${codeBlock('curl -fsSL https://YOUR-CORE/install/core.sh | bash -s -- --token t
   <li>Download <a href="/install/teknik-chrome.zip">teknik-chrome.zip</a> and unzip it.</li>
   <li>Open <code>chrome://extensions</code> and turn on Developer mode.</li>
   <li>Click Load unpacked and pick the unzipped folder.</li>
-  <li>Open the side panel, enter your core address and an API key.</li>
+  <li>Open the side panel and choose Just chat (your own AI key) or Connect to a Teknik Core. With a Core, the extension shows a code that you approve in Teknik under Settings, API keys (pasting a key also works).</li>
 </ol>
-<p>Works in Chrome, Edge, Brave and other Chromium browsers.</p>`,
+<p>Works in Chrome, Edge, Brave and other Chromium browsers. For Firefox, see <a href="/download#firefox">Download</a>.</p>`,
   code: () => `
-<h2>Teknik Code (desktop editor)</h2>
-<p>A fast, from-scratch editor with git, a terminal and an AI panel that shows every change for you to accept or reject. Get it from <a href="/download#teknik-code">Download</a>.</p>
-<h2>Teknik Code CLI (terminal)</h2>
-<p>Installs an open-source terminal coding agent, points it at your models and keeps its sessions in your Teknik history. Run it inside any project folder.</p>
-${codeBlock('curl -fsSL https://YOUR-CORE/install/code.sh | bash', 'Linux and macOS')}
-${codeBlock('teknik-code', 'Then, in your project')}`,
+<h2>Code in the Teknik app</h2>
+<p>A fast, from-scratch editor inside the Teknik desktop app, with git, a terminal and an AI panel that shows every change for you to accept or reject. Open a project folder with File, Open folder. Get Teknik from <a href="/download#teknik-code">Download</a>.</p>
+<h2>teknik code (terminal)</h2>
+<p>Runs an open-source terminal coding agent, points it at your models and keeps its sessions in your Teknik history. Install the teknik command, then run it inside any project folder.</p>
+${codeBlock('curl -fsSL https://teknik.sh/install/teknik.sh | bash', 'Linux and macOS')}
+${codeBlock('teknik code', 'Then, in your project')}
+<p>Windows and more ways to install: <a href="/download#cli">Download</a>. The older <code>teknik-code</code> command still works.</p>`,
 };
 
 function toolPage(slug) {
@@ -299,53 +300,49 @@ function download(rel) {
 </div>`;
   }).join('');
 
-  // Teknik Code editor builds live in the same release (TeknikCode-* files); until a release has them, say so.
-  const hasEditor = R.EDITOR_PLATFORMS.some((p) => asset(p.file));
-  const editorSection = hasEditor
-    ? `<p class="dl-sub">A fast, open-source editor with an AI panel that uses your own AI, git built in and change-by-change review. Same unsigned-build notes as the apps above.</p><div class="dl-grid">${R.EDITOR_PLATFORMS.map((p) => {
-      const a = asset(p.file); const alt = p.alt && asset(p.alt.file);
-      return `<div class="dl-card" data-os="${p.os}">
-  <div class="dl-card-head"><strong>${esc(p.label)}</strong>${a ? `<span class="dl-size">${esc(R.fmtSize(a.size))}</span>` : ''}</div>
-  <span class="dl-detail">${esc(p.detail)}</span>
-  <div class="cta-row">${a ? `<a class="btn primary" href="${esc(link(p.file))}">${ICONS.download}<span>${p.file.endsWith('.exe') ? 'Installer' : 'Download'}</span></a>${alt ? `<a class="btn" href="${esc(link(p.alt.file))}">${esc(p.alt.label)}</a>` : ''}` : '<span class="dl-detail">Coming with the next release</span>'}</div>
-</div>`;
-    }).join('')}</div>`
-    : `<p class="dl-sub">A fast, open-source editor with an AI panel that uses your own AI, git built in and change-by-change review. Coming with the next release for Windows, macOS and Linux. Read about it on <a href="/tools/code">the Teknik Code page</a> or follow along in the <a href="/changelog">changelog</a>.</p>`;
-
-  // Teknik Core desktop app: same pattern as the editor section.
-  const hasCore = R.CORE_PLATFORMS.some((p) => asset(p.file));
-  const coreIntro = 'Use this computer as your Teknik Core: like Ollama, one app keeps your chats, Crew and tools and runs models that fit your GPU from the tray. Or join another Teknik Core: this computer runs the models for your Teknik Core on a server.';
-  const coreSection = hasCore
-    ? `<p class="dl-sub">${esc(coreIntro)} Same unsigned-build notes as the apps above.</p><div class="dl-grid">${R.CORE_PLATFORMS.map((p) => {
-      const a = asset(p.file); const alt = p.alt && asset(p.alt.file);
-      return `<div class="dl-card" data-os="${p.os}">
-  <div class="dl-card-head"><strong>${esc(p.label)}</strong>${a ? `<span class="dl-size">${esc(R.fmtSize(a.size))}</span>` : ''}</div>
-  <span class="dl-detail">${esc(p.detail)}</span>
-  <div class="cta-row">${a ? `<a class="btn primary" href="${esc(link(p.file))}">${ICONS.download}<span>${p.file.endsWith('.exe') ? 'Installer' : 'Download'}</span></a>${alt ? `<a class="btn" href="${esc(link(p.alt.file))}">${esc(p.alt.label)}</a>` : ''}` : '<span class="dl-detail">Coming with the next release</span>'}</div>
-</div>`;
-    }).join('')}</div>`
-    : `<p class="dl-sub">${esc(coreIntro)} Coming with the next release for Windows, macOS and Linux.</p>`;
+  // The old Teknik Code and Teknik Core apps are inside Teknik now. While the newest release is still from before
+  // the merge (no Core pack in it), their separate downloads stay reachable from one short line.
+  const oldApps = asset('core-pack.json') ? [] : R.RETIRED_APPS.map((app) => {
+    const links = app.platforms.filter((p) => asset(p.file)).map((p) => `<a href="${esc(link(p.file))}">${esc(p.label)}</a>`);
+    return links.length ? `${esc(app.name)} (${links.join(', ')})` : '';
+  }).filter(Boolean);
+  const oldLine = oldApps.length
+    ? ` The current release still has them as separate apps: ${oldApps.join(' and ')}.`
+    : '';
 
   const chromeZip = asset('teknik-chrome.zip') ? link('teknik-chrome.zip') : '/install/teknik-chrome.zip';
+  const firefoxZip = asset('teknik-firefox.zip') ? link('teknik-firefox.zip') : '';
   const status = has
     ? `<p class="dl-version">${rel.preview ? 'Preview' : 'Latest'}: <a href="${esc(rel.url)}">${esc(rel.preview ? (rel.name || rel.tag) : rel.tag)}</a>${when ? `, ${when}` : ''}.${asset('SHA256SUMS') ? ` <a href="${esc(link('SHA256SUMS'))}">Checksums</a>` : ''}${rel.preview ? ' Other platforms arrive with the first full release.' : ''}</p>`
     : `<p class="dl-version">Builds coming soon (see the <a href="/changelog">changelog</a>); until then the web app below works everywhere.</p>`;
 
-  const body = `<section class="page-head"><h1>Download Teknik</h1><p>Free and MIT licensed. Every app works with your own AI: your API key or a model on your own machine.</p>${status}
+  const body = `<section class="page-head"><h1>Download Teknik</h1><p>Free and MIT licensed. Teknik works with the AI you choose: an API key from any provider, a model on your own computer, or your own Teknik Core.</p>${status}
 <div class="dl-hero">${primaries}</div></section>
 
-<h2 class="dl-h2">Teknik for desktop and Android</h2>
+<h2 class="dl-h2" id="apps">Teknik for desktop and Android</h2>
+<p class="dl-sub">One app. On Windows, macOS and Linux it includes Code (the editor) and, if you choose, Teknik Core on this computer. On Android it is chat.</p>
 <div class="dl-grid">${cards}</div>
 
-<h2 class="dl-h2" id="teknik-core">Teknik Core for your computer</h2>
-${coreSection}
+<h2 class="dl-h2" id="teknik-code">Code, inside Teknik</h2>
+<p class="dl-sub">Open a project folder with File, Open folder, or from Code in the sidebar. Each folder gets its own window with a file tree, tabs, search, a terminal, git and language servers. The AI panel shows every change for you to accept or reject, and its chats appear in your Teknik history. In a terminal, the <a href="#cli">teknik code command</a> does the same job.</p>
 
-<h2 class="dl-h2" id="teknik-code">Teknik Code (desktop editor)</h2>
-${editorSection}
+<h2 class="dl-h2" id="teknik-core">Teknik Core on this computer</h2>
+<p class="dl-sub">When Teknik starts for the first time it asks how you want to use it: Just chat, Connect to a Teknik Core, or Run Teknik Core on this computer. Nothing is picked for you. The last choice downloads Teknik Core (about 60 MB) and then only the models you pick. Your chats, Crew and tools stay on this computer, and your phone can use it too. It can also lend this computer's GPU to a Teknik Core somewhere else. You can change your choice later with Teknik, Change server.</p>
+<p class="dl-sub">Already using the Teknik Code or Teknik Core app? Their last update offers to move you to Teknik. Your settings come along, and Teknik Core keeps its chats and models where they are.${oldLine}</p>
+
+<section class="prose" id="cli">
+<h2>The teknik command</h2>
+<p>Everything Teknik does, in a terminal: chats, Code with <code>teknik code</code>, memory, projects, settings and this computer's models. The installer asks what to set up and which Teknik Core to use. Nothing is picked for you.</p>
+${codeBlock('curl -fsSL https://teknik.sh/install/teknik.sh | bash', 'Linux and macOS')}
+${codeBlock('& ([scriptblock]::Create((irm https://teknik.sh/install/teknik.ps1)))', 'Windows (PowerShell)')}
+${codeBlock('teknik', 'Then')}
+${codeBlock('cd my-project && teknik code', 'Code in a project folder')}
+<p>A Teknik Core serves its own copy with its address filled in, at <code>https://YOUR-CORE/install/teknik.sh</code>. The older <code>teknik-code</code> command still works.</p>
+</section>
 
 <section class="prose" id="web-app">
 <h2>Web app on any device</h2>
-<p>Teknik on the web runs in the browser and installs like an app. Open <a href="https://chat.teknik.sh/">chat.teknik.sh</a> (or your own Teknik Core), then:</p>
+<p>Teknik on the web runs in the browser and installs like an app. Open your own Teknik Core's address, or <a href="https://chat.teknik.sh/">chat.teknik.sh</a> to use your own AI key in the browser, then:</p>
 <ul>
 <li><strong>iPhone and iPad:</strong> in Safari, tap Share, then Add to Home Screen.</li>
 <li><strong>Android:</strong> in Chrome, open the menu and choose Install app (or Add to Home screen).</li>
@@ -353,27 +350,41 @@ ${editorSection}
 </ul>
 </section>
 
-<section class="prose" id="chrome">
-<h2>Teknik for Chrome</h2>
-<div class="cta-row"><a class="btn primary" href="${esc(chromeZip)}">${ICONS.download}<span>teknik-chrome.zip</span></a></div>
-<ol>
-<li>Unzip it into a folder you will keep.</li>
-<li>Open <code>chrome://extensions</code> and turn on Developer mode.</li>
-<li>Click Load unpacked and pick the folder.</li>
-<li>Open the Teknik side panel and choose Teknik Core (address + API key) or Your own AI.</li>
-</ol>
+<section class="prose" id="extension">
+<h2>Browser extension</h2>
+<p>A side panel that can read the page you are on when you ask it to. After loading it, open the side panel and choose Just chat (your own AI key) or Connect to a Teknik Core. With a Core, the extension shows a code that you approve in Teknik under Settings, API keys (pasting a key also works).</p>
 </section>
+<div class="dl-grid dl-ext">
+<div class="dl-card" id="chrome" data-browser="chrome">
+  <div class="dl-card-head"><strong>Teknik for Chrome</strong>${asset('teknik-chrome.zip') ? `<span class="dl-size">${esc(R.fmtSize(asset('teknik-chrome.zip').size))}</span>` : ''}</div>
+  <span class="dl-detail">Also Edge, Brave and other Chromium browsers</span>
+  <div class="cta-row"><a class="btn primary" href="${esc(chromeZip)}">${ICONS.download}<span>teknik-chrome.zip</span></a></div>
+  <p class="dl-note">Unzip it into a folder you will keep. Open <code>chrome://extensions</code>, turn on Developer mode, click Load unpacked and pick the folder.</p>
+</div>
+<div class="dl-card" id="firefox" data-browser="firefox">
+  <div class="dl-card-head"><strong>Teknik for Firefox</strong>${asset('teknik-firefox.zip') ? `<span class="dl-size">${esc(R.fmtSize(asset('teknik-firefox.zip').size))}</span>` : ''}</div>
+  <span class="dl-detail">Firefox on Windows, macOS and Linux</span>
+  <div class="cta-row">${firefoxZip ? `<a class="btn primary" href="${esc(firefoxZip)}">${ICONS.download}<span>teknik-firefox.zip</span></a>` : '<span class="btn disabled">Comes with the next release</span>'}</div>
+  <p class="dl-note">Not on the Firefox add-ons site yet, so Firefox loads it as a temporary add-on: unzip it, open <code>about:debugging</code>, choose This Firefox, then Load Temporary Add-on and pick <code>manifest.json</code>. Firefox removes it when it closes, so load it again after a restart.</p>
+</div>
+<div class="dl-card" id="safari" data-browser="safari">
+  <div class="dl-card-head"><strong>Safari</strong></div>
+  <span class="dl-detail">No Safari version</span>
+  <div class="cta-row"><a class="btn" href="#web-app">Use the web app</a></div>
+  <p class="dl-note">There is no Teknik extension for Safari. On a Mac, iPhone or iPad, use Teknik on the web, or the desktop app on a Mac.</p>
+</div>
+</div>
 
 <section class="prose" id="self-host">
 <h2>Run your own Teknik Core</h2>
 <p>One command on a Linux server or home box installs the core, the web app, history, tools and web search with Docker:</p>
 ${codeBlock('curl -fsSL https://teknik.sh/install/self-host.sh | bash', 'Self-host')}
-<p>Your core then serves its own installers, already set up with its address:</p>
-${codeBlock('curl -fsSL https://YOUR-CORE/install/code.sh | bash', 'Teknik Code CLI (terminal agent)')}
+<p>The <a href="#cli">teknik installer</a> can do the same as one of its choices. Your core then serves its own installers, already set up with its address:</p>
+${codeBlock('curl -fsSL https://YOUR-CORE/install/teknik.sh | bash', 'The teknik command, from your core')}
 ${codeBlock('curl -fsSL https://YOUR-CORE/install/core.sh | bash -s -- --token tn_...', 'Teknik Core without a window, on a Linux computer with a GPU')}
 <p>More in the <a href="/docs">docs</a>. Source: <a href="/code/core">browse Core</a>, <a href="/code">every project</a>, or <a href="/code/all/archive/main.zip">download it all as a ZIP</a>.</p>
 </section>`;
-  return page({ title: 'Download', body, path: '/download', active: '/download', description: 'Download Teknik for Windows, macOS, Linux, Android, Chrome and the web.' });
+  return page({ title: 'Download', body, path: '/download', active: '/download', description: 'Download Teknik for Windows, macOS, Linux and Android, the teknik command, the browser extension and the web app.' });
 }
 
 function docs() {
@@ -385,7 +396,7 @@ function docs() {
 <p class="lede">Run Teknik Core on your computer or a small server, and let a computer with a GPU (also running Teknik Core) do the thinking.</p>
 
 <h2 id="overview">Overview</h2>
-<p>Teknik Core is one Node.js service. It keeps conversations, memory and settings in PostgreSQL, routes model requests, and runs tools. A computer that runs the models (Teknik Core on your PC, joined to the server) connects out to it over a WebSocket, so nothing on your home network is exposed. Teknik Core for your computer is a tray app with its own built-in database; this page covers Teknik Core for servers.</p>
+<p>Teknik Core is one Node.js service. It keeps conversations, memory and settings in PostgreSQL, routes model requests, and runs tools. A computer that runs the models (Teknik Core on your PC, joined to the server) connects out to it over a WebSocket, so nothing on your home network is exposed. Teknik Core on your computer runs inside the Teknik desktop app with its own built-in database; this page covers Teknik Core for servers.</p>
 <pre class="ascii">apps (web, Chrome, terminal, scripts)
         |  HTTPS, OpenAI-compatible + /api
    Teknik Core  (server: Node.js + PostgreSQL)
@@ -422,7 +433,7 @@ ${codeBlock('curl -fsSL https://ai.example.com/install/core.sh | bash -s -- --to
 <h2 id="apps">Connect apps</h2>
 <ul>
 <li><strong>Teknik:</strong> open your Core's address and sign in, or use the desktop and phone apps. Install the web version from the browser menu on desktop or phone.</li>
-<li><strong>Chrome and Firefox:</strong> load the extension, enter your Core address and an API key.</li>
+<li><strong>Chrome and Firefox:</strong> load the extension, then choose Connect to a Teknik Core and type your Core's address. The extension shows a code that you approve in Teknik under Settings, API keys (pasting a key also works).</li>
 <li><strong>Anything OpenAI-compatible:</strong> base URL <code>https://ai.example.com/v1</code>, your key, model <code>main</code>.</li>
 </ul>
 

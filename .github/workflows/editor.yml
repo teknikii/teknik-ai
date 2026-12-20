@@ -1,5 +1,11 @@
-# Builds Teknik Code (the desktop editor, Tauri 2) for Linux, Windows and macOS.
-# Runs when started by hand (Actions tab > "Teknik Code editor" > Run workflow) and on v* tags.
+# Farewell build of the old Teknik Code editor app (identifier sh.teknik.code) for Linux, Windows and macOS.
+# Teknik Code is now the Code view inside Teknik (desktop/, built by apps.yml). This workflow ships one last
+# editor version per OS on the same tag as the merged Teknik (v0.8.0): it hands its settings over to Teknik and
+# offers the download (WP-D7). latest-code.json is published once more for that version and then not again, so old
+# installs see "up to date". This file is deleted in the v0.9.0 cleanup together with editor/ (docs/plans/one-app.md 4.8).
+# The editor's web UI is built from desktop/code by editor/scripts/build.mjs.
+# Runs when started by hand (Actions tab > "Teknik Code editor" > Run workflow), on v* tags, and as a build-only
+# check on main and wp/** when its sources change.
 # On a tag, the builds are added to the SAME GitHub release the "Teknik apps" workflow publishes,
 # with stable names so https://github.com/teknikii/teknik-ai/releases/latest/download/TeknikCode-... always works.
 name: Teknik Code editor
@@ -9,7 +15,7 @@ on:
     tags: ['v*']
     # Build-only check (no release) when the native side changes on main, so a compile error shows before a tag.
     branches: [main, 'wp/**']
-    paths: ['editor/src-tauri/**', 'editor/package.json', '.github/workflows/editor.yml']
+    paths: ['editor/**', 'desktop/code/**', 'desktop/scripts/build-code.mjs', 'desktop/scripts/updater-manifest.mjs', 'packages/providers/**', '.github/workflows/editor.yml']
   workflow_dispatch:
     inputs:
       platforms:

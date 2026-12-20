@@ -1,57 +1,94 @@
-# Teknik native apps (Tauri 2)
+# Teknik, the desktop and Android app (Tauri 2)
 
-One small native shell for **Windows, macOS, Linux and Android**. iPhone/iPad: see [IOS.md](IOS.md).
+One app for **Windows, macOS, Linux and Android** (identifier `sh.teknik.app`). iPhone and iPad: see [IOS.md](IOS.md).
+On the desktop it holds what used to be three apps: chat, the **Code** view (was the Teknik Code editor) and, only
+when its owner chooses it, **Teknik Core on this computer** (was the Teknik Core tray app). Android is chat only: the
+Code view and Core here are compiled out. User guide: [docs/desktop.md](../docs/desktop.md). Plan:
+[docs/plans/one-app.md](../docs/plans/one-app.md).
+
+## Source layout
+
+| Path | What |
+|---|---|
+| `connect/` | First-run page with three equal choices, none preselected: **Just chat**, **Connect to a Teknik Core**, **Run Teknik Core on this computer**. Shares its texts and address check with the browser extension through `packages/connect/` |
+| `code/` | The Code view (CodeMirror 6, xterm.js, git, search, LSP, AI panel), bundled by `scripts/build-code.mjs` into `dist/code/` |
+| `computer/` | The "This computer" pages (models, extras, context, connections, logs, health) for Teknik Core on this computer |
+| `shim/teknik-native.js` | `window.teknikNative` v2 (contracts section 28): `openCode()`, `openComputer()`, `changeServer()`, `features` |
+| `src-tauri/src/lib.rs` | Builder, windows, menu (Teknik, File > Open folder..., Edit), single instance |
+| `src-tauri/src/native.rs` | Navigation interception: pages ask for native actions by navigating to `__native/...`, never by IPC |
+| `src-tauri/src/code/` | The Code view's commands (files, search, git, PTY, LSP, Core sign-in by device link) |
+| `src-tauri/src/core_here/` | Core pack download and check (`pack.rs`), the runtime process (`runtime.rs`), tray, autostart |
+| `src-tauri/src/{prefs,updates}.rs` | The one updater and its settings (`updates.json`) |
+| `src-tauri/capabilities/` | `default.json` (bundled main window pages), `code.json` (`code-*` windows), `computer.json` (`computer` window). Remote Core pages get none |
+| `scripts/` | `copy-app.mjs` + `build-code.mjs` (`npm run prepare-app`), `prepare-core-pack.mjs` + `fetch-node.mjs` (the Core pack, CI), `updater-manifest.mjs` (latest.json), `android-permissions.mjs` |
 
 ## How it works
-- The window opens a bundled start page (`connect/connect.html`) with three equal choices, none preselected:
-  **Just chat** (the bundled app with your own provider key or local model server), **Connect to a Teknik Core**
-  (no default: type yours, e.g. `https://core.example.com`; it checks `/health` says `teknik-core`, remembers it,
-  and loads **that core's own web app** in the window) and **Run Teknik Core on this computer** (hands over to
-  Rust at `__native/core-here?use=local|attach`; the "This computer" pages in `computer/` open in their own
-  window). Later launches go straight to the saved choice. The address check and choice texts are shared with the
-  Code view and the browser extension in `packages/connect/`.
-- Running the app from the core's own origin means the login cookie, `/api/files` images, streaming and the
-  microphone all work exactly like in a browser, with no CORS problems and no app changes. The app updates
-  when the core updates: no reinstall needed.
-- Change server: menu **Teknik > Change server...** (desktop), **Ctrl/Cmd+Shift+S**, or from the web app
-  call `window.teknikNative.changeServer()` (the only way on Android; the app track can add a button for it).
-- `shim/teknik-native.js` is injected into every page. It only sets `window.teknikNative`
-  (`{app, version, platform, changeServer()}`) so the web app can tell it is running natively. Remote pages
-  get no native (IPC) access: the capability in `src-tauri/capabilities/default.json` covers only the
-  bundled start page.
-- The whole `app/` folder (minus `app/dev/`) is also bundled into `dist/`, ready for a future offline
-  "local mode". It is not used yet.
 
-## Build in GitHub Actions (recommended)
-Actions tab > **Teknik apps** > **Run workflow**. Or push a tag: `git tag v0.2.0 && git push origin v0.2.0`,
-which also makes a **draft** release with every file attached. Outputs:
-| Platform | File | Notes |
+- **Chat.** "Just chat" opens the bundled app (`dist/`, a copy of `app/`) with your own provider key or a local model
+  server. "Connect to a Teknik Core" asks for an address (there is no default), checks `/health` and then loads
+  **that Core's own web app** in the window, so sign-in, files, streaming and the microphone work as in a browser.
+  Remote Core pages get no native access: Tauri checks every IPC call against the window's capability.
+- **Code.** File > Open folder... (Ctrl/Cmd+Shift+O), the Code item in the chat sidebar, or `teknik code --desktop
+  <dir>` opens a folder in its own window (`code-<id>`, one per folder). A folder path that comes from a remote page
+  always goes through the folder picker. With a Core, the Code view signs in by device link (approve it in Teknik
+  under Settings, API keys); its key is kept in `<config>/credentials.json`, never in localStorage.
+- **Teknik Core on this computer.** Choice 3 downloads the Core pack for this OS from next to the update feed (see
+  below), checks its signature and sha256, unpacks it into `<app data>/core-pack/<version>/` and runs
+  `node teknik/packages/core-runtime/main.js` from it. Chat then opens on `http://127.0.0.1:<port>`, signed in.
+  While it runs there is a tray icon; "Start with my computer" stays off until ticked. The same choice can attach
+  this computer's GPU to a Teknik Core elsewhere.
+- **Old apps.** The last versions of Teknik Code and the Teknik Core app write a hand-off file; `src-tauri/src/migrate.rs`
+  (WP-D7) imports it once. The Core app's data folder is adopted where it is, not copied.
+- **Change server:** Teknik > Change server... (desktop) or `window.teknikNative.changeServer()`
+  (the only way on Android).
+
+## Releases (GitHub Actions)
+
+`.github/workflows/apps.yml` builds on a `v*` tag, by hand (Actions tab > "Teknik (desktop and Android apps)" > Run
+workflow), and as a build-only check on `main` and `wp/**` when the app's sources change. A tag publishes one
+GitHub release with stable file names:
+
+| Platform | Files | Notes |
 |---|---|---|
-| Linux | `.AppImage`, `.deb` | built on Ubuntu 22.04 |
-| Windows | `.msi`, `-setup.exe` | unsigned: SmartScreen shows "More info > Run anyway" |
-| macOS | universal `.dmg` | unsigned: right-click the app > Open the first time |
-| Android | `Teknik-...-android.apk` | debug-signed, sideload it |
+| Windows | `Teknik-windows-x64-setup.exe`, `Teknik-windows-x64.msi` | unsigned: SmartScreen, More info, Run anyway |
+| macOS | `Teknik-macos-universal.dmg` (+ `.app.tar.gz` for the updater) | universal, not notarized: right-click the app, Open, the first time |
+| Linux | `Teknik-linux-x86_64.AppImage`, `Teknik-linux-amd64.deb` | built on Ubuntu 22.04 |
+| Android | `Teknik-android-arm64.apk` | release build signed with the Teknik key |
+| Core pack | `TeknikCorePack-<target>.tar.gz` for linux-x86_64, linux-aarch64, windows-x86_64, windows-aarch64, darwin-aarch64, darwin-x86_64, plus `core-pack.json` and `core-pack.json.sig` | downloaded by the app itself, never by hand (contracts section 29) |
+| Updater | `latest.json` and a `.sig` per desktop file | |
+
+The release job waits for every build and the `core-pack` job, checks that the tag equals the version in
+`src-tauri/tauri.conf.json` (the app refuses a pack for any other version), copies the pack files next to
+`latest.json`, then runs `scripts/updater-manifest.mjs out <tag> --core-pack` (refuses a manifest that is for
+another version, misses a target, or names a pack that is not in the release) and `prepare-core-pack.mjs verify`
+with the app's public key.
+
+`editor.yml` and `core-app.yml` build the **farewell** versions of the old Teknik Code and Teknik Core apps on the
+same tag and add `TeknikCode-*`, `TeknikCore-*`, `latest-code.json` and `latest-core.json` to the same release.
+They and `editor/`, `core-app/` are deleted in v0.9.0. The site keeps their file names redirecting for two releases.
 
 ## Auto-update (desktop)
 
-Windows, macOS and Linux check for a new version 20 seconds after start and then once a day, and
-the Teknik menu has "Check for updates...". The app always asks before downloading or installing.
+Windows, macOS and Linux check for a new version 20 seconds after start and then once a day while "Check for
+updates automatically" (Teknik menu) is on, and Teknik > Check for updates... checks by hand. The app always asks
+before downloading or installing. The Code view's Settings > Updates uses the same switch.
 
-- Endpoint: `https://github.com/teknikii/teknik-ai/releases/latest/download/latest.json`, written by the
-  release job (`scripts/updater-manifest.mjs`) for every `v*` tag. Entries cover the NSIS and MSI
-  installers, the AppImage and the .deb, and the universal macOS app.
-- Every update file is signed with the Teknik updater key; the public key is in
-  `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). The build jobs sign with the GitHub secrets
-  `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. On the server the key lives in
-  `secrets/tauri-updater.key` (password in `secrets/keys.env`). If the key is lost, installed apps can no
-  longer update themselves and need one manual reinstall with a new key.
-- The updater runs from Rust only; Core pages loaded in the window get no updater or dialog access.
+- Feed: `https://github.com/teknikii/teknik-ai/releases/latest/download/latest.json` (`tauri.conf.json`), or
+  `TEKNIK_UPDATE_URL`, or `"url"` in `updates.json`, for forks and mirrors.
+- The Core pack is read from the same folder as the feed: `core-pack.json`, `core-pack.json.sig`, and each pack at
+  the relative address inside the manifest. A fork that changes the feed serves its own packs with no other setting.
+- Every update file and `core-pack.json` is signed with the Teknik updater key; the public key is in
+  `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). CI signs with the GitHub secrets `TAURI_SIGNING_PRIVATE_KEY`
+  and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; on the server the key is `secrets/tauri-updater.key` (password in
+  `secrets/keys.env`). If the key is lost, installed apps can no longer update themselves and need one manual
+  reinstall with a new key.
 - Android has no updater: new APKs come from teknik.sh/download and install over the old one (same signing key).
 - Versions 0.3.0 and older have no updater; install 0.3.1 or newer once by hand.
 
 ## Build on your own machine
-Common: Node 20+, Rust stable (`rustup`), then in `desktop/`: `npm install`, `npm run icons`, `npm run build`.
-Installers land in `src-tauri/target/release/bundle/`.
+
+Common: Node 20+, Rust stable (`rustup`), then in `desktop/`: `npm install`, `npm run icons`, `npm run build`
+(runs `prepare-app`, which copies `app/` and builds the Code view). Installers land in `src-tauri/target/release/bundle/`.
 - **Linux (Debian/Ubuntu):** `sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev build-essential file`
   (Fedora: `webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel librsvg2-devel`; Arch: `webkit2gtk-4.1 base-devel openssl appmenu-gtk-module libappindicator-gtk3 librsvg`).
 - **Windows:** Visual Studio Build Tools with "Desktop development with C++", WebView2 (preinstalled on Windows 10/11).
@@ -60,8 +97,20 @@ Installers land in `src-tauri/target/release/bundle/`.
 - **Android:** Android Studio (SDK + NDK), Java 17, `export NDK_HOME=$ANDROID_HOME/ndk/<version>`,
   `rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`,
   then `npm run android:init` (once) and `npm run android:build`.
+- **Core pack** (to test "Run Teknik Core on this computer" against your own feed):
+  `node scripts/prepare-core-pack.mjs build --out ../core-pack`, sign `core-pack.json` with `npx tauri signer sign`,
+  serve the folder next to a `latest.json` and point `TEKNIK_UPDATE_URL` at it.
+- Rust unit tests: `cargo test --manifest-path src-tauri/Cargo.toml --lib`.
 - Dev run with hot reload of the start page: `npm run dev`.
 
+## What has and has not been tried
+
+There is no Rust toolchain on the development server, so the native side is compiled and unit-tested only in CI
+(apps.yml: Linux, Windows, macOS, Android, and the `core-pack` job, which verifies, unpacks and starts a real pack on
+Linux x64). Not yet tried on a real desktop: the tray and "Start with my computer", the Code view's PTY and language
+servers on Windows and macOS, the hand-off from the old apps, and the Core pack download on Windows and macOS.
+
 ## Versions
+
 Tauri CLI 2.13.1 (npm), tauri 2.13.1, tauri-build 2.8.1, tauri-plugin-single-instance 2.5.5 (crates.io),
 all checked to exist on 2026-12-18. `tauri.conf.json` validates against schema.tauri.app/config/2.13.1.

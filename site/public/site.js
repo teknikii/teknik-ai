@@ -52,8 +52,25 @@
     else if (/Mac/i.test(plat) || /Mac OS X/.test(ua)) os = 'mac';
     else if (/Linux|X11|CrOS/i.test(plat + ' ' + ua)) os = 'linux';
     prim.forEach((a) => { if (a.dataset.os === os) a.hidden = false; });
-    const card = document.querySelector(`.dl-card[data-os="${os}"]`);
-    if (card) card.classList.add('mine');
+    // Highlight the matching card and move it to the front of its row. Without JS every card is shown in order.
+    const lead = (card) => {
+      if (!card) return;
+      card.classList.add('mine');
+      const row = card.parentNode;
+      if (row && row.firstElementChild && row.firstElementChild !== card) row.insertBefore(card, row.firstElementChild);
+    };
+    lead(document.querySelector(`.dl-card[data-os="${os}"]`));
+    // Browser extension: Firefox gets the Firefox add-on, Chromium browsers the Chrome one, Safari (and every
+    // browser on iPhone and iPad, which are Safari underneath) the note that there is no Safari version.
+    // Phones other than that get no extension highlight (mobile Chrome has no extensions).
+    let browser = '';
+    if (os === 'ios') browser = 'safari';
+    else if (os !== 'android') {
+      if (/Firefox\//.test(ua)) browser = 'firefox';
+      else if (/Chrome\/|Chromium\/|Edg\/|OPR\//.test(ua)) browser = 'chrome';
+      else if (/Safari\//.test(ua)) browser = 'safari';
+    }
+    if (browser) lead(document.querySelector(`.dl-card[data-browser="${browser}"]`));
   }
 
   // Home page setup builder: the questions are plain HTML radios; this writes the matching steps.
@@ -62,11 +79,11 @@
   if (form && list) {
     const CHAT = 'https://chat.teknik.sh/';
     // Each step: [bold first sentence, rest, links [[href, label]], optional command]
-    const coreSetup = ['Set up Teknik Core on your computer or a server.', 'On a computer it is a tray app. On a server, one command installs it with Docker.',
+    const coreSetup = ['Set up Teknik Core on your computer or a server.', 'On a computer it runs inside the Teknik app. On a server, one command installs it with Docker.',
       [['/download#teknik-core', 'Teknik Core for your computer'], ['/docs#server', 'Server guide']], 'curl -fsSL https://teknik.sh/install/self-host.sh | bash'];
     const STEPS = {
       ai: {
-        gpu: [['Install Teknik Core on your computer.', 'It finds your GPU and suggests models that fit. Windows, macOS and Linux.', [['/download#teknik-core', 'Download Teknik Core']]]],
+        gpu: [['Install Teknik and run Teknik Core on your computer.', 'It finds your GPU and suggests models that fit. Windows, macOS and Linux.', [['/download#teknik-core', 'Get Teknik']]]],
         key: [['Paste your API key into Teknik.', 'Your browser or the app sends it straight to the provider. Any OpenAI-compatible service works, and Anthropic too.', [['/tools/teknik', 'How Teknik connects']]]],
         local: [['Point Teknik at your local server.', 'Ollama listens on port 11434, LM Studio on 1234. In a browser, allow the site in the server\'s CORS setting.', [['/help/local-ai', 'Local model help']], 'http://localhost:11434/v1']],
         shared: [['Enter the Core address and the code you were given.', 'Open that address in a browser, or add it in the desktop or phone app.', [['/docs#apps', 'Connecting apps']]]],

@@ -1,6 +1,13 @@
-# Builds the Teknik native apps (Tauri 2) for Linux, Windows, macOS and Android.
-# Runs only when started by hand (Actions tab > "Teknik apps" > Run workflow) or when a v* tag is pushed.
-# A v* tag also publishes a GitHub Release with every build attached, plus latest.json for desktop auto-update.
+# Builds Teknik (Tauri 2) for Linux, Windows, macOS and Android, plus the Teknik Core pack for every desktop target.
+# Teknik is one app: chat, the Code view (desktop/code) and, when its owner chooses, Teknik Core on this computer
+# (the pack, downloaded on demand; docs/contracts.md section 29).
+# Runs when started by hand (Actions tab > "Teknik apps" > Run workflow), on a v* tag, and as a build-only check
+# on main and wp/** branches when the app's sources change.
+# A v* tag also publishes a GitHub Release with every build attached, latest.json for desktop auto-update, and
+# the Core pack (TeknikCorePack-<target>.tar.gz, core-pack.json, core-pack.json.sig) next to latest.json, where the
+# app looks for it (desktop/src-tauri/src/core_here/runtime.rs: the update feed's folder + core-pack.json).
+# The farewell builds of the old Teknik Code and Teknik Core apps (editor.yml, core-app.yml) add their files to
+# the same release.
 name: Teknik (desktop and Android apps)
 
 on:
@@ -15,7 +22,7 @@ on:
     tags: ['v*']
     # Build-only check (no release) when the native side changes on main, so a compile error shows before a tag.
     branches: [main, 'wp/**']
-    paths: ['desktop/src-tauri/**', 'desktop/package.json', '.github/workflows/apps.yml', 'packages/core-runtime/**', 'desktop/scripts/prepare-core-pack.mjs', 'desktop/scripts/fetch-node.mjs']
+    paths: ['desktop/src-tauri/**', 'desktop/package.json', 'desktop/code/**', 'desktop/computer/**', 'desktop/scripts/**', '.github/workflows/apps.yml', 'packages/core-runtime/**']
 
 permissions:
   contents: read
@@ -269,7 +276,7 @@ jobs:
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos, android]
+    needs: [linux, windows, macos, android, core-pack]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -277,6 +284,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: built, merge-multiple: true }
+      # The app refuses a pack whose version is not its own, and latest.json takes its version from the tag:
+      # both come from desktop/src-tauri/tauri.conf.json, so the tag must match it.
+      - name: Check the tag matches the app version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          v="$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")"
+          [ "${TAG#v}" = "$v" ] || { echo "tag $TAG does not match desktop/src-tauri/tauri.conf.json version $v"; exit 1; }
       # Stable names (no version) so https://github.com/teknikii/teknik-ai/releases/latest/download/<name>
       # always points at the newest build. teknik.sh/download links to these.
       - name: Rename to stable names and checksum
@@ -297,16 +313,28 @@ jobs:
           pick '*.deb.sig'        Teknik-linux-amd64.deb.sig
           pick '*.app.tar.gz'     Teknik-macos-universal.app.tar.gz
           pick '*.app.tar.gz.sig' Teknik-macos-universal.app.tar.gz.sig
+          # Core pack: names as built (contracts section 29). The app reads core-pack.json + .sig next to latest.json
+          # and each pack at the relative url inside it, so they keep these exact names in the same release.
+          find built -type f \( -name 'TeknikCorePack-*.tar.gz' -o -name 'core-pack.json' -o -name 'core-pack.json.sig' \) -exec cp {} out/ \;
+          for f in core-pack.json core-pack.json.sig; do [ -f "out/$f" ] || { echo "missing $f (core-pack job)"; exit 1; }; done
+          ls out/TeknikCorePack-*.tar.gz >/dev/null || { echo "no TeknikCorePack-*.tar.gz (core-pack job)"; exit 1; }
           bash bin/build-extension.sh
           cp dist/teknik-chrome.zip out/teknik-chrome.zip
           cp dist/teknik-firefox.zip out/teknik-firefox.zip
           (cd out && sha256sum -- * > SHA256SUMS)
           ls -la out
       # latest.json is what installed desktop apps check (stable URL: releases/latest/download/latest.json).
+      # --core-pack also checks core-pack.json against the tag and the pack files in out/ (every target, size,
+      # sha256), so the release never publishes a manifest the app would refuse.
       - name: Write the updater manifest
         env:
           TAG: ${{ github.ref_name }}
-        run: node desktop/scripts/updater-manifest.mjs out "$TAG" > out/latest.json && cat out/latest.json
+        run: node desktop/scripts/updater-manifest.mjs out "$TAG" --core-pack > out/latest.json && cat out/latest.json
+      - name: Check the core pack signature with the app's public key
+        run: |
+          set -euo pipefail
+          node -p "require('./desktop/src-tauri/tauri.conf.json').plugins.updater.pubkey" > "$RUNNER_TEMP/pack.pub"
+          node desktop/scripts/prepare-core-pack.mjs verify --dir out --pubkey "@$RUNNER_TEMP/pack.pub"
       - uses: softprops/action-gh-release@v2
         with:
           draft: false
@@ -315,7 +343,9 @@ jobs:
           name: Teknik ${{ github.ref_name }}
           files: out/*
           body: |
-            Teknik apps for every platform. Downloads and install notes: https://teknik.sh/download
+            Teknik for every platform. Downloads and install notes: https://teknik.sh/download
+
+            Teknik is one app: chat, the Code view for project folders, and, only if you choose it, Teknik Core on this computer.
 
             - Windows: Teknik-windows-x64-setup.exe (or the .msi). Unsigned for now: SmartScreen, More info, Run anyway.
             - macOS: Teknik-macos-universal.dmg (Intel and Apple Silicon). Unsigned: right-click the app, Open, the first time.
@@ -323,7 +353,9 @@ jobs:
             - Android: Teknik-android-arm64.apk (allow installing from this source when asked).
             - Chrome: teknik-chrome.zip (chrome://extensions, Developer mode, Load unpacked).
             - Firefox: teknik-firefox.zip (about:debugging, This Firefox, Load Temporary Add-on, pick manifest.json).
+            - TeknikCorePack-*.tar.gz and core-pack.json: Teknik downloads these itself when you choose "Run Teknik Core on this computer". No need to download them by hand.
+            - TeknikCode-* and TeknikCore-*: the last versions of the old Teknik Code and Teknik Core apps. They offer to move you to Teknik with your settings.
             - Desktop apps update themselves: they check latest.json and ask before installing.
-            - iPhone and iPad: open https://chat.teknik.sh (or your own Core) in Safari, Share, Add to Home Screen.
+            - iPhone and iPad: open your own Teknik Core's address (or the web app) in Safari, Share, Add to Home Screen.
 
             Verify downloads with SHA256SUMS.

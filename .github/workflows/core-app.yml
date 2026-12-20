@@ -1,5 +1,12 @@
-# Builds Teknik Core for your computer (Tauri 2 tray app + Node runtime sidecar) for Linux, Windows and macOS.
-# Runs when started by hand (Actions tab > "Teknik Core app" > Run workflow) and on v* tags.
+# Farewell build of the old Teknik Core tray app (identifier sh.teknik.core) for Linux, Windows and macOS.
+# Teknik Core on your computer is now a choice inside Teknik ("Run Teknik Core on this computer", desktop/, built by
+# apps.yml with the Core pack). This workflow ships one last Core app version per OS on the same tag as the merged
+# Teknik (v0.8.0): it writes a hand-off file and offers "Move to Teknik", which adopts its data folder in place
+# (WP-D7). latest-core.json is published once more for that version and then not again. This file is deleted in
+# the v0.9.0 cleanup together with core-app/ (docs/plans/one-app.md 4.8).
+# The tray app still bundles its own Node sidecar and runtime (packages/core-runtime, desktop/computer for its pages).
+# Runs when started by hand (Actions tab > "Teknik Core app" > Run workflow), on v* tags, and as a build-only check
+# on main and wp/** when its sources change.
 # On a tag, the builds are added to the SAME GitHub release the "Teknik apps" workflow publishes, with stable
 # names (releases/latest/download/TeknikCore-...), plus latest-core.json for the app's auto-update.
 name: Teknik Core for your computer
@@ -9,7 +16,7 @@ on:
     tags: ['v*']
     # Build-only check (no release) when the native side changes on main, so a compile error shows before a tag.
     branches: [main, 'wp/**']
-    paths: ['core-app/src-tauri/**', 'core-app/package.json', '.github/workflows/core-app.yml']
+    paths: ['core-app/**', 'desktop/computer/**', 'desktop/scripts/updater-manifest.mjs', 'packages/core-runtime/**', '.github/workflows/core-app.yml']
   workflow_dispatch:
     inputs:
       platforms:
