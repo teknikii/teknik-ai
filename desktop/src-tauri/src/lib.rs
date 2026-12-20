@@ -20,6 +20,8 @@ mod native; // window.teknikNative v2 and the main window's __native/* navigatio
 #[cfg(desktop)]
 mod prefs;
 #[cfg(desktop)]
+mod remote; // remote folders over the system ssh in the Code view (contract section 33, WP-R3b)
+#[cfg(desktop)]
 mod updates;
 
 #[cfg(desktop)]
@@ -64,6 +66,7 @@ pub fn run() {
         builder = builder
             .manage(code::pty::Ptys::default())
             .manage(code::lsp::Lsps::default())
+            .manage(remote::Remotes::default())
             .invoke_handler(tauri::generate_handler![
                 code::fs::list_dir,
                 code::fs::read_file,
@@ -86,6 +89,13 @@ pub fn run() {
                 code::credentials::code_credentials_clear,
                 code::credentials::code_host_name,
                 code::code_open_folder,
+                remote::remote_connect,
+                remote::remote_call,
+                remote::remote_disconnect,
+                remote::remote_pty_spawn,
+                remote::remote_recent,
+                remote::remote_install,
+                remote::code_open_remote,
                 updates::check_updates,
                 updates::get_auto_updates,
                 updates::set_auto_updates,

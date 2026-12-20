@@ -49,14 +49,19 @@ struct PtyData {
 
 #[tauri::command]
 pub fn pty_spawn(app: AppHandle, webview: Webview, ptys: State<'_, Ptys>, cwd: Option<String>, cols: u16, rows: u16) -> Result<u32, String> {
-    let owner = webview.label().to_string();
-    let pair = native_pty_system()
-        .openpty(PtySize { rows: rows.max(2), cols: cols.max(2), pixel_width: 0, pixel_height: 0 })
-        .map_err(err)?;
     let mut cmd = CommandBuilder::new_default_prog();
     if let Some(dir) = cwd.filter(|d| Path::new(d).is_dir()) {
         cmd.cwd(dir);
     }
+    spawn_with(app, webview.label().to_string(), &ptys, cmd, cols, rows)
+}
+
+/// Run `cmd` in a new PTY owned by the window `owner`: the local shell (`pty_spawn`) or `ssh -t` for a remote
+/// folder (`remote_pty_spawn`). Output goes to that window as `pty-data`, the end as `pty-exit`.
+pub(crate) fn spawn_with(app: AppHandle, owner: String, ptys: &Ptys, mut cmd: CommandBuilder, cols: u16, rows: u16) -> Result<u32, String> {
+    let pair = native_pty_system()
+        .openpty(PtySize { rows: rows.max(2), cols: cols.max(2), pixel_width: 0, pixel_height: 0 })
+        .map_err(err)?;
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     let child = pair.slave.spawn_command(cmd).map_err(err)?;

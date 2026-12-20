@@ -42,6 +42,19 @@ pub fn window_label(folder: &str) -> String {
     format!("{LABEL_PREFIX}{hex}")
 }
 
+/// A remote folder's window: `code-` plus the first 8 hex digits of sha256("ssh:" + target + "\n" + path), so it
+/// never matches a local folder's window (contract section 33).
+pub fn remote_window_label(target: &str, path: &str) -> String {
+    window_label(&format!("ssh:{target}\n{path}"))
+}
+
+/// A remote folder's address: `code/index.html?remote=<target>&folder=<path>` (both form-encoded).
+pub(crate) fn remote_window_url(target: &str, path: &str) -> String {
+    let mut u = tauri::Url::parse("http://localhost/code/index.html").expect("static url");
+    u.query_pairs_mut().append_pair("remote", target).append_pair("folder", path);
+    format!("code/index.html?{}", u.query().unwrap_or_default())
+}
+
 /// The window's address on the bundled origin: `code/index.html?folder=<form-encoded path>`.
 /// The Code view reads it with `new URLSearchParams(location.search).get('folder')`.
 pub(crate) fn window_url(folder: &str) -> String {
@@ -102,10 +115,29 @@ pub fn open_window<R: Runtime>(app: &AppHandle<R>, folder: &Path) {
         let _ = w.set_focus();
         return;
     }
+    show_window(app, label, window_url(&path), format!("{} - Code", folder_name(&path)));
+}
+
+/// Open (or focus) the Code window for `path` on the ssh target `target` (already checked by the caller,
+/// `remote::code_open_remote`). The window connects itself when it loads (`remote_connect`).
+pub fn open_remote_window<R: Runtime>(app: &AppHandle<R>, target: &str, host: &str, path: &str) {
+    let label = remote_window_label(target, path);
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    show_window(app, label, remote_window_url(target, path), format!("{} on {} - Code", folder_name(path), host));
+}
+
+/// Build a Code window on the async runtime: creating a webview from a menu, dialog or single-instance callback
+/// can deadlock on Windows.
+fn show_window<R: Runtime>(app: &AppHandle<R>, label: String, url: String, title: String) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(window_url(&path).into()))
-            .title(format!("{} - Code", folder_name(&path)))
+        let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+            .title(title)
             .inner_size(1360.0, 860.0)
             .min_inner_size(720.0, 480.0)
             .disable_drag_drop_handler()
@@ -184,6 +216,7 @@ pub fn on_window_destroyed<R: Runtime>(app: &AppHandle<R>, label: &str) {
     if let Some(l) = app.try_state::<lsp::Lsps>() {
         l.stop_owned_by(label);
     }
+    crate::remote::close_owned_by(app, label);
 }
 
 /// Open an outside link in the system browser (http, https and mailto only).
@@ -287,6 +320,22 @@ mod tests {
         assert_eq!(u.path(), "/code/index.html");
         assert_eq!(u.query_pairs().find(|(k, _)| k == "folder").map(|(_, v)| v.into_owned()).as_deref(), Some("/x/y?z#w"));
         assert_eq!(u.fragment(), None);
+    }
+
+    #[test]
+    fn remote_windows_have_their_own_labels_and_address() {
+        let a = remote_window_label("me@vps", "/srv/app");
+        assert_eq!(a, remote_window_label("me@vps", "/srv/app"), "stable");
+        assert_eq!(a, window_label("ssh:me@vps\n/srv/app"));
+        assert_ne!(a, window_label("/srv/app"), "never the local folder's window");
+        assert_ne!(a, remote_window_label("other", "/srv/app"));
+        assert_ne!(a, remote_window_label("me@vps", "/srv/other"));
+        assert!(a.starts_with(LABEL_PREFIX) && a.len() == LABEL_PREFIX.len() + 8, "covered by the code-* capability");
+        assert_eq!(remote_window_url("me@vps:2222", "/srv/my app"), "code/index.html?remote=me%40vps%3A2222&folder=%2Fsrv%2Fmy+app");
+        let u = tauri::Url::parse("tauri://localhost/").unwrap().join(&remote_window_url("me@[::1]:22", "~/a&b")).unwrap();
+        let q: std::collections::HashMap<_, _> = u.query_pairs().into_owned().collect();
+        assert_eq!(q.get("remote").map(String::as_str), Some("me@[::1]:22"));
+        assert_eq!(q.get("folder").map(String::as_str), Some("~/a&b"));
     }
 
     #[test]
