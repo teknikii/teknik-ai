@@ -172,7 +172,8 @@ const BACKENDS = {
   rocm: () => new RegExp(`-bin-ubuntu-rocm-[\\d.]+-${ARCH()}\\.tar\\.gz$`),
   cuda: () => new RegExp(`^llama-b\\d+-bin-ubuntu-cuda-[\\d.]+-${ARCH()}\\.tar\\.gz$`),
 };
-async function releases(repo, n = 15) { return getJson(`${GH()}/${repo}/releases?per_page=${n}`); }
+// API first; github.com pages when the API refuses (rate limit), see hf-models/gh-releases.js.
+async function releases(repo, n = 15) { return common.requireHf('gh-releases').listReleases(repo, { n, reposBase: GH() }); }
 async function findAsset(repo, re, { tagRe } = {}) {
   if (!re) return null; // no build of it for this computer
   for (const r of await releases(repo)) {

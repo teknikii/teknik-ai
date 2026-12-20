@@ -70,9 +70,22 @@ WORKSPACE="$(mkdir -p "$WORKSPACE" && cd "$WORKSPACE" && pwd)"
 GH_API="https://api.github.com/repos"
 
 # Latest release asset URL whose name matches a regex (looks through recent releases, newest first).
+# The GitHub API allows 60 anonymous requests an hour per address, so when it refuses (shared networks, CI,
+# re-runs) the same facts come from github.com itself: the releases feed for tags, each release page for files.
 gh_asset() { # repo regex
-  curl -fsSL "$GH_API/$1/releases?per_page=15" \
-    | grep -o '"browser_download_url": *"[^"]*"' | cut -d'"' -f4 | grep -E "$2" | awk 'NR==1' || true
+  local u
+  u="$(curl -fsSL "$GH_API/$1/releases?per_page=15" 2>/dev/null \
+    | grep -o '"browser_download_url": *"[^"]*"' | cut -d'"' -f4 | grep -E "$2" | awk 'NR==1' || true)"
+  if [ -z "$u" ]; then
+    local t
+    for t in $(curl -fsSL "https://github.com/$1/releases.atom" 2>/dev/null | grep -o '/releases/tag/[^"<]*' | sed 's#.*/releases/tag/##' | awk '!s[$0]++' | head -6 || true); do
+      u="$(curl -fsSL "https://github.com/$1/releases/expanded_assets/$t" 2>/dev/null \
+        | grep -o "href=\"/$1/releases/download/$t/[^\"]*\"" | sed 's/^href="//; s/"$//' | sed 's#^#https://github.com#' \
+        | grep -E "$2" | awk 'NR==1' || true)"
+      [ -n "$u" ] && break
+    done
+  fi
+  printf '%s\n' "$u"
 }
 
 # ---------- 1. system packages ----------
@@ -143,12 +156,15 @@ TE() { "$NODE_BIN" "$ENGINE_DIR/teknik-engine.js" "$@"; }
 
 # ---------- 3. llama.cpp (Vulkan build) ----------
 say "Installing llama.cpp (Vulkan)"
-TAG="$(curl -fsSL "$GH_API/ggml-org/llama.cpp/releases?per_page=10" | grep -o '"tag_name": *"b[0-9]*"' | head -1 | grep -o 'b[0-9]*')"
-[ -n "$TAG" ] || { echo "Could not find a llama.cpp release"; exit 1; }
+LLAMA_URL="$(gh_asset ggml-org/llama.cpp '/llama-b[0-9]+-bin-ubuntu-vulkan-x64\.tar\.gz$')"
+TAG="$(printf '%s' "$LLAMA_URL" | grep -o '/download/b[0-9]*/' | cut -d/ -f3 || true)"
+if [ -z "$TAG" ] && [ -f "$TEKNIK_HOME/llama.cpp/.tag" ]; then
+  TAG="$(cat "$TEKNIK_HOME/llama.cpp/.tag")"; warn "Could not reach GitHub to check for a newer llama.cpp; keeping $TAG."
+fi
+[ -n "$TAG" ] || { echo "Could not find a llama.cpp release (GitHub unreachable or rate-limited; try again in a few minutes)"; exit 1; }
 if [ ! -f "$TEKNIK_HOME/llama.cpp/.tag" ] || [ "$(cat "$TEKNIK_HOME/llama.cpp/.tag")" != "$TAG" ]; then
   rm -rf "$TEKNIK_HOME/llama.cpp"; mkdir -p "$TEKNIK_HOME/llama.cpp"
-  curl -fL --progress-bar "https://github.com/ggml-org/llama.cpp/releases/download/$TAG/llama-$TAG-bin-ubuntu-vulkan-x64.tar.gz" \
-    | tar -xz -C "$TEKNIK_HOME/llama.cpp"
+  curl -fL --retry 3 --progress-bar "$LLAMA_URL" | tar -xz -C "$TEKNIK_HOME/llama.cpp"
   echo "$TAG" > "$TEKNIK_HOME/llama.cpp/.tag"
 fi
 LLAMA_SERVER="$(find "$TEKNIK_HOME/llama.cpp" -type f -name llama-server | awk 'NR==1')"
@@ -157,10 +173,15 @@ echo "llama.cpp $TAG: $LLAMA_SERVER"
 
 # ---------- 4. llama-swap (loads models on demand) ----------
 say "Installing llama-swap"
-LS_TAG="$(curl -fsSL "$GH_API/mostlygeek/llama-swap/releases/latest" | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)"
-LS_VER="${LS_TAG#v}"
-curl -fL --progress-bar "https://github.com/mostlygeek/llama-swap/releases/download/$LS_TAG/llama-swap_${LS_VER}_linux_amd64.tar.gz" \
-  | tar -xz -C "$TEKNIK_HOME/bin" llama-swap
+LS_URL="$(gh_asset mostlygeek/llama-swap '/llama-swap_[0-9.]+_linux_amd64\.tar\.gz$')"
+LS_TAG="$(printf '%s' "$LS_URL" | grep -o '/download/[^/]*/' | cut -d/ -f3 || true)"
+if [ -n "$LS_URL" ]; then
+  curl -fL --retry 3 --progress-bar "$LS_URL" | tar -xz -C "$TEKNIK_HOME/bin" llama-swap
+elif [ -x "$TEKNIK_HOME/bin/llama-swap" ]; then
+  LS_TAG="(kept)"; warn "Could not reach GitHub to check for a newer llama-swap; keeping the installed one."
+else
+  echo "Could not find a llama-swap release (GitHub unreachable or rate-limited; try again in a few minutes)"; exit 1
+fi
 echo "llama-swap $LS_TAG"
 
 # ---------- 5. downloads ----------

@@ -3,6 +3,8 @@
 // GitHub gives each asset a sha256 "digest"; Hugging Face gives each model file its sha256 (lfs.oid).
 const GH = process.env.TEKNIK_GH_API || 'https://api.github.com';
 const HF = process.env.TEKNIK_HF || 'https://huggingface.co';
+// API first; github.com pages when the API refuses (rate limit).
+const ghr = require('../../../packages/hf-models/gh-releases');
 
 async function json(url) {
   const r = await fetch(url, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'TeknikCore/0.1' }, signal: AbortSignal.timeout(15000) });
@@ -26,7 +28,7 @@ function llamaAssetName(tag, platform, arch, backend) {
 }
 
 async function llamaCpp(platform, arch, backend) {
-  const rels = await json(`${GH}/repos/ggml-org/llama.cpp/releases?per_page=10`);
+  const rels = await ghr.listReleases('ggml-org/llama.cpp', { n: 10, reposBase: `${GH.replace(/\/+$/, '')}/repos` });
   for (const rel of rels) {
     if (!/^b\d+$/.test(rel.tag_name)) continue;
     const name = llamaAssetName(rel.tag_name, platform, arch, backend);
@@ -43,7 +45,7 @@ async function llamaCpp(platform, arch, backend) {
 }
 
 async function llamaSwap(platform, arch) {
-  const rel = await json(`${GH}/repos/mostlygeek/llama-swap/releases/latest`);
+  const rel = await ghr.latestRelease('mostlygeek/llama-swap', { reposBase: `${GH.replace(/\/+$/, '')}/repos` });
   const os = platform === 'win32' ? 'windows' : platform === 'darwin' ? 'darwin' : 'linux';
   const a = arch === 'arm64' ? 'arm64' : 'amd64';
   const ver = rel.tag_name.replace(/^v/, '');
