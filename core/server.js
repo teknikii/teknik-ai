@@ -58,7 +58,7 @@ async function handle(req, res) {
     if (req.user.via === 'session' && req.method !== 'GET' && req.headers['x-teknik-app'] !== '1') return error(res, 403, 'missing x-teknik-app header', 'forbidden');
     // Per-key scopes: the route's own opts.scope wins, else the path decides (auth.scopeFor).
     const need = 'scope' in hit.route.opts ? hit.route.opts.scope : auth.scopeFor(url.pathname);
-    if (!auth.hasScope(req.user, need)) return error(res, 403, `this API key lacks the "${need}" scope`, 'insufficient_scope');
+    if (!auth.hasScope(req.user, need)) return error(res, 403, `this API key lacks the "${[].concat(need).join('" or "')}" scope`, 'insufficient_scope');
     if (req.user.via === 'key') auth.trackKeyRequest(req.user.keyId, res);
   }
   await hit.route.handler(req, res, hit.params, url);
@@ -98,4 +98,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });
-module.exports = { createServer };
+module.exports = { createServer, _router: router }; // _router: tests add stand-in routes

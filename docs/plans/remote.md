@@ -265,7 +265,7 @@ teknik code --tunnel <id> [dir] [-- opencode args]     (remote side, hidden; run
 | `create_dir` | `fs.createDir` | `{dir, name}` | path | Same as above |
 | `rename_path` | `fs.rename` | `{path, newName}` | path | Same parent. "\<name> already exists". |
 | `remove_path` | `fs.remove` | `{path}` | null | Recursive for folders; a symlink is removed, not followed |
-| `search` | `search` | `{root, query, caseSensitive, max}` | `[{path, line, col, text}]` | Respects .gitignore and skips hidden folders. Files over 2 MB skipped. Binary means a NUL byte in the first 8000. `max` capped at 10000. `text` 300 characters. `col` counts characters, starting at 1. Implementation: `git ls-files -co --exclude-standard -z` inside a repo, else a walk with a `.gitignore` parser (no rg dependency). Cancellable. |
+| `search` | `search` | `{root, query, caseSensitive, max}` | `[{path, line, col, text}]` | Follows the Rust `ignore` crate's defaults (corrected by WP-R0 against `search.rs`): hidden files and folders skipped; `.gitignore` applies only inside a git repo; `.ignore` files apply everywhere. Files over 2 MB skipped. Binary means a NUL byte in the first 8000. Empty query gives `[]`. One hit per line. `max` capped at 10000. `text` 300 characters. `col` counts characters, starting at 1. Implementation: a walk with a `.gitignore` parser (no rg dependency). Cancellable. |
 | `git_run` | `git.run` | `{cwd, args}` | `{code, stdout, stderr}` | Same `GIT_ALLOWED` (`status diff show add restore commit branch switch log rev-parse`) and `git_check_args`. `-c core.quotepath=off -c color.ui=false`. `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`. stdin null. |
 | `lsp_start` | `lsp.start` | `{command, args, cwd}` | id | "could not start \<cmd>: \<err>" |
 | `lsp_send` | `lsp.send` | `{id, message}` | null | The helper adds the `Content-Length` framing. "language server is not running". |
@@ -475,7 +475,7 @@ Errors: 404 if the computer is not connected, 409 `not_supported` for an old eng
 - `REF = /^[ASEKCTMXR]\d+$/`.
 - `planRefs()` also reads section 2 of `docs/plans/remote.md`.
 - `PENDING` gains `remote` (WP-R2/R3a) and `live` (WP-R5b).
-- `NOT_BUILT` lists every R ref.
+- `NOT_BUILT` lists every R ref (every one except R302, which is n/a). An entry in `NOT_BUILT` is exempt from the "command lists the feature" and "home reaches it" checks; its base command must still exist or be in `PENDING`. `test/teknik-cli-unit.test.js` likewise only requires commands to claim `has` entries.
 - Each work package deletes its own lines and flips its entries to `has` when built.
 - Each work package adds its home entries in `packages/cli/home.js`:
   - Code section: "Code on another computer (ssh)", "Share this session".
@@ -555,7 +555,7 @@ Every package works in its own worktree and branch, ends with `npm test` green, 
   - `test/fixtures/fake-lsp.js`
 - Tests:
   - Conformance with the table in section 6: the sentinel; the sort order; exact Rust error strings, using `git_check_args` and `check_name` cases ported from the `cargo test` in `git.rs` and `fs.rs`; the 20 MB and non-UTF-8 messages.
-  - `search` respects .gitignore, both inside and outside a git repo, and cancels.
+  - `search` respects .gitignore inside a git repo and not outside one (as the Rust `ignore` crate does), skips hidden files and folders, and cancels.
   - The LSP framing round trip.
   - stdin EOF kills language servers.
   - Unknown method gives -32601.

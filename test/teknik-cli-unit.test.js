@@ -105,8 +105,10 @@ test('every command has a summary, usage and only known feature ids; --features 
     assert.deepEqual(listed.get(`teknik ${c.name}`), c.features);
     for (const flag of Object.keys(c.flags)) assert.ok(!router.GLOBAL_FLAGS[flag], `${c.name}: --${flag} shadows a global option`);
   }
-  // Every registry entry whose terminal command is one of these commands is claimed by that command.
+  // Every registry entry whose terminal command is one of these commands is claimed by that command ("gains" entries
+  // are not built yet, test/parity-surfaces.test.js NOT_BUILT; the package that builds one flips it to "has").
   for (const f of registry.features) {
+    if (f.terminal && f.terminal.status === 'gains') continue;
     const cmd = f.terminal && f.terminal.command && f.terminal.command.split(' ')[1];
     if (cmd && cmds.has(cmd) && !cmds.get(cmd).hidden) assert.ok(cmds.get(cmd).features.includes(f.id), `teknik ${cmd} should list ${f.id}`);
   }
