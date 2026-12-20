@@ -68,6 +68,9 @@ export function resolveConfig(options = {}, env = process.env, home = homedir())
     commands: options.commands !== false,
     websearch: ws === false || ws === true || ws === 'default' ? ws : 'auto',
     share: shareMode(options.share !== undefined ? options.share : envShare(env)),
+    // The owner's custom instructions when the key cannot read /api/settings (a session started from the app gets
+    // them from `teknik code --headless`, docs/contracts.md section 36).
+    instructions: typeof options.instructions === 'string' ? options.instructions.slice(0, 8000) : '',
   };
 }
 

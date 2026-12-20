@@ -182,7 +182,13 @@ ${codeBlock('curl -fsSL https://YOUR-CORE/install/core.sh | bash -s -- --token t
 <p>Runs an open-source terminal coding agent, points it at your models and keeps its sessions in your Teknik history. Install the teknik command, then run it inside any project folder.</p>
 ${codeBlock('curl -fsSL https://teknik.sh/install/teknik.sh | bash', 'Linux and macOS')}
 ${codeBlock('teknik code', 'Then, in your project')}
-<p>Windows and more ways to install: <a href="/download#cli">Download</a>. The older <code>teknik-code</code> command still works.</p>`,
+<p>Windows and more ways to install: <a href="/download#cli">Download</a>. The older <code>teknik-code</code> command still works.</p>
+<h2>Code on another computer</h2>
+<p>Your project can live on a server or another computer while the AI stays on the one in front of you. <code>teknik code --ssh</code> runs the coding agent over there through your own ssh. The AI key never leaves this computer: the other end only gets a short-lived token for a tunnel that closes with ssh. It asks before it installs the teknik command over there.</p>
+${codeBlock('teknik code --ssh me@my-server:/srv/app', 'Code in a folder on another computer')}
+<p>In the desktop app, Open remote folder in the Code view does the same over ssh. Files, search, git, the terminal and language servers run on the other computer. The AI panel and its key stay in the app.</p>
+<h2>From your phone</h2>
+<p>With a Teknik Core of your own, the Teknik app on your phone can open the folders a linked computer shares, edit a file, see git status and run a command there. Share a terminal session with <code>teknik code --share</code> and the app can watch it, send messages and answer its questions. Each computer decides which folders it shares, and coding sessions started from the app stay off until you turn them on on that computer.</p>`,
 };
 
 function toolPage(slug) {

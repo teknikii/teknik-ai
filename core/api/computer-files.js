@@ -22,6 +22,7 @@ const auth = require('../auth');
 const db = require('../db');
 const live = require('../live');
 const config = require('../config');
+const settings = require('../settings');
 const { json, error, readJson } = require('../http');
 
 const OWNER = () => process.env.TEKNIK_OWNER || 'owner';
@@ -215,7 +216,11 @@ async function startSession(req, res, p) {
   const minted = await auth.insertApiKey(db, req.user.userId, keyName, SESSION_SCOPES, { expiresAt: new Date(Date.now() + SESSION_TTL_MS) });
   const id = crypto.randomBytes(8).toString('hex');
   const core = String(config.publicUrl || '').replace(/\/+$/, '');
-  const out = await nodes.sessionStart(node, { id, root, path: rel, core, key: minted.key, prompt, mode: 'full' }, START_TIMEOUT_S());
+  // The session key has no admin scope, so the session cannot read the settings itself: the owner's custom
+  // instructions (and nothing else from the settings) travel in the frame (section 36).
+  let instructions = '';
+  try { instructions = String((await settings.get(req.user.userId)).instructions || '').slice(0, 8000); } catch { instructions = ''; }
+  const out = await nodes.sessionStart(node, { id, root, path: rel, core, key: minted.key, prompt, instructions, mode: 'full' }, START_TIMEOUT_S());
   const failed = async (status, message, type) => {
     if (out.code === 'timeout') nodes.sessionStop(node, id);
     await revokeKey(minted.id);

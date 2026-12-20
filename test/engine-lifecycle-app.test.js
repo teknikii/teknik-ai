@@ -3,6 +3,7 @@
 // home-pc (0.0.1, current code) and old-pc (from before engine.update: the "too old" banner). Overview with
 // status + Update Engine (a real update with restart and reconnect through the systemctl shim), Health, Logs,
 // Speed, the bug report download, and the phone layout.
+// Database teknik_ai_test_life by default (wiped at start); TEKNIK_TEST_DB names another spare test database.
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('http');
@@ -13,7 +14,7 @@ const { spawnSync, execFileSync } = require('child_process');
 const { buildTree, writeShim, shimEnv, stopEngine, repo } = require('./engine-lifecycle-helpers');
 
 const envFile = fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8');
-process.env.DATABASE_URL = envFile.match(/DATABASE_URL=(.*)/)[1].replace(/\/teknik_ai$/, '/teknik_ai_test_life');
+process.env.DATABASE_URL = envFile.match(/DATABASE_URL=(.*)/)[1].replace(/\/teknik_ai$/, `/${process.env.TEKNIK_TEST_DB || 'teknik_ai_test_life'}`);
 process.env.NODE_ENV = 'test';
 const PW = process.env.PLAYWRIGHT_CORE || '/tmp/claude-1001/-srv/3a895e85-f957-5a6e-a91d-0afd13916c91/scratchpad/appvendor/node_modules/playwright-core';
 const CHROME = process.env.CHROMIUM || '/usr/bin/chromium';
@@ -90,7 +91,7 @@ test('an Engine from before engine.update shows the run-once banner with the ins
   const { p, errors } = await open();
   await card(p, 'home-pc').getByText(`Update available: ${LATEST}`).waitFor();
   await shot(p, 'engines-list');
-  await card(p, 'old-pc').getByRole('button', { name: 'Open' }).click();
+  await card(p, 'old-pc').getByRole('button', { name: 'Open', exact: true }).click();
   await p.getByText('Teknik Core on old-pc is too old to update from here: run this once on that computer').waitFor();
   const cmd = await p.locator('.eng-banner code').innerText();
   assert.equal(cmd, `curl -fsSL ${base}/install/core.sh | bash`);
@@ -107,7 +108,7 @@ test('an Engine from before engine.update shows the run-once banner with the ins
 
 test('Overview, Health, Logs, Speed and the bug report on home-pc', { skip }, async () => {
   const { p, errors } = await open();
-  await card(p, 'home-pc').getByRole('button', { name: 'Open' }).click();
+  await card(p, 'home-pc').getByRole('button', { name: 'Open', exact: true }).click();
   await p.getByRole('button', { name: `Update Teknik Core to ${LATEST}` }).waitFor();
   await p.getByText('Starts with the computer').waitFor();
   await p.getByText('answering').waitFor();
@@ -140,7 +141,7 @@ test('Overview, Health, Logs, Speed and the bug report on home-pc', { skip }, as
 
 test('Update Engine from the app: restarting, then updated and healthy', { skip }, async () => {
   const { p, errors } = await open();
-  await card(p, 'home-pc').getByRole('button', { name: 'Open' }).click();
+  await card(p, 'home-pc').getByRole('button', { name: 'Open', exact: true }).click();
   await p.getByRole('button', { name: `Update Teknik Core to ${LATEST}` }).click();
   await p.getByText(`Updating 0.0.1 to ${LATEST}: restarting...`).first().waitFor();
   await shot(p, 'update-restarting');
@@ -153,7 +154,7 @@ test('Update Engine from the app: restarting, then updated and healthy', { skip 
 
 test('phone: the Engine overview fits without sideways scroll', { skip }, async () => {
   const { p, errors } = await open(true);
-  await card(p, 'home-pc').getByRole('button', { name: 'Open' }).click();
+  await card(p, 'home-pc').getByRole('button', { name: 'Open', exact: true }).click();
   await p.getByText('Starts with the computer').waitFor();
   const sw = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.ok(sw <= 0, `sideways scroll ${sw}px`);

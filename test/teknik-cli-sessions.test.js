@@ -112,7 +112,8 @@ test('--headless refuses what it cannot do', async () => {
 
 test('--headless: OpenCode serve with the plugin sharing, the live id on stdout, the first message, ends with the live session', async () => {
   fs.rmSync(OC_LOG, { force: true });
-  const h = headless([proj], { TEKNIK_CORE: base, TEKNIK_API_KEY: key, TEKNIK_SESSION_PROMPT: 'add a README' });
+  // TEKNIK_PLUGIN_OPTIONS is how the computer hands over the owner's instructions (node/engine/sessions.js).
+  const h = headless([proj], { TEKNIK_CORE: base, TEKNIK_API_KEY: key, TEKNIK_SESSION_PROMPT: 'add a README', TEKNIK_PLUGIN_OPTIONS: JSON.stringify({ instructions: 'Use tabs.' }) });
   const id = await h.liveId();
   const s = (await call('GET', `/api/live/${id}`)).json;
   assert.equal(s.folder, proj); assert.notEqual(s.state, 'ended');
@@ -127,6 +128,7 @@ test('--headless: OpenCode serve with the plugin sharing, the live id on stdout,
   const plugin = start.config.plugins.find((p) => p && p.package === path.join(tmp, 'plugin'));
   assert.deepEqual(plugin.options.share, { mode: 'full' });
   assert.equal(plugin.options.core, base); assert.equal(plugin.options.keyEnv, 'TEKNIK_API_KEY');
+  assert.equal(plugin.options.instructions, 'Use tabs.', 'the owner\'s instructions reach the plugin');
   assert.ok(start.config.plugins.indexOf('-teknik') < start.config.plugins.indexOf(plugin), 'a Teknik plugin from opencode.json is dropped first');
   assert.ok(!JSON.stringify(start.config).includes(key), 'the key is not in the config');
   // The first message went in as an app message.
@@ -153,12 +155,17 @@ test('--headless ends on SIGTERM and stops OpenCode', async () => {
 test('teknik computers session: start, list, stop (the key is revoked)', async () => {
   const off = await run(['computers', 'session', 'vps', 'workspace:app']);
   assert.equal(off.code, 2, 'asks first: --yes without a terminal'); assert.match(off.err, /--yes/);
+  assert.equal((await call('PATCH', '/api/settings', { instructions: 'Use tabs.', auto_approve: ['pc_shell'] })).status, 200);
   const r = await run(['computers', 'session', 'vps', 'workspace:app', '--prompt', 'hi there', '--yes', '--json']);
   assert.equal(r.code, 0, r.err);
   assert.equal(r.json.computer, 'vps'); assert.equal(r.json.folder, 'Workspace/app');
   assert.equal(r.json.url, `${base}/live/${r.json.live_id}`);
   const startFrame = pc.frames.find((f) => f.t === 'session_start');
   assert.deepEqual([startFrame.root, startFrame.path, startFrame.prompt, startFrame.mode], ['workspace', 'app', 'hi there', 'full']);
+  // The session key has no admin scope, so the owner's instructions come in the frame; no other setting does
+  // (auto_approve was set too).
+  assert.equal(startFrame.instructions, 'Use tabs.');
+  assert.deepEqual(Object.keys(startFrame).sort(), ['core', 'id', 'instructions', 'key', 'mode', 'path', 'prompt', 'root', 't']);
   const human = await run(['computers', 'session', 'vps', '--list']);
   assert.match(human.out, new RegExp(`${r.json.id}\\s+Workspace/app`));
   const keys = async () => (await call('GET', '/api/keys')).json.data.filter((k) => /^Session on vps/.test(k.name));

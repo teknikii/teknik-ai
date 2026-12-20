@@ -23,6 +23,17 @@ Open-source AI tools you run with your own AI. One codebase, MIT licensed. Websi
                       Teknik Core on your PC (joined) -> llama-swap -> llama.cpp  (your GPU)
 ```
 
+## Work on other computers
+- `teknik code --ssh me@server:/srv/app` runs the coding agent on another computer over your own ssh. The AI key
+  stays on this computer; the other end gets a one-off token for a tunnel that closes with ssh.
+- The desktop app's Code view can open a remote folder over ssh. Files, git, the terminal and language servers run
+  there; the AI panel stays in the app.
+- From the app (phone too): open the folders a linked computer shares, run a command there, watch and steer a session
+  shared with `teknik code --share`, or start a coding session on that computer (off until it is turned on there).
+
+Details: `docs/code-cli.md` and `docs/security.md` (section 5c). Not tried against a real sshd or on a real desktop
+yet; the Windows ssh parts have unit tests only.
+
 ## Model roles
 | Role id | Default model on the computer | What |
 |---|---|---|

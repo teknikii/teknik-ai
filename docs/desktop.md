@@ -29,11 +29,31 @@ Open a folder with File > Open folder... (Ctrl/Cmd+Shift+O) or from Code in the 
 its own window: file tree, tabs, search, terminal, git, language servers and an AI panel that shows each change for
 you to accept or reject. Details: [code-editor.md](code-editor.md).
 
+### Remote folders
+
+"Open remote folder" on the Code view's welcome page opens a folder on another computer over your own `ssh` (a target
+like `me@server` or an ssh config alias, and a path), in its own window. Files, search, git, the terminal and
+language servers run on that computer through `teknik remote --stdio`; the AI panel, its key and every prompt stay in
+the app. The window uses ssh's BatchMode, so it needs a key or an agent (or one `ssh <target>` in a terminal first to
+accept the host key); it never asks for a password. If the other computer has no `teknik`, the window offers
+"Install teknik on <host>" and installs nothing without that click. "Recent remotes" lists the last 10. The other
+computer must be Linux or macOS. Details: contracts section 33.
+
+Not tried on a real desktop or against a real sshd yet: the Rust side is compiled in CI and the window is tested in
+a browser against a fake helper.
+
 ## Teknik Core on this computer
 
 What the Teknik Core tray app did, now inside Teknik: the "This computer" pages (models, extras, context,
 connections, logs, health), a tray icon while it runs, and "Start with my computer" (off until you tick it). Turning
 it off stops it and asks whether to keep your data and models. Details: [core-app.md](core-app.md).
+
+**Shared folders.** This computer > Settings > Shared folders lists the folders you can open from your phone or
+browser through your Teknik Core: browse, edit, see git status and run commands (contracts section 34). The
+workspace is always there. Add a folder by typing its path, as read-only if you like; your whole disk and your
+whole home folder are refused. Only this window can add or remove folders: nothing the Core sends can. Coding
+sessions started from the app have no switch here yet, so they stay off on this computer; a computer with the
+headless install turns them on with `teknik-core settings set sessions on`.
 
 ## The terminal
 

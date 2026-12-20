@@ -184,9 +184,10 @@ export function createTeknikPlugin(overrides = {}) {
       async function sharedContext() {
         if (Date.now() - shared.at < 60000) return shared;
         // A key without the admin scope (a session started from the app, contracts section 36) cannot read the
-        // settings; the memories still come.
+        // settings: then the instructions come from the plugin options (`teknik code --headless` passes them); the
+        // memories still come.
         const [s, m] = await Promise.all([api.call('GET', '/api/settings').catch(() => null), api.call('GET', '/api/memories')]);
-        shared = { at: Date.now(), instructions: (s && s.instructions) || '', memories: (m && m.data) || [] };
+        shared = { at: Date.now(), instructions: s ? (s.instructions || '') : cfg.instructions, memories: (m && m.data) || [] };
         return shared;
       }
       async function outsideHistory(sid) {

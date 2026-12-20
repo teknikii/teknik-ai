@@ -96,7 +96,7 @@ test('config: options win, then env, then ~/.config/teknik/code.env', () => {
   fs.mkdirSync(path.join(home, '.config', 'teknik'), { recursive: true });
   fs.writeFileSync(path.join(home, '.config', 'teknik', 'code.env'), 'TEKNIK_API_KEY=tk_file\nTEKNIK_CORE=https://file.example/\n');
   assert.deepEqual(lib.resolveConfig({}, {}, home), { core: 'https://file.example', key: 'tk_file', mirror: true, tools: true, context: true, continueId: '',
-    mode: 'core', store: null, commands: true, websearch: 'auto', share: null });
+    mode: 'core', store: null, commands: true, websearch: 'auto', share: null, instructions: '' });
   const l = lib.resolveConfig({ mode: 'local', store: '/x/store.js', commands: false, websearch: 'default' }, {}, home);
   assert.equal(l.mode, 'local'); assert.equal(l.store, '/x/store.js'); assert.equal(l.commands, false); assert.equal(l.websearch, 'default');
   assert.equal(lib.resolveConfig({ mode: 'weird', websearch: 'maybe' }, {}, home).mode, 'core');
@@ -468,6 +468,22 @@ function fakeStore() {
     runTool: async (name, args) => ({ ok: true, result: `${name}:${JSON.stringify(args)}` }),
   };
 }
+
+test('context: a key that cannot read /api/settings (a session from the app) uses the instructions in the options', async () => {
+  const { createTeknikPlugin } = await import('../packages/opencode-plugin/index.js');
+  const contextFor = async (routes) => {
+    const { ctx } = fakeOpenCode({ options: { core: 'https://core.test', key: 'tk_x', mirror: false, instructions: 'Instructions from the session start.' } });
+    let hook; ctx.session.hook = async (name, cb) => { if (name === 'context') hook = cb; };
+    const stop = await createTeknikPlugin({ fetch: fakeCore(coreRoutes({}, routes)) }).setup(ctx);
+    const ev = { sessionID: 'ses_I', system: [] };
+    await hook(ev); await stop();
+    return ev.system.map((x) => x.text).join('\n');
+  };
+  const noAdmin = await contextFor({ 'GET /api/settings': () => ({ __status: 403, message: 'insufficient_scope' }) });
+  assert.match(noAdmin, /Instructions from the session start\./); assert.match(noAdmin, /m1/);
+  const readable = await contextFor({ 'GET /api/settings': () => ({ instructions: 'Live settings win.' }) });
+  assert.match(readable, /Live settings win\./); assert.doesNotMatch(readable, /session start/);
+});
 
 test('local mode: store adapter serves mirror, context and remember/recall; Core-only parts are left out', async () => {
   const { createTeknikPlugin } = await import('../packages/opencode-plugin/index.js');

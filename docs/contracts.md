@@ -213,7 +213,7 @@ not announce, and a node ignores frames it does not know.
 - The node's connection identifies its owner: `node_tokens.user_id` (section 31). Frames are unchanged by this.
 - core -> node `{t:'files', id, op, args}`; node -> core `{t:'files_result', id, ok, result, error?, code?}`
   (section 34). Same timeout rule as tool frames, with the op's `timeout_s` for `run`, else 30 s.
-- core -> node `{t:'session_start', id, cwd, core, key, prompt|null, mode:'full'}` and `{t:'session_stop', id}`;
+- core -> node `{t:'session_start', id, cwd, core, key, prompt|null, instructions, mode:'full'}` and `{t:'session_stop', id}`;
   node -> core `{t:'session_started', id, live_id}` and `{t:'session_failed', id, message, code}` and
   `{t:'session_ended', id, code|null}` (section 36).
 
@@ -1742,7 +1742,16 @@ Differences from the text above:
 - Limits: 3 per computer (429 `too_many`); the user's live limit applies too.
 - Timeouts can be set with `TEKNIK_SESSION_START_TIMEOUT_S` (Core) and `TEKNIK_SESSION_CHILD_TIMEOUT_MS` (engine).
 - The OpenCode plugin's shared context reads `GET /api/settings` only when the key allows it, because a session key
-  has no `admin` scope. Custom instructions are therefore not in a session's context yet.
+  has no `admin` scope.
+
+**Session context** (WP-R7, 2026-12-20). The key stays without `admin`; instead `session_start` also carries
+`instructions`: the owner's custom instructions (`settings.instructions`, at most 8000 characters, `''` when none)
+and no other setting. The engine passes non-empty instructions to the child as `TEKNIK_PLUGIN_OPTIONS`
+`{"instructions": ...}`; `teknik code --headless` merges that into the Teknik plugin's options (as it does for any
+`TEKNIK_PLUGIN_OPTIONS`), and the plugin's `instructions` option is used in the session's context whenever
+`GET /api/settings` cannot be read (a key that can read it uses the live settings). Tests: the last test of
+`test/teknik-cli-sessions.test.js` (the frame), its headless test (the plugin options), `test/engine-sessions.test.js`
+(the child's environment), `test/cli-plugin.test.js` (the context).
 Tests: `test/computer-sessions-core.test.js`, `test/engine-sessions.test.js` (fake `teknik`,
 `test/fixtures/fake-teknik.js`), `test/teknik-cli-sessions.test.js` (fake `opencode serve`),
 `test/computer-sessions-app.test.js` (390x844), and the nightly OpenCode workflow step against real OpenCode.

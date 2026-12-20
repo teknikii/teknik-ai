@@ -9,6 +9,28 @@ Core, `teknik code` uses your own provider. `--desktop <dir>` opens the folder i
 app ([desktop.md](desktop.md)). Config files: contracts section 30. The design and as-built notes below still
 describe the plugin; where they say `code.sh` or `teknik-code`, `teknik code` now does the same.
 
+## Remote work (2026-12-20)
+
+Coding on other computers with your own AI ([plans/remote.md](plans/remote.md), contracts sections 31 to 36). Every
+address is one you typed or your own Core; nothing goes through a Teknik server. Security notes:
+[security.md](security.md) section 5c.
+
+| Command | What it does |
+|---|---|
+| `teknik code --ssh <target>[:/path] [--install] [-- opencode options]` | Runs OpenCode on another computer over your own `ssh`. The AI key stays here: the remote gets a one-off token for a reverse tunnel to a proxy on this computer that forwards only an allowlist (section 32). `<target>` is `[user@]host[:port]`, an ssh config alias, `ssh://user@host:port/path` or `[IPv6]`. Works with a Core profile and with an own-AI profile (remote sessions then land in this computer's own history). The remote must be Linux or macOS; this computer may be Windows. |
+| `teknik remote install <target> [--yes] [--node-from-nodejs-org]` | Copies this `teknik` to the other computer over ssh (`~/.local/share/teknik/cli`, `~/.local/bin/teknik`). Asks first. Node 20+ is needed there; it is fetched from nodejs.org only after a second yes. `--ssh` offers the same step when `teknik` is missing. |
+| `teknik remote --version [--json]`, `teknik remote --stdio` | Run on the remote by the two commands above and by the desktop app. `--stdio` is the helper behind remote folders in the Code view (JSON-RPC over ssh, section 33). |
+| `teknik code --share[=view]` | Shares this session with your Core: the app (phone, web, desktop) can watch it and, unless `view`, send messages, interrupt and answer OpenCode's questions. `/share`, `/share view` and `/unshare` work inside OpenCode. Needs a Core profile. |
+| `teknik chat --share[=view]` | The same for a `teknik chat` session. |
+| `teknik live [list \| watch <id> \| send <id> <text> \| interrupt <id> \| stop <id>]` | Watch or steer a shared session from another terminal. |
+| `teknik computers files <pc> [root:path]`, `cat`, `edit`, `run <pc> -- <cmd>` | Folders a linked computer shares (section 34): list, read, edit in `$EDITOR` (saved only if nobody changed the file meanwhile), git status (`--git`), run a command (asks first). The computer chooses its folders with `teknik core settings folders add <path> [--read-only]`. |
+| `teknik computers session <pc> <root:path> [--prompt text]` | Starts a coding session on that computer (section 36); `--list` and `--stop <id>`. It runs `teknik code --headless` there with a 24 h key Core minted for it and shares itself, so `teknik live watch <id>` or the app follows it. Off until that computer runs `teknik core settings set sessions on`. |
+| `teknik code --headless [dir]` | What a computer runs for such a session: `opencode serve --stdio` with no terminal, shared in full with the Core, prints `{"live_id"}`, sends the first message and stops when the live session ends. `--headless --probe` prints the `teknik` and OpenCode versions. Not meant to be typed by hand. |
+
+Not tested for real yet: the ssh paths run against a fake `ssh` in the tests, never a real `sshd`; the Windows ssh
+parts (ssh.exe without ControlMaster, the Node ustar writer) are unit tests only. The nightly OpenCode workflow runs
+`--headless` against real OpenCode (the pinned 2.6.4 and the latest); the other tests use a fake `opencode serve`.
+
 Design for making the terminal half of Teknik Code part of the one Teknik ecosystem: a session started in the
 terminal shows up in Teknik (the app) with the same history, memory and tools, and can be continued there.
 

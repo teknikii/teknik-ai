@@ -6,7 +6,28 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const http = require('http');
 const { ROOT, BIN, HW, dataDir, waitFor, workspace } = require('./core-app-helpers');
+
+// The control API, the Core and the local endpoint all run in this test's own process. A long synchronous stretch
+// (PGlite migrations and queries, seconds on a loaded machine) can run past the server's 5 s keep-alive while a reply
+// waits to be read; the global fetch then sends the next call on that pooled socket just as the server closes it
+// ("fetch failed", cause "other side closed"). So every request here opens its own connection.
+function fetch(url, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(url, { method: opts.method || 'GET', headers: opts.headers || {}, agent: false }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c)); res.on('error', reject);
+      res.on('end', () => {
+        const headers = new Headers();
+        for (let i = 0; i < res.rawHeaders.length; i += 2) headers.append(res.rawHeaders[i], res.rawHeaders[i + 1]);
+        resolve(new Response([204, 304].includes(res.statusCode) ? null : Buffer.concat(chunks), { status: res.statusCode, headers }));
+      });
+    });
+    req.on('error', reject);
+    req.end(opts.body);
+  });
+}
 
 const { App } = require(path.join(ROOT, 'packages/core-runtime/main.js'));
 const { createControl } = require(path.join(ROOT, 'packages/core-runtime/control.js'));

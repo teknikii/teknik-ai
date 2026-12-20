@@ -180,6 +180,48 @@ and `{version, protocol:{tunnel:1, rpc}, platform, arch, node, home, opencode}`;
 `test/teknik-cli-ssh.test.js` with `test/fixtures/fake-ssh.js` (a fake ssh that forwards `-R` locally and runs the
 remote command under a temporary HOME with a clean environment).
 
+## Live sessions: `--share` and `teknik live`
+
+`teknik code --share[=view]` puts `share:{mode}` in this run's `TEKNIK_PLUGIN_OPTIONS` (never in `opencode.json`) and
+runs a private OpenCode server; the plugin registers the session with the Core (`POST /api/live`), streams its events
+and acts on what the app sends: messages (`session.prompt`), approvals (`permission.reply`) and interrupts
+(docs/contracts.md section 35). Before OpenCode starts it prints "Shared with <core> (your account). The app can send
+messages and approve. /unshare stops." `/share`, `/share view` and `/unshare` work inside OpenCode. Through
+`--ssh` these calls go through the tunnel proxy.
+
+`teknik chat --share[=view]` does the same for the chat REPL (`createChatShare` in `commands/live.js`): a session of
+kind `chat` with the conversation id. `/share [view]` and `/unshare` work in the REPL, and `/new` moves sharing to the
+new conversation. A message from the app waits until the REPL is at its prompt and is sent as if typed; Hands-on
+approvals stay in the approvals inbox, so the terminal's question goes away once the app answers it.
+
+`teknik live` lists shared sessions (`--all`: also ones that ended in the last 10 minutes); `watch <id>` mirrors one
+here (resumes with `?after=<seq>` after a dropped stream; `--json` prints one line per event); `send <id> <text>`,
+`interrupt <id>` and `stop <id>` steer it. Ids may be a unique start of 4 or more characters. All of it needs a Core
+profile (own AI exits 4). Tests: `test/teknik-cli-live.test.js`.
+
+## A linked computer's folders: `teknik computers files|cat|edit|run|session`
+
+`teknik computers files <pc> [root:path]` lists the folders a linked computer shares (`workspace`, then `f1`, `f2`,
+...), or one folder; `--git` shows its git status. `cat` prints a file; `edit` opens a temp copy in `$EDITOR` and saves
+it with the hash it was read at, so a change made meanwhile is refused instead of overwritten. `run <pc> [--root r]
+[--cwd path] [--timeout s] -- <cmd>` runs a command there after asking (`--yes`). The computer chooses what it shares
+(`teknik core settings folders add <path> [--read-only]`, on that computer); Core cannot add a folder
+(docs/contracts.md section 34). Owner only.
+
+`teknik computers session <pc> <root:path> [--prompt text]` asks Core to start a coding session there
+(section 36); `--list` and `--stop <id>`. Core mints a key for it (scopes `chat`, `conversations`, `tools`, 24 h) and
+the computer runs `teknik code --headless --share=full <folder>` with that key in the child's environment only. The
+result names the live session, so `teknik live watch <id>` or the app follows it. Sessions are off until that
+computer runs `teknik core settings set sessions on`.
+
+`teknik code --headless [dir]` is that child: `opencode serve --stdio --hostname 127.0.0.1 --port 0` with a random
+`OPENCODE_PASSWORD`, the `teknik` provider and plugin through `OPENCODE_CONFIG_CONTENT` (the key as
+`{env:TEKNIK_API_KEY}`), and the plugin sharing in full. It prints `{"live_id"}` on its first stdout line, sends
+`TEKNIK_SESSION_PROMPT` as the first message, and stops OpenCode when the live session ends or the key stops working.
+The computer passes the owner's custom instructions in `TEKNIK_PLUGIN_OPTIONS` (`{instructions}`), because the
+session key cannot read the settings. `--headless --probe` prints `{teknik, opencode}`. Tests:
+`test/teknik-cli-sessions.test.js` (fake `opencode serve`), `test/engine-sessions.test.js`.
+
 ## `teknik update` feed
 
 A JSON manifest at a user-chosen address (`--url`, `TEKNIK_UPDATE_URL`, `prefs.updates.url`, or `source.json` written

@@ -12,7 +12,14 @@ const ROOT = path.join(__dirname, '..');
 // deleted in v0.9.0. '.github/workflows' holds the release notes people read.
 const DIRS = ['core', 'app', 'extension', 'core-app', 'desktop', 'editor', 'node', 'packages', 'cloud', 'computer', 'install', 'store', 'migrations', '.github/workflows'];
 // Folders of the one app that must be scanned (each lies inside one of DIRS; docs/plans/one-app.md 4.9).
-const MUST_COVER = ['desktop/code', 'desktop/computer', 'desktop/connect', 'packages/cli', 'packages/core-runtime', 'packages/connect'];
+const MUST_COVER = ['desktop/code', 'desktop/computer', 'desktop/connect', 'packages/cli', 'packages/core-runtime', 'packages/connect',
+  // Remote work (docs/plans/remote.md): ssh, the remote folder helper, the desktop's remote folders.
+  'packages/cli/ssh', 'packages/cli/remote', 'desktop/src-tauri/src/remote'];
+// Remote work names no Teknik server at all, not even teknik.sh itself: the remote only ever reaches the user's own
+// ssh target, their own Core, or (for Node, after a yes) nodejs.org.
+const REMOTE = ['packages/cli/ssh', 'packages/cli/remote', 'desktop/src-tauri/src/remote', 'node/engine/files.js', 'node/engine/sessions.js',
+  'core/live.js', 'core/api/live.js', 'core/api/computers.js', 'core/api/computer-files.js', 'packages/cli/commands/remote.js', 'packages/cli/commands/live.js'];
+const ANY_TEKNIK_HOST = /(?:https?:\/\/|\b[\w-]+\.)teknik\.sh\b|\/\/teknik\.sh\b/;
 const SKIP_DIRS = new Set(['node_modules', 'target', 'dist', 'build', 'gen', '.git']);
 const TEXT = /\.(js|mjs|cjs|ts|json|html|css|sh|ps1|rs|toml|sql|yml|yaml|conf|service|txt)$/i;
 const HOSTED = /\b(?:ai|chat|cloud)\.teknik\.sh\b/;
@@ -65,4 +72,14 @@ test('the guard sees the folders it is meant to check', () => {
     assert.ok(DIRS.some((x) => d === x || d.startsWith(`${x}/`)), `${d} is scanned`);
     assert.ok([...walk(d)].length > 0, `${d} has files to scan`);
   }
+});
+
+test('remote work (ssh, remote folders, computer files, sessions, live) names no Teknik server', () => {
+  const out = [];
+  for (const r of REMOTE) {
+    const files = fs.statSync(path.join(ROOT, r)).isDirectory() ? [...walk(r)] : [r];
+    assert.ok(files.length > 0, `${r} has files to scan`);
+    for (const f of files) fs.readFileSync(path.join(ROOT, f), 'utf8').split('\n').forEach((line, i) => { if (ANY_TEKNIK_HOST.test(line)) out.push(`${f}:${i + 1}: ${line.trim().slice(0, 120)}`); });
+  }
+  assert.deepEqual(out, [], `Teknik server addresses in remote code:\n${out.join('\n')}`);
 });
