@@ -1,0 +1,699 @@
+'use strict';
+// teknik code: OpenCode (upstream, pinned) wired to Teknik, in this terminal. Plan section 2.5 (C1 to C12) and 5.1.
+//
+//   teknik code [dir] [opencode options]      OpenCode in this folder (or dir), with the teknik provider and plugin
+//   teknik code --continue <conversation id>  continue a Teknik conversation in the terminal (a private OpenCode
+//                                             server, --standalone, so this run's plugin sees TEKNIK_CONTINUE)
+//   teknik code --review                      OpenCode asks before every edit (this run only)
+//   teknik code --desktop [dir]               open the folder in the Code view of the Teknik desktop app instead
+//   teknik code --setup                       install or update OpenCode, the Teknik plugin, the provider config and
+//                                             the teknik-code command (what computer/code.sh runs)
+//   teknik-code ...                           the older command: `teknik code --compat`, parsed exactly as before
+//
+// The OpenCode config (~/.config/opencode/opencode.json, JSONC allowed) keeps everything else the user has there: a
+// `teknik` provider and one Teknik plugin entry are merged in, the previous file is copied to opencode.json.bak-teknik
+// first, and the file is only written when something changed. A Core profile writes the Core's coder/main/quick
+// models with the key from code.key (so plain `opencode` works too); an own-AI profile writes the user's provider with
+// provider.key and runs the plugin in local mode over the local store (when this install has one).
+// Overrides: TEKNIK_OPENCODE_VERSION (or prefs.opencode.version), TEKNIK_PLUGIN (plugin spec or a local folder),
+// TEKNIK_PLUGIN_OPTIONS (JSON merged into the plugin options), TEKNIK_OPENCODE_BIN (use this OpenCode, never install),
+// TEKNIK_OPENCODE_INSTALLER (a local copy of OpenCode's install script), TEKNIK_LOCAL_STORE (the store adapter module),
+// TEKNIK_DESKTOP_BIN (the desktop app), TEKNIK_BIN_DIR (where teknik-code goes), OPENCODE_CONFIG_DIR.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn, spawnSync } = require('child_process');
+const { Config, dirs, files, writeAtomic, checkUrl, cleanUrl, checkName } = require('../config');
+const { CliError, EXIT, usage, notSetUp } = require('../errors');
+const { UA } = require('../core');
+const pt = require('../passthrough');
+
+const WIN = process.platform === 'win32';
+const OPENCODE_VERSION = '2.6.4'; // the release the plugin is tested with (nightly also checks the latest)
+const PLUGIN_SPEC = 'git+https://github.com/teknikii/teknik-ai.git#path:packages/opencode-plugin';
+const OPENCODE_INSTALL = 'https://opencode.ai/install'; // OpenCode's own installer (upstream, not a Teknik service)
+const UUID = /^[0-9a-fA-F-]{36}$/;
+const CLI_ROOT = path.join(__dirname, '..');
+// The home folder of the env a run was given (tests and children pass their own HOME), else the user's.
+const homeOf = (env = process.env) => (WIN ? env.USERPROFILE : env.HOME) || os.homedir();
+
+const model = (name, input, context, output) => ({ name, capabilities: { tools: true, input, output: ['text'] }, limit: { context, output } });
+const CORE_MODELS = {
+  coder: model('Coder (coding model)', ['text'], 65536, 16384),
+  main: model('Main (everyday model, sees images)', ['text', 'image'], 32768, 8192),
+  quick: model('Quick (fast replies)', ['text'], 32768, 8192),
+};
+
+// ---------- arguments ----------
+
+// Words after `teknik code`. Ours: --continue <uuid>, --review, --desktop, --setup, --profile, and with --setup or
+// --desktop: --json, --core, --key, --key-stdin, --yes. Everything else goes to OpenCode in the same order
+// (`--continue` without a conversation id is OpenCode's own "continue the last session").
+// compat (teknik-code): only a leading `--continue <uuid>` is ours, exactly like the old wrapper.
+function parseArgs(argv, { compat = false } = {}) {
+  const o = { compat, continueId: null, review: false, desktop: false, setup: false, json: false, profile: null, core: null, key: null, keyStdin: false, yes: false, opencode: [] };
+  if (compat) {
+    if (argv[0] === '--continue' && UUID.test(argv[1] || '')) { o.continueId = argv[1]; o.opencode = argv.slice(2); } else o.opencode = argv.slice();
+    return o;
+  }
+  const end = argv.indexOf('--');
+  const head = end < 0 ? argv : argv.slice(0, end);
+  const ours = head.includes('--setup') || head.includes('--desktop');
+  const setupOnly = new Set(['--core', '--key', '--key-stdin']);
+  for (let i = 0; i < head.length; i++) {
+    const a = head[i];
+    const eq = a.startsWith('--') ? a.indexOf('=') : -1;
+    const name = eq > 0 ? a.slice(0, eq) : a;
+    const inline = eq > 0 ? a.slice(eq + 1) : undefined;
+    const value = () => {
+      if (inline !== undefined) return inline;
+      if (i + 1 >= head.length) throw usage(`${name} needs a value`);
+      return head[++i];
+    };
+    const flag = () => { if (inline !== undefined) throw usage(`${name} takes no value`); return true; };
+    if (setupOnly.has(name) && !head.includes('--setup')) throw usage(`${name} goes with --setup.`);
+    switch (name) {
+      case '--continue': {
+        const v = inline !== undefined ? inline : head[i + 1];
+        if (UUID.test(v || '')) { o.continueId = v; if (inline === undefined) i++; } else o.opencode.push(a);
+        break;
+      }
+      case '--review': o.review = flag(); break;
+      case '--desktop': o.desktop = flag(); break;
+      case '--setup': o.setup = flag(); break;
+      case '--profile': o.profile = checkName(value()); break;
+      case '--core': o.core = value(); break;
+      case '--key': o.key = value(); break;
+      case '--key-stdin': o.keyStdin = flag(); break;
+      case '--json': if (ours) o.json = flag(); else o.opencode.push(a); break;
+      case '--yes': case '-y': if (ours) o.yes = true; else o.opencode.push(a); break;
+      default: o.opencode.push(a);
+    }
+  }
+  if (end >= 0) o.opencode.push(...argv.slice(end + 1));
+  if (o.setup && o.desktop) throw usage('Pick one: --setup or --desktop.');
+  if (o.setup && (o.continueId || o.review)) throw usage('--setup only sets things up; start `teknik code` again afterwards.');
+  if (o.core) o.core = checkUrl(o.core);
+  return o;
+}
+
+// The folder a run is about: the first word for OpenCode that names an existing folder, else here.
+function folderOf(words, cwd = process.cwd()) {
+  for (const w of words) {
+    if (w.startsWith('-')) continue;
+    const p = path.resolve(cwd, w);
+    try { if (fs.statSync(p).isDirectory()) return p; } catch { /* not a folder */ }
+  }
+  return path.resolve(cwd);
+}
+
+// ---------- JSONC ----------
+
+// Removes comments and trailing commas outside strings (OpenCode reads opencode.json as JSONC).
+function stripJsonc(text) {
+  let s = String(text).replace(/^\uFEFF/, '');
+  let out = '';
+  for (let i = 0; i < s.length;) {
+    const c = s[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < s.length && s[j] !== '"') j += s[j] === '\\' ? 2 : 1;
+      out += s.slice(i, j + 1); i = j + 1; continue;
+    }
+    if (c === '/' && s[i + 1] === '/') { while (i < s.length && s[i] !== '\n') i++; continue; }
+    if (c === '/' && s[i + 1] === '*') { const e = s.indexOf('*/', i + 2); i = e < 0 ? s.length : e + 2; out += ' '; continue; }
+    out += c; i++;
+  }
+  s = out; out = '';
+  for (let i = 0; i < s.length;) {
+    const c = s[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < s.length && s[j] !== '"') j += s[j] === '\\' ? 2 : 1;
+      out += s.slice(i, j + 1); i = j + 1; continue;
+    }
+    if (c === ',') {
+      let j = i + 1;
+      while (j < s.length && /\s/.test(s[j])) j++;
+      if (s[j] === '}' || s[j] === ']') { i++; continue; }
+    }
+    out += c; i++;
+  }
+  return out;
+}
+
+// {cfg, jsonc} or throws a SyntaxError.
+function parseConfig(raw) {
+  if (!String(raw).trim()) return { cfg: {}, jsonc: false };
+  try { return { cfg: JSON.parse(raw), jsonc: false }; } catch { /* maybe JSONC */ }
+  const cfg = JSON.parse(stripJsonc(raw));
+  return { cfg, jsonc: true };
+}
+
+// ---------- the OpenCode config ----------
+
+function opencodeConfigDir(env = process.env) {
+  if (env.OPENCODE_CONFIG_DIR) return env.OPENCODE_CONFIG_DIR;
+  return path.join(env.XDG_CONFIG_HOME || path.join(homeOf(env), '.config'), 'opencode');
+}
+
+// opencode.json, else an existing opencode.jsonc, in the user's OpenCode config folder.
+function opencodeConfigFile(env = process.env) {
+  const d = opencodeConfigDir(env);
+  const json = path.join(d, 'opencode.json');
+  const jsonc = path.join(d, 'opencode.jsonc');
+  return !pt.isFile(json) && pt.isFile(jsonc) ? jsonc : json;
+}
+
+const isTeknikPlugin = (p, spec) => {
+  const s = String(typeof p === 'string' ? p : (p && p.package) || '');
+  return s === spec || (/opencode-plugin/.test(s) && /teknik/i.test(s));
+};
+
+// `{file:...}` reference for OpenCode: the ~ form when the config folder is the usual one (what code.sh wrote).
+function fileRef(file, env = process.env) {
+  const usual = path.join(homeOf(env), '.config', 'teknik');
+  if (path.dirname(path.resolve(file)) === usual) return `{file:~/.config/teknik/${path.basename(file)}}`;
+  return `{file:${file}}`;
+}
+
+function coreProvider(core, keyRef) {
+  return {
+    name: 'Teknik',
+    env: ['TEKNIK_API_KEY'],
+    package: '@opencode/ai/providers/openai-compatible',
+    settings: { baseURL: `${cleanUrl(core)}/v1`, apiKey: keyRef, headerTimeout: 600000 },
+    models: JSON.parse(JSON.stringify(CORE_MODELS)),
+  };
+}
+
+function ownProvider(provider, keyRef) {
+  const p = provider || {};
+  const anthropic = p.kind === 'anthropic' || p.preset === 'anthropic';
+  const settings = { baseURL: cleanUrl(p.base_url), headerTimeout: 600000 };
+  if (keyRef) settings.apiKey = keyRef;
+  return {
+    name: `Teknik (your own AI${p.preset ? `: ${p.preset}` : ''})`,
+    env: [],
+    package: anthropic ? '@opencode/ai/providers/anthropic' : '@opencode/ai/providers/openai-compatible',
+    settings,
+    models: p.model ? { [p.model]: model(p.model, ['text'], 32768, 8192) } : {},
+  };
+}
+
+// Pure merge. plugin: 'add' (write the entry), 'keep' (update it only when there is one), 'remove'.
+function mergeConfig(input, { provider, defaultModel, plugin = 'keep', pluginSpec = PLUGIN_SPEC, pluginOptions = {}, dropOptions = [] }) {
+  const cfg = JSON.parse(JSON.stringify(input && typeof input === 'object' && !Array.isArray(input) ? input : {}));
+  cfg.$schema = cfg.$schema || 'https://opencode.ai/config.json';
+  cfg.providers = cfg.providers && typeof cfg.providers === 'object' ? cfg.providers : {};
+  cfg.providers.teknik = provider;
+  const ids = Object.keys(provider.models || {});
+  // A model the user picked keeps working; a teknik/ model the provider no longer has goes back to the default.
+  if (defaultModel && (!cfg.model || (String(cfg.model).startsWith('teknik/') && !ids.includes(String(cfg.model).slice(7))))) cfg.model = defaultModel;
+  const list = Array.isArray(cfg.plugins) ? cfg.plugins : [];
+  const olds = list.filter((p) => isTeknikPlugin(p, pluginSpec));
+  const rest = list.filter((p) => !isTeknikPlugin(p, pluginSpec));
+  if (plugin === 'add' || (plugin === 'keep' && olds.length)) {
+    // Options the user set on any Teknik entry are kept (a bare entry from `opencode plugin add` has none).
+    const prev = Object.assign({}, ...olds.map((o) => (o && typeof o === 'object' && o.options && typeof o.options === 'object' ? o.options : {})));
+    for (const k of dropOptions) delete prev[k];
+    const options = { mirror: true, tools: true, context: true, commands: true, websearch: 'auto', ...prev, ...pluginOptions };
+    rest.push({ package: pluginSpec, options });
+  }
+  if (rest.length) cfg.plugins = rest; else delete cfg.plugins;
+  return cfg;
+}
+
+// The local store adapter module the plugin uses in own-AI mode (packages/local-store, WP-T4), or null.
+function findLocalStore(env = process.env) {
+  if (env.TEKNIK_LOCAL_STORE) return pt.isFile(path.resolve(env.TEKNIK_LOCAL_STORE)) ? path.resolve(env.TEKNIK_LOCAL_STORE) : null;
+  const roots = [path.join(CLI_ROOT, '..', 'local-store'), path.join(CLI_ROOT, 'vendor', 'local-store'), path.join(CLI_ROOT, 'local')];
+  for (const r of roots) {
+    for (const n of ['opencode-store.js', 'opencode.js', 'plugin-store.js']) if (pt.isFile(path.join(r, n))) return path.join(r, n);
+    const idx = path.join(r, 'index.js');
+    if (pt.isFile(idx)) {
+      try { const m = require(idx); if (m && typeof m.createStore === 'function') return idx; } catch { /* an ES module or broken: skip */ }
+    }
+  }
+  return null;
+}
+
+function pluginSpec(env = process.env) { return env.TEKNIK_PLUGIN || PLUGIN_SPEC; }
+const localPluginDir = (spec) => { try { return fs.statSync(spec).isDirectory(); } catch { return false; } };
+
+function extraPluginOptions(env = process.env) {
+  if (!env.TEKNIK_PLUGIN_OPTIONS) return {};
+  let o;
+  try { o = JSON.parse(env.TEKNIK_PLUGIN_OPTIONS); } catch { throw usage('TEKNIK_PLUGIN_OPTIONS is not JSON.'); }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) throw usage('TEKNIK_PLUGIN_OPTIONS must be a JSON object.');
+  return o;
+}
+
+// What to merge for a profile: provider, default model, plugin options.
+function profileConfig(profile, env = process.env) {
+  const p = files(env);
+  if (profile.kind === 'core') {
+    return {
+      provider: coreProvider(profile.core, fileRef(p.codeKey, env)),
+      defaultModel: 'teknik/coder',
+      pluginOptions: { core: cleanUrl(profile.core), keyEnv: 'TEKNIK_API_KEY', ...extraPluginOptions(env) },
+      dropOptions: ['mode', 'store', 'dir'],
+      store: null,
+    };
+  }
+  const prov = profile.provider || {};
+  if (!prov.base_url) throw new CliError(`Profile "${profile.name}" has no provider address. Run \`teknik setup --own-ai\`.`, { type: 'bad_profile', exit: EXIT.setup });
+  const store = findLocalStore(env);
+  return {
+    provider: ownProvider(prov, profile.provider_key ? fileRef(p.providerKey, env) : null),
+    defaultModel: prov.model ? `teknik/${prov.model}` : null,
+    pluginOptions: store ? { mode: 'local', store, dir: path.join(dirs(env).data, 'local'), ...extraPluginOptions(env) } : null,
+    dropOptions: ['core', 'keyEnv'],
+    store,
+  };
+}
+
+function copyBackup(file) {
+  const bak = `${file}.bak-teknik`;
+  fs.copyFileSync(file, bak);
+  return bak;
+}
+
+// Reads, merges and (when it changed) writes the OpenCode config. setup: an unreadable file is saved aside and
+// replaced (as code.sh did); a normal run leaves an unreadable file alone and says so.
+function syncConfig(profile, { env = process.env, plugin, setup = false, note = () => {} } = {}) {
+  const file = opencodeConfigFile(env);
+  const pc = profileConfig(profile, env);
+  let raw = null;
+  try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  let cfg = {}; let jsonc = false; let unreadable = null;
+  if (raw !== null) {
+    try { ({ cfg, jsonc } = parseConfig(raw)); } catch {
+      if (!setup) { note(`Could not read ${file}; left it as it is. Fix it or run \`teknik code --setup\`.`); return { file, changed: false, skipped: true }; }
+      unreadable = `${file}.bak-teknik-unreadable`;
+      if (pt.isFile(unreadable)) unreadable = `${file}.bak-teknik-${Date.now()}`;
+      fs.copyFileSync(file, unreadable);
+      note(`could not read ${file}; saved it as ${unreadable} and started fresh`);
+      cfg = {};
+    }
+  }
+  let mode = plugin;
+  if (!pc.pluginOptions) mode = 'remove'; // own AI without a local store in this install: no plugin
+  const next = mergeConfig(cfg, { provider: pc.provider, defaultModel: pc.defaultModel, plugin: mode, pluginSpec: pluginSpec(env), pluginOptions: pc.pluginOptions || {}, dropOptions: pc.dropOptions });
+  const out = JSON.stringify(next, null, 2) + '\n';
+  if (raw !== null && !unreadable && JSON.stringify(cfg) === JSON.stringify(next)) return { file, changed: false, model: next.model, plugin: !!next.plugins, store: pc.store };
+  let backup = null;
+  if (raw !== null && !unreadable) backup = copyBackup(file);
+  let fileMode = 0o644;
+  try { fileMode = fs.statSync(file).mode & 0o777; } catch { /* new file */ }
+  writeAtomic(file, out, fileMode);
+  if (jsonc) note(`${file} had comments; they are in ${backup}.`);
+  return { file, changed: true, backup: backup || unreadable, model: next.model, plugin: (next.plugins || []).some((p) => isTeknikPlugin(p, pluginSpec(env))), store: pc.store };
+}
+
+// ---------- OpenCode itself ----------
+
+function opencodeCandidates(env = process.env) {
+  const home = homeOf(env);
+  return [
+    path.join(home, '.opencode', 'bin', WIN ? 'opencode.exe' : 'opencode'),
+    path.join(dirs(env).data, 'opencode', 'node_modules', '.bin', WIN ? 'opencode.cmd' : 'opencode'),
+  ];
+}
+
+// {file, explicit} or null. TEKNIK_OPENCODE_BIN wins; then the official installer's place; then the PATH.
+function findOpencode(env = process.env) {
+  if (env.TEKNIK_OPENCODE_BIN) return pt.executable(env.TEKNIK_OPENCODE_BIN) ? { file: env.TEKNIK_OPENCODE_BIN, explicit: true } : null;
+  for (const f of opencodeCandidates(env)) if (pt.executable(f)) return { file: f, explicit: false };
+  const onPath = pt.which('opencode', env);
+  return onPath ? { file: onPath, explicit: false } : null;
+}
+
+function opencodeVersion(file, env = process.env) {
+  const r = spawnSync(file, ['--version'], { env, encoding: 'utf8', timeout: 20000, shell: WIN && /\.(cmd|bat)$/i.test(file) });
+  const m = String(r.stdout || '').match(/\d+\.\d+\.\d+[\w.-]*/);
+  return m ? m[0] : null;
+}
+
+function wantedVersion(config, env = process.env) {
+  let pref = null;
+  try { pref = config.load().cli.prefs.opencode.version; } catch { /* no config */ }
+  return String(env.TEKNIK_OPENCODE_VERSION || pref || OPENCODE_VERSION).replace(/^v/, '');
+}
+
+// Runs OpenCode's own installer for one version. Output goes to stderr so --json stays clean.
+async function installOpencode(version, { env = process.env } = {}) {
+  let file; let args;
+  if (env.TEKNIK_OPENCODE_INSTALLER) { file = 'bash'; args = [env.TEKNIK_OPENCODE_INSTALLER, '--no-modify-path', '--version', version]; }
+  else if (WIN) { file = 'npm'; args = ['install', '--no-audit', '--no-fund', '--prefix', path.join(dirs(env).data, 'opencode'), `@opencode/cli@${version}`]; }
+  else { file = 'bash'; args = ['-c', `curl -fsSL ${OPENCODE_INSTALL} | bash -s -- --no-modify-path --version "$1"`, 'opencode-install', version]; }
+  const code = await new Promise((resolve) => {
+    const child = spawn(file, args, { env, stdio: ['ignore', 2, 2], shell: WIN });
+    child.on('error', () => resolve(-1));
+    child.on('exit', (c) => resolve(c === null ? -1 : c));
+  });
+  if (code !== 0) throw new CliError(`Could not install OpenCode ${version} (the installer stopped with ${code}). Check the connection and run \`teknik code --setup\` again.`, { type: 'opencode_install_failed' });
+  const found = findOpencode({ ...env, TEKNIK_OPENCODE_BIN: '' });
+  if (!found) throw new CliError(`OpenCode ${version} was installed but cannot be found (looked in ${opencodeCandidates(env).join(', ')} and the PATH).`, { type: 'opencode_install_failed' });
+  return found;
+}
+
+// Setup: install when missing, update when the version differs (never with TEKNIK_OPENCODE_BIN).
+async function ensureOpencode(ctx, { update }) {
+  const env = ctx.env;
+  const version = wantedVersion(ctx.config, env);
+  let found = findOpencode(env);
+  if (found && (found.explicit || !update)) return { ...found, version: opencodeVersion(found.file, env), installed: false };
+  if (env.TEKNIK_OPENCODE_BIN && !found) throw new CliError(`TEKNIK_OPENCODE_BIN is set to ${env.TEKNIK_OPENCODE_BIN}, but that is not a program.`, { type: 'opencode_missing', exit: EXIT.setup });
+  const have = found ? opencodeVersion(found.file, env) : null;
+  if (found && have && version !== 'latest' && have === version) return { ...found, version: have, installed: false };
+  if (!update) {
+    const ok = ctx.prompt.interactive && await ctx.prompt.confirm(`OpenCode is not installed. Install OpenCode ${version} now?`, { def: true });
+    if (!ok) throw new CliError('OpenCode is not installed. Run `teknik code --setup` to install it.', { type: 'opencode_missing', exit: EXIT.setup });
+  }
+  ctx.note(`Installing OpenCode ${version}`);
+  found = await installOpencode(version, { env });
+  return { ...found, version: opencodeVersion(found.file, env), installed: true };
+}
+
+// `opencode plugin add <spec>`; a local folder needs no install (OpenCode loads it from the path).
+async function addPlugin(oc, spec, env) {
+  if (localPluginDir(spec)) return true;
+  const code = await new Promise((resolve) => {
+    const child = spawn(oc, ['plugin', 'add', spec], { env, stdio: ['ignore', 2, 2], shell: WIN && /\.(cmd|bat)$/i.test(oc) });
+    child.on('error', () => resolve(-1));
+    child.on('exit', (c) => resolve(c === null ? -1 : c));
+  });
+  return code === 0;
+}
+
+// ---------- profiles ----------
+
+// The env profiles are read with: TEKNIK_CORE + TEKNIK_API_KEY together are a one-off Core; one of them alone is
+// ignored here (teknik-code always read code.env over the environment).
+function profileEnv(env) {
+  if (env.TEKNIK_CORE && env.TEKNIK_API_KEY) return env;
+  const e = { ...env }; delete e.TEKNIK_CORE; delete e.TEKNIK_API_KEY;
+  return e;
+}
+
+function activeProfile(ctx, o) {
+  const env = profileEnv(ctx.env);
+  const config = env === ctx.env ? ctx.config : new Config(env);
+  const p = config.active(o.profile || undefined);
+  if (p && p.kind === 'core' && !p.api_key) throw notSetUp(`Profile "${p.name}" is not signed in. Run \`teknik login${p.name ? ` --profile ${p.name}` : ''}\`.`);
+  return p;
+}
+
+async function readStdin(stream) {
+  let s = '';
+  for await (const c of stream) s += c;
+  return s.trim();
+}
+
+// GET with a key; the HTTP status, or '000' when the Core could not be reached (what curl printed).
+async function statusOf(url, key, { timeoutMs = 20000 } = {}) {
+  try {
+    const r = await fetch(url, { headers: { authorization: `Bearer ${key}`, 'user-agent': UA }, signal: AbortSignal.timeout(timeoutMs) });
+    try { await r.arrayBuffer(); } catch { /* body not needed */ }
+    return String(r.status);
+  } catch { return '000'; }
+}
+
+// Setup's profile: --core (with --key, --key-stdin, TEKNIK_API_KEY, a saved key, the device link or a pasted key),
+// else the current profile, else `teknik setup`.
+async function setupProfile(ctx, o) {
+  const env = ctx.env;
+  const config = ctx.config;
+  config.load();
+  if (o.core) {
+    const core = o.core;
+    let key = o.key || (o.keyStdin ? await readStdin(ctx.stdin) : '') || env.TEKNIK_API_KEY || '';
+    const profiles = config.cli.profiles;
+    const same = Object.keys(profiles).find((n) => profiles[n].kind === 'core' && cleanUrl(profiles[n].core) === core);
+    if (o.profile && profiles[o.profile] && profiles[o.profile].kind !== 'core') throw usage(`Profile "${o.profile}" uses your own AI. Pick another --profile name for a Core.`);
+    const name = o.profile || same || (Object.keys(profiles).length ? null : 'default') || (() => {
+      const base = require('./login').nameFromUrl(core);
+      let n = base; let i = 2; while (profiles[n]) n = `${base.slice(0, 29)}-${i++}`; return n;
+    })();
+    if (!key && profiles[name] && config.creds.profiles[name]) key = config.creds.profiles[name].api_key || '';
+    if (!key) {
+      const how = await ctx.prompt.choose(`How should this computer sign in to ${core}?`, [
+        { label: 'Approve it in Teknik', value: 'link', hint: 'shows a code to approve in the app' },
+        { label: 'Paste an API key', value: 'key', hint: 'tk_..., from Settings > Keys' },
+      ], { need: '--key tk_... or --key-stdin' });
+      if (how === 'link') {
+        const login = require('./login')[0];
+        const lctx = { ...ctx, env: profileEnv({ ...env, TEKNIK_API_KEY: '', TEKNIK_CORE: '' }), flags: { core, profile: name } };
+        await login.run(lctx);
+        return { name, ...config.cli.profiles[name], ...(config.creds.profiles[name] || {}) };
+      }
+      key = await ctx.prompt.secret('Teknik API key (tk_..., make one in the Teknik app under Settings > Keys):');
+    }
+    if (!/^tk_\S+$/.test(key)) throw usage('A Teknik API key (tk_...) is needed: pass --key tk_... or set TEKNIK_API_KEY.');
+    ctx.note(`Checking the key against ${core}`);
+    const code = await statusOf(`${core}/api/me`, key);
+    if (code === '401') throw new CliError('The core rejected this key (401).', { type: 'refused', exit: EXIT.refused, status: 401 });
+    if (code === '200') ctx.note('key works');
+    else ctx.note(`Could not check the key (HTTP ${code}); saving it anyway.`);
+    const prev = profiles[name] || {};
+    config.setProfile(name, { kind: 'core', core, user: prev.user || null, key_id: prev.key_id === undefined ? null : prev.key_id, scopes: prev.scopes === undefined ? null : prev.scopes }, { api_key: key });
+    return { name, ...config.cli.profiles[name], api_key: key };
+  }
+  const p = activeProfile(ctx, o);
+  if (p) {
+    if (!p.oneOff) config.writeCompat(); // code.env / code.key match the current Core profile
+    return p;
+  }
+  if (!ctx.prompt.interactive) throw notSetUp('Teknik is not set up here yet. Run `teknik code --setup --core <address>` (or `teknik setup`).');
+  const setup = require('./setup')[0];
+  await setup.run({ ...ctx, env: profileEnv(ctx.env), flags: {} });
+  return activeProfile(ctx, {});
+}
+
+// ---------- the teknik-code command ----------
+
+function binDir(env = process.env) {
+  if (env.TEKNIK_BIN_DIR) return env.TEKNIK_BIN_DIR;
+  return WIN ? path.join(dirs(env).data, 'bin') : path.join(homeOf(env), '.local', 'bin');
+}
+
+const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+// How teknik-code reaches `teknik`: the installed wrapper next to it, else this copy run with this Node.
+function teknikCommand(env = process.env) {
+  const w = path.join(binDir(env), WIN ? 'teknik.cmd' : 'teknik');
+  if (pt.isFile(w)) return [w];
+  return [process.execPath, path.join(CLI_ROOT, 'bin', 'teknik.js')];
+}
+
+function wrapperScript(cmd, { windows = WIN } = {}) {
+  if (windows) {
+    return ['@echo off', 'rem teknik-code: the older name of `teknik code` (OpenCode wired to Teknik), parsed as before.',
+      `${cmd.map((c) => `"${c}"`).join(' ')} code --compat %*`, ''].join('\r\n');
+  }
+  return [
+    '#!/bin/sh',
+    '# teknik-code: the older name of `teknik code` (OpenCode wired to Teknik). It behaves as before:',
+    '#   teknik-code                              start in the current folder',
+    '#   teknik-code --continue <conversation id> pick up a conversation from the Teknik app (id from its address bar)',
+    '# Every other option is passed to OpenCode as is. `teknik code --help` shows the newer options.',
+    `exec ${cmd.map(shq).join(' ')} code --compat "$@"`,
+    '',
+  ].join('\n');
+}
+
+function writeWrapper(env = process.env) {
+  const file = path.join(binDir(env), WIN ? 'teknik-code.cmd' : 'teknik-code');
+  writeAtomic(file, wrapperScript(teknikCommand(env)), 0o755);
+  return file;
+}
+
+// ---------- the desktop app ----------
+
+function isElf(f) {
+  try { const fd = fs.openSync(f, 'r'); const b = Buffer.alloc(4); fs.readSync(fd, b, 0, 4, 0); fs.closeSync(fd); return b.toString('latin1') === '\x7fELF'; } catch { return false; }
+}
+
+// The Teknik desktop app's program, or null. Its single-instance handler takes `--code <dir>`.
+function findDesktop(env = process.env, { platform = process.platform, home = homeOf(env) } = {}) {
+  if (env.TEKNIK_DESKTOP_BIN) return pt.executable(env.TEKNIK_DESKTOP_BIN) || (platform === 'win32' && pt.isFile(env.TEKNIK_DESKTOP_BIN)) ? env.TEKNIK_DESKTOP_BIN : null;
+  if (platform === 'darwin') {
+    for (const app of ['/Applications/Teknik.app', path.join(home, 'Applications', 'Teknik.app')]) {
+      for (const n of ['Teknik', 'teknik']) { const f = path.join(app, 'Contents', 'MacOS', n); if (pt.isFile(f)) return f; }
+    }
+    return null;
+  }
+  if (platform === 'win32') {
+    const roots = [env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Teknik'), env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs', 'Teknik'), env.ProgramFiles && path.join(env.ProgramFiles, 'Teknik')].filter(Boolean);
+    for (const r of roots) for (const n of ['Teknik.exe', 'teknik.exe']) if (pt.isFile(path.join(r, n))) return path.join(r, n);
+    return null;
+  }
+  // Linux: the .deb's program (a real binary, not this command's wrapper), then an AppImage.
+  for (const f of ['/usr/bin/teknik', '/usr/local/bin/teknik', '/opt/Teknik/teknik']) if (isElf(f)) return f;
+  for (const d of [path.join(home, 'Applications'), path.join(home, '.local', 'bin'), path.join(home, 'Downloads')]) {
+    let names = [];
+    try { names = fs.readdirSync(d); } catch { continue; }
+    const img = names.filter((n) => /^Teknik.*\.AppImage$/i.test(n)).sort().pop();
+    if (img && pt.executable(path.join(d, img))) return path.join(d, img);
+  }
+  return null;
+}
+
+function openDesktop(file, folder, { env = process.env, spawnFn = spawn } = {}) {
+  const child = spawnFn(file, ['--code', folder], { env, stdio: 'ignore', detached: true });
+  if (child.on) child.on('error', () => {});
+  if (child.unref) child.unref();
+  return true;
+}
+
+// ---------- running ----------
+
+// OPENCODE_CONFIG_CONTENT for --review: edits ask first (the last matching rule wins, so this goes last).
+function reviewConfig(existing) {
+  let cfg = {};
+  if (existing) { try { cfg = parseConfig(existing).cfg || {}; } catch { throw usage('OPENCODE_CONFIG_CONTENT is set but is not JSON; --review cannot add to it.'); } }
+  const rules = Array.isArray(cfg.permissions) ? cfg.permissions : [];
+  return JSON.stringify({ ...cfg, permissions: [...rules, { action: 'edit', resource: '*', effect: 'ask' }] });
+}
+
+// What a launch runs: {args, env}. Pure apart from the profile passed in.
+function launchPlan(o, profile, env = process.env) {
+  const child = { ...env };
+  if (profile && profile.kind === 'core') { child.TEKNIK_API_KEY = profile.api_key; child.TEKNIK_CORE = cleanUrl(profile.core); }
+  let args = o.opencode.slice();
+  if (o.continueId) child.TEKNIK_CONTINUE = o.continueId;
+  if (o.review) child.OPENCODE_CONFIG_CONTENT = reviewConfig(env.OPENCODE_CONFIG_CONTENT);
+  // A private server, so this run's plugin sees TEKNIK_CONTINUE / the review rule (a shared background server would not).
+  if ((o.continueId || o.review) && !args.includes('--standalone')) args = ['--standalone', ...args];
+  return { args, env: child };
+}
+
+async function launch(ctx, o) {
+  const profile = activeProfile(ctx, o);
+  if (!profile && o.continueId) throw notSetUp('Continuing a conversation needs Teknik set up here. Run `teknik setup` (or `teknik code --setup`).');
+  if (!profile) ctx.note('Teknik is not set up here, so OpenCode runs without it. Run `teknik code --setup` to add Teknik.');
+  if (profile && profile.kind === 'local' && !(profile.provider && profile.provider.model)) ctx.note(`Profile "${profile.name}" has no model chosen yet. Run \`teknik setup --own-ai --model <id>\` or pick one in OpenCode with /models.`);
+  const oc = await ensureOpencode(ctx, { update: false });
+  if (profile && !profile.oneOff) {
+    let prefPlugin = false;
+    try { prefPlugin = !!ctx.config.load().cli.prefs.opencode.plugin; } catch { /* no config */ }
+    const plugin = prefPlugin || localPluginDir(pluginSpec(ctx.env)) ? 'add' : 'keep';
+    try { syncConfig(profile, { env: ctx.env, plugin, note: ctx.note }); } catch (e) {
+      if (e instanceof CliError) throw e;
+      ctx.note(`Could not update the OpenCode config (${e.message}); starting with it as it is.`);
+    }
+  }
+  if (o.continueId && profile.kind === 'core') {
+    const code = await statusOf(`${cleanUrl(profile.core)}/api/conversations/${o.continueId}`, profile.api_key);
+    if (code !== '200') throw new CliError(`Teknik has no conversation ${o.continueId} for this key (HTTP ${code}).`, { type: 'no_conversation', exit: EXIT.failed });
+  }
+  const plan = launchPlan(o, profile, ctx.env);
+  ctx.exitCode = await pt.run(oc.file, plan.args, { env: plan.env, label: 'OpenCode' });
+  return undefined;
+}
+
+async function setup(ctx, o) {
+  const env = ctx.env;
+  const profile = await setupProfile(ctx, o);
+  const oc = await ensureOpencode(ctx, { update: true });
+  const spec = pluginSpec(env);
+  ctx.note('Installing the Teknik plugin for OpenCode');
+  let pluginOk = await addPlugin(oc.file, spec, env);
+  if (!pluginOk) ctx.note('Could not install the Teknik plugin; OpenCode still works, without shared history and Teknik tools. Run `teknik code --setup` again later.');
+  try { ctx.config.setPref(['opencode', 'plugin'], pluginOk); } catch { /* a one-off profile has no cli.json to write */ }
+  const result = { profile: profile.name || null, kind: profile.kind, opencode: { file: oc.file, version: oc.version, installed: oc.installed }, plugin: pluginOk };
+  if (profile.oneOff) {
+    result.config = { skipped: true };
+    ctx.note('TEKNIK_CORE and TEKNIK_API_KEY are set for this run only, so the OpenCode config was left as it is.');
+  } else {
+    const r = syncConfig(profile, { env, plugin: pluginOk ? 'add' : 'remove', setup: true, note: ctx.note });
+    pluginOk = pluginOk && r.plugin;
+    result.plugin = pluginOk;
+    result.config = { file: r.file, changed: r.changed, backup: r.backup || null, model: r.model || null };
+    if (profile.kind === 'local' && !r.store) ctx.note('This install has no local store yet, so terminal chats are not saved and the plugin is off in own-AI mode.');
+  }
+  result.wrapper = writeWrapper(env);
+  return result;
+}
+
+function setupText(r, ctx) {
+  const dir = path.dirname(r.wrapper);
+  const onPath = String(ctx.env.PATH || '').split(path.delimiter).includes(dir);
+  const lines = [
+    `${ctx.paint.green('Done')}: OpenCode ${r.opencode.version || ''} with ${r.kind === 'core' ? 'your Teknik Core' : 'your own AI'}${r.plugin ? ' and the Teknik plugin' : ''}.`.replace('  ', ' '),
+  ];
+  if (r.config && r.config.file) lines.push(`OpenCode config: ${r.config.file}${r.config.changed ? (r.config.backup ? ` (the previous one is in ${r.config.backup})` : '') : ' (no changes needed)'}`);
+  lines.push(
+    'Start it in any project folder:   teknik code   (or teknik-code)',
+    'Continue an app conversation:     teknik code --continue <conversation id>',
+  );
+  if (r.kind === 'core') {
+    lines.push('Models: teknik/coder (default), teknik/main, teknik/quick  (switch with /models)');
+    lines.push('The models run on a computer running Teknik Core (or a provider set up in your Core), so that must be online.');
+  } else if (r.config && r.config.model) lines.push(`Model: ${r.config.model}  (switch with /models)`);
+  if (!onPath) lines.push(`${dir} is not on your PATH. Add it, for example in ~/.bashrc:  export PATH="${dir}:$PATH"`);
+  return lines.join('\n');
+}
+
+const FEATURES = [
+  'code.open-folder', 'code.file-tree', 'code.search', 'code.palette', 'code.lsp', 'code.terminal', 'code.ai-panel',
+  'code.ai-review', 'code.ai-backend', 'cli.opencode', 'cli.provider', 'cli.mirror', 'cli.context', 'cli.tools',
+  'cli.continue', 'cli.plugin-optional', 'cli.overrides', 'cli.nightly', 'cli.slash-commands', 'cli.web-search',
+];
+
+module.exports = {
+  name: 'code',
+  summary: 'Code with AI in this folder: OpenCode wired to Teknik (teknik-code is the older name)',
+  usage: 'teknik code [dir] [--continue <conversation id>] [--review] [--desktop] [--setup] [-- opencode options]',
+  passthrough: true,
+  help: `
+Runs OpenCode with your Teknik Core (the coder, main and quick models, history, memories, Teknik tools and slash
+commands) or with your own AI. Words teknik does not know go to OpenCode unchanged, so \`teknik code run "fix the
+tests"\` works; put them after \`--\` to be sure. --setup installs or updates OpenCode ${OPENCODE_VERSION}.
+--setup also takes --json. --profile <name> uses another profile for one run.
+
+Plain \`opencode\` keeps working with the same config. Overrides: TEKNIK_OPENCODE_VERSION, TEKNIK_PLUGIN,
+TEKNIK_PLUGIN_OPTIONS, TEKNIK_OPENCODE_BIN.`,
+  flags: {
+    continue: { type: 'string', value: 'conversation id', desc: 'continue a Teknik conversation in the terminal' },
+    review: { type: 'boolean', desc: 'OpenCode asks before every edit (this run)' },
+    desktop: { type: 'boolean', desc: 'open the folder in the Teknik desktop app' },
+    setup: { type: 'boolean', desc: 'install or update OpenCode, the plugin and the config' },
+    core: { type: 'string', value: 'address', desc: 'with --setup: the Teknik Core' },
+    key: { type: 'string', value: 'tk_...', desc: 'with --setup: an API key for that Core' },
+    'key-stdin': { type: 'boolean', desc: 'with --setup: read the API key from stdin' },
+  },
+  features: FEATURES,
+  complete(ctx, words) { return words.length ? [] : ['--continue', '--review', '--desktop', '--setup', '--profile']; },
+  async run(ctx) {
+    const compat = ctx.args[0] === '--compat';
+    const o = parseArgs(compat ? ctx.args.slice(1) : ctx.args, { compat });
+    const out = (r, text) => { ctx.say(o.json ? JSON.stringify(r) : text); return undefined; };
+    if (o.setup) {
+      try {
+        const r = await setup(ctx, o);
+        return out(r, setupText(r, ctx));
+      } catch (e) {
+        if (o.json && e instanceof CliError) { ctx.say(JSON.stringify({ error: { message: e.message, type: e.type, code: e.exit } })); ctx.exitCode = e.exit; return undefined; }
+        throw e;
+      }
+    }
+    if (o.desktop) {
+      const folder = folderOf(o.opencode);
+      const app = findDesktop(ctx.env);
+      if (!app) {
+        const e = new CliError('The Teknik desktop app was not found on this computer. Install it from your Teknik Core\'s download page, or set TEKNIK_DESKTOP_BIN to its program.', { type: 'desktop_missing' });
+        if (o.json) { ctx.say(JSON.stringify({ error: { message: e.message, type: e.type, code: e.exit } })); ctx.exitCode = e.exit; return undefined; }
+        throw e;
+      }
+      openDesktop(app, folder, { env: ctx.env });
+      return out({ desktop: app, folder }, `Opening ${folder} in Teknik.`);
+    }
+    return launch(ctx, o);
+  },
+  // for tests and other commands
+  parseArgs, stripJsonc, parseConfig, mergeConfig, syncConfig, coreProvider, ownProvider, profileConfig, findLocalStore,
+  findOpencode, opencodeVersion, wantedVersion, installOpencode, opencodeConfigFile, wrapperScript, writeWrapper, binDir,
+  findDesktop, openDesktop, launchPlan, reviewConfig, folderOf, OPENCODE_VERSION, PLUGIN_SPEC, CORE_MODELS,
+};

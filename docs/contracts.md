@@ -1160,6 +1160,10 @@ lines) and `code.key`. Switching to an own-AI profile leaves them alone and writ
 **Environment** (each wins over the files for one run): `TEKNIK_PROFILE`, `TEKNIK_CORE` + `TEKNIK_API_KEY` (a one-off
 Core without a profile; both needed), `TEKNIK_CONFIG_DIR`, `TEKNIK_HOME`, `TEKNIK_UPDATE_URL`,
 `TEKNIK_OPENCODE_VERSION`, `TEKNIK_PLUGIN`, `NO_COLOR`, `TERM=dumb`, `TEKNIK_NO_TUI=1` (same meanings as section 23).
+`teknik code` (WP-T6) also reads `TEKNIK_PLUGIN_OPTIONS` (JSON merged into the Teknik plugin's options),
+`TEKNIK_OPENCODE_BIN` (use this OpenCode, never install it), `TEKNIK_OPENCODE_INSTALLER`, `TEKNIK_LOCAL_STORE` (the
+plugin's own-AI store adapter module), `TEKNIK_DESKTOP_BIN` and `TEKNIK_BIN_DIR` (where `teknik-code` goes), and
+records in `prefs.opencode.plugin` whether `opencode plugin add` worked. Details: `packages/cli/README.md`.
 
 **Data folder.** `cli/` (the command's files, `source.json`), `node/` (Node fetched by an installer, when the system
 has none), `local/` (own-AI store: `index.json`, `conversations/<id>.json`, `memories.json`, `projects.json`,

@@ -53,6 +53,31 @@ runs (`TEKNIK_SERVER_DIR`, this folder and above, the checkout teknik runs from,
 overrides). Words after the command name go through unparsed (a command sets `passthrough: true`); only a leading
 `--help` is answered by `teknik`. The exit code is the program's (128 + signal number if it was killed).
 
+## `teknik code`
+
+`commands/code.js` runs OpenCode (upstream, pinned to 2.6.4; `TEKNIK_OPENCODE_VERSION` or `prefs.opencode.version`
+picks another) with the Teknik plugin. Words it does not know go to OpenCode unchanged. Its own options:
+`--continue <conversation id>` (a private OpenCode server, `--standalone`, with `TEKNIK_CONTINUE`), `--review`
+(an `edit` rule set to `ask` through `OPENCODE_CONFIG_CONTENT`, also `--standalone`), `--desktop [dir]` (starts the
+desktop app with `--code <dir>`; `TEKNIK_DESKTOP_BIN` overrides where it looks) and `--setup` (install or update
+OpenCode, `opencode plugin add`, the config merge, and `~/.local/bin/teknik-code`; `--core`, `--key`/`--key-stdin`,
+`--json`). `computer/code.sh` installs `teknik` when it is missing and runs `teknik code --setup`.
+
+Every run merges the current profile into `~/.config/opencode/opencode.json` (or an existing `opencode.jsonc`;
+JSONC is read, comments are not kept): the `teknik` provider (a Core's coder/main/quick with
+`{file:~/.config/teknik/code.key}`, or the own-AI provider with `provider.key`) and one Teknik plugin entry, keeping
+every other setting and any plugin option the user set. The previous file goes to `opencode.json.bak-teknik`, and
+nothing is written when nothing changed. An unreadable file is left alone on a run; `--setup` saves it as
+`opencode.json.bak-teknik-unreadable` and starts fresh. Own AI runs the plugin with `mode: "local"` and `store` set
+to the local store's adapter (`TEKNIK_LOCAL_STORE`, else `packages/local-store/opencode-store.js` or an `index.js`
+exporting `createStore`); without one the plugin entry is left out. `TEKNIK_PLUGIN` (spec, or a local folder that
+needs no install), `TEKNIK_PLUGIN_OPTIONS` (JSON merged into the options) and `TEKNIK_OPENCODE_BIN` (this OpenCode,
+never installed or updated) are for testing and mirrors.
+
+`teknik-code` is `teknik code --compat`: only a leading `--continue <uuid>` is read, everything else (even `--help`)
+goes to OpenCode, exactly like the wrapper `code.sh` used to write. Plain `opencode` keeps working with the same
+config.
+
 ## `teknik update` feed
 
 A JSON manifest at a user-chosen address (`--url`, `TEKNIK_UPDATE_URL`, `prefs.updates.url`, or `source.json` written
