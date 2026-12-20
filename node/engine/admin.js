@@ -36,10 +36,20 @@ async function run(op, args = {}, ctx = defaultCtx()) {
   return o.handler(args || {}, ctx);
 }
 
+// The one model manager (model-manager.js, the same one the desktop runtime uses) over this computer's store and
+// engine.json. Running downloads are shared between requests.
+const downloads = new Map();
+function modelManager(st) {
+  const { ModelManager } = require('./model-manager');
+  return new ModelManager({ store: st, hw: () => common.hardware(), modelsDir: common.paths().models, downloads,
+    settings: { get: () => common.readConfig(), patch: (p) => common.writeConfig(p) } });
+}
+
 function defaultCtx() {
   const st = common.store();
   return {
     store: st,
+    get models() { return modelManager(st); },
     apply: (opts = {}) => common.applyConfig({ st, ...opts }),
     loaded: async () => {
       try {
@@ -73,10 +83,10 @@ registerOp('models.describe', async (a) => { const hf = common.requireHf(); retu
   { describe: 'quantizations of a repo with size and fit for this machine' });
 // Download a model (a Hugging Face repo + quant, or a curated id) and optionally give it a role. Returns a job.
 registerOp('models.add', async (a, c) => {
-  const choice = await resolveChoice(a);
-  const entry = c.store.add(choice, a.curated ? { id: String(a.curated), name: choice.name } : {});
+  const mm = c.models || modelManager(c.store);
+  const entry = await mm.register(a);
   const job = startJob('models.add', async (progress) => {
-    await c.store.download(entry.id, { onProgress: progress });
+    await mm.downloadEntry(entry.id, entry.name, { autoMain: false, onProgress: progress });
     if (a.role) { c.store.assign(entry.id, a.role); if (a.apply !== false) await c.apply(); }
     return { model: view({ ...c.store.get(entry.id), roles: a.role ? [a.role] : [] }) };
   });
@@ -104,7 +114,7 @@ registerOp('image.info', async () => {
   if (at < 0) return { installed: false };
   const block = text.slice(at, at + 4000).split(/\n(?=\s{2}"?[\w-]+"?\s*:\s*$)/m)[0];
   const m = block.match(/--diffusion-model\s+(\S+)/) || block.match(/(?:^|\s)(?:-m|--model)\s+(\S+)/);
-  const file = m ? require('path').basename(m[1].replace(/["']/g, '')) : null;
+  const file = m ? require('path').basename(m[1].replace(/[\\"']/g, '')) : null;
   return { installed: true, file, family: imageFamily(file || '') };
 }, { describe: 'which image model the image entry runs' });
 
@@ -123,18 +133,10 @@ function imageFamily(f) {
 registerOp('engine.apply', async (a, c) => c.apply({ restart: a.restart !== false }), { destructive: true, describe: 'rewrite the llama-swap config and restart (rolls back if it fails)' });
 registerOp('engine.restart', async () => { common.service('restart', 'swap'); return { ok: true }; }, { destructive: true, describe: 'restart the model server' });
 
-// {curated:'qwen3-8b'} | {repo, quant} | {repo, file}
-async function resolveChoice(a) {
-  const hf = common.requireHf(); const { curatedChoice } = common.requireHf('store');
-  if (a.curated) { const c = hf.curated.byId(String(a.curated)); if (!c) throw new Error(`no curated model ${a.curated}`); return curatedChoice(c); }
-  if (!a.repo) throw new Error('give a repo (and a quant) or a curated id');
-  const d = await hf.describeRepo(String(a.repo), common.hardware(), { token: common.readConfig().hfToken });
-  const row = a.file ? d.quants.find((x) => x.files.some((f) => f.path === a.file)) : (a.quant ? d.quants.find((x) => x.quant.toUpperCase() === String(a.quant).toUpperCase()) : d.quants.find((x) => x.recommended));
-  if (!row) throw new Error('that quantization was not found in the repo');
-  return { ...hf.choiceFrom(String(a.repo), row, a.vision === false ? null : d.mmproj, a.role || null, d.info), labels: null };
-}
+// {curated:'qwen3-8b'} | {repo, quant} | {repo, file}: the choice the model store registers.
+async function resolveChoice(a) { return (await modelManager(common.store()).resolveChoice(a)).choice; }
 
-module.exports = { registerOp, run, listOps, startJob, jobs, resolveChoice, defaultCtx, ops };
+module.exports = { registerOp, run, listOps, startJob, jobs, resolveChoice, defaultCtx, modelManager, ops };
 
 // Lifecycle ops (status, updates, doctor, logs, bench, bug report) register themselves here, then the
 // dashboard ops (memory, context, history, connection, settings, folders, extras).

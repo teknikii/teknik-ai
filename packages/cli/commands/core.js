@@ -20,6 +20,7 @@ const SUBCOMMANDS = [
   ['(nothing)', 'the dashboard in a terminal; otherwise starts it like run'],
   ['run', 'start it (what the service runs)'],
   ['ui', 'the full-screen dashboard: Home, Models, Memory, Context, Connections, Logs, Health, Settings'],
+  ['serve', 'run Teknik Core (the server and web app) on this computer, no Docker needed'],
   ['models', 'install, swap, edit, replace and delete models'],
   ['ops', 'list the admin operations this computer supports (used by the Teknik Core it joined)'],
   ['update', 'update Teknik Core and its components (with rollback)'],

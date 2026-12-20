@@ -29,34 +29,26 @@ function chromaFlag(sd) {
   return '';
 }
 
-// Writes llama-swap.extras.yaml + .json from what is installed. imageModel: 'chroma' | 'zimage' | undefined (auto).
-function writeExtras({ imageModel } = {}) {
+// Writes llama-swap.extras.yaml + .json. One writer for every front door: the entries come from
+// hf-models/extras.js swapEntries, the same as the desktop runtime's model server config.
+// imageModel: 'chroma' | 'zimage' | undefined (auto). want: {voice, images, imageModel} (default: whatever is installed).
+// Model files are found in the models folder and every known models folder.
+function writeExtras({ imageModel, want } = {}) {
+  const ex = common.requireHf('extras'); const { knownFolders } = common.requireHf('folders');
   const p = common.paths(); const home = p.home; const M = p.models;
-  const has = (rel) => fs.existsSync(path.join(M, rel));
-  const sd = common.findFile(path.join(home, 'sd'), 'sd-server');
-  const threads = Math.max(1, Math.floor(os.cpus().length / 2));
-  const gpu = []; const cpu = []; const blocks = [];
-  const im = imageModel || common.readConfig().imageModel || (has('image/Chroma1-HD-Q4_K_M.gguf') ? 'chroma' : 'zimage');
-  if (sd && im === 'chroma' && has('image/Chroma1-HD-Q4_K_M.gguf') && has('image/t5-v1_1-xxl-encoder-Q5_K_M.gguf') && has('image/ae.safetensors')) {
-    gpu.push('image');
-    blocks.push(`  "image":\n    proxy: http://127.0.0.1:\${PORT}\n    checkEndpoint: /v1/models\n    env:\n      - "LD_LIBRARY_PATH=${path.dirname(sd)}"\n    cmd: >\n      ${sd} --listen-ip 127.0.0.1 --listen-port \${PORT}\n      --model-dir ${M}/image\n      --diffusion-model ${M}/image/Chroma1-HD-Q4_K_M.gguf\n      --t5xxl ${M}/image/t5-v1_1-xxl-encoder-Q5_K_M.gguf\n      --vae ${M}/image/ae.safetensors\n      --cfg-scale 4.0 --steps 26 --sampling-method euler --vae-tiling --clip-on-cpu\n      ${chromaFlag(sd)}\n`);
-  } else if (sd && has('image/z_image_turbo-Q4_K.gguf') && has('image/Qwen3-4B-Instruct-2507-Q4_K_M.gguf') && has('image/ae.safetensors')) {
-    gpu.push('image');
-    blocks.push(`  "image":\n    proxy: http://127.0.0.1:\${PORT}\n    checkEndpoint: /v1/models\n    env:\n      - "LD_LIBRARY_PATH=${path.dirname(sd)}"\n    cmd: >\n      ${sd} --listen-ip 127.0.0.1 --listen-port \${PORT}\n      --model-dir ${M}/image\n      --diffusion-model ${M}/image/z_image_turbo-Q4_K.gguf\n      --llm ${M}/image/Qwen3-4B-Instruct-2507-Q4_K_M.gguf\n      --vae ${M}/image/ae.safetensors\n      --cfg-scale 1.0 --steps 9 --sampling-method euler --vae-tiling\n`);
-  }
-  const ws = path.join(home, 'whisper', 'whisper-server');
-  if (fs.existsSync(ws) && has(WHISPER_MODEL[2])) {
-    cpu.push('whisper');
-    blocks.push(`  "whisper":\n    proxy: http://127.0.0.1:\${PORT}\n    env:\n      - "LD_LIBRARY_PATH=${path.join(home, 'whisper')}"\n    cmd: >\n      ${ws} --host 127.0.0.1 --port \${PORT}\n      -m ${M}/${WHISPER_MODEL[2]}\n      --inference-path /v1/audio/transcriptions -t ${threads}\n`);
-  }
-  if (fs.existsSync(path.join(home, 'tts', 'teknik-tts.js')) && fs.existsSync(path.join(home, 'tts', 'node_modules', 'kokoro-js'))) {
-    cpu.push('tts');
-    blocks.push(`  "tts":\n    proxy: http://127.0.0.1:\${PORT}\n    cmd: >\n      ${process.execPath} ${path.join(home, 'tts', 'teknik-tts.js')} --host 127.0.0.1 --port \${PORT}\n      --cache ${M}/kokoro\n`);
-  }
+  const inst = ex.installed([M, ...knownFolders({ extra: common.readConfig().modelFolders || [] })]);
+  let im = (want && want.imageModel) || imageModel || common.readConfig().imageModel || (inst.files['image/Chroma1-HD-Q4_K_M.gguf'] ? 'chroma' : 'zimage');
+  // Without an explicit choice, an image model that is not all there gives way to the other one when it is.
+  const other = im === 'chroma' ? 'zimage' : 'chroma';
+  if (!want && !inst.complete[im] && inst.complete[other]) im = other;
+  const w = want ? { voice: !!want.voice, images: !!want.images, imageModel: im } : { voice: true, images: true, imageModel: im };
+  const sd = common.findFile(path.join(home, 'sd'), 'sd-server'); const whisper = common.findFile(path.join(home, 'whisper'), 'whisper-server');
+  const tts = fs.existsSync(path.join(home, 'tts', 'teknik-tts.js')) && fs.existsSync(path.join(home, 'tts', 'node_modules', 'kokoro-js')) ? path.join(home, 'tts', 'teknik-tts.js') : null;
+  const e = ex.swapEntries(w, { sd, whisper, tts, node: process.execPath, models: M, threads: Math.max(1, Math.floor(os.cpus().length / 2)), chromaFlag: sd && w.images && im === 'chroma' ? chromaFlag(sd) : '' }, inst.files);
   fs.mkdirSync(path.dirname(p.extrasYaml), { recursive: true });
-  fs.writeFileSync(p.extrasYaml, blocks.join(''));
-  fs.writeFileSync(p.extrasJson, JSON.stringify({ gpu, cpu }));
-  return { gpu, cpu, imageModel: gpu.includes('image') ? im : null };
+  fs.writeFileSync(p.extrasYaml, e.yaml ? `${e.yaml}\n` : '');
+  fs.writeFileSync(p.extrasJson, JSON.stringify({ gpu: e.gpu, cpu: e.cpu }));
+  return { gpu: e.gpu, cpu: e.cpu, imageModel: e.gpu.includes('image') ? im : null };
 }
 
 async function fetchHf([repo, file, rel], token) {
@@ -267,18 +259,20 @@ function uninstall({ keepModels = true, keepConfig = false } = {}) {
   for (const u of ['teknik-core.service', 'teknik-engine.service', 'teknik-llama-swap.service', 'teknik-node.service']) { const f = path.join(ud, u); if (fs.existsSync(f)) { fs.rmSync(f); removed.push(f); } }
   if (!process.env.TEKNIK_FAKE_SERVICES) { try { execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' }); } catch { /* no systemd */ } }
   for (const w of ['teknik-core', 'teknik-engine']) { const wrap = path.join(os.homedir(), '.local', 'bin', w); if (fs.existsSync(wrap)) { fs.rmSync(wrap); removed.push(wrap); } }
-  const models = path.resolve(p.models);
-  // Everything in the Engine's home except the models folder (when kept).
+  const models = path.resolve(p.models); let keptCore = null;
+  // Everything in the Engine's home except the models folder (when kept) and the database of `teknik-core serve`
+  // (core-here: chats, memories and accounts are never deleted by an uninstall).
   if (fs.existsSync(p.home)) {
     for (const e of fs.readdirSync(p.home)) {
       const full = path.join(p.home, e);
+      if (e === 'core-here') { keptCore = full; continue; }
       if (keepModels && (full === models || models.startsWith(`${full}${path.sep}`))) continue;
       fs.rmSync(full, { recursive: true, force: true }); removed.push(full);
     }
     if (!keepModels && models.startsWith(p.home) === false && fs.existsSync(models)) { fs.rmSync(models, { recursive: true, force: true }); removed.push(models); }
   }
   if (!keepConfig && fs.existsSync(p.config)) { fs.rmSync(p.config, { recursive: true, force: true }); removed.push(p.config); }
-  return { removed, keptModels: keepModels ? models : null, keptConfig: keepConfig ? p.config : null };
+  return { removed, keptModels: keepModels ? models : null, keptConfig: keepConfig ? p.config : null, keptCore };
 }
 
 module.exports = { writeExtras, componentsState, addComponent, removeComponent, switchBackend, pair, settingsGet, settingsSet, moveModels, uninstall, IMAGE_MODELS };
