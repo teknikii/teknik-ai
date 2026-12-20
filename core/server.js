@@ -30,6 +30,7 @@ require('./api/cloud').register(router);
 require('./api/device').register(router);
 require('./api/approvals').register(router);
 require('./api/live').register(router);
+require('./api/computers').register(router);
 const staticApp = require('./static');
 const schedules = require('./schedules');
 

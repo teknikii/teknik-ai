@@ -131,6 +131,10 @@ async function api(req, res, url) {
   if (p === '/api/auth/logout') { sessions.delete(cookie(req)); return send(res, 200, { ok: true }, { 'set-cookie': 'tk_session=; Path=/; Max-Age=0' }); }
   if (p === '/api/me') return send(res, 200, { user: 'owner', via: 'session' });
   if (p === '/api/status') return send(res, 200, status(!process.env.OFFLINE));
+  // Which computer Hands-on uses (contracts section 31).
+  if (p === '/api/computers' && m === 'GET') return send(res, 200, { default: db.settings.default_computer || null, data: status(!process.env.OFFLINE).nodes.map((n) => ({ name: n.name, online: true, version: n.version, workspace: n.capabilities.workspace, sandbox: n.capabilities.sandbox, tools: true, files: false, roots: [], sessions: false, connected_at: n.connected_at })) });
+  if (p === '/api/computers/default' && m === 'PUT') { db.settings.default_computer = (await readJson(req)).name || null; return send(res, 200, { default: db.settings.default_computer }); }
+  if (p === '/api/live' && m === 'GET') return send(res, 200, { data: [] });
   if (p === '/api/settings' && m === 'GET') return send(res, 200, db.settings);
   if (p === '/api/settings' && m === 'PATCH') { Object.assign(db.settings, await readJson(req)); return send(res, 200, db.settings); }
 

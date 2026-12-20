@@ -198,9 +198,6 @@ const PENDING = {
 // "home reaches it" checks (its base command must still exist or be PENDING); each work package deletes its lines,
 // flips the entry to "has" and adds the feature id and home entry when it builds it.
 const NOT_BUILT = {
-  R101: 'WP-R1: teknik chat --computer, /computer',
-  R102: 'WP-R1: [on <computer>] on tool lines',
-  R103: 'WP-R1: teknik computers default',
   R401: 'WP-R4: teknik computers files|cat|edit',
   R402: 'WP-R4: teknik computers run',
   R403: 'WP-R4: teknik core settings folders',

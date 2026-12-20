@@ -7,7 +7,7 @@ const path = require('path');
 const A = require('../admin');
 const { usage, CliError } = require('../errors');
 
-const ACTIONS = ['list', 'show', 'models', 'search', 'repo', 'add-model', 'assign', 'swap', 'tune', 'remove-model', 'job', 'update', 'rollback',
+const ACTIONS = ['list', 'default', 'show', 'models', 'search', 'repo', 'add-model', 'assign', 'swap', 'tune', 'remove-model', 'job', 'update', 'rollback',
   'components', 'model-server', 'autostart', 'logs', 'doctor', 'bench', 'bugreport', 'restart', 'pair'];
 const ROLES = ['main', 'coder', 'quick', 'fast'];
 const sleep = (ms, signal) => new Promise((resolve) => { const t = setTimeout(resolve, ms); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true }); });
@@ -35,7 +35,8 @@ const computers = {
   summary: 'Computers joined to your Core: models, updates, logs, doctor, speed, restarts',
   usage: 'teknik computers [action] [computer] ...',
   help: `
-  teknik computers                      the computers joined to your Core
+  teknik computers                      the computers joined to your Core, which one Hands-on uses by default
+  teknik computers default [pc]         show or set the default computer for Hands-on (--clear: none)
   teknik computers show <pc>            its status: version, models loaded, GPU, update state
   teknik computers models <pc>          its models and which role each has
   teknik computers search <pc> <words>  find models on Hugging Face (--uncensored lists uncensored ones)
@@ -81,14 +82,30 @@ Anything that changes a computer asks first (or --yes). Only the Core's owner ca
     run: { type: 'boolean', desc: 'bench: measure now (takes a few minutes)' },
     out: { type: 'string', short: 'o', value: 'file', desc: 'bugreport: where to save it' },
     wait: { type: 'boolean', desc: 'wait for downloads and jobs (--no-wait returns the job id)' },
+    clear: { type: 'boolean', desc: 'default: no default computer (Hands-on asks when several are online)' },
     ...A.YES_FLAG,
   },
-  features: ['settings.computers'],
+  features: ['settings.computers', 'computers.default'],
   async run(ctx) {
     const { core } = A.coreFor(ctx, 'Managing computers');
     const [act, rest] = A.action(ctx, ACTIONS, 'list');
     const f = ctx.flags;
-    if (act === 'list') return core.get('/api/engines');
+    if (act === 'list') {
+      // The Hands-on side (contracts section 31): the default and whether each one offers computer tools.
+      // An older Core without /api/computers lists only the engines.
+      const [eng, hands] = await Promise.all([core.get('/api/engines'), core.get('/api/computers').catch(() => null)]);
+      if (!hands) return eng;
+      const byName = new Map((hands.data || []).map((c) => [c.name, c]));
+      const data = (eng.data || []).map((e) => ({ ...e, tools: byName.has(e.name) ? byName.get(e.name).tools : null }));
+      return { ...eng, data, default: hands.default || null, default_online: !!(hands.default && byName.has(hands.default) && byName.get(hands.default).online) };
+    }
+    if (act === 'default') {
+      if (f.clear && rest[0]) throw usage('Use a name or --clear, not both.');
+      if (!f.clear && !rest[0]) { const l = await core.get('/api/computers'); return { default: l.default || null, data: l.data || [] }; }
+      if (rest[0] && !/^[\w.@-]{1,80}$/.test(rest[0])) throw usage('That is not a computer name. `teknik computers` lists them.');
+      const r = await core.request('PUT', '/api/computers/default', { name: f.clear ? null : rest[0] });
+      return { default: r.default || null, set: true };
+    }
     if (act === 'pair') {
       const r = await core.post('/api/nodes/pair-codes', f.name ? { name: f.name } : {});
       return { ...r, core: r.core || core.base };
@@ -204,7 +221,20 @@ Anything that changes a computer asks first (or --yes). Only the Core's owner ca
       const rows = r.data.map((c) => [c.name, c.offline ? paint.yellow('restarting') : 'online', c.version || '-', (c.models || []).join(', ') || '-',
         c.sandbox === 'none' ? paint.yellow('none') : (c.sandbox || '-'), c.update_available ? paint.cyan(`${c.latest_version} available`) : '']);
       const warn = r.data.filter((c) => c.sandbox === 'none').map((c) => paint.yellow(`Warning: ${c.name} has no sandbox. Hands-on commands run with your full user access.`));
-      return [render.table(rows, ['computer', 'state', 'version', 'models', 'sandbox', 'update'], paint), ...warn].join('\n');
+      const hasHands = r.data.some((c) => c.tools !== undefined);
+      if (hasHands) rows.forEach((row, i) => { const c = r.data[i]; row.push(c.tools === true ? (r.default === c.name ? 'yes, default' : 'yes') : c.tools === false ? 'tools off' : '-'); });
+      const head = ['computer', 'state', 'version', 'models', 'sandbox', 'update', ...(hasHands ? ['hands-on'] : [])];
+      const withTools = r.data.filter((c) => c.tools === true).length;
+      const def = r.default === undefined ? [] : r.default
+        ? [r.default_online ? paint.dim(`Hands-on uses ${r.default} unless a chat picks another (teknik computers default).`) : paint.yellow(`Your default computer ${r.default} is offline. Hands-on chats that use it cannot run commands until it is back.`)]
+        : withTools > 1 ? [paint.dim('No default computer: Hands-on asks which one to use (teknik computers default <pc>).')] : [];
+      return [render.table(rows, head, paint), ...def, ...warn].join('\n');
+    }
+    if (act === 'default') {
+      if (r.set) return r.default ? `Hands-on uses ${r.default} by default.` : 'No default computer. With more than one online, Hands-on asks which one.';
+      const lines = [`Default computer for Hands-on: ${r.default || 'none'}`];
+      for (const c of r.data) lines.push(`  ${c.name === r.default ? '*' : ' '} ${c.name}  ${c.online ? (c.tools ? 'online' : 'online, computer tools off') : 'offline'}`);
+      return lines.join('\n');
     }
     if (act === 'pair') return `Code: ${paint.bold(r.code)} (for 10 minutes)\nOn the new computer, run the Teknik Core installer from ${r.core}/install/core.sh and type this code when it asks.`;
     if (act === 'models' && r.models) {

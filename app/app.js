@@ -28,6 +28,8 @@ const state = {
   conv: null,            // current conversation object (without messages)
   draftModel: null,      // model for a chat not created yet
   draftMode: 'chat',
+  draftComputer: null,   // computer Hands-on uses in a chat not created yet (null: the default), contracts section 31
+  computers: null,       // GET /api/computers: {data:[computer], default} (owner, core mode), or null
   streaming: null,       // {controller, turn}
   attachments: [],       // {id?, url?, file, preview, uploading, failed}
   search: '',
@@ -43,7 +45,7 @@ const ui = {
   input: $('#input'), send: $('#send-btn'), composer: $('#composer'), attachments: $('#attachments'),
   fileInput: $('#file-input'), attach: $('#attach-btn'), mic: $('#mic-btn'), rec: $('#rec-indicator'), recTime: $('#rec-time'),
   modelSelect: $('#model-select'), modeButtons: [...document.querySelectorAll('.mode-switch [data-mode]')],
-  title: $('#topbar-title'), banner: $('#cowork-banner'), bannerText: $('#cowork-text'),
+  title: $('#topbar-title'), banner: $('#cowork-banner'), bannerText: $('#cowork-text'), bannerPick: $('#cowork-computer'),
   pill: $('#status-pill'), jump: $('#jump-bottom'), drop: $('#drop-overlay'), scrim: $('#scrim'),
   projectList: $('#project-list'),
 };
@@ -125,6 +127,7 @@ let statusTimer = null;
 async function refreshStatus() {
   try {
     state.status = await api.status();
+    if (backendKind() !== 'local') state.computers = await api.get('/api/computers').catch(() => null); // owner only: others get null
   } catch (e) {
     if (e.status === 401) return;
     state.status = state.status ? { ...state.status, nodes: [], offlineCore: true } : { nodes: [], models: [], features: {}, offlineCore: true };
@@ -185,21 +188,57 @@ function renderModelSelect() {
   ui.modelSelect.value = want;
 }
 
+// The computers Hands-on can use, from /api/computers (or the status list for an older Core or a non-owner).
+function handsOnComputers() {
+  if (state.computers && Array.isArray(state.computers.data)) return { list: state.computers.data, def: state.computers.default || null };
+  const list = ((state.status && state.status.nodes) || []).map((n) => ({ name: n.name, online: true, tools: !!(n.capabilities && n.capabilities.tools && n.capabilities.tools.length), workspace: n.capabilities && n.capabilities.workspace, sandbox: n.capabilities && n.capabilities.sandbox }));
+  return { list, def: (state.settings && state.settings.default_computer) || null };
+}
+function chosenComputer() { return state.conv ? ((state.conv.meta && state.conv.meta.computer) || null) : state.draftComputer; }
+
+// Which computer this chat's Hands-on uses, the same way Core decides (contracts section 31): the chat's choice, else
+// the default; never another one. {pc, name, reason: 'ok'|'offline'|'none'|'ambiguous'}.
+function handsOnTarget() {
+  const { list, def } = handsOnComputers();
+  const want = chosenComputer() || def;
+  if (want) { const pc = list.find((c) => c.name === want && c.online && c.tools); return pc ? { pc, name: want, reason: 'ok' } : { pc: null, name: want, reason: 'offline' }; }
+  const ready = list.filter((c) => c.online && c.tools);
+  if (ready.length === 1) return { pc: ready[0], name: ready[0].name, reason: 'ok' };
+  return { pc: null, name: null, reason: ready.length ? 'ambiguous' : 'none' };
+}
+
+// The "Hands-on on [computer]" picker: the default, then every computer (offline ones say so).
+function renderComputerPick(target) {
+  const { list, def } = handsOnComputers();
+  const sel = ui.bannerPick;
+  if (!sel) return;
+  const names = [...new Set([...list.map((c) => c.name), ...(chosenComputer() ? [chosenComputer()] : [])])].sort();
+  sel.parentElement.hidden = !names.length;
+  sel.replaceChildren(el('option', { value: '', text: def ? `Default (${def})` : (target.reason === 'ambiguous' ? 'Pick a computer' : 'Default') }),
+    ...names.map((n) => { const c = list.find((x) => x.name === n); return el('option', { value: n, text: c && c.online ? (c.tools ? n : `${n} (computer tools off)`) : `${n} (offline)` }); }));
+  sel.value = chosenComputer() || '';
+}
+
 function renderBanner() {
   const mode = currentMode();
   ui.modeButtons.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === mode)));
   const show = mode === 'cowork';
   ui.banner.hidden = !show;
   if (!show) return;
-  const node = ((state.status && state.status.nodes) || [])[0];
-  const ws = node && node.capabilities && node.capabilities.workspace;
+  const target = handsOnTarget();
+  const node = target.pc;
+  const ws = node && node.workspace;
+  renderComputerPick(target);
+  ui.banner.dataset.target = target.reason;
   ui.banner.classList.toggle('offline', !node);
   ui.bannerText.replaceChildren();
-  if (!node) ui.bannerText.append('Hands-on mode needs your computer, and it is offline right now.');
-  else if (ws) ui.bannerText.append('Hands-on mode can use your computer in ', el('code', { text: ws }));
-  else ui.bannerText.append(`Hands-on mode can use ${node.name}.`);
+  if (target.reason === 'offline') ui.bannerText.append(`${target.name} is offline right now. Hands-on does not use another computer instead.`);
+  else if (target.reason === 'ambiguous') ui.bannerText.append('Pick which computer Hands-on uses in this chat.');
+  else if (!node) ui.bannerText.append('Hands-on mode needs your computer, and it is offline right now.');
+  else if (ws) ui.bannerText.append('works in ', el('code', { text: ws }));
+  else ui.bannerText.append(`can use ${node.name}.`);
   // The computer reports sandbox 'none' when bubblewrap is missing or blocked: commands then run with the user's full access.
-  const unsandboxed = !!node && node.capabilities && node.capabilities.sandbox === 'none';
+  const unsandboxed = !!node && node.sandbox === 'none';
   ui.banner.classList.toggle('offline', !node || unsandboxed);
   ui.banner.toggleAttribute('data-unsandboxed', unsandboxed);
   if (unsandboxed) {
@@ -208,6 +247,15 @@ function renderBanner() {
       el('a', { href: 'https://github.com/teknikii/teknik-ai/blob/main/docs/security.md#pc-sandbox', target: '_blank', rel: 'noopener', text: 'Turn the sandbox on' }));
   } else ui.bannerText.style.whiteSpace = '';
 }
+
+if (ui.bannerPick) ui.bannerPick.addEventListener('change', async () => {
+  const name = ui.bannerPick.value || null;
+  if (state.conv) {
+    try { state.conv = { ...state.conv, ...(await api.patch(`/api/conversations/${state.conv.id}`, { meta: { computer: name } })) }; }
+    catch (e) { toast(e.message, 'error'); }
+  } else state.draftComputer = name;
+  renderBanner();
+});
 
 ui.modelSelect.addEventListener('change', async () => {
   const model = ui.modelSelect.value;
@@ -461,7 +509,7 @@ function newChat({ push = true, project = null } = {}) {
   if (studioUI) studioUI.leave();
   if (linkUI) linkUI.leave();
   stopStreaming();
-  state.conv = null; state.draftModel = null; state.draftMode = 'chat';
+  state.conv = null; state.draftModel = null; state.draftMode = 'chat'; state.draftComputer = null;
   state.projectPage = null; state.draftProject = project || null;
   if (push && location.pathname !== '/') history.pushState({}, '', '/');
   setChatTitle(null, project && project.id);
@@ -546,6 +594,7 @@ async function ensureConversation() {
   if (state.conv) return state.conv;
   const body = { source: 'app', model: currentModel(), mode: currentMode() };
   if (state.draftProject) body.project_id = state.draftProject.id;
+  if (state.draftComputer && body.mode === 'cowork') body.meta = { computer: state.draftComputer };
   const c = await api.post('/api/conversations', body);
   if (state.draftProject) {
     const pr = projectsUI.byId(state.draftProject.id);
@@ -715,7 +764,10 @@ const settings = new Settings({
   dialog: $('#settings'), toast,
   getStatus: () => state.status,
   onLogout: () => { clearInterval(statusTimer); showLogin(); },
-  onSettingsChanged: (s) => { state.settings = s; renderModelSelect(); },
+  onSettingsChanged: (s) => {
+    state.settings = s; renderModelSelect();
+    if (state.computers && 'default_computer' in s && state.computers.default !== (s.default_computer || null)) refreshStatus(); // the picker shows the new default
+  },
   openConversation: (id) => openConversation(id),
   onLocalChanged: () => { refreshStatus(); loadConversations(); state.settings = null; api.get('/api/settings').then((x) => { state.settings = x; renderModelSelect(); }).catch(() => {}); },
   onUseCore: () => { saveMode(null); showLogin(); },

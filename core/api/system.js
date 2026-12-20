@@ -129,12 +129,13 @@ function register(router) {
 
   router.add('GET', '/api/status', async (req, res) => {
     const models = await upstream.listModels(req.user.userId);
-    const t = tools.availability();
+    const t = tools.availability({ userId: req.user.userId });
     const provs = await providers.list(req.user.userId);
+    const mine = nodes.list({ userId: req.user.userId }); // only this user's computers (contracts section 31)
     json(res, 200, {
       version: pkg.version,
-      nodes: nodes.list(),
-      engines: nodes.list(), // same list: Teknik Engines are "nodes" in the protocol
+      nodes: mine,
+      engines: mine, // same list: Teknik Engines are "nodes" in the protocol
       providers: provs.map((p) => ({ id: p.id, name: p.name, slug: p.slug, kind: p.kind, enabled: p.enabled, default_model: p.default_model })),
       models: models.map((m) => ({ id: m.id, label: m.label, role: m.role, deprecated: m.deprecated, available: m.available, description: m.description, provider: m.provider, via: m.via, group: m.owned_by })),
       default_model: config.models.default,

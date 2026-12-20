@@ -40,20 +40,23 @@ async function checkSearch() {
 }
 if (process.env.NODE_ENV !== 'test') { checkSearch(); setInterval(checkSearch, 5 * 60 * 1000).unref(); }
 
-function availability() {
+// Which tools work right now. The pc_* tools depend on the computer (contracts section 31): {node} is the one this
+// turn uses (null: none); {userId} without node means any of that user's computers; neither means no pc_* tools.
+function availability({ node, userId } = {}) {
+  const pc = (t) => (node !== undefined ? !!(node && node.capabilities.tools.includes(t)) : userId !== undefined && userId !== null ? !!nodes.pickToolNode(t, { userId }) : false);
   return {
     web_search: searchOk, fetch_url: true, remember: true, recall: true,
     generate_image: upstream.available('image'),
     edit_image: upstream.available('image'),
-    ...Object.fromEntries(PC_TOOLS.map((t) => [t, !!nodes.pickToolNode(t)])),
+    ...Object.fromEntries(PC_TOOLS.map((t) => [t, pc(t)])),
   };
 }
 
 function defaultTools(mode) { return (mode === 'cowork' || mode === 'hands-on') ? [...CHAT_TOOLS, ...PC_TOOLS] : [...CHAT_TOOLS]; }
 
 // OpenAI `tools` array for the enabled + currently available tools.
-function schemaFor(enabled) {
-  const avail = availability();
+function schemaFor(enabled, opts = {}) {
+  const avail = availability(opts);
   return enabled.filter((n) => DEFS[n] && avail[n]).map((n) => ({ type: 'function', function: { name: n, ...DEFS[n] } }));
 }
 
@@ -126,15 +129,35 @@ async function run(name, args, ctx) {
       }
       default: {
         if (!PC_TOOLS.includes(name)) return { ok: false, result: `unknown tool ${name}` };
-        const node = nodes.pickToolNode(name);
-        if (!node) return { ok: false, result: 'Your computer is offline (or has computer tools turned off), so these tools are unavailable.' };
-        const r = await nodes.tool(node, name, args, args.timeout_s);
+        // The computer this turn uses (ctx.target from agent.runTurn), else the same choice made here. Never another one.
+        const target = ctx.target || nodes.resolveTarget({ userId: ctx.userId, conv: await convFor(ctx), settings: await require('./settings').get(ctx.userId) });
+        const failed = targetProblem(target, name);
+        if (failed) return { ok: false, result: failed };
+        const r = await nodes.tool(target.node, name, args, args.timeout_s);
         return { ok: r.ok, result: r.ok ? r.result : `${r.error || 'failed'}${r.result ? `\n${r.result}` : ''}` };
       }
     }
   } catch (e) {
     return { ok: false, result: `${name} failed: ${e.message}` };
   }
+}
+
+// Why a pc_* tool cannot run on this target, or null when it can.
+function targetProblem(target, name) {
+  if (!target || target.reason === 'none' || (!target.node && !target.name)) {
+    if (target && target.reason === 'ambiguous') return 'pick a computer for Hands-on first: more than one of your computers is online.';
+    return 'Your computer is offline (or has computer tools turned off), so these tools are unavailable.';
+  }
+  if (!target.node) return `your computer ${target.name} is offline, so ${name} did not run. Hands-on never uses another computer instead.`;
+  if (!target.node.capabilities.tools.includes(name)) return `${name} is turned off on your computer ${target.name}.`;
+  return null;
+}
+// The conversation (for meta.computer) when a caller passed only its id.
+async function convFor(ctx) {
+  if (ctx.conv) return ctx.conv;
+  if (!ctx.convId) return null;
+  const r = await db.query('SELECT meta FROM conversations WHERE id = $1', [ctx.convId]).catch(() => ({ rows: [] }));
+  return r.rows[0] || null;
 }
 
 // ---------- image helpers for edit_image ----------
@@ -193,4 +216,4 @@ function fitSize(w, h) {
   return { width: snap(w), height: snap(h) };
 }
 
-module.exports = { DEFS, CHAT_TOOLS, PC_TOOLS, NEEDS_APPROVAL, availability, defaultTools, schemaFor, run, imageSize, fitSize, _setSearchOk: (v) => { searchOk = v; } };
+module.exports = { DEFS, CHAT_TOOLS, PC_TOOLS, NEEDS_APPROVAL, availability, targetProblem, defaultTools, schemaFor, run, imageSize, fitSize, _setSearchOk: (v) => { searchOk = v; } };

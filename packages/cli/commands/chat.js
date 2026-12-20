@@ -13,6 +13,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_TEXT_FILE = 200 * 1024;
 const MAX_UPLOAD = 25 * 1024 * 1024;
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp' };
+const COMPUTER_NAME = /^[\w.@-]{1,80}$/; // contracts section 31
 const DECISION_WORDS = { once: 'once', allow: 'once', yes: 'once', y: 'once', o: 'once', always: 'always', a: 'always', refuse: 'refuse', deny: 'refuse', no: 'refuse', n: 'refuse', r: 'refuse', d: 'refuse' };
 
 /* ---------------- shared helpers ---------------- */
@@ -152,7 +153,7 @@ async function streamTurn({ core, convId, content, model, ctx, approve = 'ask', 
       if (event === 'tool_call') {
         endThinking(); endText();
         calls.set(data.call_id, data);
-        err(`${render.toolCard({ name: data.name, arguments: data.arguments }, null, paint)}\n`);
+        err(`${render.toolCard({ name: data.name, arguments: data.arguments, computer: data.computer }, null, paint)}\n`);
         continue;
       }
       if (event === 'approval_required') {
@@ -169,13 +170,13 @@ async function streamTurn({ core, convId, content, model, ctx, approve = 'ask', 
           if (!(signal && signal.aborted)) err(`  ${paint.dim('already decided elsewhere or no longer waiting')}\n`);
           continue;
         }
-        res.approvals.push({ call_id: data.call_id, name: data.name, decision, status: d.status || null });
+        res.approvals.push({ call_id: data.call_id, name: data.name, decision, status: d.status || null, computer: data.computer || null });
         err(`  ${decision === 'refuse' ? paint.red('refused') : paint.green(decision === 'always' ? 'allowed (always)' : 'allowed once')}\n`);
         continue;
       }
       if (event === 'tool_result') {
         const call = calls.get(data.call_id) || { name: data.name };
-        res.tool_events.push({ call_id: data.call_id, name: data.name, arguments: call.arguments, ok: data.ok, result: data.result, ...(data.file ? { file: data.file } : {}) });
+        res.tool_events.push({ call_id: data.call_id, name: data.name, arguments: call.arguments, ok: data.ok, result: data.result, computer: data.computer || call.computer || null, ...(data.file ? { file: data.file } : {}) });
         const mark = data.ok === false ? paint.red('failed') : paint.green('done');
         const body2 = render.short(data.result || '', 400).split('\n').map((l) => `    ${l}`).join('\n');
         err(`  ${mark}${body2.trim() ? `\n${body2}` : ''}\n`);
@@ -277,6 +278,7 @@ const HELP = `Type a message and press Enter. End a line with \\ to keep typing 
   /model [id]       show or change the model (no id: pick from a list)
   /models           list the models
   /mode [chat|hands-on]  show or switch Chat / Hands-on mode
+  /computer [name]  show or pick the computer Hands-on uses in this chat (/computer default: your default)
   /attach <file>    attach an image or text file to the next message (/detach clears)
   /prompts          list quick prompts from plugins; /prompt <name> [more text] sends one
   /title <text>     rename this conversation
@@ -296,7 +298,7 @@ async function modelList(core) {
 const chat = {
   name: 'chat',
   summary: 'Chat with Teknik in the terminal (streaming, models, Hands-on, attachments, approvals)',
-  usage: 'teknik chat [--model id] [--hands-on] [--continue id | --last] [--project id] [-f file]...',
+  usage: 'teknik chat [--model id] [--hands-on] [--computer name] [--continue id | --last] [--project id] [-f file]...',
   help: `Answers stream as they come. Tool calls show as cards; Hands-on actions ask for your OK right in the chat
 (o = allow once, a = always allow, r = refuse). Type /help inside for the commands.
 
@@ -305,6 +307,7 @@ refused). With --json the replies come back as one JSON value at the end.`,
   flags: {
     model: { type: 'string', short: 'm', value: 'id', desc: 'model for this chat (see /models)' },
     'hands-on': { type: 'boolean', desc: 'Hands-on mode: Teknik can work on your computer, with your OK' },
+    computer: { type: 'string', value: 'name', desc: 'Hands-on on this computer (implies --hands-on; see teknik computers)' },
     continue: { type: 'string', short: 'c', value: 'id', desc: 'continue a conversation (id or the start of one)' },
     last: { type: 'boolean', desc: 'continue the most recent conversation' },
     project: { type: 'string', value: 'id', desc: 'start the chat in a project' },
@@ -314,10 +317,12 @@ refused). With --json the replies come back as one JSON value at the end.`,
     thinking: { type: 'boolean', desc: 'show the model\'s thinking (default on a terminal)' },
     history: { type: 'string', value: 'n', desc: 'messages to show when continuing (default 6, 0 for none)' },
   },
-  features: ['chat.stream', 'chat.hands-on', 'chat.render', 'chat.attachments', 'prompts.quick', 'approvals.thread'],
+  features: ['chat.stream', 'chat.hands-on', 'chat.hands-on-computer', 'chat.tool-computer', 'chat.render', 'chat.attachments', 'prompts.quick', 'approvals.thread'],
   complete(ctx, words) { return words[words.length - 1] === '--approve' ? ['ask', 'once', 'always', 'refuse'] : []; },
   async run(ctx) {
     const { flags, paint, render } = ctx;
+    if (flags.computer !== undefined && !COMPUTER_NAME.test(flags.computer)) throw usage('--computer is a computer name, as `teknik computers` lists it.');
+    if (flags.computer !== undefined && ctx.config.require(flags.profile).kind === 'local') throw needsCore('Hands-on');
     const { core, profile } = await clientOf(ctx);
     if (flags.continue && flags.last) throw usage('Use --continue <id> or --last, not both.');
     let approve = approvalWord(flags.approve);
@@ -328,16 +333,18 @@ refused). With --json the replies come back as one JSON value at the end.`,
     if (!Number.isInteger(showN) || showN < 0) throw usage('--history is a number of messages.');
     const note = (s) => { if (!ctx.json) ctx.note(s); };
 
-    let conv = null; // {id, model, mode, title}
+    let conv = null; // {id, model, mode, title, computer}
     let model = flags.model || null;
-    let mode = flags['hands-on'] ? 'cowork' : null;
+    let mode = flags['hands-on'] || flags.computer ? 'cowork' : null;
+    let computer = flags.computer || null; // for a chat not created yet (contracts section 31: meta.computer)
     let attachments = [...(flags.file || [])];
     const replies = [];
 
     const loadConv = async (id) => {
       const c = await core.get(`/api/conversations/${id}`);
-      conv = { id: c.id, model: c.model, mode: c.mode, title: c.title };
+      conv = { id: c.id, model: c.model, mode: c.mode, title: c.title, computer: (c.meta && c.meta.computer) || null };
       if (mode && mode !== c.mode) { await core.patch(`/api/conversations/${id}`, { mode }); conv.mode = mode; }
+      if (flags.computer && flags.computer !== conv.computer) { await core.patch(`/api/conversations/${id}`, { meta: { computer: flags.computer } }); conv.computer = flags.computer; }
       if (flags.model) await core.patch(`/api/conversations/${id}`, { model: flags.model });
       if (showN && !ctx.json) { const text = renderConversation(c, paint, render, { last: showN }); if (text) ctx.write(`${text}\n\n`); }
       return c;
@@ -351,8 +358,9 @@ refused). With --json the replies come back as one JSON value at the end.`,
       if (model) body.model = model;
       if (flags.project) body.project_id = flags.project;
       if (flags.title) body.title = flags.title;
+      if (computer) body.meta = { computer };
       const c = await core.post('/api/conversations', body);
-      conv = { id: c.id, model: c.model, mode: c.mode, title: c.title };
+      conv = { id: c.id, model: c.model, mode: c.mode, title: c.title, computer: (c.meta && c.meta.computer) || null };
       return conv;
     };
 
@@ -371,7 +379,7 @@ refused). With --json the replies come back as one JSON value at the end.`,
     if (ctx.signal) ctx.signal.addEventListener('abort', () => { if (turnCtrl) turnCtrl.abort(); lines.close(); }, { once: true });
 
     const ask = interactive ? async (call, signal) => {
-      ctx.stderr.write(paint.yellow(`Teknik wants to use ${call.name}. `));
+      ctx.stderr.write(paint.yellow(`Teknik wants to use ${call.name}${call.computer ? ` on ${call.computer}` : ''}. `));
       // Ctrl+C while the question is open stops the turn and refuses.
       const stopped = new Promise((resolve) => { if (signal) signal.addEventListener('abort', () => { lines.waiting = null; resolve(null); }, { once: true }); });
       for (;;) {
@@ -445,6 +453,24 @@ refused). With --json the replies come back as one JSON value at the end.`,
           ctx.stderr.write(`Mode: ${modeName(m)}\n`);
           return;
         }
+        case 'computer': {
+          if (profile.kind === 'local') throw needsCore('Hands-on');
+          const cur = conv ? conv.computer : computer;
+          if (!arg) {
+            const l = await core.get('/api/computers');
+            const def = l.default || null;
+            ctx.stderr.write(`Computer: ${cur || (def ? `${def} (your default)` : 'not chosen')}\n`);
+            for (const pc of l.data || []) ctx.stderr.write(`  ${pc.name === (cur || def) ? '*' : ' '} ${pc.name}  ${pc.online ? (pc.tools ? 'online' : 'online, computer tools off') : 'offline'}\n`);
+            if (!(l.data || []).length) ctx.stderr.write('  No computer is joined to this Core. `teknik computers pair` gives a code to join one.\n');
+            return;
+          }
+          const next = /^(default|none)$/i.test(arg) ? null : arg;
+          if (next !== null && !COMPUTER_NAME.test(next)) { ctx.stderr.write('That is not a computer name. /computer lists them.\n'); return; }
+          if (conv) { await core.patch(`/api/conversations/${conv.id}`, { meta: { computer: next } }); conv.computer = next; } else computer = next;
+          ctx.stderr.write(next ? `Hands-on uses ${next} in this chat.\n` : 'Hands-on uses your default computer in this chat.\n');
+          if (next && (conv ? conv.mode : mode) !== 'cowork') ctx.stderr.write('Switch to Hands-on with /mode hands-on to let Teknik use it.\n');
+          return;
+        }
         case 'attach': {
           if (!arg) { ctx.stderr.write(attachments.length ? `Attached: ${attachments.join(', ')}\n` : 'Nothing attached.\n'); return; }
           const abs = path.resolve(arg);
@@ -500,7 +526,7 @@ refused). With --json the replies come back as one JSON value at the end.`,
     if (!ctx.json && interactive) {
       const head = [`Teknik chat${conv ? ` (continuing "${conv.title || 'New chat'}")` : ''}`];
       if (model || (conv && conv.model)) head.push(`model ${model || conv.model}`);
-      if ((conv ? conv.mode : mode) === 'cowork') head.push('Hands-on');
+      if ((conv ? conv.mode : mode) === 'cowork') { const pc = conv ? conv.computer : computer; head.push(pc ? `Hands-on on ${pc}` : 'Hands-on'); }
       ctx.stderr.write(`${paint.dim(`${head.join(', ')}. /help for commands, /exit or Ctrl+D to leave.`)}\n`);
     }
     try {

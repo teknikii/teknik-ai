@@ -407,7 +407,7 @@ test('own-AI profiles: chats work on this computer (WP-T3), Core-only parts get 
   const env = { TEKNIK_CORE: '', TEKNIK_API_KEY: '', TEKNIK_CONFIG_DIR: d.config, TEKNIK_HOME: d.home };
   const list = await run(['chats', '--json'], { env });
   assert.equal(list.code, 0, list.err); assert.deepEqual(list.json.data, []);
-  for (const argv of [['approvals'], ['decide', '1', 'allow'], ['open', '--last']]) {
+  for (const argv of [['approvals'], ['decide', '1', 'allow'], ['open', '--last'], ['chat', '--computer', 'vps']]) {
     const r = await run([...argv, '--json'], { env });
     assert.equal(r.code, 4, argv.join(' ')); assert.equal(r.json.error.type, 'needs_core');
   }
@@ -425,4 +425,77 @@ test('shell completion knows the subcommands', async () => {
   assert.deepEqual(await words('approvals', 'al'), ['allow', 'always']);
   assert.deepEqual(await words('decide', '1', ''), ['allow', 'always', 'refuse']);
   assert.deepEqual(await words('ask', '--approve', ''), ['always', 'ask', 'once', 'refuse']);
+});
+
+// ---------- which computer Hands-on uses (WP-R1, docs/contracts.md section 31) ----------
+test('chat --computer, /computer, [on <computer>] on tool lines, and teknik computers default', async () => {
+  const WebSocket = require('ws');
+  const nodes = require('../core/nodes');
+  const pcs = {};
+  const startPc = (name) => new Promise(async (resolve) => {
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/node/connect`, { headers: { authorization: `Bearer ${await auth.createNodeToken(name)}` } });
+    const pc = { ws, frames: [] }; pcs[name] = pc;
+    ws.on('open', () => { ws.send(JSON.stringify({ t: 'hello', name, version: '9.9.9', models: [], capabilities: { tools: ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir'], workspace: `/home/me/${name}`, sandbox: 'bwrap' } })); setTimeout(() => resolve(pc), 150); });
+    ws.on('message', (raw) => { const m = JSON.parse(raw); if (m.t !== 'tool') return; pc.frames.push(m); ws.send(JSON.stringify({ t: 'tool_result', id: m.id, ok: true, result: `ran on ${name}` })); });
+  });
+  await startPc('laptop'); await startPc('vps');
+  try {
+    // --computer implies Hands-on and stores meta.computer; the card says where it ran.
+    let r = await run(['chat', '--computer', 'vps', '--approve', 'once', '--json'], { stdin: lines('please run hostname') });
+    assert.equal(r.code, 0, r.err);
+    const ev = r.json.replies[0].tool_events[0];
+    assert.equal(ev.computer, 'vps'); assert.equal(ev.result, 'ran on vps');
+    assert.equal(r.json.replies[0].approvals[0].computer, 'vps');
+    assert.equal(pcs.vps.frames.length, 1); assert.equal(pcs.laptop.frames.length, 0);
+    // Human output: the tool line says where it runs; the header names the computer on a terminal.
+    const human = await run(['chat', '--continue', r.json.conversation_id, '--history', '0', '--approve', 'once'], { stdin: lines('please run hostname') });
+    assert.match(human.err, /\[tool\] pc_shell \[on vps\] {2}\{"command":"hostname"\}\n {2}allowed once\n {2}done\n {4}ran on vps/);
+    assert.equal(pcs.vps.frames.length, 2);
+    pcs.vps.frames.length = 1;
+    let c = (await call('GET', `/api/conversations/${r.json.conversation_id}`)).json;
+    assert.equal(c.mode, 'cowork'); assert.equal(c.meta.computer, 'vps');
+    // The stored conversation shows it too.
+    const shown = await run(['chats', 'show', r.json.conversation_id]);
+    assert.match(shown.out, /\[tool\] pc_shell \[on vps\]/);
+
+    // /computer in the REPL moves the chat; /computer alone lists them; a bad name is refused.
+    r = await run(['chat', '--continue', r.json.conversation_id, '--history', '0', '--approve', 'once', '--json'], { stdin: lines('/computer laptop', 'please run whoami', '/computer', '/computer bad name', '/computer default') });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.err, /Hands-on uses laptop in this chat\./);
+    assert.match(r.err, /Computer: laptop\n {2}\* laptop {2}online\n {4}vps {2}online/);
+    assert.match(r.err, /That is not a computer name/);
+    assert.match(r.err, /Hands-on uses your default computer in this chat\./);
+    assert.equal(r.json.replies[0].tool_events[0].computer, 'laptop');
+    assert.equal(pcs.laptop.frames.length, 1);
+    c = (await call('GET', `/api/conversations/${r.json.conversation_id}`)).json;
+    assert.equal(c.meta.computer, undefined, '/computer default clears the choice');
+
+    // Nothing chosen with two online: the call fails asking to pick one, nothing runs.
+    r = await run(['ask', 'please run ls', '--hands-on', '--approve', 'once', '--json']);
+    assert.match(r.json.tool_events[0].result, /^pick a computer for Hands-on first/);
+    assert.equal(pcs.laptop.frames.length + pcs.vps.frames.length, 2);
+
+    // teknik computers default [name]
+    r = await run(['computers', 'default', 'vps', '--json']);
+    assert.equal(r.code, 0, r.err); assert.equal(r.json.default, 'vps');
+    assert.equal((await call('GET', '/api/settings')).json.default_computer, 'vps');
+    r = await run(['computers', 'default']);
+    assert.match(r.out, /^Default computer for Hands-on: vps\n {2}\* vps {2}online\n {4}laptop {2}online|^Default computer for Hands-on: vps\n {4}laptop {2}online\n {2}\* vps {2}online/);
+    r = await run(['computers', '--json']);
+    assert.equal(r.json.default, 'vps');
+    assert.deepEqual(r.json.data.map((x) => [x.name, x.tools]).sort(), [['laptop', true], ['vps', true]]);
+    r = await run(['computers']);
+    assert.match(r.out, /vps\s+online\s+9\.9\.9.*yes, default/);
+    assert.match(r.out, /Hands-on uses vps unless a chat picks another/);
+    r = await run(['ask', 'please run uptime', '--hands-on', '--approve', 'once', '--json']);
+    assert.equal(r.json.tool_events[0].computer, 'vps');
+    assert.equal((await run(['computers', 'default', 'bad name', '--json'])).code, 2);
+    assert.equal((await run(['computers', 'default', 'vps', '--clear', '--json'])).code, 2);
+    r = await run(['computers', 'default', '--clear', '--json']);
+    assert.equal(r.json.default, null);
+    assert.equal((await run(['chat', '--computer', 'no good', '--json'], { stdin: lines('hi') })).code, 2);
+  } finally {
+    for (const pc of Object.values(pcs)) pc.ws.close();
+    for (let i = 0; i < 50 && nodes.list().length; i++) await new Promise((res) => setTimeout(res, 20));
+  }
 });

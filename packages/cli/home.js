@@ -40,6 +40,7 @@ function sectionList(commands, state = {}) {
     { label: 'All chats', argv: ['chats'] },
     { label: 'Search chats', argv: ['chats', 'search'], ask: [q('Search chats', { placeholder: 'words to find' })] },
     { label: 'Open a chat in the desktop app or browser', argv: ['open'], ask: [q('Which chat?', { placeholder: 'id or the start of one' })], core: true },
+    { label: 'Hands-on on a chosen computer', hint: 'one of the computers joined to your Core', argv: ['chat', '--computer'], ask: [q('Which computer?', { placeholder: 'name, as teknik computers lists it' })], core: true },
     ...(recent.length ? [{ heading: true, label: 'Recent' }, ...recent] : []),
   ]);
 
@@ -121,6 +122,7 @@ function sectionList(commands, state = {}) {
     { label: 'One computer', argv: ['computers', 'show'], ask: [q('Which computer?')], core: true },
     { label: 'Its models', argv: ['computers', 'models'], ask: [q('Which computer?')], core: true },
     { label: 'Join a new computer', hint: 'a code to type on it', argv: ['computers', 'pair'], core: true },
+    { label: 'Default computer for Hands-on', argv: ['computers', 'default'], ask: [q('Which computer? (Enter shows the current one)', { optional: true })], core: true },
   ]);
 
   add('computer', 'This computer', 'Teknik Core on this computer (teknik-core): models, status, health and the dashboard.', [

@@ -126,14 +126,41 @@ export class Settings {
     const status = this.getStatus();
     const node = status && status.nodes && status.nodes[0];
     const sandbox = node && node.capabilities ? node.capabilities.sandbox : null;
+    // Approvals answered "always" on one computer (pc_shell@vps): listed so they can be taken back.
+    const perComputer = [...auto].filter((x) => x.includes('@')).sort();
+    const perRows = perComputer.map((entry) => {
+      const [tool, pc] = entry.split('@');
+      const title = `${tool === 'pc_shell' ? 'Run commands' : 'Write files'} on ${pc}`;
+      return row(entry, title, `Always allowed on ${pc} only.`);
+    });
     return el('div', { class: 'panel' },
       el('h3', { text: 'Permissions' }),
       el('p', { class: 'lead', text: 'In Hands-on mode Teknik can use your computer through Teknik Core on it. Reading files never asks. Running commands and writing files ask first unless you turn on auto-approve.' }),
-      row('pc_shell', 'Run commands', 'Shell commands in your Teknik workspace folder.'),
-      row('pc_write_file', 'Write files', 'Create or overwrite files in your Teknik workspace folder.'),
+      this.local ? null : await this.defaultComputerRow(s),
+      row('pc_shell', 'Run commands', 'Shell commands in your Teknik workspace folder, on every computer.'),
+      row('pc_write_file', 'Write files', 'Create or overwrite files in your Teknik workspace folder, on every computer.'),
+      ...perRows,
       el('div', { class: 'notice soft', text: sandbox === 'bwrap'
         ? 'Your computer runs commands in a sandbox: the rest of your system is read-only and only the workspace folder can change.'
         : (node ? 'Your computer has no sandbox installed, so commands run as your user. Keep auto-approve off.' : 'Your computer is offline. These settings apply when it connects.') }));
+  }
+
+  // Default computer for Hands-on (contracts section 31): the owner's computers from /api/computers. A chat can pick
+  // another one in its banner. Not shown when the list is not available (another user, an older Core).
+  async defaultComputerRow(s) {
+    const r = await api.get('/api/computers').catch(() => null);
+    if (!r || !Array.isArray(r.data)) return null;
+    const sel = el('select', { id: 'set-default-computer', 'aria-label': 'Default computer for Hands-on' },
+      el('option', { value: '', text: r.data.length > 1 ? 'None: ask in each chat' : 'None' }),
+      ...r.data.map((c) => el('option', { value: c.name, text: c.online ? (c.tools ? c.name : `${c.name} (computer tools off)`) : `${c.name} (offline)` })));
+    sel.value = r.default || s.default_computer || '';
+    sel.addEventListener('change', async () => {
+      const prev = r.default || '';
+      try { await this.save({ default_computer: sel.value || null }); r.default = sel.value || null; this.toast(sel.value ? `Hands-on uses ${sel.value} unless a chat picks another` : 'No default computer'); }
+      catch (e) { sel.value = prev; this.toast(e.message, 'error'); }
+    });
+    return el('label', { class: 'field' }, el('span', { text: 'Default computer for Hands-on' }), sel,
+      el('span', { class: 'hint', text: r.data.length ? 'Each chat can pick another one in its Hands-on banner. Hands-on never switches to another computer by itself.' : 'No computer is joined to this Core yet.' }));
   }
 
   async panel_memory() {

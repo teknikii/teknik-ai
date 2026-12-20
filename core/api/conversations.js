@@ -36,7 +36,8 @@ function cleanTools(t) {
 // meta (contracts section 27): only `folder` for now, an absolute path on the user's computer that Core never opens.
 // Returns {ok:true, patch} where patch is an object to merge (a null value removes that key; patch null = no change),
 // or {ok:false, message}. Unknown keys are ignored.
-const META_KEYS = ['folder'];
+// `computer` (contracts section 31): which computer Hands-on uses for this chat; null or absent = the default.
+const META_KEYS = ['folder', 'computer'];
 const CONTROL = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex
 const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
 function cleanMeta(m) {
@@ -47,6 +48,10 @@ function cleanMeta(m) {
     if (!(k in m)) continue;
     const v = m[k];
     if (v === null) { patch[k] = null; continue; }
+    if (k === 'computer') {
+      if (typeof v !== 'string' || !settings.COMPUTER_NAME.test(v)) return { ok: false, message: 'meta.computer must be a computer name: 1 to 80 letters, numbers, dots, dashes, underscores or @' };
+      patch[k] = v; continue;
+    }
     if (typeof v !== 'string' || v.length < 1 || v.length > 1024 || CONTROL.test(v)) return { ok: false, message: 'meta.folder must be a path of 1 to 1024 characters without control characters' };
     if (!ABSOLUTE.test(v)) return { ok: false, message: 'meta.folder must be an absolute path' };
     patch[k] = v;

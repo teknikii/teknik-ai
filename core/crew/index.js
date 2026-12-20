@@ -165,7 +165,7 @@ function builtinsFor(member) {
 // Every tool name this member could use right now (built-in ones that are up, plus MCP/plugin/connector tools).
 async function availableToolNames(userId, member) {
   const ok = allowedFn(member);
-  const avail = tools.availability();
+  const avail = tools.availability({ userId }); // only this user's computers (contracts section 31)
   const names = builtinsFor(member).filter((n) => avail[n] !== false);
   const dyn = await dyntools.forUser(userId).catch(() => []);
   for (const t of dyn) if (ok(t.name)) names.push(t.name);
@@ -466,7 +466,7 @@ async function decideTask(user, task, decision) {
 
 async function runApprovedAction(user, member, a) {
   try {
-    if (tools.DEFS[a.tool]) return await tools.run(a.tool, a.arguments || {}, { userId: user.userId });
+    if (tools.DEFS[a.tool]) return await tools.run(a.tool, a.arguments || {}, { userId: user.userId, convId: a.conversation_id || null });
     const dyn = await dyntools.forUser(user.userId);
     const t = dyn.find((x) => x.name === a.tool);
     if (!t) return { ok: false, result: `${a.tool} is not available any more` };

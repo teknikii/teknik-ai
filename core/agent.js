@@ -33,7 +33,7 @@ function waitApproval(convId, callId, signal, info = {}) {
     pending.set(k, done);
     const now = Date.now();
     waitingInfo.set(k, { conversation_id: convId, call_id: callId, name: info.name || null, arguments: info.arguments === undefined ? {} : info.arguments,
-      created_at: new Date(now).toISOString(), expires_at: new Date(now + APPROVAL_TIMEOUT_MS).toISOString() });
+      computer: info.computer || null, created_at: new Date(now).toISOString(), expires_at: new Date(now + APPROVAL_TIMEOUT_MS).toISOString() });
     if (signal) signal.addEventListener('abort', () => done(false), { once: true });
   });
 }
@@ -51,19 +51,25 @@ function partsText(c) {
   return '';
 }
 
-async function buildSystem(user, conv) {
+// What the system prompt says about the computer Hands-on uses this turn (contracts section 31).
+function handsOnLine(target) {
+  if (target && target.node) {
+    const ws = target.node.capabilities.workspace || '~/TeknikWork';
+    return `Hands-on mode: you can work on the owner's computer "${target.name}" (through Teknik Core on it) inside the workspace folder ${ws} with the pc_* tools. Every pc_* call runs on ${target.name}. Say briefly what you will do, then do it step by step, and check your work.`;
+  }
+  if (target && target.reason === 'offline') return `Hands-on mode is on and this chat uses the owner's computer "${target.name}", but it is offline, so the pc_* tools are unavailable right now. Hands-on never uses another computer instead. If the task needs them, say that ${target.name} is offline and ask the owner to start it or pick another computer.`;
+  if (target && target.reason === 'ambiguous') return 'Hands-on mode is on, but more than one of the owner\'s computers is online and none is chosen for this chat, so the pc_* tools are unavailable. If the task needs them, ask the owner to pick a computer for Hands-on first.';
+  return 'Hands-on mode is on, but no computer with computer tools is online, so those tools are unavailable right now. Say so if the task needs them.';
+}
+
+async function buildSystem(user, conv, { target } = {}) {
   const s = await settings.get(user.userId);
   const mem = await db.query('SELECT text FROM memories WHERE user_id = $1 ORDER BY id DESC LIMIT 60', [user.userId]);
   const lines = [
     "You are Teknik, the owner's private AI assistant. You run on the owner's own hardware.",
     `Today is ${new Date().toISOString().slice(0, 10)}. Answer directly and use markdown when it helps.`,
   ];
-  if (conv.mode === 'cowork') {
-    const n = nodes.pickToolNode('pc_shell');
-    lines.push(n
-      ? `Hands-on mode: you can work on the owner's computer (through Teknik Core on it) inside the workspace folder ${n.capabilities.workspace || '~/TeknikWork'} with the pc_* tools. Say briefly what you will do, then do it step by step, and check your work.`
-      : 'Hands-on mode is on, but no computer with computer tools is online, so those tools are unavailable right now. Say so if the task needs them.');
-  }
+  if (conv.mode === 'cowork') lines.push(handsOnLine(target || nodes.resolveTarget({ userId: user.userId, conv, settings: s })));
   if (s.instructions) lines.push(`The owner's instructions:\n${s.instructions}`);
   if (mem.rows.length) lines.push(`Things you remember about the owner:\n${mem.rows.map((m) => `- ${m.text}`).reverse().join('\n')}`);
   if (conv.project_id) { const pc = await projects.context(conv.project_id); if (pc) lines.push(pc); }
@@ -75,7 +81,7 @@ async function buildSystem(user, conv) {
 // The chat history policy (settings.history) decides how much is sent: the newest `recent` messages word for
 // word; older ones are summarized (opt-in, cached per conversation) or left out. The cut always falls on a user
 // message (a tool call and its result are never split), and tool approvals are never summarized away.
-async function buildMessages(user, conv, { history } = {}) {
+async function buildMessages(user, conv, { history, target } = {}) {
   const r = await db.query(
     `SELECT id, role, content, tool_calls, tool_call_id, name, partial, crew_id FROM messages WHERE conversation_id = $1 ORDER BY id`, [conv.id]);
   let rows = r.rows.filter((m) => !(m.role === 'assistant' && m.partial && !partsText(m.content) && !m.tool_calls));
@@ -93,7 +99,7 @@ async function buildMessages(user, conv, { history } = {}) {
   }
   const userIdx = rows.map((m, i) => (m.role === 'user' ? i : -1)).filter((i) => i >= 0);
   const keepImages = new Set(userIdx.slice(-4));
-  const sys = await buildSystem(user, conv);
+  const sys = await buildSystem(user, conv, { target });
   const out = [{ role: 'system', content: summary ? `${sys}\n\nSummary of the earlier part of this chat (older messages are not shown):\n${summary}` : sys }];
   for (let i = 0; i < rows.length; i++) {
     const m = rows[i];
@@ -188,8 +194,11 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
   if (toolFilter) dyn = dyn.filter((t) => toolFilter(t.name));
   dyn = [...dyn, ...extraTools];
   const dynByName = new Map(dyn.map((t) => [t.name, t]));
-  const toolSchema = [...tools.schemaFor(enabled), ...dyn.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))];
-  const messages = await buildMessages(user, conv);
+  // The computer Hands-on uses, chosen once per turn (contracts section 31): pc_* tools are offered only for it.
+  const target = nodes.resolveTarget({ userId: user.userId, conv, settings: s });
+  const computerOf = (name, extra) => (!extra && tools.PC_TOOLS.includes(name) ? target.name : null);
+  const toolSchema = [...tools.schemaFor(enabled, { node: target.node }), ...dyn.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))];
+  const messages = await buildMessages(user, conv, { target });
   const toolEvents = [];
   let started = false; let last = null; let totalUsage = null;
 
@@ -236,7 +245,7 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
       try { args = c.args ? JSON.parse(c.args) : {}; } catch { bad = c.args; }
       return { id: c.id || `call_${Date.now()}_${i}`, name: c.name, arguments: args, bad };
     });
-    const stored = toolCalls.length && !failed && !aborted ? toolCalls.map(({ id, name, arguments: a }) => ({ id, name, arguments: a })) : null;
+    const stored = toolCalls.length && !failed && !aborted ? toolCalls.map(({ id, name, arguments: a }) => ({ id, name, arguments: a, computer: computerOf(name, dynByName.get(name)) })) : null;
     const id = await saveMessage(conv.id, { role: 'assistant', content: text, reasoning, model: up.target, usage, partial: !!failed || aborted, tool_calls: stored, crew_id: speakerId });
     await db.query('UPDATE conversations SET updated_at = now() WHERE id = $1', [conv.id]);
     last = { message_id: id, content: text, reasoning: reasoning || null, usage: totalUsage, partial: !!failed || aborted, model: up.target, via: up.via };
@@ -247,10 +256,12 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
     messages.push({ role: 'assistant', content: text, tool_calls: stored.map((t) => ({ id: t.id, type: 'function', function: { name: t.name, arguments: JSON.stringify(t.arguments) } })) });
     for (const call of toolCalls) {
       const extra = dynByName.get(call.name);
-      let needs = extra ? extra.needsApproval : (tools.NEEDS_APPROVAL.has(call.name) && !s.auto_approve.includes(call.name));
+      const computer = computerOf(call.name, extra);
+      // Auto-approve: `pc_shell` for every computer, `pc_shell@<computer>` for this one only.
+      let needs = extra ? extra.needsApproval : (tools.NEEDS_APPROVAL.has(call.name) && !settings.autoApproved(s, call.name, computer));
       let policy = needs ? 'ask' : 'allow';
       if (approvalPolicy && call.bad === null) { policy = await approvalPolicy(call, needs); needs = policy === 'ask'; }
-      emit('tool_call', { call_id: call.id, name: call.name, arguments: call.arguments, needs_approval: needs, ...(extra ? { source: extra.source } : {}) });
+      emit('tool_call', { call_id: call.id, name: call.name, arguments: call.arguments, needs_approval: needs, computer, ...(extra ? { source: extra.source } : {}) });
       let result;
       if (call.bad !== null) result = { ok: false, result: `Your arguments were not valid JSON: ${String(call.bad).slice(0, 200)}` };
       else if (!extra && (!enabled.includes(call.name) || !tools.DEFS[call.name])) result = { ok: false, result: `Tool ${call.name} is not available here.` };
@@ -259,14 +270,14 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
       else {
         let approved = true;
         if (needs) {
-          emit('approval_required', { call_id: call.id, name: call.name, arguments: call.arguments });
-          approved = await waitApproval(conv.id, call.id, signal, { name: call.name, arguments: call.arguments });
+          emit('approval_required', { call_id: call.id, name: call.name, arguments: call.arguments, computer });
+          approved = await waitApproval(conv.id, call.id, signal, { name: call.name, arguments: call.arguments, computer });
           if (onApprovalResult) await onApprovalResult(call, approved);
         }
-        const run = extra ? () => extra.run(call.arguments, { userId: user.userId, signal, conv }) : () => tools.run(call.name, call.arguments, { userId: user.userId, signal, convId: conv.id });
+        const run = extra ? () => extra.run(call.arguments, { userId: user.userId, signal, conv }) : () => tools.run(call.name, call.arguments, { userId: user.userId, signal, convId: conv.id, conv, target });
         result = approved ? await run() : { ok: false, result: 'The owner denied this action. Do not retry it; ask what they want instead.' };
       }
-      const ev = { call_id: call.id, name: call.name, ok: result.ok, result: result.result.length > 4000 ? result.result.slice(0, 4000) + '...' : result.result };
+      const ev = { call_id: call.id, name: call.name, ok: result.ok, result: result.result.length > 4000 ? result.result.slice(0, 4000) + '...' : result.result, computer };
       if (result.file) ev.file = result.file;
       emit('tool_result', ev);
       toolEvents.push({ ...ev, arguments: call.arguments });

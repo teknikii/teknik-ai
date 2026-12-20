@@ -74,10 +74,16 @@ async function insertApiKey(client, userId, keyName, scopes = null) {
   return { id: r.rows[0].id, key: secret };
 }
 
-async function createNodeToken(name) {
+// The Core's owner (TEKNIK_OWNER, default 'owner'): computers made on the command line belong to them.
+const ownerName = () => process.env.TEKNIK_OWNER || 'owner';
+
+// A token for a computer that joins this Core. userId: whose computer it is (contracts section 31); the owner when
+// not given (the command line, this computer in the desktop Core).
+async function createNodeToken(name, userId = null) {
   const secret = newSecret('tn');
-  await db.query('INSERT INTO node_tokens (name, prefix, hash) VALUES ($1,$2,$3)',
-    [name, secret.slice(0, 10), sha256(secret)]);
+  const uid = userId || (await ensureUser(ownerName())).id;
+  await db.query('INSERT INTO node_tokens (name, prefix, hash, user_id) VALUES ($1,$2,$3,$4)',
+    [name, secret.slice(0, 10), sha256(secret), uid]);
   return secret;
 }
 
@@ -106,8 +112,10 @@ async function checkNodeToken(req) {
   const token = bearer(req);
   if (!token || !token.startsWith('tn_')) return null;
   const r = await db.query(
-    `UPDATE node_tokens SET last_seen_at = now() WHERE hash = $1 AND revoked_at IS NULL RETURNING id, name`,
-    [sha256(token)]);
+    `UPDATE node_tokens SET last_seen_at = now(), user_id = COALESCE(user_id, (SELECT id FROM users WHERE name = $2))
+      WHERE hash = $1 AND revoked_at IS NULL RETURNING id, name, user_id`,
+    [sha256(token), ownerName()]);
+  // {id, name, user_id}: user_id is whose computer this is (an old token with none belongs to the owner).
   return r.rowCount ? r.rows[0] : null;
 }
 

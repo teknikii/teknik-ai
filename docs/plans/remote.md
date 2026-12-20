@@ -140,6 +140,8 @@ These rules are shared by R2 (JS, `packages/cli/ssh/ssh.js`) and R3 (Rust, `desk
 
 ## 4. R1: which computer Hands-on uses (contract section 31)
 
+Built by WP-R1 (2026-12-20). Tests: `test/hands-on-target-core.test.js`, `test/hands-on-target-app.test.js`, the last test in `test/teknik-cli-chat.test.js`.
+
 **Data.** No new table.
 - `conversations.meta.computer` is a string matching `/^[\w.@-]{1,80}$/`, or null. Section 27 of the contracts gains the key.
 - `settings.default_computer` is a string or null.
