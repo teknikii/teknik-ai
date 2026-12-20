@@ -337,7 +337,9 @@ test('completion: scripts for four shells, candidates from the live command list
   const c = new Config(cleanEnv(d)).load();
   c.setProfile('home', { kind: 'core', core: 'https://a.example.net' }, { api_key: 'tk_a' });
   const ask = async (...w) => (await run(['__complete', '--', ...w], d)).out.trim().split('\n').filter(Boolean);
-  assert.deepEqual(await ask('s'), ['setup', 'status']);
+  // Other packages add commands starting with s (schedules, settings, ...): check the prefix filter, not the full list.
+  const s = await ask('s');
+  assert.ok(s.includes('setup') && s.includes('status') && s.every((x) => x.startsWith('s')), s.join(' '));
   assert.deepEqual(await ask('login', '--c'), ['--color', '--core']);
   assert.deepEqual(await ask('use', ''), ['home']);
   assert.deepEqual(await ask('--profile', 'h'), ['home']);

@@ -427,14 +427,14 @@ Account object (secrets never included):
 { "id":3, "provider":"imap|google|microsoft", "label":"Work", "email":"me@x.com", "capabilities":["mail","calendar"],
   "settings":{"username":"me@x.com","imap":{"host","port","secure"},"smtp":{...},"caldav":{"url","username"}},
   "watch":{"enabled":false,"interval_min":5,"notify":"important|all|none","vip":[],"keywords":[],"events_ahead_min":30,"max_per_hour":12,"crew_member_id":null},
-  "status":"ok|error|reconnect","last_error":null,"last_checked_at":null,"next_check_at":null,"created_at":".." }
+  "status":"ok|error|reconnect","last_error":null,"last_checked_at":null,"next_check_at":null,"created_at":"..","updated_at":".." }
 ```
 
 | Method | Path | Body | Result |
 |---|---|---|---|
 | GET | `/api/connectors` | | `{data:[account], providers:{imap:{configured:true}, google:{configured, redirect_uri, setup:[steps]}, microsoft:{...}}, crew:bool}` |
 | POST | `/api/connectors/imap` | `{email, password, label?, username?, imap_host?, imap_port?, imap_secure?, smtp_host?, smtp_port?, smtp_secure?, caldav_url?, caldav_username?, caldav_password?, skip_test?}` | 201 account; 400 when the login test fails (nothing saved) |
-| POST | `/api/connectors/oauth/:provider/start` | | `{url}` (google or microsoft; PKCE S256, single-use state, 10 min) ; 400 `not_configured` without client ids |
+| POST | `/api/connectors/oauth/:provider/start` | | `{url}` (google or microsoft; PKCE S256, single-use state, 10 min) ; 400 `not_configured` without client ids. A program that cannot follow the redirect (`teknik connectors add google`) polls `GET /api/connectors` until a new account appears or an existing one's `updated_at` changes |
 | GET | `/api/connectors/oauth/:provider/callback?code&state` | | public; HTML page, creates or refreshes the account |
 | PATCH | `/api/connectors/:id` | `{label?, watch?:{...}, password?, imap_host?, ...}` | account |
 | DELETE | `/api/connectors/:id` | | `{deleted:true}` (tokens and passwords gone) |
