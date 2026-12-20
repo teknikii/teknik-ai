@@ -106,13 +106,15 @@ test('Teknik Cloud sync between two browsers', { skip: !have && 'playwright-core
       const { store } = await import('/js/local/store.js');
       const c = (await store.listConversations())[0];
       const cfg = JSON.parse(localStorage.getItem('teknik.local.v1'));
-      return { title: c.title, msgs: (await store.messages(c.id)).map((m) => m.content), mems: (await store.memories()).map((m) => m.text), keys: cfg.providers.map((p) => [p.id, p.apiKey]) };
+      return { title: c.title, msgs: (await store.messages(c.id)).map((m) => m.content), mems: (await store.memories()).map((m) => m.text), keys: cfg.providers.map((p) => [p.id, p.apiKey]), active: cfg.activeProvider };
     });
     assert.equal(got.title, MARK);
     assert.deepEqual(got.msgs, ['hello from A']);
     assert.deepEqual(got.mems, ['Prefers dark mode']);
-    // Provider keys are not synced by default: A's provider arrives without A's key.
-    assert.deepEqual(got.keys, [['pA', '']]);
+    // Provider keys are not synced by default: A's provider arrives without A's key, and B keeps its own
+    // provider (with its key) and stays on it.
+    assert.deepEqual(got.keys, [['pA', ''], ['pB', 'key-B']]);
+    assert.equal(got.active, 'pB');
     await B.click('[data-close]').catch(() => {});
     await B.waitForSelector(`text=${MARK}`, { timeout: 5000 });
     // Devices list shows both browsers.

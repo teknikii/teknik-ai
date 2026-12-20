@@ -83,17 +83,28 @@ export function makeAdapter({ syncKeys = false } = {}) {
         if (!data) { for (const m of same) await store.deleteMemory(m.id); return; }
         if (!same.length) await store.addMemory(data.text);
       } else if (collection === 'settings' && id === 'app' && data) {
-        cfgs.update((c) => { c.settings = { ...c.settings, ...data }; });
+        cfgs.update((c) => {
+          // Keep this browser's default model when the synced one points at a provider with no key here.
+          const usable = (ref) => { const p = ref && cfgs.providerById(c, cfgs.parseModelId(ref).providerId); return !!(p && p.apiKey); };
+          const keepModel = c.settings.default_model && usable(c.settings.default_model) && !usable(data.default_model);
+          c.settings = { ...c.settings, ...data, ...(keepModel ? { default_model: c.settings.default_model } : {}) };
+        });
       } else if (collection === 'settings' && id === 'providers' && data) {
         cfgs.update((c) => {
           const mine = new Map(c.providers.map((p) => [p.id, p]));
-          c.providers = (data.providers || []).map((p) => {
+          const remote = (data.providers || []).map((p) => {
             const here = mine.get(p.id);
             // Without key sync, keep the key this browser already has for that provider.
             const apiKey = 'apiKey' in p && p.apiKey ? p.apiKey : (here && here.apiKey) || '';
             return { ...p, apiKey, models: (here && here.models) || [] };
           });
-          if (data.activeProvider && c.providers.some((p) => p.id === data.activeProvider)) c.activeProvider = data.activeProvider;
+          // A provider set up only in this browser is kept (it goes up on the next push), so a new device never
+          // loses the AI it already works with. Removing a provider therefore happens per browser.
+          const ids = new Set(remote.map((p) => p.id));
+          c.providers = [...remote, ...c.providers.filter((p) => !ids.has(p.id))];
+          const here = c.providers.find((p) => p.id === c.activeProvider);
+          const there = c.providers.find((p) => p.id === data.activeProvider);
+          if (there && (!here || (there.apiKey && !here.apiKey) || !here.apiKey === !there.apiKey)) c.activeProvider = there.id;
         });
       }
     },
