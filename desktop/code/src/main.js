@@ -93,8 +93,17 @@ async function openFolder(path) {
   updateStatus();
 }
 
+// In the desktop app each Code window shows one folder (label code-<hash of its path>), so opening another folder
+// asks Rust for that folder's own window instead of reusing this one. The browser demo opens in place.
 async function pickFolder() {
-  try { const p = await adapter.pickFolder(); if (p) await openFolder(p); } catch (e) { toast(e.message || String(e), 'bad'); }
+  try {
+    if (adapter.openFolderWindow) { await adapter.openFolderWindow(root, true); return; }
+    const p = await adapter.pickFolder(); if (p) await openFolder(p);
+  } catch (e) { toast(e.message || String(e), 'bad'); }
+}
+function openRecentFolder(p) {
+  if (adapter.openFolderWindow) adapter.openFolderWindow(p, false).catch((e) => toast(e.message || String(e), 'bad'));
+  else openFolder(p);
 }
 
 function renderTabs() {
@@ -240,8 +249,11 @@ window.addEventListener('beforeunload', (e) => { if (editor.tabs.some((t) => edi
 
 // welcome screen
 const recent = $('welcome-recent');
-const renderRecent = () => recent.replaceChildren(...(settings.recent || []).map((p) => el('button', { class: 'recent', title: p, onclick: () => openFolder(p) }, icon('folder'), el('span', { text: baseName(p) }), el('small', { text: p }))));
+const renderRecent = () => recent.replaceChildren(...(settings.recent || []).map((p) => el('button', { class: 'recent', title: p, onclick: () => openRecentFolder(p) }, icon('folder'), el('span', { text: baseName(p) }), el('small', { text: p }))));
 renderRecent();
+// The folder this window was opened for (Rust builds the address as code/index.html?folder=<path>).
+const startFolder = new URLSearchParams(location.search).get('folder');
+if (startFolder) openFolder(startFolder);
 if (adapter.kind === 'mock') $('welcome-note').textContent = 'You are running Teknik Code in a browser, so it opens a demo project. The desktop app opens real folders.';
 document.body.classList.toggle('ai-open', !$('ai').hidden);
 renderTabs(); updateStatus();

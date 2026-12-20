@@ -13,6 +13,7 @@ use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(desktop)]
 mod code;
+mod native; // window.teknikNative v2 and the main window's __native/* navigation handler (WP-D3)
 #[cfg(desktop)]
 mod prefs;
 #[cfg(desktop)]
@@ -76,6 +77,7 @@ pub fn run() {
                 code::lsp::lsp_send,
                 code::lsp::lsp_stop,
                 code::git::git_run,
+                code::code_open_folder,
                 updates::check_updates,
                 updates::get_auto_updates,
                 updates::set_auto_updates,
@@ -89,12 +91,14 @@ pub fn run() {
 
     builder
         .setup(|app| {
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("connect.html".into()))
+            // The shim (with the real version, features and recent folder names) and the __native/* handler:
+            // pages ask for native actions by navigating, never by IPC (contracts section 28).
+            let main = native::main_window(app.handle(), WebviewWindowBuilder::new(app, "main", WebviewUrl::App("connect.html".into())))
                 .title("Teknik")
                 .inner_size(1200.0, 800.0)
                 .min_inner_size(380.0, 600.0)
-                .initialization_script(include_str!("../../shim/teknik-native.js"))
                 .build()?;
+            native::attach(&main);
 
             #[cfg(desktop)]
             {

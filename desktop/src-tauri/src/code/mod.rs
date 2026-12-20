@@ -144,6 +144,18 @@ pub fn pick_and_open<R: Runtime>(app: &AppHandle<R>, start: Option<PathBuf>) {
     });
 }
 
+/// The Code view's own "Open folder" and its welcome list: the folder opens in its own window (one window per
+/// folder), so every window's label keeps matching its folder. `pick`: show the picker, starting in `folder`.
+/// Granted to `code-*` windows only (capabilities/code.json).
+#[tauri::command]
+pub fn code_open_folder(app: AppHandle, folder: Option<String>, pick: bool) {
+    if pick {
+        pick_and_open(&app, folder.map(PathBuf::from));
+    } else if let Some(f) = folder.filter(|f| !f.trim().is_empty()) {
+        open_window(&app, Path::new(&f));
+    }
+}
+
 /// `--code <dir>` or `--code=<dir>` from the command line, resolved against `cwd` when relative.
 pub fn code_arg(args: &[String], cwd: &Path) -> Option<PathBuf> {
     let mut it = args.iter();

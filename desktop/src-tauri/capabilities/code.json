@@ -23,6 +23,7 @@
     "allow-lsp-send",
     "allow-lsp-stop",
     "allow-git-run",
+    "allow-code-open-folder",
     "allow-check-updates",
     "allow-get-auto-updates",
     "allow-set-auto-updates"

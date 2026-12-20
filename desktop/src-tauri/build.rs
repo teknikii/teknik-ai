@@ -19,6 +19,7 @@ const COMMANDS: &[&str] = &[
     "lsp_send",
     "lsp_stop",
     "git_run",
+    "code_open_folder",
     "check_updates",
     "get_auto_updates",
     "set_auto_updates",
