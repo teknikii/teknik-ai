@@ -1,6 +1,6 @@
 # Teknik security: threat model and controls
 
-Last reviewed: 2026-12-18 (Phase 8). Scope: Teknik Core, Teknik (the web/desktop/phone app), Teknik Core on the computer on the owner's computer,
+Last reviewed: 2026-12-20 (remote work added, section 5c; Phase 8 before that). Scope: Teknik Core, Teknik (the web/desktop/phone app), Teknik Core on the computer on the owner's computer,
 the Chrome extension, Teknik Cloud (`cloud/`), the project's public site and the self-host stack. Anyone can run
 every piece on their own server; hosted copies run by the Teknik project are one choice among others.
 
@@ -102,6 +102,102 @@ the sandbox is unavailable, set `"sandbox": "bwrap"` in `~/.config/teknik/node.j
 - **Backup files.** An encrypted file (`.tkbackup`) is PBKDF2-SHA256 (600,000 rounds) + AES-256-GCM; a plain one is
   readable JSON and says so in the UI. Core's import takes the passphrase in a header, never in the URL, so it stays
   out of access logs.
+
+## 5c. Remote work: other computers, ssh, the phone
+
+Plan: [plans/remote.md](plans/remote.md). Contracts: sections 31 to 36 of [contracts.md](contracts.md). None of it
+uses a relay or an account of ours: every address is an ssh target the user typed or their own Core.
+
+### What crosses which wire
+
+| Feature | Wire | What crosses | What never crosses |
+|---|---|---|---|
+| Hands-on picks a computer | App to Core (HTTPS); Core to computer (WebSocket the computer opens, `tn_` token) | The chosen computer's name (`meta.computer`, `default_computer`); tool calls to that one computer | Nothing new |
+| `teknik code --ssh` | The system `ssh`, with a reverse tunnel (`-R`) back to a proxy on this computer | A one-off token T (32 random bytes) and `http://127.0.0.1:<port>` on the remote; AI requests coming back through the tunnel | The `tk_` key, a provider key, the Core or provider address |
+| Remote folders in the Code view | `ssh -T host teknik remote --stdio` (JSON lines), plus `ssh -t` for the terminal | File contents, search hits, git output, language server messages | Any AI key, prompt or AI traffic: the AI panel runs in the local app |
+| A linked computer's folders from the app | App to Core (`/api/computers/:name/*`); Core to computer (`files` frames) | Paths inside a shared folder, file text (2 MB cap), commands and their output (100 KB cap) | Anything outside the folders that computer shares |
+| Live sessions (`--share`) | The terminal to Core (POST events, a server-sent event stream of commands); app to Core the same way | Session events (text, tool calls with a 4000-character preview, permission requests), messages and approvals from the app | The terminal's own AI key, files beyond the previews |
+| Coding sessions started from the app | Core to computer (`session_start` frame) | A 24 h key minted for that session, the folder, an optional first message, the owner's custom instructions | Long-lived keys and every other setting |
+
+### The ssh tunnel (`teknik code --ssh`)
+
+- Teknik runs the system `ssh` binary, so `~/.ssh/config`, keys, agents and `known_hosts` apply as usual. It never
+  reads, copies or stores ssh keys or passwords, never passes `-i` or `StrictHostKeyChecking=no`, and never edits
+  `~/.ssh`. Targets that start with `-` or hold spaces, quotes or shell characters are refused, and the target
+  always comes after `--`, so it cannot become an ssh option.
+- The proxy listens on `127.0.0.1` only and checks T in constant time. Requests are capped at 25 MB. For a Core
+  profile it forwards only this allowlist, with the real key added on the way out:
+
+  | Methods | Paths |
+  |---|---|
+  | POST, GET | `/v1/chat/completions` (POST), `/v1/models` (GET) |
+  | GET | `/api/status`, `/api/me`, `/api/settings`, `/api/memories`, `/api/files/*`, `/api/projects*` |
+  | GET, POST, PUT, PATCH | `/api/conversations*` (no DELETE) |
+  | POST | `/api/tools/{web_search,fetch_url,remember,recall,generate_image}/run` |
+  | any | `/api/schedules*`, `/api/crew*`, `/api/approvals*`, `/api/live*` |
+
+  Everything else is 403 `not_through_tunnel`, in particular `/api/keys*`, `PATCH /api/settings`, `/api/engines*`,
+  `/api/computers*`, `/api/device*`, `/api/security*`, `/api/admin*`, `/api/providers*` and every `pc_*` tool. For an
+  own-AI profile, chat goes to the provider and the plugin's `/api` calls are answered from the local store.
+- The remote side gets T through a ticket file (`~/.config/teknik/tunnels/<id>.json`, mode 600) that it reads and
+  deletes at once and refuses after 2 minutes or when others can read it. T sits in OpenCode's environment there, so
+  root on the remote could read it; it is useless once ssh exits and limited by the allowlist meanwhile.
+- Nothing is installed on the remote without a yes (a prompt, `--install` or `--yes`). Node, when missing, comes only
+  from nodejs.org and only after a second yes.
+
+### Shared folders (a linked computer's files from the app)
+
+- Owner only, scope `computers`. Other users get 403, and a computer that is not the caller's own is 404.
+- Each computer decides what it shares. The workspace (`~/TeknikWork`) is always shared. More folders are added only
+  on that computer: `teknik-core settings folders add <path> [--read-only]` (stored in `~/.config/teknik/engine.json`),
+  or This computer > Settings > Shared folders in the desktop app. The whole disk and the home folder itself are
+  refused. Core can never add a folder; no admin operation reads or writes the list.
+- Every path is resolved against the folder's real path, and anything whose real path leaves it (`..`, absolute
+  paths, symlinks) is refused with `outside_root`.
+- Limits: reads and writes 2 MB, lists 2000 entries, git diffs 200 KB, command output 100 KB, commands time out
+  after 1 to 600 s (default 120). Commands run like `pc_shell`: inside bubblewrap with that folder writable. In a
+  read-only folder a command runs only inside bubblewrap with the folder bound read-only; without the sandbox it is
+  refused.
+- A run always needs `confirm:true`, and so does overwriting a file without the hash it was read at. Writes and runs
+  are in the audit log (`computer.files.write`, `computer.run` with the exit code), never the file text or the output.
+
+### Live sessions
+
+- A session is visible only to the user who shared it. Host routes need the same key id that created it. A
+  `--share=view` session takes no messages and no approvals (409 `view_only`).
+- Sharing stops with `/unshare`, Ctrl+C, "Stop sharing" in the app, or by revoking the terminal's key, which closes
+  its stream at once. At most 5 sessions per user. Starting, input (length only), decisions and stopping are audited.
+
+### Coding sessions started from the app
+
+- Off by default on every computer. Only that computer can turn them on (`teknik-core settings set sessions on`, which
+  writes `sessions: true` to its `engine.json`); Core cannot. The desktop app's built-in Teknik Core has no switch for
+  it, so sessions stay off there. The app asks for confirmation before each start, and Core requires `confirm:true`.
+- Each session gets its own API key: scopes `chat`, `conversations` and `tools` (no `admin`), named
+  "Session on <computer> (<folder>)", expiring after 24 h. The key exists only in the session's process environment
+  (never on disk, never in argv). It is revoked when the session ends, when sharing stops, when the start fails or
+  times out, and by an hourly sweep once it expires; an expired key is refused even before the sweep.
+- Because the key has no `admin` scope, the session cannot read the settings. Core sends the owner's custom
+  instructions in the `session_start` frame (and no other setting), so the session's context still has them.
+- At most 3 sessions per computer, and the user's live session limit applies too.
+
+### Whose computer is it
+
+- Each computer token belongs to a user (`node_tokens.user_id`, migration 019; older tokens belong to the owner).
+  Hands-on, `pc_*` tools, stdio MCP servers, `/api/engines` and `/api/computers` only ever use the caller's own
+  computers, and a user who owns none gets no computer tools.
+- Hands-on never falls back to another computer: if the chosen one is offline the turn runs without computer tools.
+  "Always allow" from an approval is stored per computer (`pc_shell@<name>`).
+- Models are shared differently. Every user may chat with the models on the Core owner's computers while the owner's
+  setting `share_computer_models` is on (the default; Settings > Permissions, "Share my computers' models"; only the
+  owner can change it). A computer that belongs to any other user serves only that user.
+
+### What is not tested for real yet
+
+The ssh paths are tested with a fake `ssh` (`test/fixtures/fake-ssh.js`) and a fake remote helper, not against a
+real `sshd`. The desktop remote folder code is built in CI (Rust) and its JavaScript side is tested in a browser
+against the fake helper, but it has not been run on a real desktop. The Windows ssh parts (ssh.exe without
+ControlMaster, the Node ustar writer) are covered by unit tests only.
 
 ## 6. Monitoring
 

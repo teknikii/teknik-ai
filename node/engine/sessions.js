@@ -1,6 +1,6 @@
 'use strict';
 // Coding sessions started from the app (docs/contracts.md section 36, WP-R6). Teknik Core sends
-//   {t:'session_start', id, root, path, core, key, prompt, mode}   and   {t:'session_stop', id}
+//   {t:'session_start', id, root, path, core, key, prompt, instructions?, mode}   and   {t:'session_stop', id}
 // and this module answers {t:'session_started', id, live_id} | {t:'session_failed', id, message, code}, then
 // {t:'session_ended', id, code} when the session's process exits.
 //
@@ -104,6 +104,9 @@ function createSessions(opts) {
     env.TEKNIK_CORE = core;
     env.TEKNIK_API_KEY = key;
     if (typeof msg.prompt === 'string' && msg.prompt.trim()) env.TEKNIK_SESSION_PROMPT = msg.prompt.slice(0, 32 * 1024);
+    // The owner's custom instructions (the session key cannot read the settings): `--headless` merges
+    // TEKNIK_PLUGIN_OPTIONS into the Teknik plugin's options, which adds them to the session's context.
+    if (typeof msg.instructions === 'string' && msg.instructions.trim()) env.TEKNIK_PLUGIN_OPTIONS = JSON.stringify({ instructions: msg.instructions.slice(0, 8000) });
     let child;
     try { child = spawn(bin, ['code', '--headless', '--share=full', cwd], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); } catch (e) { failed(id, 'failed', `could not start teknik: ${e.message}`); return; }
     const p = { child, started: false, stopping: false, killTimer: null, out: '', err: '' };

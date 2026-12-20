@@ -63,7 +63,7 @@ test('the switch is read from engine.json on each use (only that file turns it o
 test('starts teknik code --headless in the folder with the key only in the environment, and stops it', async () => {
   mode('print'); fs.rmSync(LOG, { force: true });
   const h = make();
-  start(h, 's1', { path: '', prompt: 'fix the tests' });
+  start(h, 's1', { path: '', prompt: 'fix the tests', instructions: 'Answer in French.' });
   const ok = await waitFor(() => h.frame('s1', 'session_started'));
   assert.match(ok.live_id, /^L-\d+$/);
   const run = logLines().find((l) => l.argv);
@@ -72,6 +72,7 @@ test('starts teknik code --headless in the folder with the key only in the envir
   assert.equal(run.env.TEKNIK_API_KEY, KEY);
   assert.equal(run.env.TEKNIK_CORE, 'http://127.0.0.1:9', 'the address this computer is linked to');
   assert.equal(run.env.TEKNIK_SESSION_PROMPT, 'fix the tests');
+  assert.deepEqual(JSON.parse(run.env.TEKNIK_PLUGIN_OPTIONS), { instructions: 'Answer in French.' }, 'the owner\'s instructions reach the plugin options');
   assert.equal(run.env.TEKNIK_ENGINE_TOKEN, undefined, 'this computer\'s own token never reaches a session');
   assert.equal(run.env.TEKNIK_PROFILE, undefined);
   assert.ok(!run.argv.join(' ').includes('tk_'), 'no key in argv');

@@ -2,6 +2,8 @@
 
 Plan for `docs/plans/remote.md`, dated 2026-12-20. It covers R1 to R5 from the owner, plus R6: starting a session on a linked computer from the phone.
 
+**Status: built (2026-12-20).** WP-R0 to WP-R7 are merged, plus R1b (MCP and `/api/engines` on your own computers), R1c (model serving follows ownership) and R4b (shared folders in the desktop app). Every R entry in `packages/features/registry.json` is `has` (R302 is `n/a`). Not tested for real yet: no run against a real `sshd` (the tests use `test/fixtures/fake-ssh.js` and a fake remote helper), the desktop remote folders have not run on a real desktop (Rust compiled in CI, the window tested in a browser against the fake helper), and the Windows ssh parts have unit tests only. User docs: `docs/security.md` section 5c, `docs/code-cli.md`, `docs/desktop.md`, `packages/cli/README.md`.
+
 I worked this out by reading the repo: `core/nodes.js`, `core/agent.js`, `core/tools.js`, `node/teknik-engine.js`, `node/engine/admin.js`, `packages/cli/{router,home}.js`, `packages/cli/commands/{code,chat,computers}.js`, `packages/cli/local/*`, `packages/opencode-plugin/{index,lib}.js`, `desktop/src-tauri/src/{lib.rs,code/*.rs}`, `desktop/code/src/{adapter-tauri,main}.js`, `app/app.js` (`renderBanner`), `core/auth.js` (`SCOPE_BY_PREFIX`), `core/api/{device,engines,pair}.js`, `test/parity-surfaces.test.js`, and the OpenCode refs (`permission.asked`, `permission.reply`, `session.prompt`, `session.interrupt`).
 
 ---
@@ -641,6 +643,7 @@ Every package works in its own worktree and branch, ends with `npm test` green, 
 **WP-R7 Docs and guards**
 - Files: `docs/security.md` (a remote section: the wires table, the tunnel allowlist, roots), `docs/code-cli.md`, `packages/cli/README.md`, `README.md`, site Code page; `test/no-hosted-defaults.test.js` (also scans `packages/cli/ssh`, `packages/cli/remote` and `desktop/src-tauri/src/remote`).
 - Done: the parity entries are flipped to `has` and `NOT_BUILT` is empty for R.
+- Built (2026-12-20): the docs above and the site's Code page; `test/no-hosted-defaults.test.js` must cover the three remote folders and checks that remote code (those folders plus the files, sessions and live modules) names no Teknik server at all. Also: a session started from the app gets the owner's custom instructions in `session_start` (contract section 36, "Session context").
 
 ### Dependency order
 
