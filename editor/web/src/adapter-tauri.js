@@ -13,6 +13,7 @@ export function createTauriAdapter() {
       return Array.isArray(r) ? r[0] || null : r || null;
     },
     async defaultFolder() { return null; },
+    checkUpdates: () => invoke('check_updates'),
     listDir: (dir) => invoke('list_dir', { dir }),
     readFile: (path) => invoke('read_file', { path }),
     writeFile: (path, text) => invoke('write_file', { path, text }),

@@ -440,18 +440,93 @@ fn lsp_stop(lsps: State<'_, Lsps>, id: u32) -> Result<(), String> {
     Ok(())
 }
 
+/* ------------------------------ updates ------------------------------ */
+
+/// Auto-update from releases/latest/download/latest-code.json, signed with the Teknik updater key
+/// (same scheme as the Teknik app and Teknik Core). Checks 30 s after start, then every 6 hours.
+mod updates {
+    use tauri::{AppHandle, Runtime};
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    use tauri_plugin_updater::UpdaterExt;
+
+    async fn ask<R: Runtime>(app: &AppHandle<R>, title: &str, text: String, ok: &str, cancel: Option<&str>) -> bool {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let buttons = match cancel {
+            Some(c) => MessageDialogButtons::OkCancelCustom(ok.to_string(), c.to_string()),
+            None => MessageDialogButtons::OkCustom(ok.to_string()),
+        };
+        app.dialog().message(text).title(title).kind(MessageDialogKind::Info).buttons(buttons).show(move |yes| {
+            let _ = tx.send(yes);
+        });
+        rx.await.unwrap_or(false)
+    }
+
+    pub async fn check<R: Runtime>(app: &AppHandle<R>, manual: bool) {
+        let update = match app.updater() {
+            Ok(u) => u.check().await,
+            Err(e) => Err(e),
+        };
+        match update {
+            Ok(Some(update)) => {
+                let text = format!(
+                    "Teknik Code {} is available (you have {}).\n\nInstall it now? Save your work first: Teknik Code restarts.",
+                    update.version,
+                    app.package_info().version
+                );
+                if !ask(app, "Update available", text, "Install and restart", Some("Later")).await {
+                    return;
+                }
+                match update.download_and_install(|_, _| {}, || {}).await {
+                    Ok(()) => app.restart(),
+                    Err(e) => {
+                        ask(app, "Update failed", format!("The update could not be installed: {e}"), "OK", None).await;
+                    }
+                }
+            }
+            Ok(None) => {
+                if manual {
+                    ask(app, "No updates", format!("You have the latest Teknik Code ({}).", app.package_info().version), "OK", None).await;
+                }
+            }
+            Err(e) => {
+                if manual {
+                    ask(app, "Update check failed", format!("Could not check for updates: {e}"), "OK", None).await;
+                }
+            }
+        }
+    }
+}
+
+#[tauri::command]
+async fn check_updates(app: AppHandle) -> Result<(), String> {
+    updates::check(&app, true).await;
+    Ok(())
+}
+
 /* ------------------------------ app ------------------------------ */
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Ptys::default())
         .manage(Lsps::default())
         .invoke_handler(tauri::generate_handler![
             list_dir, read_file, write_file, create_file, create_dir, rename_path, remove_path, search,
-            pty_spawn, pty_write, pty_resize, pty_kill, lsp_start, lsp_send, lsp_stop, git_run
+            pty_spawn, pty_write, pty_resize, pty_kill, lsp_start, lsp_send, lsp_stop, git_run, check_updates
         ])
+        .setup(|app| {
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                loop {
+                    updates::check(&handle, false).await;
+                    tokio::time::sleep(std::time::Duration::from_secs(6 * 60 * 60)).await;
+                }
+            });
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running Teknik Code");
 }

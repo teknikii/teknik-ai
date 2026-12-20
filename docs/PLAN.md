@@ -206,7 +206,7 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
   inline edits with diff review, project search.
 - **Done when:** the editor opens a repo, edits with AI, and runs on Windows, macOS and Linux from CI.
 
-### Phase 7: Platforms and releases (G5, G15) [v0.3.0 PUBLISHED 2026-12-18: all 4 apps + Chrome zip + SHA256SUMS at releases/latest/download/*, teknik.sh/download live; still to do: signing (Windows/macOS), auto-update, store listings, editor in releases]
+### Phase 7: Platforms and releases (G5, G15) [v0.3.0 PUBLISHED 2026-12-18: all 4 apps + Chrome zip + SHA256SUMS at releases/latest/download/*, teknik.sh/download live; v0.5.0 2026-12-20 adds the Teknik Code editor (TeknikCode-* on /download). Auto-update: app + Core since v0.4, editor from the next tag (latest-code.json). Signing and store listings: owner declined 2026-12-20 (no paid accounts); installers stay unsigned]
 - Make the native CI green; publish releases on tags (draft first); auto-update for desktop.
 - Android: signed release APK, then Play Store if wanted. iOS: TestFlight once there is an Apple Developer account.
 - Chrome Web Store listing for the extension; Firefox port.

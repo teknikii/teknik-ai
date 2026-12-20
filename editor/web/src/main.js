@@ -215,6 +215,7 @@ const COMMANDS = [
   { id: 'wrap', title: 'Toggle word wrap', keys: 'Alt+Z', run: () => { settings.editor.wrap = !settings.editor.wrap; saveSettings(settings); applyEditorPrefs(); } },
   { id: 'theme', title: 'Toggle light and dark theme', run: () => { settings.editor.theme = document.documentElement.dataset.theme === 'light' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: light)').matches) ? 'dark' : 'light'; saveSettings(settings); applyTheme(); } },
   { id: 'shortcuts', title: 'Keyboard shortcuts', keys: 'Ctrl+K', run: () => shortcutsDialog(COMMANDS) },
+  { id: 'updates', title: 'Check for updates', when: () => typeof adapter.checkUpdates === 'function', run: () => adapter.checkUpdates() },
 ];
 function matchKeys(e, spec) {
   const parts = spec.split('+'); const key = parts.pop();

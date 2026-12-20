@@ -7,6 +7,9 @@ name: Teknik Code editor
 on:
   push:
     tags: ['v*']
+    # Build-only check (no release) when the native side changes on main, so a compile error shows before a tag.
+    branches: [main]
+    paths: ['editor/src-tauri/**', 'editor/package.json', '.github/workflows/editor.yml']
   workflow_dispatch:
     inputs:
       platforms:
@@ -46,13 +49,19 @@ jobs:
       - run: npm run icons
       - run: npm run build:web
       # The bundler downloads helper tools; retry once if a download drops.
-      - run: npx tauri build --bundles deb,appimage || npx tauri build --bundles deb,appimage
+      - name: Build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles deb,appimage || npx tauri build --bundles deb,appimage
       - uses: actions/upload-artifact@v4
         with:
           name: teknik-code-linux
           path: |
             editor/src-tauri/target/release/bundle/deb/*.deb
+            editor/src-tauri/target/release/bundle/deb/*.deb.sig
             editor/src-tauri/target/release/bundle/appimage/*.AppImage
+            editor/src-tauri/target/release/bundle/appimage/*.AppImage.sig
           if-no-files-found: error
 
   windows:
@@ -71,13 +80,19 @@ jobs:
       - run: npm run icons
       - run: npm run build:web
       # NSIS helper downloads from GitHub have dropped mid-build before; retry up to twice.
-      - run: npx tauri build --bundles msi,nsis || npx tauri build --bundles msi,nsis || npx tauri build --bundles msi,nsis
+      - name: Build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles msi,nsis || npx tauri build --bundles msi,nsis || npx tauri build --bundles msi,nsis
       - uses: actions/upload-artifact@v4
         with:
           name: teknik-code-windows
           path: |
             editor/src-tauri/target/release/bundle/msi/*.msi
+            editor/src-tauri/target/release/bundle/msi/*.msi.sig
             editor/src-tauri/target/release/bundle/nsis/*.exe
+            editor/src-tauri/target/release/bundle/nsis/*.exe.sig
           if-no-files-found: error
 
   macos:
@@ -96,12 +111,19 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run icons
       - run: npm run build:web
-      # Unsigned: on first launch, right-click the app and choose Open (Gatekeeper).
-      - run: npx tauri build --target universal-apple-darwin --bundles dmg || npx tauri build --target universal-apple-darwin --bundles dmg
+      # Unsigned: on first launch, right-click the app and choose Open (Gatekeeper). "app" makes the updater archive.
+      - name: Build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --target universal-apple-darwin --bundles app,dmg || npx tauri build --target universal-apple-darwin --bundles app,dmg
       - uses: actions/upload-artifact@v4
         with:
           name: teknik-code-macos
-          path: editor/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          path: |
+            editor/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            editor/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+            editor/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
           if-no-files-found: error
 
   release:
@@ -112,19 +134,28 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with: { path: repo, sparse-checkout: desktop/scripts }
       - uses: actions/download-artifact@v4
         with: { path: built, merge-multiple: true }
-      - name: Rename to stable names and checksum
+      - name: Rename to stable names, checksum, updater manifest
         run: |
           set -euo pipefail
           mkdir -p out
           pick() { f="$(find built -type f -name "$1" | head -1)"; [ -n "$f" ] || { echo "missing $1"; exit 1; }; cp "$f" "out/$2"; }
-          pick '*setup.exe' TeknikCode-windows-x64-setup.exe
-          pick '*.msi'      TeknikCode-windows-x64.msi
-          pick '*.dmg'      TeknikCode-macos-universal.dmg
-          pick '*.AppImage' TeknikCode-linux-x86_64.AppImage
-          pick '*.deb'      TeknikCode-linux-amd64.deb
-          (cd out && sha256sum -- * > TeknikCode-SHA256SUMS)
+          pick '*setup.exe'         TeknikCode-windows-x64-setup.exe
+          pick '*setup.exe.sig'     TeknikCode-windows-x64-setup.exe.sig
+          pick '*.msi'              TeknikCode-windows-x64.msi
+          pick '*.msi.sig'          TeknikCode-windows-x64.msi.sig
+          pick '*.dmg'              TeknikCode-macos-universal.dmg
+          pick '*.app.tar.gz'       TeknikCode-macos-universal.app.tar.gz
+          pick '*.app.tar.gz.sig'   TeknikCode-macos-universal.app.tar.gz.sig
+          pick '*.AppImage'         TeknikCode-linux-x86_64.AppImage
+          pick '*.AppImage.sig'     TeknikCode-linux-x86_64.AppImage.sig
+          pick '*.deb'              TeknikCode-linux-amd64.deb
+          pick '*.deb.sig'          TeknikCode-linux-amd64.deb.sig
+          (cd out && sha256sum -- $(ls | grep -v '\.sig$') > TeknikCode-SHA256SUMS)
+          node repo/desktop/scripts/updater-manifest.mjs out "${GITHUB_REF_NAME}" TeknikCode > out/latest-code.json
           ls -la out
       # The apps workflow publishes the release for this tag (name, notes, latest flag). Wait for it so the
       # two workflows never race to create it; if it never appears, create it ourselves (the apps workflow's

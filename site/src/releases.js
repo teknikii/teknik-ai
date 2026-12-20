@@ -35,7 +35,7 @@ const CORE_PLATFORMS = [
 
 // Every file name /dl/<name> will redirect for (anything else is 404, so /dl cannot be used as an open redirect).
 const KNOWN_FILES = new Set([
-  ...PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), ...EDITOR_PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), ...CORE_PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), 'TeknikCore-SHA256SUMS', 'latest-core.json',
+  ...PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), ...EDITOR_PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), ...CORE_PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]), 'TeknikCore-SHA256SUMS', 'latest-core.json', 'latest-code.json',
   'SHA256SUMS', 'TeknikCode-SHA256SUMS', 'teknik-chrome.zip', 'teknik-firefox.zip', 'latest.json',
 ].filter(Boolean));
 
