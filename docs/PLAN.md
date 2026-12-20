@@ -137,7 +137,7 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
 | G1 | Home PC installer never run on real x86_64 + Radeon | Core has no models until it works | Owner runs it; fix whatever breaks (phase 0) |
 | G2 | VRAM tuning (`--n-cpu-moe`, ctx) is calculated, not measured | OOM or slow | Measure on the PC, update defaults |
 | G3 | Image generation never executed (no GPU here) | tool may fail | Test on the PC |
-| G4 | bwrap on Ubuntu 24.04 needs an AppArmor profile (installer adds it) | PC tools run unsandboxed if it fails; node reports `sandbox:'none'` | App should warn when sandbox is `none` |
+| G4 | bwrap on Ubuntu 24.04 needs an AppArmor profile (installer adds it) | PC tools run unsandboxed if it fails; node reports `sandbox:'none'` | App warns (banner + Settings > Computers) when sandbox is `none`; verify on the real PC |
 | G5 | ~~Native apps never compiled~~ First run 2026-12-18 built Windows, macOS, Linux, Android (run 50394924705). Unsigned (macOS Gatekeeper, Windows SmartScreen), Android debug-signed | not yet installed on a real device | owner tests; add retries for bundler downloads; signing in Phase 7 |
 | G6 | ~~Provider code duplicated~~ DONE 2026-12-18: one `packages/providers`, synced into app/extension by `bin/sync-providers.sh` (test fails on drift) | | |
 | G7 | ~~Core cannot use cloud providers~~ DONE 2026-12-18: `/api/providers`, keys AES-256-GCM with `TEKNIK_SECRET_KEY` (in `.env`, backed up), Anthropic via the shared layer | losing `.env` = provider keys unreadable | backups include `.env` |
@@ -146,8 +146,8 @@ GPU models swap one at a time; whisper and tts stay loaded on the CPU.
 | G10 | Owner web password is short | 2FA BUILT 2026-12-18 (TOTP, passkeys, recovery codes; Settings > Security) but OFF until the owner enables it | owner turns it on |
 | G11 | ~~Revoke does not drop live connections~~ DONE: Postgres NOTIFY drops nodes and API-key streams within a second | | |
 | G12 | ~~No backups~~ DONE 2026-12-18: 6-hourly pg_dump + files, 7 days | offsite copy still paused with the rest | resume with the offsite backup |
-| G13 | Chrome on public sites asks "allow local network access" for localhost AI | confusing first run | Setup screen explains it; add a help page |
-| G14 | ~~CLI history not shared~~ DONE: plugin mirrors sessions; follow-ups: subagent sessions, Terminal badge in app, nightly CI vs latest OpenCode | | |
+| G13 | ~~Chrome local network prompt confuses first run~~ DONE: setup note in the app + teknik.sh/help/local-ai (linked from the provider form) | | |
+| G14 | ~~CLI history not shared~~ DONE: plugin mirrors sessions, subagent sessions as tool cards, Terminal badge in the chat list, nightly CI vs latest OpenCode | | |
 | G15 | iOS native needs an Apple Developer account ($99/yr) | iPhone = installed web app for now | Phase 7 |
 
 ---
