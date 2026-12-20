@@ -1,6 +1,6 @@
 'use strict';
 // OpenAI-compatible endpoints. Any tool that speaks the OpenAI API (OpenCode, Aider,
-// Page Assist, scripts) can point at https://ai.teknik.sh/v1 with a tk_ key.
+// Page Assist, scripts) can point at <your Core>/v1 with a tk_ key.
 const upstream = require('../upstream');
 const { json, error, readJson, clientGone } = require('../http');
 

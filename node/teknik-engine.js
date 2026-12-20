@@ -493,16 +493,17 @@ function main(argv = process.argv.slice(2)) {
 function standalone(cfg) {
   log(`This computer has not joined a Teknik Core, so it runs on its own: models stay on this computer (${cfg.backend}) and nothing connects out.`);
   log(`To join one: teknik-core pair <code> --core https://your-core (make the code in Teknik: Settings > Computers), or put "core" and "token" in ${cfg.cfgFile}.`);
+  let node = null;
   const timer = setInterval(() => {
     let next; try { next = loadConfig(); } catch { return; }
     if (!next.core || !next.token) return;
     clearInterval(timer);
     log(`Joined ${next.core}; connecting.`);
-    const node = startNode(next);
-    process.on('SIGTERM', () => { node.stop(); process.exit(0); });
+    node = startNode(next);
   }, Number(process.env.TEKNIK_STANDALONE_POLL_MS || 30000));
-  process.on('SIGTERM', () => { clearInterval(timer); process.exit(0); });
-  return { standalone: true, stop() { clearInterval(timer); } };
+  const onTerm = () => { clearInterval(timer); if (node) node.stop(); process.exit(0); };
+  process.once('SIGTERM', onTerm);
+  return { standalone: true, joined: () => !!node, stop() { clearInterval(timer); process.removeListener('SIGTERM', onTerm); if (node) node.stop(); } };
 }
 
 if (require.main === module) main();

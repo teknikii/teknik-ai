@@ -3,7 +3,7 @@
 //  - maps role names (main, coder, quick; old names fast, teknik, teknik-code, teknik-fast) to the installed models
 //  - records speed (tokens per second from llama-server's "timings") for the dashboard
 //  - two listeners: an internal one (127.0.0.1, random port) for this app's own Core link, and the public
-//    endpoint (127.0.0.1, or the LAN with a key) for chat.teknik.sh, the editor and other apps.
+//    endpoint (127.0.0.1, or the LAN with a key) for the Teknik web app, the editor and other apps.
 const http = require('http');
 const crypto = require('crypto');
 
