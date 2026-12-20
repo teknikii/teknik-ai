@@ -1,6 +1,6 @@
 {
   "name": "teknik-code",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "license": "MIT",
   "description": "Teknik Code: the Teknik desktop editor (Tauri 2 + CodeMirror 6)",
