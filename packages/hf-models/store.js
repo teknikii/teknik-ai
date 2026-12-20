@@ -63,6 +63,8 @@ function checkExtraArgs(args) {
   return out;
 }
 
+// What a measurement depends on: context, cache type, layers kept in RAM, GPU layers, image reader.
+const measuredSig = (t) => [t.ctx, t.kvCache, t.nCpuMoe || 0, t.ngl ?? 99, t.vision !== false ? 'v' : '-'].join('|');
 const slug = (s) => String(s).toLowerCase().replace(/\.gguf$/i, '').replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
 const q = (s) => JSON.stringify(String(s));
 
@@ -147,16 +149,59 @@ class ModelStore {
     const desc = entry.info && entry.info.blockCount
       ? { weights: entry.files.reduce((a, f) => a + f.size, 0), mmproj: entry.mmproj ? entry.mmproj.size : 0, info: entry.info, layers: entry.info.blockCount, moe: entry.info.expertCount > 1 }
       : { weights: entry.files.reduce((a, f) => a + f.size, 0), mmproj: entry.mmproj ? entry.mmproj.size : 0, layers: entry.layers || 32, moe: !!entry.moe, kvLight: !!entry.kvLight, ctx: entry.ctx };
+    desc.extra = this.measuredExtra(entry, hw); // measured on this computer: plan with the real number
     const p = entry.info && entry.info.blockCount ? hf.bestCtx(desc, hw) : hf.planFor(desc, hw, { ctx: entry.ctx || 8192 });
     return { ctx: p.ctx, nCpuMoe: p.nCpuMoe, ngl: p.ngl, kvQ8: p.ngl > 0 && !entry.kvLight, fit: p.fits, fitLabel: p.label };
   }
-  // The context page: ctx, KV cache type, flash attention and the GPU memory it needs.
+  // The context page: ctx, KV cache type, flash attention and the GPU memory it needs. When the model was
+  // measured on this computer (see setMeasured), the number is the measured one: exactly for the settings it
+  // was measured with, else the estimate corrected by what the measurement showed.
   contextOf(entry, hw = this.o.hw, override = {}) {
-    const desc = { weights: entry.files.reduce((a, f) => a + f.size, 0), mmproj: entry.mmproj && entry.tuning.vision !== false ? entry.mmproj.size : 0, info: entry.info, layers: (entry.info && entry.info.blockCount) || entry.layers || 32, moe: entry.info ? entry.info.expertCount > 1 : !!entry.moe, kvLight: !!entry.kvLight };
+    const desc = this.descOf(entry, override.vision !== undefined ? override.vision : entry.tuning.vision);
     const t = { ...entry.tuning, ...override };
-    const kvCache = t.kvCache || (t.kvQ8 && !(entry.info && /gpt-oss/i.test(entry.info.arch || '')) ? 'q8_0' : 'f16');
-    return { id: entry.id, name: entry.name, ctx: t.ctx, ctxTrain: (entry.info && entry.info.ctxTrain) || entry.ctx || null, kvCache, flashAttn: t.flashAttn || 'auto', nCpuMoe: t.nCpuMoe, ngl: t.ngl,
-      estimate: hf.contextEstimate(desc, hw, { ctx: t.ctx, kvCache, nCpuMoe: t.nCpuMoe, ngl: t.ngl }) };
+    const kvCache = this.kvOf(entry, t);
+    const est = hf.contextEstimate(desc, hw, { ctx: t.ctx, kvCache, nCpuMoe: t.nCpuMoe, ngl: t.ngl });
+    const m = entry.measured;
+    let estimate = { ...est, source: 'estimate' };
+    if (m && m.bytes > 0) {
+      const extra = this.measuredExtra(entry, hw);
+      const exact = m.sig === measuredSig({ ...t, kvCache });
+      const fixed = exact ? hf.contextEstimate({ ...desc, extra: m.bytes - est.total + (est.extra || 0) }, hw, { ctx: t.ctx, kvCache, nCpuMoe: t.nCpuMoe, ngl: t.ngl })
+        : hf.contextEstimate({ ...desc, extra }, hw, { ctx: t.ctx, kvCache, nCpuMoe: t.nCpuMoe, ngl: t.ngl });
+      const g = (b) => `${(b / hf.GB).toFixed(1)} GB`;
+      estimate = { ...fixed, source: exact ? 'measured' : 'corrected', estimated: est.total, measured: { bytes: m.bytes, method: m.method, at: m.at, ctx: m.ctx, kvCache: m.kvCache },
+        label: exact ? `${fixed.fits === 'over' ? 'Over' : 'Uses'} ${g(m.bytes)} of ${g(fixed.vram)} GPU memory (measured)` : `${fixed.label} (corrected by a measurement)` };
+    }
+    return { id: entry.id, name: entry.name, ctx: t.ctx, ctxTrain: (entry.info && entry.info.ctxTrain) || entry.ctx || null, kvCache, flashAttn: t.flashAttn || 'auto', nCpuMoe: t.nCpuMoe, ngl: t.ngl, estimate };
+  }
+  descOf(entry, vision = entry.tuning.vision) {
+    return { weights: entry.files.reduce((a, f) => a + f.size, 0), mmproj: entry.mmproj && vision !== false ? entry.mmproj.size : 0, info: entry.info, layers: (entry.info && entry.info.blockCount) || entry.layers || 32, moe: entry.info ? entry.info.expertCount > 1 : !!entry.moe, kvLight: !!entry.kvLight };
+  }
+  kvOf(entry, t) { return t.kvCache || (t.kvQ8 && !(entry.info && /gpt-oss/i.test(entry.info.arch || '')) ? 'q8_0' : 'f16'); }
+
+  // ---------- measured GPU memory ----------
+  // m: {bytes, method} measured after the model server loaded this model with its current tuning. Keeps the
+  // largest number seen for the same settings (compute buffers grow on the first answers), replaces it when the
+  // settings changed. The Models and Context pages show it instead of the estimate.
+  setMeasured(id, meas, hw = this.o.hw) {
+    const mdl = this.load(); const e = mdl.models[id];
+    if (!e || !meas || !(meas.bytes > 0)) return null;
+    const t = e.tuning; const kvCache = this.kvOf(e, t); const sig = measuredSig({ ...t, kvCache });
+    const prev = e.measured && e.measured.sig === sig ? e.measured : null;
+    if (prev && prev.bytes >= meas.bytes) return null; // nothing new
+    const est = hf.contextEstimate(this.descOf(e), hw, { ctx: t.ctx, kvCache, nCpuMoe: t.nCpuMoe, ngl: t.ngl });
+    e.measured = { bytes: Math.round(meas.bytes), method: meas.method || null, at: new Date().toISOString(), sig, ctx: t.ctx, kvCache, nCpuMoe: t.nCpuMoe || 0, ngl: t.ngl ?? 99, vision: t.vision !== false, estimated: Math.round(est.total) };
+    this.save(mdl);
+    return e.measured;
+  }
+  // Measured minus estimated, for the settings it was measured with: added to later estimates of this model
+  // (other context sizes, and the automatic tuning). Limited to half the estimate either way so one odd
+  // reading cannot make a model look free or huge.
+  measuredExtra(entry, hw = this.o.hw) {
+    const m = entry.measured; if (!m || !(m.bytes > 0)) return 0;
+    const est = m.estimated || hf.contextEstimate(this.descOf(entry, m.vision), hw, { ctx: m.ctx, kvCache: m.kvCache, nCpuMoe: m.nCpuMoe, ngl: m.ngl }).total;
+    const d = m.bytes - est;
+    return Math.max(-est / 2, Math.min(est / 2, d));
   }
   edit(id, patch = {}) {
     const m = this.load(); const e = m.models[id];
@@ -467,4 +512,4 @@ function curatedChoice(c) {
     mmproj: mm ? { path: mm.file, size: mm.size, sha256: null } : null, model: main[0].file, name: c.name, layers: c.layers, moe: !!c.moe, kvLight: !!c.kvLight, ctx: c.ctx, source: 'curated' };
 }
 
-module.exports = { ModelStore, applyConfig, curatedChoice, checkExtraArgs, ALLOWED_FLAGS, ROLE_IDS, normRole };
+module.exports = { measuredSig, ModelStore, applyConfig, curatedChoice, checkExtraArgs, ALLOWED_FLAGS, ROLE_IDS, normRole };

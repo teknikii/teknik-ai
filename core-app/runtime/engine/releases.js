@@ -69,4 +69,8 @@ async function ghAsset(repo, re) {
   throw new Error(`no ${repo} build found for this computer`);
 }
 
-module.exports = { llamaCpp, llamaSwap, hfFile, llamaAssetName, ghAsset };
+// npm, for installing Kokoro (text to speech) when this Node has no npm next to it (the app's bundled Node).
+// Pinned with the registry's sha512 so a changed tarball is refused.
+const NPM = { version: '10.9.2', url: 'https://registry.npmjs.org/npm/-/npm-10.9.2.tgz', integrity: 'sha512-iriPEPIkoMYUy3F6f3wwSZAU93E0Eg6cHwIR6jzzOXWSy+SD/rOODEs74cVONHKSx2obXtuUoyidVEhISrisgQ==' };
+
+module.exports = { llamaCpp, llamaSwap, hfFile, llamaAssetName, ghAsset, NPM };

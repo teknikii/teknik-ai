@@ -30,10 +30,10 @@ function createControl(app) {
         const p = catalog.plan(m, app.hw);
         let found = null; if (!inst.has(m.id)) { try { found = app.engine.foundOnDisk(require('../../packages/hf-models/store').curatedChoice(m)); } catch { found = null; } }
         return { id: m.id, name: m.name, blurb: m.blurb, vision: !!m.vision, size: catalog.totalBytes(m), fits: p.fits, fitLabel: p.label, curated: true, found,
-          installed: inst.has(m.id), default: roles.main === m.id, roles: roleOf(m.id), downloading: dl(m.id) };
+          installed: inst.has(m.id), default: roles.main === m.id, roles: roleOf(m.id), downloading: dl(m.id), measured: (app.engine.entry(m.id) || {}).measured || null };
       });
       const yours = app.engine.storeList().filter((e) => !catalog.byId(e.id)).map((e) => ({ id: e.id, name: e.name, repo: e.repo, quant: e.quant, vision: !!e.mmproj, size: e.size,
-        fits: e.tuning.fit || 'gpu', fitLabel: e.tuning.fitLabel || '', labels: e.labels || null, installed: e.present, default: roles.main === e.id, roles: roleOf(e.id), downloading: dl(e.id), tuning: e.tuning }));
+        fits: e.tuning.fit || 'gpu', fitLabel: e.tuning.fitLabel || '', labels: e.labels || null, installed: e.present, default: roles.main === e.id, roles: roleOf(e.id), downloading: dl(e.id), tuning: e.tuning, measured: e.measured || null }));
       const tuning = Object.fromEntries(app.engine.storeList().map((e) => [e.id, e.tuning]));
       return { data, yours, roles, assigned, tuning, recommended: catalog.recommend(app.hw) };
     }],
@@ -43,6 +43,8 @@ function createControl(app) {
     }],
     ['GET', /^\/hf\/repo$/, async (m, b, url) => require('../../packages/hf-models').describeRepo(String(url.searchParams.get('id') || ''), app.hw, { token: app.settings.get().hfToken })],
     ['POST', /^\/hf\/add$/, async (m, b) => ({ id: await app.engine.addFromHf(b) })],
+    // Any Hugging Face link: what it points at, every quantization with its fit (from the GGUF header). Download with POST /hf/add {ref, quant?, role?}.
+    ['POST', /^\/hf\/link$/, async (m, b) => require('../../packages/hf-models').resolveLink(String(b.ref || ''), app.hw, { token: app.settings.get().hfToken })],
     ['POST', /^\/hf\/token$/, async (m, b) => { app.settings.patch({ hfToken: b.token ? String(b.token).trim() : null }); return { ok: true, saved: !!b.token }; }],
     ['POST', /^\/models\/([\w.-]+)\/role$/, async (m, b) => { if (!app.engine.isInstalled(m[1])) throw Object.assign(new Error('download it first'), { status: 400 }); return { roles: await app.engine.setRole(m[1], b.role) }; }],
     ['PATCH', /^\/models\/([\w.-]+)$/, async (m, b) => ({ model: await app.engine.editModel(m[1], { name: b.name, tuning: b.tuning || {} }) })],
@@ -68,6 +70,7 @@ function createControl(app) {
     ['GET', /^\/history-policy$/, async () => (await app.coreApi()).history()],
     ['POST', /^\/history-policy$/, async (m, b) => (await app.coreApi()).setHistory({ ...(b.recent !== undefined ? { recent: Number(b.recent) } : {}), ...(b.summarize !== undefined ? { summarize: !!b.summarize } : {}) })],
     ['GET', /^\/connection$/, async () => app.connection()],
+    ['GET', /^\/remote$/, async () => app.remoteAccess()],
     ['GET', /^\/health$/, async () => app.health()],
     ['GET', /^\/core-settings$/, async () => app.coreSettings()],
     ['POST', /^\/core-settings$/, async (m, b) => app.setCoreSettings(b)],

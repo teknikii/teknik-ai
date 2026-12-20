@@ -654,11 +654,13 @@ Sections, in order: Home, Models, Memory, Context, Connections, Logs, Health, Se
 | status / server.start / server.stop / server.restart | `engine.status`, `swap.start`, `swap.stop`, `swap.restart` | `GET /state`, `POST /engine/start|stop|restart` |
 | models.list / role / add / search / delete / rescan | `models.list`, `models.assign`, `models.add`, `models.search`, `models.delete`, `models.rescan` | `GET /models`, `POST /models/:id/role`, `POST /hf/add`, `GET /hf/search`, `DELETE /models/:id`, `POST /models/rescan` |
 | models.folders | `models.folders {action: add|remove|primary, path}` | `GET /folders`, `POST /folders/add|remove|primary {path}` |
+| models.link | `models.link {ref, quant?, role?, download?, confirm}` (without `download`: a preview; with it: same job as `models.add`) | `POST /hf/link {ref}` (preview), then `POST /hf/add {repo, file, role?}` or `{ref, quant?, role?}` |
 | extras.set | `extras.get`, `extras.set {voice, images, imageModel: zimage|chroma}` (a job) | `GET /extras`, `POST /extras` |
 | memory.list / add / edit / forget | `memory.list {q, view: overview}`, `memory.add {text}`, `memory.edit {id, text}`, `memory.forget {id}` | `GET /memory?q=&view=overview`, `POST /memory`, `PATCH /memory/:id`, `DELETE /memory/:id` |
 | context.get / context.set | `context.get {preview:{id, ctx, kvCache}}`, `context.set {id, ctx, kvCache, flashAttn}` | `GET /context`, `POST /context` |
 | history.get / history.set | `history.get`, `history.set {recent, summarize}` | `GET /history-policy`, `POST /history-policy` |
 | connection.status | `connection.status` | `GET /connection` |
+| remote.status | `remote.status` | `GET /remote` |
 | logs.get | `logs.get` | `GET /logs` |
 | health.check | `doctor.run` | `GET /health` |
 | settings.get / settings.set | `settings.get`, `settings.set {name, hfToken, coreApiKey}` (tokens returned masked) | `GET /core-settings`, `POST /core-settings` |
@@ -699,3 +701,25 @@ and `TERM=dumb` respected, `TEKNIK_NO_TUI=1` or no terminal falls back to number
 
 `test/parity.test.js` fails when the TUI and the desktop app differ in actions, sections or setup steps, or when an
 action has no engine op or desktop route.
+
+### Desktop app additions (M2, 2026-12-20)
+
+- **Links.** `ref` is any Hugging Face link or name (`hf-models` `parseRef`): `https://huggingface.co/owner/repo`,
+  `/blob|resolve|tree/main/<path>.gguf`, `hf.co/...`, `owner/repo`, `owner/repo:Q4_K_M`, `owner/repo:file.gguf`,
+  `owner/repo/<path>.gguf`. 400 `bad_link` for other hosts, branches other than main, `..` paths, mmproj files;
+  404 when the file or quant is not in the repo. Preview: `{ref:{repo, file, quant}, info, quants:[...], mmproj, pick}`
+  (`pick` = the linked file's or quant's row, else the recommended one).
+- **Extras.** `GET /extras` and engine op `extras.get` add `available: {whisper:{ok, source: release|system, reason},
+  images:{ok, reason}, tts:{ok, reason}, voice:{ok, reason}}`; `GET /extras` adds `skipped: [{part, reason}]` from the
+  last install (a part without a build, or with a failed checksum, is skipped; the rest installs). The engine job
+  `extras.set` result carries `skipped` too.
+- **Measured GPU memory.** Store entries (and `GET /models` rows, engine `models.list`) carry `measured: {bytes, method:
+  nvidia-smi|drm-fdinfo|windows-gpu-counters|unified-memory, at, sig, ctx, kvCache, nCpuMoe, ngl, vision, estimated}`
+  or null. `context.get` / `GET /context` estimates add `source: estimate|measured|corrected` and, when measured,
+  `estimated` and `measured`.
+- **Live GPU.** `GET /state` `live` adds `unknown: [field...]` (shown as "not available") and `source` when a
+  background probe supplied the numbers (`windows-gpu-counters`, `ioreg`).
+- **Away from home.** `GET /remote` -> `{mode, tailscale:{installed, running, state, ip, dnsName, hostName, tailnet,
+  serving:[{url, target}]}, port, lan, url, https, serveCommand, steps:[...], ready, lanUrl, server}`; in attach mode
+  `{mode:'attach', core, url, tailscale, steps, ready}`. Engine op `remote.status` -> `{mode:'joined', core, url,
+  tailscale, steps, ready}`.

@@ -55,7 +55,9 @@
           s.mode === 'local' ? el('button', { class: 'btn primary', onclick: act(openTeknik) }, 'Open Teknik') : null)),
       el('div', { class: 'stats' },
         el('div', { class: 'stat' }, el('div', { class: 'muted small', text: 'Speed' }), el('div', { class: 'v', text: s.speed.lastTps ? `${s.speed.lastTps} tok/s` : '-' }), el('div', { class: 'muted small', text: `${s.speed.requests} ${Number(s.speed.requests) === 1 ? 'answer' : 'answers'}` })),
-        live.vramTotal ? el('div', { class: 'stat' }, el('div', { class: 'muted small', text: `GPU memory${s.hardware.gpu ? ` (${s.hardware.gpu.name})` : ''}` }), el('div', { class: 'meter' }, el('span', { style: `width:${pct(live.vramUsed, live.vramTotal)}%` })), el('div', { class: 'small', text: `${fmtBytes(live.vramUsed || 0)} of ${fmtBytes(live.vramTotal)}${live.gpuTempC ? `, ${live.gpuTempC} C` : ''}` })) : null,
+        live.vramTotal || s.hardware.gpu ? el('div', { class: 'stat', 'data-gpu': '1' }, el('div', { class: 'muted small', text: `GPU memory${s.hardware.gpu ? ` (${s.hardware.gpu.name})` : ''}` }),
+          el('div', { class: 'meter' }, el('span', { style: `width:${pct(live.vramUsed, live.vramTotal)}%` })),
+          el('div', { class: 'small', text: gpuLine(live) })) : null,
         el('div', { class: 'stat' }, el('div', { class: 'muted small', text: 'Memory' }), el('div', { class: 'meter' }, el('span', { style: `width:${pct(live.ramUsed, live.ramTotal)}%` })), el('div', { class: 'small', text: `${fmtBytes(live.ramUsed || 0)} of ${fmtBytes(live.ramTotal || 0)}` })),
         el('div', { class: 'stat' }, el('div', { class: 'muted small', text: 'Runs on' }), el('div', { class: 'v', text: ({ vulkan: 'GPU (Vulkan)', cuda: 'GPU (CUDA)', metal: 'GPU (Metal)', cpu: 'CPU' })[s.engine.backend || s.hardware.backend] || s.hardware.backend }), el('div', { class: 'muted small', text: `${s.hardware.cpuCores} CPU cores` }))));
     const where = s.mode === 'local'
@@ -65,6 +67,13 @@
     return [el('div', { hidden: true, 'data-action': 'status' }), ...header('Home'), card, el('div', { style: 'height:14px' }), where];
   }
 
+  // GPU numbers: anything this computer cannot report says so instead of showing 0.
+  function gpuLine(live) {
+    const used = live.vramUsed != null ? (live.vramTotal ? `${fmtBytes(live.vramUsed)} of ${fmtBytes(live.vramTotal)}` : `${fmtBytes(live.vramUsed)} in use`) : live.vramTotal ? `${fmtBytes(live.vramTotal)}, use not available` : 'not available';
+    return [used, live.gpuBusy != null ? `${live.gpuBusy}% busy` : null, live.gpuTempC != null ? `${live.gpuTempC} C` : null].filter(Boolean).join(', ');
+  }
+  const measuredText = (m) => (m && m.measured ? `Uses ${fmtBytes(m.measured.bytes)} of GPU memory (measured)` : null);
+
   function modelCard(m) {
     const p = progress[m.id] || (m.downloading ? { done: m.downloading.done, total: m.downloading.total, bps: m.downloading.bps } : null);
     const badge = { gpu: ['ok', 'Fits on your GPU'], partial: ['warn', m.fitLabel], cpu: ['warn', 'CPU only, slower'], no: ['bad', 'Too big for this computer'] }[m.fits];
@@ -72,6 +81,7 @@
       el('div', { class: 'row' }, el('h3', { text: m.name }), m.default ? el('span', { class: 'badge ok', text: 'Default' }) : null, m.vision ? el('span', { class: 'badge', text: 'Reads images' }) : null),
       el('div', { class: 'muted small', text: m.blurb }),
       el('div', { class: 'row small' }, el('span', { class: `badge ${badge[0]}`, text: badge[1] }), el('span', { class: 'muted', text: fmtBytes(m.size) }), models.recommended === m.id ? el('span', { class: 'badge ok', text: 'Recommended' }) : null, m.found ? el('span', { class: 'badge ok', text: 'Found on this computer' }) : null),
+      m.measured ? el('div', { class: 'muted small', 'data-measured': '1', text: measuredText(m) }) : null,
       p && !p.finished && !p.error ? el('div', {}, el('div', { class: 'meter' }, el('span', { style: `width:${pct(p.done, p.total)}%` })),
         el('div', { class: 'progress', text: p.verifying ? 'Checking the file...' : `${fmtBytes(p.done || 0)} of ${fmtBytes(p.total || m.size)}${p.bps ? `, ${fmtBytes(p.bps)}/s` : ''}` })) : null,
       el('div', { class: 'row' },
@@ -102,6 +112,7 @@
       el('div', { class: 'row' }, el('h3', { text: m.name }), ...labelBadges(m.labels || { vision: m.vision })),
       m.repo ? el('div', { class: 'muted small', text: `${m.repo}${m.quant ? `, ${m.quant}` : ''}` }) : el('div', { class: 'muted small', text: m.blurb || '' }),
       el('div', { class: 'row small' }, fitBadge(m.fits, m.fitLabel), el('span', { class: 'muted', text: fmtBytes(m.size) })),
+      m.measured ? el('div', { class: 'muted small', 'data-measured': '1', text: measuredText(m) }) : null,
       downloading ? el('div', {}, el('div', { class: 'meter' }, el('span', { style: `width:${pct(p.done, p.total)}%` })), el('div', { class: 'progress', text: `${fmtBytes(p.done || 0)} of ${fmtBytes(p.total || m.size)}` }),
         el('button', { class: 'btn', onclick: act(() => api('POST', `/models/${m.id}/cancel`)) }, 'Cancel')) : roleButtons(m),
       !downloading && m.installed ? el('div', { class: 'row' },
@@ -181,11 +192,15 @@
   function extrasCard() {
     if (!extras) { api('GET', '/extras').then((x) => { extras = x; render(); }).catch(() => {}); return null; }
     const inst = extras.installed || {}; const sel = { voice: extras.voice || inst.voice, images: extras.images || inst.images, imageModel: extras.imageModel };
-    const v = el('input', { type: 'checkbox', checked: !!sel.voice }); const im = el('input', { type: 'checkbox', checked: !!sel.images });
+    const av = extras.available || { voice: { ok: true }, images: { ok: true } };
+    const v = el('input', { type: 'checkbox', checked: !!sel.voice && av.voice.ok, disabled: !av.voice.ok }); const im = el('input', { type: 'checkbox', checked: !!sel.images && av.images.ok, disabled: !av.images.ok });
+    const why = (r) => (r ? el('p', { class: 'muted small', 'data-unavailable': '1', text: r }) : null);
     const radio = (k, t) => el('label', { class: 'toggle' }, el('input', { type: 'radio', name: 'm-img', checked: sel.imageModel === k, onchange: () => { extras.imageModel = k; } }), `${t} (${inst[k] ? 'installed' : fmtBytes(extras.sizes[k])})`);
     return el('div', {}, el('h2', { text: 'Voice and Images' }), el('div', { class: 'card' },
-      el('label', { class: 'toggle' }, v, `Voice: talk and listen, on the CPU (${inst.voice ? 'installed' : fmtBytes(extras.sizes.voice)})`),
-      el('label', { class: 'toggle' }, im, 'Images: make pictures'), el('div', { class: 'indent' }, radio('zimage', 'Z-Image Turbo, fast'), radio('chroma', 'Chroma1-HD, uncensored, better people')),
+      el('label', { class: 'toggle' }, v, `Voice: talk and listen, on the CPU (${inst.voice ? 'installed' : fmtBytes(extras.sizes.voice)})`), why(av.voice.reason),
+      el('label', { class: 'toggle' }, im, av.images.ok ? 'Images: make pictures' : 'Images: not available on this computer'), why(av.images.reason),
+      av.images.ok ? el('div', { class: 'indent' }, radio('zimage', 'Z-Image Turbo, fast'), radio('chroma', 'Chroma1-HD, uncensored, better people')) : null,
+      (extras.skipped || []).length ? el('div', {}, extras.skipped.map((x) => el('p', { class: 'error small', text: `${x.part} was skipped: ${x.reason}` }))) : null,
       extras.downloading && extras.downloading.length ? el('p', { class: 'muted small', text: `Downloading: ${extras.downloading.map((d) => d.replace(/^extra:/, '')).join(', ')}` }) : null,
       el('button', { class: 'btn primary', 'data-action': 'extras.set', onclick: act(async () => { await api('POST', '/extras', { voice: v.checked, images: im.checked, imageModel: extras.imageModel }); extras = null; }, 'Saved. Missing files download in the background.') }, 'Save')));
   }
@@ -204,6 +219,33 @@
         el('button', { class: 'btn', 'data-action': 'models.rescan', onclick: act(async () => { const r = await api('POST', '/models/rescan'); folders = null; toast(r.adopted.length ? `Found: ${r.adopted.join(', ')}` : 'Nothing new found'); }) }, 'Find models on this computer'))));
   }
 
+  // Any Hugging Face link: paste it, see the quantizations with fit for this computer, download one for a role.
+  let link = { text: '', busy: false, detail: null, error: null };
+  function linkCard() {
+    const inp = el('input', { placeholder: 'https://huggingface.co/owner/repo or owner/repo:Q4_K_M', value: link.text, oninput: (ev) => { link.text = ev.target.value; }, onkeydown: (ev) => { if (ev.key === 'Enter') check(); } });
+    async function check() {
+      link.busy = true; link.error = null; link.detail = null; render();
+      try { link.detail = await api('POST', '/hf/link', { ref: link.text }); } catch (e) { link.error = e.message; }
+      link.busy = false; render();
+    }
+    const d = link.detail;
+    let pick = d && d.pick;
+    const role = el('select', {}, el('option', { value: '', text: 'Just download it' }), ...['main', 'coder', 'fast'].map((r) => el('option', { value: r, text: `Use as ${ROLE_LABEL[r]}` })));
+    return el('div', {}, el('h2', { text: 'Download from a link' }), el('div', { class: 'card', 'data-action': 'models.link' },
+      el('p', { class: 'muted small', text: 'Paste a Hugging Face link to a GGUF model or file. Teknik reads the model header to show what fits this computer, then downloads with resume and a checksum.' }),
+      el('div', { class: 'row' }, inp, el('button', { class: 'btn primary', disabled: link.busy, onclick: check }, link.busy ? 'Checking...' : 'Check')),
+      link.error ? el('p', { class: 'error', text: link.error }) : null,
+      d ? el('div', {}, el('p', { class: 'small' }, el('strong', { text: d.ref.repo }), d.info ? el('span', { class: 'muted', text: `  ${d.info.arch}, ${d.info.blockCount} layers${d.info.ctxTrain ? `, trained for ${d.info.ctxTrain} tokens` : ''}` }) : null),
+        el('div', { class: 'quants' }, d.quants.map((q) => el('label', { class: 'quant' },
+          el('input', { type: 'radio', name: 'link-quant', value: q.quant, checked: q === pick || q.quant === pick.quant, onchange: () => { pick = q; } }),
+          el('strong', { text: q.quant }), el('span', { class: 'muted', text: fmtBytes(q.size) }), fitBadge(q.plan.fits, q.plan.label),
+          q.recommended ? el('span', { class: 'badge ok', text: 'Recommended' }) : null))),
+        el('div', { class: 'row' }, role, el('button', { class: 'btn primary', onclick: act(async () => {
+          if (pick.plan.fits === 'no' && !confirm('That one is too big for this computer. Download it anyway?')) return;
+          await api('POST', '/hf/add', { repo: d.ref.repo, file: pick.first, role: role.value || undefined }); link = { text: '', busy: false, detail: null, error: null };
+        }, 'Downloading. It shows under Your models.') }, 'Download'))) : null));
+  }
+
   function pageModels() {
     if (!models) return [...header('Models'), el('p', { class: 'muted', text: 'Loading...' })];
     const yours = [...models.data.filter((m) => m.installed || m.downloading || (progress[m.id] && !progress[m.id].finished && !progress[m.id].error)), ...(models.yours || [])];
@@ -215,6 +257,7 @@
       yours.length ? el('div', { class: 'grid' }, yours.map(yourCard)) : el('p', { class: 'muted', text: 'No models yet. Download a recommended one or search below.' }),
       el('h2', { text: 'Recommended for you' }), el('div', { class: 'grid' }, rec.map(modelCard)),
       extrasCard(), foldersCard(),
+      linkCard(),
       el('h2', { text: 'Find on Hugging Face' }),
       el('div', { class: 'card' },
         el('div', { class: 'row' }, q, el('button', { class: 'btn primary', 'data-action': 'models.search', disabled: hfBusy, onclick: () => runSearch(false) }, 'Search'),
@@ -238,13 +281,13 @@
         el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: s.core.lan, onchange: act(() => api('POST', '/settings', { core: { lan: !s.core.lan } }), 'Saved. Restart Teknik Core to apply') }), 'Allow devices on my network'),
         s.core.lanUrl ? el('div', { class: 'code', text: s.core.lanUrl }) : null,
         el('div', { class: 'field' }, el('span', { class: 'small muted', text: 'Password for signing in from other devices' }), pw),
-        el('button', { class: 'btn', onclick: act(() => api('POST', '/core/password', { password: pw.value }), 'Password set') }, 'Set password'),
-        el('p', { class: 'muted small', text: 'Away from home? Run Teknik Core for servers (teknik.sh/docs) and have this computer join it instead.' })));
+        el('button', { class: 'btn', onclick: act(() => api('POST', '/core/password', { password: pw.value }), 'Password set') }, 'Set password')));
     } else if (s.mode === 'attach') {
       out.push(el('div', { class: 'card' }, el('h3', { text: 'Your Teknik Core' }), el('div', { class: 'code', text: s.attach.core }),
         el('p', { class: 'muted', text: s.node && s.node.connected ? 'Connected. That Teknik Core sends model work to this computer.' : 'Not connected right now. It retries on its own.' }),
         el('button', { class: 'btn danger', onclick: act(async () => { if (confirm('Disconnect from this server?')) await api('POST', '/attach/disconnect'); }) }, 'Disconnect')));
     }
+    out.push(el('div', { style: 'height:14px' }), remoteCard());
     out.push(el('div', { style: 'height:14px' }), el('div', { class: 'card' }, el('h3', { text: 'Local AI endpoint' }),
       el('p', { class: 'muted', text: 'An OpenAI-compatible address for apps on this computer: chat.teknik.sh, the Teknik Code editor, scripts. Use the model names main, coder or quick.' }),
       el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: ep.enabled, onchange: act(() => api('POST', '/settings', { endpoint: { enabled: !ep.enabled } })) }), 'Turn on the local endpoint'),
@@ -257,6 +300,23 @@
   }
 
   let conn = null;
+
+  // Away from home: Tailscale on this computer (no server, nothing opened to the internet), or a server Core.
+  let remote = null;
+  function remoteCard() {
+    if (!remote) { api('GET', '/remote').then((r) => { remote = r; render(); }).catch((e) => { remote = { error: e.message, steps: [], tailscale: {} }; render(); }); return el('div', { class: 'card', 'data-action': 'remote.status' }, el('h3', { text: 'Away from home' }), el('p', { class: 'muted', text: 'Checking...' })); }
+    const ts = remote.tailscale || {};
+    return el('div', { class: 'card', 'data-action': 'remote.status' }, el('h3', { text: 'Away from home' }),
+      remote.error ? el('p', { class: 'error', text: remote.error }) : null,
+      el('p', { class: 'muted', text: 'Use Teknik on your phone anywhere, with no server: Tailscale connects your own devices privately, and nothing is opened to the internet.' }),
+      el('div', { class: 'row small' }, el('span', { class: `badge ${ts.running ? 'ok' : 'warn'}`, text: ts.running ? 'Tailscale connected' : ts.installed ? 'Tailscale not connected' : 'Tailscale not installed' }),
+        ts.dnsName || ts.ip ? el('span', { class: 'muted', text: ts.dnsName || ts.ip }) : null),
+      remote.url ? el('div', { class: 'row' }, el('div', { class: 'code', text: remote.url }), el('button', { class: 'btn', onclick: () => copy(remote.url) }, 'Copy')) : null,
+      remote.steps && remote.steps.length ? el('ol', { class: 'small' }, remote.steps.map((x) => el('li', { text: x }))) : null,
+      remote.serveCommand && ts.installed && !remote.https ? el('div', { class: 'row' }, el('div', { class: 'code', text: remote.serveCommand }), el('button', { class: 'btn', onclick: () => copy(remote.serveCommand) }, 'Copy')) : null,
+      remote.server ? el('p', { class: 'muted small', text: remote.server }) : null,
+      el('button', { class: 'btn', onclick: () => { remote = null; render(); } }, 'Check again'));
+  }
 
   // ---------- Memory: what Teknik remembers (your memories, project instructions, Crew notes) ----------
   let mem = null; let memQ = ''; let memErr = null;
@@ -380,8 +440,9 @@
     const sel = wiz.sel; const ex = wiz.plan.extras || {}; const inst = ex.installed || {};
     let t = 0;
     for (const o of Object.values(sel.roles)) if (o && (o.kind === 'curated' && !o.found || o.kind === 'hf')) t += o.size || 0;
-    if (sel.voice && !inst.voice) t += (ex.sizes || {}).voice || 0;
-    if (sel.images && !inst[sel.imageModel]) t += (ex.sizes || {})[sel.imageModel] || 0;
+    const av = ex.available || { voice: { ok: true }, images: { ok: true } };
+    if (sel.voice && av.voice.ok && !inst.voice) t += (ex.sizes || {}).voice || 0;
+    if (sel.images && av.images.ok && !inst[sel.imageModel]) t += (ex.sizes || {})[sel.imageModel] || 0;
     return t;
   }
   function wizRole(r) {
@@ -426,6 +487,7 @@
     }
     if (!wiz.plan || !wiz.sel) { loadPlan().then(render).catch((e) => toast(e.message, true)); return [el('h1', { text: 'Checking this computer' }), steps, el('p', { class: 'muted', text: 'Looking for models already on this computer...' })]; }
     const plan = wiz.plan; const sel = wiz.sel; const ex = plan.extras || {}; const inst = ex.installed || {};
+    const wav = ex.available || { voice: { ok: true }, images: { ok: true } };
     const total = wizTotal(); const over = plan.freeDisk != null && total > plan.freeDisk;
     const totalLine = el('p', { class: over ? 'error' : 'muted', 'data-total': String(total), text: `Download: ${fmtBytes(total)}${plan.freeDisk != null ? `, free disk ${fmtBytes(plan.freeDisk)}` : ''}${over ? '. More than your free disk.' : ''}` });
     if (wiz.step === 1) {
@@ -439,9 +501,11 @@
           el('div', { class: 'grid' }, ['main', 'coder', 'fast'].map(wizRole))),
         wizSearch(), sheetView(),
         el('section', { 'data-step': 'extras', class: 'card' }, el('h3', { text: 'Extras' }),
-          el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: sel.voice, onchange: () => { sel.voice = !sel.voice; render(); } }), `Voice: talk and listen, runs on the CPU (${inst.voice ? 'installed' : fmtBytes((ex.sizes || {}).voice || 0)})`),
-          el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: sel.images, onchange: () => { sel.images = !sel.images; render(); } }), 'Images: make pictures'),
-          el('div', { class: 'indent' }, imgRadio('zimage', 'Z-Image Turbo', 'fast, about 8 GB of GPU memory'), imgRadio('chroma', 'Chroma1-HD', 'uncensored, better people, slower, about 10 GB'))),
+          el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: sel.voice && wav.voice.ok, disabled: !wav.voice.ok, onchange: () => { sel.voice = !sel.voice; render(); } }), `Voice: talk and listen, runs on the CPU (${inst.voice ? 'installed' : fmtBytes((ex.sizes || {}).voice || 0)})`),
+          wav.voice.reason ? el('p', { class: 'muted small', text: wav.voice.reason }) : null,
+          el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: sel.images && wav.images.ok, disabled: !wav.images.ok, onchange: () => { sel.images = !sel.images; render(); } }), wav.images.ok ? 'Images: make pictures' : 'Images: not available on this computer'),
+          wav.images.reason ? el('p', { class: 'muted small', text: wav.images.reason }) : null,
+          wav.images.ok ? el('div', { class: 'indent' }, imgRadio('zimage', 'Z-Image Turbo', 'fast, about 8 GB of GPU memory'), imgRadio('chroma', 'Chroma1-HD', 'uncensored, better people, slower, about 10 GB')) : null),
         el('section', { 'data-step': 'folder', class: 'card' }, el('h3', { text: 'Models folder' }), el('p', { class: 'muted small', text: 'Where new models are downloaded (a big disk like /mnt/Storage2TB/models is fine). Models in other known folders stay where they are.' }), folder,
           (plan.folders || []).length ? el('p', { class: 'muted small', text: `Also looking in: ${plan.folders.filter((f) => !f.primary).map((f) => f.path).join(', ') || 'no other folders'}` }) : null),
         el('section', { 'data-step': 'name', class: 'card' }, el('h3', { text: 'Name' }), el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Name for this computer in Teknik' }), name)),

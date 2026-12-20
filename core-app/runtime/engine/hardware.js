@@ -91,4 +91,33 @@ function live(sys = realSys, hw = null) {
   return out;
 }
 
-module.exports = { detect, live, realSys, GB, _linuxDrmCards: linuxDrmCards };
+// Windows and macOS GPUs other than NVIDIA have no quick synchronous probe: their numbers come from
+// performance counters (Windows) and ioreg (macOS), which take a second or two. A sampler refreshes them in
+// the background and live() merges the last reading. Linux and NVIDIA keep the synchronous probe above.
+function createLiveSampler(hw, { sys = null, gpumem = require('../../../packages/hf-models/gpumem'), every = 4000, platform = process.platform } = {}) {
+  let last = null; let busy = false; let timer = null;
+  const wanted = (platform === 'win32' || platform === 'darwin') && !(hw && hw.backend === 'cuda');
+  const refresh = async () => {
+    if (busy) return last; busy = true;
+    try { last = await gpumem.liveStats(sys || gpumem.realSys, hw || {}); } catch { /* keep the last one */ } finally { busy = false; }
+    return last;
+  };
+  return {
+    wanted,
+    refresh,
+    start() { if (!wanted || timer) return this; refresh(); timer = setInterval(refresh, every); timer.unref(); return this; },
+    stop() { if (timer) clearInterval(timer); timer = null; },
+    get: () => last,
+  };
+}
+
+// live() plus what a sampler knows; `unknown` lists what this computer cannot tell (shown as "not available").
+function merged(base, sampled) {
+  const out = { ...base };
+  if (sampled) for (const k of ['vramUsed', 'vramTotal', 'gpuBusy', 'gpuTempC']) if (out[k] == null && sampled[k] != null) out[k] = sampled[k];
+  if (sampled && sampled.source) out.source = sampled.source;
+  out.unknown = ['vramUsed', 'gpuBusy', 'gpuTempC'].filter((k) => out[k] == null);
+  return out;
+}
+
+module.exports = { detect, live, merged, createLiveSampler, realSys, GB, _linuxDrmCards: linuxDrmCards };

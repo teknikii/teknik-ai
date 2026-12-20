@@ -250,7 +250,8 @@ function planFor(desc, hw, opts = {}) {
   const layers = desc.layers || (desc.info && desc.info.blockCount) || 32;
   const moe = desc.moe ?? !!(desc.info && desc.info.expertCount > 1);
   const weights = desc.weights; const mm = desc.mmproj || 0;
-  const need = weights + mm + kvPerToken({ ...desc, layers }, true) * ctx + OVERHEAD;
+  // desc.extra: the measured-minus-estimated GPU memory of this model on this computer (see store measured).
+  const need = weights + mm + kvPerToken({ ...desc, layers }, true) * ctx + OVERHEAD + (desc.extra || 0);
   const budget = vram * 0.92; const ramBudget = ram * 0.75;
   if (!vram) {
     if (weights + mm + kvPerToken({ ...desc, layers }, false) * ctx + OVERHEAD <= ramBudget) return { fits: 'cpu', gpuBytes: 0, ramBytes: need, nCpuMoe: 0, ngl: 0, ctx, label: 'Runs on the CPU (slower)' };
@@ -312,6 +313,62 @@ async function describeRepo(repo, hw, { token, fetchImpl, model } = {}) {
   return { repo, info, headerError, quants, mmproj: mm, vision: !!mm, labels: model ? labels(model) : null };
 }
 
+// ---------- any Hugging Face link ----------
+// What people paste: a huggingface.co / hf.co link (repo page, /blob/, /resolve/ or /tree/ link to a file),
+// `owner/repo`, `owner/repo:file.gguf`, `owner/repo:Q4_K_M` (also with an hf.co/ prefix, as Ollama writes it),
+// or `owner/repo/path/to/file.gguf`. -> {repo, file|null, quant|null}. Throws (status 400) for anything else.
+const REPO_PART = /^[A-Za-z0-9][\w.-]{0,95}$/;
+function parseRef(input) {
+  const bad = (msg) => Object.assign(new Error(msg), { status: 400, code: 'bad_link' });
+  let s = String(input || '').trim();
+  if (!s) throw bad('paste a Hugging Face link or owner/repo');
+  if (s.length > 500) throw bad('that link is too long');
+  let viaUrl = false;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
+    let u; try { u = new URL(s); } catch { throw bad('that is not a valid link'); }
+    if (!/^https?:$/.test(u.protocol) || !/^(www\.)?(huggingface\.co|hf\.co)$/i.test(u.hostname)) throw bad('only huggingface.co links are supported');
+    s = decodeURIComponent(u.pathname).replace(/^\/+|\/+$/g, ''); viaUrl = true;
+  } else s = s.replace(/^(www\.)?(huggingface\.co|hf\.co)\//i, '');
+  if (/^(models|api)\//.test(s)) s = s.replace(/^(models|api\/models)\//, '');
+  let tail = null;
+  const colon = s.indexOf(':');
+  if (colon > 0) { tail = s.slice(colon + 1); s = s.slice(0, colon); }
+  const parts = s.split('/').filter(Boolean);
+  if (parts.length < 2 || !REPO_PART.test(parts[0]) || !REPO_PART.test(parts[1])) throw bad('that does not look like a Hugging Face model (owner/repo)');
+  const repo = `${parts[0]}/${parts[1]}`;
+  let file = null; let quant = null;
+  let rest = parts.slice(2);
+  if (rest.length && ['blob', 'resolve', 'tree', 'raw'].includes(rest[0])) {
+    if (rest.length < 2) throw bad('that link has no branch');
+    if (rest[1] !== 'main') throw bad('only files on the main branch can be downloaded');
+    rest = rest.slice(2);
+  } else if (rest.length && viaUrl && !/\.gguf$/i.test(rest[rest.length - 1])) throw bad('that link is not a model page or a GGUF file');
+  if (rest.length) file = rest.join('/');
+  if (tail) { if (/\.gguf$/i.test(tail)) file = tail; else if (/^[\w.-]+$/.test(tail)) quant = tail.toUpperCase(); else throw bad('after the colon give a quantization (Q4_K_M) or a .gguf file'); }
+  if (file !== null) {
+    if (file.split('/').some((x) => x === '..' || x === '.' || !x)) throw bad('that file path is not allowed');
+    if (!/\.gguf$/i.test(file)) { if (rest.length && !tail) file = null; else throw bad('pick a .gguf file'); }
+  }
+  if (file && /mmproj/i.test(file)) throw bad('that is the image reader (mmproj) file; link the model file or the repo');
+  return { repo, file, quant };
+}
+
+// A pasted link checked against the repo: the quantizations with fit for this computer (from the GGUF header)
+// and the one the link points at. -> {ref, ...describeRepo, pick:{quant, size, plan, files}}
+async function resolveLink(input, hw, { token, fetchImpl } = {}) {
+  const ref = parseRef(input);
+  const d = await describeRepo(ref.repo, hw, { token, fetchImpl });
+  let pick = null;
+  if (ref.file) {
+    pick = d.quants.find((q) => q.files.some((f) => f.path === ref.file));
+    if (!pick) throw Object.assign(new Error(`${ref.file} is not in ${ref.repo}`), { status: 404, code: 'not_found' });
+  } else if (ref.quant) {
+    pick = d.quants.find((q) => q.quant === ref.quant);
+    if (!pick) throw Object.assign(new Error(`${ref.repo} has no ${ref.quant} file (it has ${d.quants.map((q) => q.quant).join(', ')})`), { status: 404, code: 'not_found' });
+  } else pick = d.quants.find((q) => q.recommended) || d.quants[0];
+  return { ref, ...d, pick };
+}
+
 // A choice ready to download and run: {role, repo, quant, files:[{path,size,sha256}], mmproj, model (first file), tuning}
 function choiceFrom(repo, row, mmproj, role, info) {
   return {
@@ -351,7 +408,7 @@ function contextEstimate(desc, hw, { ctx = 8192, kvCache = 'q8_0', nCpuMoe = 0, 
   // Layers kept on the CPU (n-cpu-moe for MoE experts, or ngl below the layer count) take their weights off the GPU.
   const offFrac = Math.min(1, Math.max(0, (nCpuMoe || 0) / layers) * (desc.moe ? 0.9 : 1) + Math.max(0, layers - Math.min(ngl ?? 99, layers)) / layers);
   const weights = (desc.weights || 0) * (1 - offFrac);
-  const total = weights + (desc.mmproj || 0) + kv + OVERHEAD;
+  const total = Math.max(0, weights + (desc.mmproj || 0) + kv + OVERHEAD + (desc.extra || 0));
   const budget = vram * 0.92;
   const fits = !vram ? 'over' : total <= budget ? 'gpu' : (offFrac > 0 || desc.moe) && kv + OVERHEAD < budget ? 'partial' : 'over';
   const g = (b) => `${(b / GB).toFixed(1)} GB`;
@@ -363,6 +420,6 @@ function clearCache() { cache.clear(); }
 
 module.exports = {
   HF, GB, search, searchUncensored, UNCENSORED_QUERIES, listFiles, groupQuants, quantOf, QUALITY,
-  parseHeader, infoFromKv, readHeader, planFor, bestCtx, planQuants, describeRepo, choiceFrom, serverArgs,
+  parseHeader, infoFromKv, readHeader, planFor, bestCtx, planQuants, describeRepo, choiceFrom, serverArgs, parseRef, resolveLink,
   labels, suggestedRole, kvPerToken, hfGet, clearCache, curated, contextEstimate, KV_TYPES,
 };

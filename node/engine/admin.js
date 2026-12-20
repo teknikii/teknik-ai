@@ -54,7 +54,7 @@ function defaultCtx() {
 
 // ---------- model ops ----------
 const view = (e) => ({ id: e.id, name: e.name, repo: e.repo, quant: e.quant, size: e.size, roles: e.roles || [], present: e.present !== false,
-  vision: !!e.mmproj, source: e.source, labels: e.labels || null, tuning: e.tuning, fit: e.tuning && e.tuning.fit, fitLabel: e.tuning && e.tuning.fitLabel });
+  vision: !!e.mmproj, source: e.source, labels: e.labels || null, tuning: e.tuning, fit: e.tuning && e.tuning.fit, fitLabel: e.tuning && e.tuning.fitLabel, measured: e.measured || null });
 
 registerOp('ops.list', async () => listOps(), { describe: 'list the operations this engine supports' });
 registerOp('models.list', async (a, c) => ({ models: c.store.list().map(view), roles: c.store.roles(), freeDisk: c.store.freeBytes() }), { describe: 'installed models and which role each holds' });
@@ -82,6 +82,17 @@ registerOp('models.add', async (a, c) => {
   });
   return { job: { id: job.id, status: job.status }, model: entry.id };
 }, { destructive: true, describe: 'download a model (repo + quant, or a curated id); role makes it a replacement' });
+// Any Hugging Face link (or owner/repo[:file.gguf|:QUANT]): without download, what it points at with the fit
+// of every quantization; with download:true (and confirm), the same as models.add for that file.
+registerOp('models.link', async (a, c) => {
+  const hf = common.requireHf();
+  const r = await hf.resolveLink(String(a.ref || ''), common.hardware(), { token: common.readConfig().hfToken });
+  if (!a.download) return r;
+  if (a.confirm !== true) throw Object.assign(new Error('models.link with download changes things: send confirm:true'), { code: 'confirm' });
+  const row = a.quant ? r.quants.find((x) => x.quant.toUpperCase() === String(a.quant).toUpperCase()) : r.pick;
+  if (!row) throw new Error('that quantization was not found in the repo');
+  return run('models.add', { repo: r.ref.repo, file: row.first, role: a.role, apply: a.apply, confirm: true }, c);
+}, { describe: 'any Hugging Face link: check it (quants with fit), or download:true to download it (role optional)' });
 registerOp('jobs.get', async (a) => { const j = jobs.get(String(a.id)); if (!j) throw new Error('no such job'); return j; }, { describe: 'progress of a running download' });
 // ---------- image model (Image Studio) ----------
 // Which diffusion model the Engine's "image" entry runs, so Teknik can preset sensible steps/guidance.

@@ -21,6 +21,7 @@ R('memory.forget', async (a) => core().forgetMemory(a.id), { destructive: true, 
 // ---------- Context: per model ctx, KV cache, flash attention, GPU memory estimate ----------
 R('context.get', async (a, c) => {
   const hw = common.hardware();
+  await measureLoaded(c.store, hw).catch(() => null);
   const list = c.store.list().filter((e) => e.present);
   return { models: list.map((e) => ({ ...c.store.contextOf(e, hw, a.preview && a.preview.id === e.id ? a.preview : {}), roles: e.roles })), vram: hw.vramBytes, kvTypes: ['f16', 'q8_0', 'q4_0'], flashAttn: ['auto', 'on', 'off'] };
 }, { describe: 'context, KV cache type and flash attention per model, with the GPU memory each needs (preview:{id, ctx, kvCache} to try values)' });
@@ -77,26 +78,66 @@ R('models.folders', async (a, c) => {
   return { modelsDir: path.resolve(common.paths().models), folders: st.folders().map((d) => { let free = null; try { const s = fs.statfsSync(d); free = s.bavail * s.bsize; } catch { /* unknown */ } return { path: d, primary: d === path.resolve(common.paths().models), added: folders.has(d), free }; }), adopted };
 }, { describe: 'models folders: list, or action add|remove|primary with a path (new downloads go to the primary one)' });
 
+// GPU memory the loaded models really use (llama-server processes found by their model file; the model server
+// runs under the service manager, so every process is looked at). Saved in the store: the Context numbers and
+// automatic tuning use it from then on.
+async function measureLoaded(st, hw) {
+  if (!hw.vramBytes) return {};
+  let gm; try { gm = common.requireHf('gpumem'); } catch { return {}; }
+  const models = st.list().filter((e) => e.present).map((e) => { try { return { id: e.id, file: st.paths(e).model }; } catch { return null; } }).filter(Boolean);
+  const nvidia = /nvidia|geforce|rtx|gtx|quadro|tesla/i.test(String(hw.gpu || ''));
+  const got = await gm.measureModels({ models, rootPid: null, hw: { gpu: { vendor: nvidia ? 'nvidia' : 'other' }, backend: nvidia ? 'cuda' : 'vulkan' } });
+  for (const [id, m] of Object.entries(got)) st.setMeasured(id, m, hw);
+  return got;
+}
+
+// ---------- Reach it from a phone ----------
+// The headless Core joins a Teknik Core (usually on a server): the phone uses that Core's address. Tailscale on
+// this computer is reported too (its tailnet name), for a Core or endpoint run here.
+R('remote.status', async () => {
+  const remote = require('./remote'); const c = common.readConfig();
+  const ts = await remote.tailscaleStatus();
+  const core = c.core ? String(c.core).replace(/^ws(s?):/, 'http$1:').replace(/\/node\/connect$/, '') : null;
+  const steps = core ? [`Your phone uses your Teknik Core: open ${core} in its browser and sign in.`]
+    : ['This computer is not linked to a Teknik Core yet: pair it with `teknik-core pair <code>`.'];
+  if (!ts.installed) steps.push('To reach this computer from anywhere without opening ports, install Tailscale here and on the phone (tailscale.com).');
+  else if (!ts.running) steps.push('Tailscale is installed on this computer but not connected: run `tailscale up`.');
+  return { mode: 'joined', core, tailscale: ts, url: core, steps, ready: !!core };
+}, { describe: 'how to reach this Core from a phone: the linked Core, and Tailscale on this computer' });
+
 // ---------- Voice and Images ----------
 R('extras.get', async () => {
   const ex = common.requireHf('extras'); const p = common.paths();
   const inst = common.installedExtras(p);
-  return { installed: inst, sizes: { voice: ex.VOICE.size, zimage: ex.IMAGE_MODELS.zimage.size, chroma: ex.IMAGE_MODELS.chroma.size } };
-}, { describe: 'which extras are installed (voice, images and the image model)' });
+  const backend = common.readConfig().llamaBackend || 'vulkan';
+  const available = ex.availability ? ex.availability(process.platform, process.env.TEKNIK_FAKE_ARCH || require('os').arch(), backend) : null;
+  return { installed: inst, available, sizes: { voice: ex.VOICE.size, zimage: ex.IMAGE_MODELS.zimage.size, chroma: ex.IMAGE_MODELS.chroma.size } };
+}, { describe: 'which extras are installed (voice, images and the image model), and which parts this computer can run' });
 R('extras.set', async (a) => {
   const ex = common.requireHf('extras'); const p = common.paths(); const update = require('./update');
   const want = { voice: !!a.voice, images: !!a.images, imageModel: a.imageModel === 'chroma' ? 'chroma' : 'zimage' };
   const { knownFolders } = common.requireHf('folders');
   const folders = [p.models, ...knownFolders({ extra: common.readConfig().modelFolders || [] })];
   const job = admin.startJob('extras.set', async (progress) => {
-    if (want.voice && !update.COMPONENTS['whisper.cpp'].installed()) await update.updateComponent('whisper.cpp', { onProgress: progress, force: true, apply: async () => null });
-    if (want.images && !update.COMPONENTS['stable-diffusion.cpp'].installed()) await update.updateComponent('stable-diffusion.cpp', { onProgress: progress, force: true, apply: async () => null });
+    // Parts with no build for this computer are skipped with the reason; the rest still installs.
+    const av = ex.availability ? ex.availability(process.platform, process.env.TEKNIK_FAKE_ARCH || require('os').arch(), common.readConfig().llamaBackend || 'vulkan') : null;
+    const skipped = [];
+    if (want.voice && !update.COMPONENTS['whisper.cpp'].installed()) {
+      if (av && !av.whisper.ok) skipped.push({ part: 'Speech to text', reason: av.whisper.reason });
+      else await update.updateComponent('whisper.cpp', { onProgress: progress, force: true, apply: async () => null });
+    }
+    if (want.images && !update.COMPONENTS['stable-diffusion.cpp'].installed()) {
+      if (av && !av.images.ok) skipped.push({ part: 'Images', reason: av.images.reason });
+      else await update.updateComponent('stable-diffusion.cpp', { onProgress: progress, force: true, apply: async () => null });
+    }
     const { download } = common.requireHf('download');
-    for (const f of ex.plan(want, folders).filter((x) => !x.have)) {
+    const files = { voice: want.voice && !skipped.some((x) => x.part === 'Speech to text'), images: want.images && !skipped.some((x) => x.part === 'Images'), imageModel: want.imageModel };
+    for (const f of ex.plan(files, folders).filter((x) => !x.have)) {
       await download(`${common.requireHf().HF}/${f.repo}/resolve/main/${f.path}?download=true`, path.join(p.models, f.dest), { size: f.size, token: common.readConfig().hfToken, onProgress: progress });
     }
     writeExtrasConfig(want);
-    return common.applyConfig();
+    const r = await common.applyConfig();
+    return skipped.length ? { ...(r || {}), skipped } : r;
   });
   return { job: { id: job.id, status: job.status }, extras: want };
 }, { destructive: true, describe: 'turn voice or images on (downloads what is missing; files already on this computer are used)' });
@@ -115,4 +156,4 @@ function writeExtrasConfig(want) {
   void update;
 }
 
-module.exports = { writeExtrasConfig };
+module.exports = { writeExtrasConfig, measureLoaded };

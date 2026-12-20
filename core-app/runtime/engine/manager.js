@@ -28,6 +28,17 @@ function findFile(dir, name) {
 }
 const q = (s) => JSON.stringify(String(s)); // quoted for llama-swap's shell-like cmd splitting
 
+// Unpacks a .tar.gz/.tgz/.zip. Windows: the system bsdtar (zip + drive letters; a Git tar earlier in PATH would
+// fail). Elsewhere tar, with bsdtar or unzip for zips when GNU tar cannot read them.
+function extract(file, out) {
+  if (process.platform === 'win32') return execFileSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', file, '-C', out], { windowsHide: true });
+  if (!/\.zip$/i.test(file)) return execFileSync('tar', ['-xf', file, '-C', out]);
+  for (const [cmd, args] of [['tar', ['-xf', file, '-C', out]], ['bsdtar', ['-xf', file, '-C', out]], ['unzip', ['-q', '-o', file, '-d', out]]]) {
+    try { return execFileSync(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] }); } catch { /* next */ }
+  }
+  throw new Error(`could not unpack ${path.basename(file)} (needs tar, bsdtar or unzip)`);
+}
+
 class Engine extends EventEmitter {
   // opts: {dataDir, hw, settings(), saveSettings(patch), swapPort, binDir?(tests), releases?(tests)}
   constructor(opts) {
@@ -137,7 +148,10 @@ class Engine extends EventEmitter {
   }
 
   // Any GGUF repo on Hugging Face: {repo, quant|file, role?, vision?}. Returns the new model id; downloads in the background.
-  async addFromHf({ repo, quant, file, role, vision, wait = false }) {
+  // `ref` may be any Hugging Face link or owner/repo[:file.gguf|:QUANT] (see hf-models parseRef).
+  async addFromHf({ repo, quant, file, role, vision, ref, wait = false }) {
+    if (ref) { const r = hf.parseRef(ref); repo = r.repo; file = file || r.file || undefined; quant = quant || r.quant || undefined; }
+    if (!repo) throw Object.assign(new Error('give a Hugging Face link or owner/repo'), { status: 400 });
     const d = await hf.describeRepo(String(repo), this.o.hw, { token: this.o.settings().hfToken });
     const row = file ? d.quants.find((q) => q.files.some((f) => f.path === file)) : quant ? d.quants.find((q) => q.quant.toUpperCase() === String(quant).toUpperCase()) : d.quants.find((q) => q.recommended);
     if (!row) throw Object.assign(new Error('that quantization is not in the repo'), { status: 400 });
@@ -225,41 +239,78 @@ class Engine extends EventEmitter {
   foundOnDisk(entryOrChoice) { const r = this.store.findExisting(entryOrChoice); return r.all ? r.found.map((f) => f.abs) : null; }
 
   // ---------- extras: voice (whisper.cpp + Kokoro) and images (stable-diffusion.cpp) ----------
+  // Per-OS release builds (packages/hf-models/extras.js); a platform without a build shows the reason and the
+  // rest still installs. A whisper-server already on this computer (Homebrew on macOS) is used when there is
+  // no release build.
   extraBins() {
     const find = (sub, name) => findFile(path.join(this.dir, sub), exe(name));
     const tts = path.join(this.dir, 'tts', 'teknik-tts.js');
-    return { whisper: find('whisper', 'whisper-server'), sd: find('sd', 'sd-server'), tts: fs.existsSync(tts) && fs.existsSync(path.join(this.dir, 'tts', 'node_modules', 'kokoro-js')) ? tts : null };
+    return { whisper: find('whisper', 'whisper-server') || this.systemWhisper(), sd: find('sd', 'sd-server'), tts: fs.existsSync(tts) && fs.existsSync(path.join(this.dir, 'tts', 'node_modules', 'kokoro-js')) ? tts : null };
+  }
+  systemWhisper() {
+    if (this.o.systemWhisper !== undefined) return this.o.systemWhisper; // tests
+    if (this._sysWhisper !== undefined) return this._sysWhisper;
+    const dirs = [...String(process.env.PATH || '').split(path.delimiter), ...(process.platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : [])];
+    this._sysWhisper = dirs.filter(Boolean).map((d) => path.join(d, exe('whisper-server'))).find((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) || null;
+    return this._sysWhisper;
+  }
+  extrasBackend() { return this.o.settings().engine.backend || this.o.hw.backend; }
+  extrasAvailability() {
+    const ex = require('../../../packages/hf-models/extras');
+    const own = findFile(path.join(this.dir, 'whisper'), exe('whisper-server'));
+    return ex.availability(this.o.hw.platform, this.o.hw.arch, this.extrasBackend(), { systemWhisper: own ? null : this.systemWhisper() });
   }
   extrasState() {
     const ex = require('../../../packages/hf-models/extras');
     const b = this.extraBins(); const s = this.o.settings().extras || {};
     const inst = ex.installed(this.store.folders(), { whisper: b.whisper, tts: b.tts });
     return { voice: !!s.voice, images: !!s.images, imageModel: s.imageModel || inst.imageModel || 'zimage', installed: inst, bins: { whisper: !!b.whisper, sd: !!b.sd, tts: !!b.tts },
+      available: this.extrasAvailability(), skipped: this.extrasSkipped || [],
       sizes: { voice: ex.VOICE.size, zimage: ex.IMAGE_MODELS.zimage.size, chroma: ex.IMAGE_MODELS.chroma.size },
       missing: ex.missingBytes({ voice: true, images: false }, this.store.folders()), downloading: [...this.downloads.keys()].filter((k) => k.startsWith('extra:')) };
   }
   // choice: {voice, images, imageModel}. Downloads what is missing (files already on disk are used where they are).
+  // A part this computer cannot run (no build for it) or that fails to install is skipped with its reason in
+  // `skipped`; the other parts still install.
   async installExtras(choice) {
     const ex = require('../../../packages/hf-models/extras');
     const want = { voice: !!choice.voice, images: !!choice.images, imageModel: choice.imageModel === 'chroma' ? 'chroma' : 'zimage' };
     this.o.saveSettings({ extras: want });
     const hw = this.o.hw; const tmp = path.join(this.dir, 'downloads');
-    const getBin = async (what, sub, repo, re) => {
+    const av = this.extrasAvailability(); const skipped = []; this.extrasSkipped = skipped;
+    const skip = (part, reason) => { skipped.push({ part, reason }); this.log(`${part}: ${reason}`); };
+    const getBin = async (what, sub, repo, re, binName) => {
       const a = await this.rel.ghAsset(repo, re);
       const file = path.join(tmp, a.name);
       await download(a.url, file, { sha256: a.sha256, size: a.size, onProgress: (p) => this.emit('progress', { id: `extra:${what}`, ...p }) });
-      const out = path.join(this.dir, sub); fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
-      const tarBin = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : (/\.zip$/.test(a.name) && process.platform === 'linux' ? 'bsdtar' : 'tar');
-      try { execFileSync(tarBin, ['-xf', file, '-C', out], { windowsHide: true }); } catch (e) { if (/\.zip$/.test(a.name) && process.platform !== 'win32') execFileSync('unzip', ['-q', '-o', file, '-d', out]); else throw e; }
-      fs.rmSync(file, { force: true });
-      if (process.platform !== 'win32') for (const n of ['whisper-server', 'sd-server']) { const b = findFile(out, n); if (b) fs.chmodSync(b, 0o755); }
+      const out = path.join(this.dir, sub); const staging = `${out}.new`;
+      fs.rmSync(staging, { recursive: true, force: true }); fs.mkdirSync(staging, { recursive: true });
+      try {
+        extract(file, staging);
+        const bin = findFile(staging, exe(binName));
+        if (!bin) throw new Error(`${binName} is not in ${a.name}`);
+        if (process.platform !== 'win32') fs.chmodSync(bin, 0o755);
+        fs.rmSync(out, { recursive: true, force: true }); fs.renameSync(staging, out);
+      } catch (e) { fs.rmSync(staging, { recursive: true, force: true }); throw e; } finally { fs.rmSync(file, { force: true }); }
       this.log(`installed ${what} ${a.tag || ''}`.trim());
     };
     const b = this.extraBins();
-    if (want.voice && !b.whisper) await getBin('voice server', 'whisper', 'ggml-org/whisper.cpp', ex.whisperAssetRe(hw.platform, hw.arch));
-    if (want.images && !b.sd) await getBin('image server', 'sd', 'leejet/stable-diffusion.cpp', ex.sdAssetRe(hw.platform, hw.arch, hw.backend === 'cuda' ? 'cuda' : 'vulkan'));
-    if (want.voice && !b.tts) await this.installTts().catch((e) => this.log(`spoken replies (Kokoro) not installed: ${e.message}`));
-    for (const f of ex.plan(want, this.store.folders()).filter((x) => !x.have)) {
+    if (want.voice && !b.whisper) {
+      if (!av.whisper.ok) skip('Speech to text', av.whisper.reason);
+      else await getBin('voice server', 'whisper', 'ggml-org/whisper.cpp', ex.whisperAssetRe(hw.platform, hw.arch), 'whisper-server').catch((e) => skip('Speech to text', e.message));
+    }
+    if (want.images && !b.sd) {
+      if (!av.images.ok) skip('Images', av.images.reason);
+      else await getBin('image server', 'sd', 'leejet/stable-diffusion.cpp', ex.sdAssetRe(hw.platform, hw.arch, this.extrasBackend()), 'sd-server').catch((e) => skip('Images', e.message));
+    }
+    if (want.voice && !b.tts) {
+      if (!av.tts.ok) skip('Spoken replies', av.tts.reason);
+      else await this.installTts().catch((e) => skip('Spoken replies', `Kokoro was not installed: ${e.message}`));
+    }
+    // Model files only for parts that can run here.
+    const bins = this.extraBins();
+    const files = { voice: want.voice && !!(bins.whisper), images: want.images && !!bins.sd, imageModel: want.imageModel };
+    for (const f of ex.plan(files, this.store.folders()).filter((x) => !x.have)) {
       const id = `extra:${path.basename(f.dest)}`; const dest = path.join(this.modelsDir, f.dest);
       const meta = await this.rel.hfFile(f.repo, f.path).catch(() => null);
       const st = { done: 0, total: f.size, bps: 0, abort: () => {} }; this.downloads.set(id, st);
@@ -271,15 +322,36 @@ class Engine extends EventEmitter {
     if (this.state.status === 'running') await this.restart();
     return this.extrasState();
   }
-  // Kokoro needs npm (it comes with Node); without it voice is speech to text only, and the app says so.
+  // Kokoro (text to speech) runs in this app's own Node with kokoro-js on ONNX Runtime, which has builds for
+  // Windows, macOS and Linux on x64 and ARM. It is installed with npm: the npm next to Node when there is one
+  // (development), else npm itself is downloaded once from the npm registry and checked against a pinned sha512.
   async installTts() {
-    const npm = [path.join(path.dirname(process.execPath), process.platform === 'win32' ? 'npm.cmd' : 'npm')].find((x) => fs.existsSync(x));
     const src = [path.join(__dirname, '..', '..', '..', 'home-pc'), path.join(__dirname, '..', '..', 'home-pc')].find((d) => fs.existsSync(path.join(d, 'teknik-tts.js')));
-    if (!npm || !src) throw new Error('npm or teknik-tts.js is missing in this build');
+    if (!src) throw new Error('teknik-tts.js is missing in this build');
+    const npmCli = await this.ensureNpm();
     const out = path.join(this.dir, 'tts'); fs.mkdirSync(out, { recursive: true });
     fs.copyFileSync(path.join(src, 'teknik-tts.js'), path.join(out, 'teknik-tts.js'));
     fs.copyFileSync(path.join(src, 'tts-package.json'), path.join(out, 'package.json'));
-    execFileSync(npm, ['install', '--omit=dev', '--silent', '--no-audit', '--no-fund'], { cwd: out, windowsHide: true, timeout: 600000 });
+    this.log('installing Kokoro for spoken replies (npm)');
+    execFileSync(process.execPath, [npmCli, 'install', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: out, windowsHide: true, timeout: 900000, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (!fs.existsSync(path.join(out, 'node_modules', 'kokoro-js'))) throw new Error('npm finished but kokoro-js is missing');
+    this.log('installed Kokoro');
+  }
+  async ensureNpm() {
+    const bin = path.dirname(process.execPath);
+    const local = [path.join(bin, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), path.join(bin, 'node_modules', 'npm', 'bin', 'npm-cli.js'), path.join(this.dir, 'npm', 'package', 'bin', 'npm-cli.js')];
+    if (!this.o.noSystemNpm) { const f = local.slice(0, 2).find((x) => fs.existsSync(x)); if (f) return f; }
+    if (fs.existsSync(local[2])) return local[2];
+    const n = this.rel.NPM || releases.NPM;
+    const file = path.join(this.dir, 'downloads', `npm-${n.version}.tgz`);
+    await download(n.url, file, { onProgress: (p) => this.emit('progress', { id: 'extra:npm', ...p }) });
+    const got = `sha512-${require('crypto').createHash('sha512').update(fs.readFileSync(file)).digest('base64')}`;
+    if (got !== n.integrity) { fs.rmSync(file, { force: true }); throw new Error(`npm ${n.version} did not match its checksum; deleted, try again`); }
+    const out = path.join(this.dir, 'npm'); fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
+    try { extract(file, out); } finally { fs.rmSync(file, { force: true }); }
+    if (!fs.existsSync(local[2])) throw new Error('npm-cli.js is not in the npm package');
+    this.log(`downloaded npm ${n.version} (checked)`);
+    return local[2];
   }
 
   // ---------- llama-swap config ----------
@@ -321,7 +393,7 @@ class Engine extends EventEmitter {
     pipe(child.stdout, 'engine'); pipe(child.stderr, 'engine');
     child.on('exit', (code, sig) => {
       if (this.child !== child) return;
-      this.child = null;
+      this.child = null; this.stopMeasuring();
       const wanted = this.stopping; this.stopping = false;
       this.setState({ status: wanted ? 'stopped' : 'error', error: wanted ? null : `engine stopped unexpectedly (${sig || code})`, running: [] });
       this.log(wanted ? 'engine stopped' : `engine exited (${sig || code})`);
@@ -330,13 +402,14 @@ class Engine extends EventEmitter {
     const t0 = Date.now();
     while (Date.now() - t0 < 20000) {
       if (!this.child) throw new Error(this.state.error || 'engine failed to start');
-      if (await this.ping()) { this.setState({ status: 'running', since: new Date().toISOString() }); return; }
+      if (await this.ping()) { this.setState({ status: 'running', since: new Date().toISOString() }); this.startMeasuring(); return; }
       await new Promise((r) => setTimeout(r, 300));
     }
     await this.stop(); throw new Error('engine did not answer in 20 s');
   }
 
   stop() {
+    this.stopMeasuring();
     const child = this.child;
     if (!child) { this.setState({ status: 'stopped' }); return Promise.resolve(); }
     this.stopping = true;
@@ -354,6 +427,29 @@ class Engine extends EventEmitter {
       r.on('error', () => resolve(false)); r.on('timeout', () => { r.destroy(); resolve(false); });
     });
   }
+  // ---------- measured GPU memory per model ----------
+  // While the model server runs, every 20 s: for each loaded model, the GPU memory its llama-server really uses
+  // (packages/hf-models/gpumem.js), saved in the model store so the fit and context numbers use it next time.
+  startMeasuring() {
+    this.stopMeasuring();
+    if (!this.o.hw.gpu || this.o.hw.backend === 'cpu') return;
+    this.measureTimer = setInterval(() => { this.measureLoaded().catch(() => {}); }, this.o.measureEvery || 20000);
+    this.measureTimer.unref();
+  }
+  stopMeasuring() { if (this.measureTimer) clearInterval(this.measureTimer); this.measureTimer = null; }
+  async measureLoaded() {
+    if (this.state.status !== 'running' || !this.child || !this.o.hw.gpu || this.o.hw.backend === 'cpu') return {};
+    const ids = (await this.refreshRunning()).filter((r) => r.state === 'ready' && this.entry(r.model)).map((r) => r.model);
+    if (!ids.length) return {};
+    const gm = this.o.gpumem || require('../../../packages/hf-models/gpumem');
+    const models = ids.map((id) => { try { return { id, file: this.store.paths(this.store.get(id)).model }; } catch { return null; } }).filter(Boolean);
+    const got = await gm.measureModels({ models, rootPid: this.child.pid, hw: this.o.hw });
+    const saved = {};
+    for (const [id, m] of Object.entries(got)) { const r = this.store.setMeasured(id, m, this.o.hw); if (r) { saved[id] = r; this.log(`${id} uses ${(r.bytes / 1024 ** 3).toFixed(1)} GB of GPU memory (measured, ${r.method})`); } }
+    if (Object.keys(saved).length) this.emit('models');
+    return saved;
+  }
+
   async refreshRunning() {
     if (this.state.status !== 'running') return [];
     try {
@@ -365,4 +461,4 @@ class Engine extends EventEmitter {
   }
 }
 
-module.exports = { Engine, findFile };
+module.exports = { Engine, findFile, extract };
