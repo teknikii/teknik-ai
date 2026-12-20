@@ -37,8 +37,8 @@ schedules (`list:*`, `create:Morning`, `delete:Morning`). A `deny` rule on the w
 
 ## Setup
 
-`teknik setup` (or the older Teknik Code installer, `curl -fsSL https://YOUR-CORE/install/code.sh | bash`) sets all of
-this up.
+`teknik code --setup` (or the older Teknik Code installer, `curl -fsSL https://YOUR-CORE/install/code.sh | bash`,
+which now runs it) sets all of this up, and every `teknik code` run keeps it in step with your current profile.
 
 Manual setup:
 

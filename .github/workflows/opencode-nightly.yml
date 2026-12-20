@@ -1,13 +1,16 @@
 # Nightly compatibility check: the Teknik plugin against the pinned OpenCode (2.6.4) and the LATEST release.
-# Runs the plugin unit tests, then real headless OpenCode against a Teknik Core started in this job
+# Runs the plugin and `teknik code` unit tests, then real headless OpenCode, set up and started through
+# `teknik code` (packages/cli) exactly as users do, against a Teknik Core started in this job
 # (Postgres service + test/cli-mock-model.js, a mock model that ends streams with finish_reason as OpenCode requires,
 # + a tiny fake SearXNG so the Core has web search) and checks:
-#   - a session is mirrored into Core
+#   - `teknik code --setup` writes the provider + plugin config and the teknik-code command
+#   - a session started with `teknik code` is mirrored into Core
 #   - the Teknik slash commands are listed, and one runs
 #   - OpenCode web search routed to the "Teknik" provider returns the Core's search results
-#   - a session mirrored while the Core is unreachable is sent by the next OpenCode start (persistent queue)
+#   - a session mirrored while the Core is unreachable (started with teknik-code) is sent by the next start
+#     (plain opencode, so the config teknik code wrote works without it)
 # On a scheduled failure it opens (or comments on) one GitHub issue labeled "opencode-compat"; a later pass closes it.
-# Also runs on pushes to wp/** work branches that touch the plugin.
+# Also runs on pushes to wp/** work branches that touch the plugin or `teknik code`.
 name: OpenCode nightly
 
 on:
@@ -18,6 +21,9 @@ on:
     branches: ['wp/**']
     paths:
       - 'packages/opencode-plugin/**'
+      - 'packages/cli/**'
+      - 'computer/code.sh'
+      - 'test/teknik-cli-code.test.js'
       - 'test/cli-plugin.test.js'
       - 'test/cli-subagent.test.js'
       - 'test/cli-mock-model.js'
@@ -80,10 +86,11 @@ jobs:
           if [ "${{ matrix.opencode }}" = latest ]; then echo "version=$V" >> "$GITHUB_OUTPUT"; fi
           echo "$RUNNER_TEMP/oc/node_modules/.bin" >> "$GITHUB_PATH"
 
-      - name: Plugin unit tests
+      - name: Plugin and teknik code unit tests
         run: |
           node --test test/cli-plugin.test.js
           node --test test/cli-subagent.test.js
+          node --test test/teknik-cli-code.test.js
 
       - name: Start Teknik Core, the mock model and a fake search
         run: |
@@ -102,7 +109,7 @@ jobs:
           EOF
           nohup node "$RUNNER_TEMP/searx.js" > "$RUNNER_TEMP/searx.log" 2>&1 &
           printf 'TEKNIK_SECRET_KEY=%s\n' "$(openssl rand -hex 32)" > .env
-          printf '{"default":"teknik","aliases":{"teknik":{"target":"mock-coder"},"teknik-code":{"target":"mock-coder"},"teknik-fast":{"target":"mock-coder"}}}\n' > "$RUNNER_TEMP/models.json"
+          printf '{"default":"teknik","aliases":{"teknik":{"target":"mock-coder"},"teknik-code":{"target":"mock-coder"},"teknik-fast":{"target":"mock-coder"},"coder":{"target":"mock-coder"},"main":{"target":"mock-coder"},"quick":{"target":"mock-coder"}}}\n' > "$RUNNER_TEMP/models.json"
           echo "TEKNIK_MODELS_FILE=$RUNNER_TEMP/models.json" >> "$GITHUB_ENV"
           export TEKNIK_MODELS_FILE="$RUNNER_TEMP/models.json"
           node bin/teknik.js migrate
@@ -119,33 +126,34 @@ jobs:
           done
           echo "core did not become ready"; cat "$RUNNER_TEMP/core.log"; exit 1
 
-      - name: Headless OpenCode session through the Teknik plugin
+      - name: teknik code --setup, then a headless session through teknik code
         run: |
           set -euo pipefail
           export HOME="$RUNNER_TEMP/home" XDG_CONFIG_HOME="$RUNNER_TEMP/home/.config" XDG_DATA_HOME="$RUNNER_TEMP/home/.local/share" \
                  XDG_STATE_HOME="$RUNNER_TEMP/home/.local/state" XDG_CACHE_HOME="$RUNNER_TEMP/home/.cache"
-          mkdir -p "$HOME/.config/teknik" "$HOME/.config/opencode" "$RUNNER_TEMP/proj"
-          KEY="$(cat "$RUNNER_TEMP/key")"
-          ( umask 077
-            printf '%s\n' "$KEY" > "$HOME/.config/teknik/code.key"
-            printf 'TEKNIK_API_KEY=%s\nTEKNIK_CORE=%s\n' "$KEY" "$TEKNIK_PUBLIC_URL" > "$HOME/.config/teknik/code.env" )
-          # Same provider shape as computer/code.sh, with the plugin loaded from this checkout. No TEKNIK_API_KEY in the
-          # environment on purpose: the key must come from the {file:...} setting and code.env.
-          cat > "$HOME/.config/opencode/opencode.json" <<EOF
-          {
-            "\$schema": "https://opencode.ai/config.json",
-            "model": "teknik/teknik-code",
-            "providers": { "teknik": { "name": "Teknik", "env": ["TEKNIK_API_KEY"], "package": "@opencode/ai/providers/openai-compatible",
-              "settings": { "baseURL": "$TEKNIK_PUBLIC_URL/v1", "apiKey": "{file:~/.config/teknik/code.key}" },
-              "models": { "teknik-code": { "name": "Teknik Code", "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
-                "limit": { "context": 32768, "output": 4096 } } } } },
-            "plugins": [ { "package": "$GITHUB_WORKSPACE/packages/opencode-plugin",
-              "options": { "core": "$PLUGIN_CORE", "keyEnv": "TEKNIK_API_KEY", "mirror": true, "tools": true, "context": true } } ]
-          }
-          EOF
+          mkdir -p "$HOME" "$RUNNER_TEMP/proj"
+          # The plugin from this checkout (a folder: no `opencode plugin add`), the OpenCode installed above (never
+          # reinstalled), and the plugin talking to Core through the pass-through so the queue check can cut it off.
+          export TEKNIK_PLUGIN="$GITHUB_WORKSPACE/packages/opencode-plugin" TEKNIK_OPENCODE_BIN="$(command -v opencode)" \
+                 TEKNIK_PLUGIN_OPTIONS="{\"core\":\"$PLUGIN_CORE\"}"
+          printf '%s\n' "$(cat "$RUNNER_TEMP/key")" | node packages/cli/bin/teknik.js code --setup --core "$TEKNIK_PUBLIC_URL" --key-stdin --json | tee "$RUNNER_TEMP/setup.json"
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            const cfg = JSON.parse(require("fs").readFileSync(process.env.HOME + "/.config/opencode/opencode.json", "utf8"));
+            const p = (cfg.plugins || []).find((x) => x.package === process.env.TEKNIK_PLUGIN);
+            const fail = (m) => { console.error(m); process.exit(1); };
+            if (!r.plugin) fail("setup did not add the plugin");
+            if (cfg.model !== "teknik/coder") fail("default model is " + cfg.model);
+            if (cfg.providers.teknik.settings.apiKey !== "{file:~/.config/teknik/code.key}") fail("provider key is not read from code.key");
+            if (!p || p.options.core !== process.env.PLUGIN_CORE) fail("plugin entry or its core option is wrong");
+            console.log("setup ok:", r.config.file, r.wrapper);' "$RUNNER_TEMP/setup.json"
+          test -x "$HOME/.local/bin/teknik-code"
+          echo "TEKNIK_PLUGIN=$TEKNIK_PLUGIN" >> "$GITHUB_ENV"
+          echo "TEKNIK_OPENCODE_BIN=$TEKNIK_OPENCODE_BIN" >> "$GITHUB_ENV"
+          echo "TEKNIK_PLUGIN_OPTIONS=$TEKNIK_PLUGIN_OPTIONS" >> "$GITHUB_ENV"
           cd "$RUNNER_TEMP/proj" && git init -q
           unset TEKNIK_API_KEY
-          timeout 180 opencode run --standalone --auto "hello from the nightly check" 2>&1 | tee "$RUNNER_TEMP/run.log"
+          timeout 180 node "$GITHUB_WORKSPACE/packages/cli/bin/teknik.js" code run --standalone --auto "hello from the nightly check" 2>&1 | tee "$RUNNER_TEMP/run.log"
           grep -q "Hello from the Teknik mock model" "$RUNNER_TEMP/run.log" || { echo "OpenCode did not get the model reply through Teknik Core"; exit 1; }
 
       - name: The session was mirrored into Core
@@ -212,13 +220,16 @@ jobs:
           KEY="$(cat "$RUNNER_TEMP/key")"
           MARK="queued$(date +%s)"
           found() { curl -sf -H "authorization: Bearer $KEY" "$TEKNIK_PUBLIC_URL/api/conversations?q=$MARK" | grep -q '"source":"cli"'; }
-          # Run 1: the plugin's Core address is down (the model still answers through :3420).
+          # Run 1, through the teknik-code command: the plugin's Core address is down (the model still answers
+          # through :3420).
           kill "$(cat "$RUNNER_TEMP/proxy.pid")"; sleep 1
-          timeout 180 opencode run --standalone --auto "hello $MARK" 2>&1 | tee "$RUNNER_TEMP/queue1.log"
+          timeout 180 "$HOME/.local/bin/teknik-code" run --standalone --auto "hello $MARK" 2>&1 | tee "$RUNNER_TEMP/queue1.log"
           grep -q "Hello from the Teknik mock model" "$RUNNER_TEMP/queue1.log" || { echo "the model did not answer in run 1"; exit 1; }
           sleep 3
           if found; then echo "run 1 should not have reached Core"; exit 1; fi
-          # Run 2: Core is reachable again; starting OpenCode with the plugin sends what run 1 left.
+          # Run 2, plain opencode with the config teknik code wrote and no Teknik variables: Core is reachable
+          # again; starting OpenCode with the plugin sends what run 1 left.
+          unset TEKNIK_API_KEY TEKNIK_CORE
           nohup node "$RUNNER_TEMP/proxy.js" > /dev/null 2>&1 &
           sleep 1
           timeout 180 opencode run --standalone --auto "second run" > "$RUNNER_TEMP/queue2.log" 2>&1

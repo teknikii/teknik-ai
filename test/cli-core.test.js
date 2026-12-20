@@ -1,15 +1,18 @@
 'use strict';
 // Core endpoints for Teknik Code (terminal): conversations linked to OpenCode sessions, message import, direct tools.
-// Uses the teknik_ai_test database (wiped at start); TEKNIK_TEST_DB picks another one (the one-app work packages run
-// it with TEKNIK_TEST_DB=teknik_ai_test_life).
+// Runs on PGlite in memory (no Postgres, never this machine's .env or a shared test database).
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
 
-const envFile = fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8');
-process.env.DATABASE_URL = envFile.match(/DATABASE_URL=(.*)/)[1].replace(/\/teknik_ai$/, `/${process.env.TEKNIK_TEST_DB || 'teknik_ai_test'}`);
-process.env.NODE_ENV = 'test';
+process.env.TEKNIK_DB = 'pglite'; process.env.TEKNIK_PGLITE_DIR = 'memory://'; process.env.NODE_ENV = 'test';
+process.env.TEKNIK_FILES_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'teknik-files-cli-core-'));
+process.env.TEKNIK_SECRET_KEY = crypto.randomBytes(32).toString('base64');
+process.env.TEKNIK_ENV_FILE = path.join(os.tmpdir(), `teknik-cli-core-no-env-${process.pid}`); // never read this machine's .env
+delete process.env.DATABASE_URL;
 
 const db = require('../core/db');
 const auth = require('../core/auth');
@@ -26,7 +29,6 @@ async function call(method, p, body, k = key) {
 const E = (s) => encodeURIComponent(s);
 
 test.before(async () => {
-  await db.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
   await db.migrate();
   tools._setSearchOk(false);
   key = await auth.createApiKey('owner', 'cli');
@@ -35,7 +37,7 @@ test.before(async () => {
   await new Promise((r) => core.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${core.address().port}`;
 });
-test.after(async () => { core.closeAllConnections?.(); core.close(); await db.pool.end(); });
+test.after(async () => { core.closeAllConnections?.(); core.close(); await auth.stopRevokeListener().catch(() => {}); await db.pool.end(); });
 
 test('PUT external: create once, then find; terminal titles follow OpenCode', async () => {
   const a = await call('PUT', `/api/conversations/external/${E('opencode:ses_one')}`, { title: 'First' });
