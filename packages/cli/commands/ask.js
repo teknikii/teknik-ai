@@ -62,7 +62,7 @@ The question becomes a conversation you can find in \`teknik chats\` (unless --f
   complete(ctx, words) { return words[words.length - 1] === '--approve' ? ['ask', 'once', 'always', 'refuse'] : []; },
   async run(ctx) {
     const { flags, paint } = ctx;
-    const { core } = chat.coreFor(ctx, 'Ask');
+    const { core } = await chat.clientOf(ctx);
     if (flags.continue && flags.last) throw usage('Use --continue <id> or --last, not both.');
     if (flags.forget && (flags.continue || flags.last)) throw usage('--forget only goes with a new conversation.');
     const approve = chat.approvalWord(flags.approve);

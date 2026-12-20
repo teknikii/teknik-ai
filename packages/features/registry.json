@@ -25,7 +25,7 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik setup"
       }
     },
@@ -37,7 +37,7 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik login",
         "note": "Device link: the user approves in the app, so 2FA happens there. Passkeys need a browser (WebAuthn) and are covered by the device link."
       }
@@ -55,7 +55,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik chats"
       }
     },
@@ -91,7 +91,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik chat --hands-on"
       }
     },
@@ -117,7 +117,7 @@
         "terminal"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik approvals",
         "note": "Inline prompt in `teknik chat`; inbox uses GET /api/approvals."
       }
@@ -130,7 +130,7 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik ask -f",
         "note": "Also stdin pipes."
       }
@@ -143,7 +143,7 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik listen"
       }
     },
@@ -155,9 +155,9 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik say",
-        "note": "Also `teknik chat --speak`."
+        "note": "`teknik chat --speak` is not built yet."
       }
     },
     {
@@ -168,7 +168,7 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik chat",
         "note": "`/prompt <name>` in the REPL; OpenCode slash commands through the plugin."
       }
@@ -187,7 +187,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik projects"
       }
     },
@@ -206,7 +206,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik crew",
         "note": "Faces shown as initials."
       }
@@ -224,7 +224,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik crew tasks"
       }
     },
@@ -236,7 +236,7 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik crew brief"
       }
     },
@@ -253,7 +253,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik images"
       }
     },
@@ -270,7 +270,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik settings"
       }
     },
@@ -287,7 +287,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik providers"
       }
     },
@@ -304,7 +304,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik settings permissions"
       }
     },
@@ -341,7 +341,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik tools"
       }
     },
@@ -358,9 +358,9 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik connectors",
-        "note": "OAuth prints the URL to open. Web push is a browser feature; `teknik watch` and OS notifications replace it."
+        "note": "OAuth prints the URL to open. Web push is a browser feature; `teknik connectors push` manages it. `teknik watch` with OS notifications is not built yet."
       }
     },
     {
@@ -395,7 +395,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik schedules"
       }
     },
@@ -415,7 +415,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik keys"
       }
     },
@@ -432,7 +432,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik security",
         "note": "Turning 2FA on prints the QR code as text; passkeys stay in the app."
       }
@@ -450,9 +450,9 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik activity",
-        "note": "Also `teknik storage [cleanup]`."
+        "note": "Also `teknik activity storage` and `teknik activity cleanup`."
       }
     },
     {
@@ -468,7 +468,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik export",
         "note": "And `teknik import`."
       }
@@ -486,7 +486,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik sync",
         "note": "And `teknik backup` (packages/cloud-client in Node)."
       }
@@ -504,7 +504,7 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik backup"
       }
     },
@@ -538,9 +538,9 @@
         ]
       },
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik whoami",
-        "note": "And `teknik password`."
+        "note": "Changing the password stays in the app; `teknik password` is not built yet."
       }
     },
     {
@@ -553,9 +553,9 @@
         "terminal"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik setup",
-        "note": "Local mode for every command that does not need a Core."
+        "note": "chat, ask, chats, memory, projects, sync, export and import work with only a provider key; the rest say they need a Teknik Core."
       }
     },
     {
@@ -590,7 +590,7 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik status"
       }
     },
@@ -602,7 +602,7 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik setup"
       }
     },
@@ -614,7 +614,7 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik use",
         "note": "And `teknik login --core <url>`; several profiles."
       }
@@ -641,7 +641,7 @@
         "computer"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik update",
         "note": "`teknik update --check`; feed override as in the app."
       }
@@ -655,9 +655,9 @@
         "code"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik open",
-        "note": "`teknik code --desktop <dir>` hands off to the desktop app."
+        "note": "`teknik open <id>` opens a chat in the desktop app. `teknik code --desktop <dir>` arrives with `teknik code`."
       }
     },
     {
@@ -842,7 +842,7 @@
         "code"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik settings code"
       }
     },
@@ -854,7 +854,7 @@
         "code"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik update",
         "note": "Replaced by the one app updater."
       }

@@ -61,7 +61,7 @@ async function overview(ctx) {
   let r;
   try { r = await c.get('/api/memories/overview'); }
   catch (e) {
-    if (e.status !== 404) throw e;
+    if (e.status !== 404 && !(c.local && e.type === 'needs_core')) throw e;
     r = { memories: (await c.get('/api/memories')).data || [], projects: [], crew: [] };
   }
   k.view(ctx, (o) => {

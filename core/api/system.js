@@ -28,14 +28,17 @@ const INSTALL_FILES = {
 };
 
 // The `teknik` command (packages/cli) for install/teknik.sh, teknik.ps1 and `teknik update`. Every .js and
-// package.json under packages/cli (no tests, no node_modules), plus the shared provider layer as vendor/providers
-// (an installed copy loads it from there, see packages/cli/providers.js). name -> {file, dest}; dest is the place
-// inside $TEKNIK_HOME/cli. Names are flat because /install/files/:name is one path segment.
+// package.json under packages/cli (no tests, no node_modules), plus the packages it loads at run time as vendor/<name>
+// (an installed copy looks there, see packages/cli/providers.js, local/index.js, local/sync.js and home.js): the provider
+// layer, own-AI mode (local-core, an ES module, so its package.json with "type": "module" goes too, and local-store),
+// sync (cloud-client) and the full-screen home (tui). name -> {file, dest}; dest is the place inside $TEKNIK_HOME/cli.
+// Names are flat because /install/files/:name is one path segment.
 const CLI_DIR = path.join(config.ROOT, 'packages', 'cli');
-const CLI_VENDOR = [
-  ['providers/index.js', path.join(config.ROOT, 'packages', 'providers', 'index.js')],
-  ['providers/package.json', path.join(config.ROOT, 'packages', 'providers', 'package.json')],
-];
+const CLI_VENDOR = [];
+for (const [pkg, files] of [['providers', ['index.js', 'package.json']], ['local-core', ['index.js', 'package.json']],
+  ['local-store', ['index.js', 'package.json']], ['cloud-client', ['index.js', 'package.json']], ['tui', ['index.js']]]) {
+  for (const f of files) CLI_VENDOR.push([`${pkg}/${f}`, path.join(config.ROOT, 'packages', pkg, f)]);
+}
 function cliFiles(root = CLI_DIR, vendor = CLI_VENDOR) {
   const rels = [];
   const walk = (dir, rel) => {
@@ -192,4 +195,4 @@ function register(router) {
   }, { public: true });
 }
 
-module.exports = { register, engineManifest, cliManifest, cliFiles, INSTALL_FILES, INSTALL_STEPS, INSTALL_ALIASES };
+module.exports = { register, engineManifest, cliManifest, cliFiles, CLI_VENDOR, INSTALL_FILES, INSTALL_STEPS, INSTALL_ALIASES };

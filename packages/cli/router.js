@@ -164,8 +164,12 @@ async function main(argv, io = {}) {
       const { flags } = parseArgs(argv, { ...GLOBAL_FLAGS, ...TOP_FLAGS });
       if (flags.version) { writeOut(flags.json ? JSON.stringify({ version: pkg.version }) : `teknik ${pkg.version}`); return EXIT.ok; }
       if (flags.features) { const f = featureList(commands); writeOut(flags.json ? JSON.stringify(f) : f.commands.map((c) => `${c.name}: ${c.features.join(', ') || '-'}`).join('\n')); return EXIT.ok; }
-      // The full-screen home arrives with a later package (WP-T3); until then plain `teknik` shows help.
       if (flags.json) { writeOut(JSON.stringify({ version: pkg.version, commands: featureList(commands).commands.map((c) => c.name) })); return EXIT.ok; }
+      // On a terminal, plain `teknik` opens the full-screen home (home.js); otherwise it prints help.
+      if (!flags.help && io.home !== false) {
+        const home = require('./home');
+        if (home.canHome({ stdout }, env)) return await home.run({ commands, env: flags.profile ? { ...env, TEKNIK_PROFILE: flags.profile } : env, stdout, stderr });
+      }
       writeOut(mainHelp(commands));
       return EXIT.ok;
     }

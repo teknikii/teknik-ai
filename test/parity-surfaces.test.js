@@ -6,7 +6,10 @@
 //   - it covers every feature row in the plan,
 //   - every Settings tab, page and chat mode the app actually has (read from app/ code) has an entry, and every
 //     entry that names one points at something that exists.
-// Later waves add: every `teknik` command from `teknik --features --json`, and the Code view's COMMANDS.
+//   - (WP-T3) every has/gains entry is a real `teknik` command that lists the feature id, and reachable from the
+//     full-screen home (packages/cli/home.js); every command `teknik --features --json` lists is reachable there too;
+//     a "gains" entry stays only while something is honestly not built (named below).
+// Later waves add: the Code view's COMMANDS.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -166,4 +169,74 @@ test('every row of plan section 2.1 that is a Settings tab names that tab', () =
   for (const f of features.filter((x) => /^A\d+$/.test(x.ref) && /^Settings > /.test(x.name))) {
     assert.ok(f.app && f.app.tabs, `${f.ref} ${f.id} is a Settings tab but has no app.tabs`);
   }
+});
+
+// ---------- the terminal: commands and the home screen (WP-T3) ----------
+
+const router = require('../packages/cli/router');
+const home = require('../packages/cli/home');
+const COMMANDS = router.loadCommands();
+const FEATURE_LIST = router.featureList(COMMANDS).commands;
+const REACH = home.reachable(COMMANDS);
+const words = (cmd) => cmd.split(' ').slice(1);
+const startsWith = (argv, toks) => toks.every((t, i) => argv[i] === t);
+
+// Commands another work package brings; until then their entries keep today's way in (teknik-code). Once the command
+// exists this list must shrink (checked below), and the home shows it by itself (also checked).
+const PENDING = { code: 'WP-T6 (teknik code launcher)', commit: 'WP-T6 (teknik commit)' };
+// Entries that stay "gains": what is missing.
+const NOT_BUILT = {
+  K4: 'teknik-core serve arrives with WP-X2',
+  C11: 'reached through teknik code (WP-T6); teknik-code has it today',
+  C12: 'reached through teknik code (WP-T6); teknik-code has it today',
+};
+// Commands reached from the home in another way than their own name.
+const HOME_OTHERWISE = { decide: 'the Approvals section decides with `teknik approvals allow|always|deny`' };
+
+const terminalEntries = () => features.filter((f) => f.terminal.status !== 'n/a');
+
+test('every has/gains entry is a teknik command that lists the feature (or one another package brings)', () => {
+  for (const f of terminalEntries()) {
+    const w = words(f.terminal.command);
+    if (!w.length) continue; // plain `teknik`: the home itself (next test)
+    const base = w[0];
+    if (PENDING[base]) {
+      assert.ok(!COMMANDS.has(base), `teknik ${base} exists now: take it out of PENDING (${PENDING[base]}) in this test`);
+      continue;
+    }
+    assert.ok(COMMANDS.has(base), `${f.ref} ${f.id}: there is no command teknik ${base}`);
+    const listed = FEATURE_LIST.find((c) => c.name === `teknik ${base}`);
+    assert.ok(listed && listed.features.includes(f.id), `${f.ref} ${f.id}: teknik ${base} must list it in features`);
+  }
+});
+
+test('every has/gains entry is reachable from the teknik home screen', () => {
+  for (const f of terminalEntries()) {
+    const w = words(f.terminal.command);
+    if (!w.length) { assert.equal(typeof home.run, 'function', `${f.ref}: plain teknik opens the home`); continue; }
+    if (PENDING[w[0]]) continue;
+    assert.ok(REACH.some((r) => startsWith(r.argv, w)), `${f.ref} ${f.id}: no home entry runs \`${f.terminal.command}\``);
+  }
+  // A command another package brings shows up on the home as soon as it is registered.
+  const withPending = new Map(COMMANDS);
+  for (const name of Object.keys(PENDING)) withPending.set(name, { name, run() {}, flags: {}, features: [] });
+  const later = home.reachable(withPending);
+  for (const f of terminalEntries().filter((x) => PENDING[words(x.terminal.command)[0]])) {
+    const w = words(f.terminal.command).filter((t) => !/^<|^\[/.test(t));
+    assert.ok(later.some((r) => startsWith(r.argv, w)), `${f.ref} ${f.id}: the home has no entry for \`${f.terminal.command}\` once it exists`);
+  }
+});
+
+test('every command in `teknik --features --json` is reachable from the home screen', () => {
+  for (const c of FEATURE_LIST) {
+    const name = c.name.replace(/^teknik /, '');
+    if (HOME_OTHERWISE[name]) continue;
+    assert.ok(REACH.some((r) => r.argv[0] === name), `teknik ${name} has no entry on the home screen`);
+  }
+  for (const r of REACH) assert.ok(COMMANDS.has(r.argv[0]), `home entry "${r.label}" runs teknik ${r.argv[0]}, which is not a command`);
+});
+
+test('"gains" only where something is honestly not built yet', () => {
+  const gains = features.filter((f) => f.terminal.status === 'gains').map((f) => f.ref).sort();
+  assert.deepEqual(gains, Object.keys(NOT_BUILT).sort(), 'flip built entries to "has"; keep "gains" (and a line in NOT_BUILT) for what is not');
 });

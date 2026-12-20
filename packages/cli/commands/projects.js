@@ -116,6 +116,8 @@ async function upload(c, file) {
   const name = path.basename(file);
   const bytes = fs.readFileSync(file);
   if (typeof c.upload === 'function') return c.upload(name, mimeOf(file), bytes);
+  // Own AI: no file store; the project keeps the file itself (as the app's own-AI mode does), as a data address.
+  if (c.local) return { id: require('crypto').randomUUID(), name, mime: mimeOf(file), size: bytes.length, url: `data:${mimeOf(file)};base64,${bytes.toString('base64')}` };
   const r = await c.fetch(`${c.base}/api/files?name=${encodeURIComponent(name)}`, { method: 'POST', headers: c.headers({ 'content-type': mimeOf(file) }), body: bytes });
   const text = await r.text();
   let j = null; try { j = JSON.parse(text); } catch { /* not json */ }
@@ -158,6 +160,7 @@ async function download(ctx, args) {
   const out = ctx.flags.output || f.name;
   let bytes;
   if (typeof c.download === 'function') bytes = await c.download(f.id);
+  else if (/^data:/.test(f.url || '')) bytes = Buffer.from(f.url.slice(f.url.indexOf(',') + 1), /;base64,/.test(f.url.slice(0, f.url.indexOf(',') + 1)) ? 'base64' : 'utf8');
   else {
     const r = await c.raw('GET', f.url || `/api/files/${f.id}`, { headers: { accept: '*/*' } });
     if (!r.ok) throw new CoreError(`Could not download ${f.name} (${r.status}).`, { status: r.status });

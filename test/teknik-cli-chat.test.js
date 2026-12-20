@@ -400,14 +400,20 @@ test('open: prints the address, hands the id to the desktop app, or says it is n
   assert.equal((await run(['open', crypto.randomUUID(), '--print'])).code, 1, 'unknown conversation');
 });
 
-test('own-AI profiles get exit 4 naming the feature; no profile is exit 3', async () => {
+test('own-AI profiles: chats work on this computer (WP-T3), Core-only parts get exit 4; no profile is exit 3', async () => {
   const d = tmpDirs();
   fs.mkdirSync(d.config, { recursive: true });
   fs.writeFileSync(path.join(d.config, 'cli.json'), JSON.stringify({ version: 1, current: 'mine', profiles: { mine: { kind: 'local', provider: { preset: 'custom', base_url: 'http://127.0.0.1:1/v1', model: 'm' } } } }));
-  for (const argv of [['chats'], ['ask', 'hi'], ['approvals'], ['open', '--last'], ['chat']]) {
-    const r = await run([...argv, '--json'], { env: { TEKNIK_CORE: '', TEKNIK_API_KEY: '', TEKNIK_CONFIG_DIR: d.config, TEKNIK_HOME: d.home } });
+  const env = { TEKNIK_CORE: '', TEKNIK_API_KEY: '', TEKNIK_CONFIG_DIR: d.config, TEKNIK_HOME: d.home };
+  const list = await run(['chats', '--json'], { env });
+  assert.equal(list.code, 0, list.err); assert.deepEqual(list.json.data, []);
+  for (const argv of [['approvals'], ['decide', '1', 'allow'], ['open', '--last']]) {
+    const r = await run([...argv, '--json'], { env });
     assert.equal(r.code, 4, argv.join(' ')); assert.equal(r.json.error.type, 'needs_core');
   }
+  // ask --url reads the page through a Core's tool.
+  const url = await run(['ask', 'hi', '--url', 'https://example.com', '--json'], { env });
+  assert.equal(url.code, 4); assert.match(url.json.error.message, /Reading a web page needs a Teknik Core/);
   const e = tmpDirs();
   const r = await run(['chats', '--json'], { env: { TEKNIK_CORE: '', TEKNIK_API_KEY: '', TEKNIK_CONFIG_DIR: e.config, TEKNIK_HOME: e.home } });
   assert.equal(r.code, 3);

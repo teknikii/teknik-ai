@@ -509,7 +509,7 @@ test('own-AI profiles: Core-only features exit 4 naming the feature; not set up 
   }
   const hasLocal = fs.existsSync(path.join(ROOT, 'packages', 'cli', 'local', 'index.js'));
   const mem = await run(['memory', '--json'], { d, profile: false });
-  if (!hasLocal) { assert.equal(mem.code, 4); assert.match(mem.json.error.message, /Memory needs a Teknik Core/); }
+  if (!hasLocal) { assert.equal(mem.code, 4); assert.match(mem.json.error.message, /Memory needs a Teknik Core/); } else { assert.equal(mem.code, 0, mem.err); assert.deepEqual(mem.json.data, []); }
   const none = await run(['memory', '--json'], { d: D(), profile: false });
   assert.equal(none.code, 3); assert.equal(none.json.error.type, 'not_set_up');
   const refused = await run(['memory', '--json'], { env: { TEKNIK_API_KEY: 'tk_wrong' } });

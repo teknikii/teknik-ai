@@ -209,6 +209,31 @@ test('installs the teknik command from the Core it came from; teknik update know
   // The installed copy finds the provider list in vendor/.
   const loaded = spawnSync(process.execPath, ['-e', `require(${JSON.stringify(path.join(cli, 'providers.js'))}).loadProviders().then((p) => console.log(Array.isArray(p.PRESETS) || typeof p === 'object'))`], { encoding: 'utf8' });
   assert.equal(loaded.stdout.trim(), 'true', loaded.stderr);
+  // Everything it loads at run time came with it (WP-T3): the feature list, own-AI mode against a provider with no
+  // Core (local-core + local-store), sync (cloud-client) and the full-screen home (tui).
+  x = await exec(['--features', '--json']); assert.equal(x.code, 0, x.err);
+  assert.ok(JSON.parse(x.out).commands.some((c) => c.name === 'teknik ask' && c.features.includes('chat.stream')));
+  const mockPort = await new Promise((ok) => { const srv = require('net').createServer().listen(0, '127.0.0.1', () => { const pt = srv.address().port; srv.close(() => ok(pt)); }); });
+  const mock = require('child_process').spawn(process.execPath, [path.join(ROOT, 'app', 'dev', 'mock-providers.js'), String(mockPort)], { stdio: 'ignore' });
+  try {
+    for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${mockPort}/_requests`); break; } catch { await new Promise((ok) => setTimeout(ok, 100)); } }
+    x = await exec(['setup', '--own-ai', '--preset', 'ollama', '--base-url', `http://127.0.0.1:${mockPort}/v1`, '--model', 'mock-llama', '--profile', 'mine', '--json']);
+    assert.equal(x.code, 0, x.out + x.err);
+    x = await exec(['ask', 'hello from an installed copy']);
+    assert.equal(x.code, 0, x.out + x.err);
+    assert.match(x.out, /You said: hello from an installed copy/);
+    x = await exec(['chats', '--json']); assert.equal(x.code, 0, x.err);
+    assert.equal(JSON.parse(x.out).data[0].title, 'hello from an installed copy');
+  } finally { mock.kill(); }
+  x = await exec([]); assert.equal(x.code, 0, x.err); assert.match(x.out, /Usage: teknik <command>/, 'no terminal: help');
+  const mods = spawnSync(process.execPath, ['-e', `
+    const home = require(${JSON.stringify(path.join(cli, 'home.js'))});
+    const tui = home.loadTui();
+    if (typeof tui.appFrame !== 'function' || typeof tui.Term.prototype.suspend !== 'function') throw new Error('tui');
+    const cmds = require(${JSON.stringify(path.join(cli, 'router.js'))}).loadCommands();
+    if (!home.reachable(cmds).length) throw new Error('home');
+    require(${JSON.stringify(path.join(cli, 'local', 'sync.js'))}).loadCloudClient().then((c) => console.log(typeof c.sync === 'function' ? 'ok' : 'no sync'));`], { encoding: 'utf8', cwd: r.home });
+  assert.equal(mods.stdout.trim(), 'ok', mods.stderr);
   // Running it again replaces the files and keeps working.
   const again = await run(file, ['--cli', '--no-login'], { home: r.home });
   assert.equal(again.code, 0, again.err);
@@ -222,6 +247,31 @@ test('installs the teknik command from the Core it came from; teknik update know
   fsrv.close();
   assert.equal(broken.code, 1); assert.match(broken.err, /checksum mismatch/);
   assert.ok(fs.existsSync(path.join(cli, 'bin', 'teknik.js')), 'the installed command is untouched');
+});
+
+test('the cli manifest ships every package the command loads from vendor/ (traced from packages/cli)', () => {
+  const shipped = new Set(system.CLI_VENDOR.map(([rel]) => rel.split('/')[0]));
+  const used = new Set();
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) { if (!['node_modules', 'vendor'].includes(e.name)) walk(path.join(dir, e.name)); continue; }
+      if (!e.name.endsWith('.js')) continue;
+      const src = fs.readFileSync(path.join(dir, e.name), 'utf8');
+      for (const m of src.matchAll(/'vendor', '([\w-]+)'|vendor\/([\w-]+)\/|'\.\.', '([\w-]+)', '(?:index\.js|[\w-]+\.json)'/g)) used.add(m[1] || m[2] || m[3]);
+    }
+  };
+  walk(path.join(ROOT, 'packages', 'cli'));
+  // local/index.js finds packages through a helper: find('local-core') and find('local-store').
+  for (const m of fs.readFileSync(path.join(ROOT, 'packages', 'cli', 'local', 'index.js'), 'utf8').matchAll(/find\('([\w-]+)'\)/g)) used.add(m[1]);
+  for (const name of ['providers', 'local-core', 'local-store', 'cloud-client', 'tui']) assert.ok(used.has(name), `expected packages/cli to load ${name}`);
+  for (const name of used) assert.ok(shipped.has(name), `packages/cli loads ${name} from vendor/, but CLI_VENDOR does not ship it`);
+  // An ES module package ships its package.json ("type": "module") too.
+  for (const name of used) {
+    const pj = path.join(ROOT, 'packages', name, 'package.json');
+    if (fs.existsSync(pj) && JSON.parse(fs.readFileSync(pj, 'utf8')).type === 'module') assert.ok(system.CLI_VENDOR.some(([rel]) => rel === `${name}/package.json`), `${name}/package.json`);
+  }
+  // teknik.sh and teknik.ps1 copy the same list from a checkout.
+  for (const f of [SH, PS1]) { const src = fs.readFileSync(f, 'utf8'); for (const [rel] of system.CLI_VENDOR) assert.ok(src.includes(rel), `${path.basename(f)} copies ${rel}`); }
 });
 
 test('a checkout install gives the same files as the Core feed', async () => {

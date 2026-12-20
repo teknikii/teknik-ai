@@ -17,11 +17,20 @@ const DECISION_WORDS = { once: 'once', allow: 'once', yes: 'once', y: 'once', o:
 
 /* ---------------- shared helpers ---------------- */
 
-// The Core client for this run. Own-AI profiles get exit 4 naming the feature (local mode arrives with WP-T4).
+// The Core client for this run, for what only a Core has (approvals, opening a chat in the app). Own-AI profiles get
+// exit 4 naming the feature.
 function coreFor(ctx, feature) {
   const p = ctx.config.require(ctx.flags.profile);
   if (p.kind !== 'core') throw needsCore(feature);
   return { core: forProfile(p), profile: p };
+}
+
+// The client for chatting: the Core for a Core profile, the own-AI backend (packages/cli/local, the same /api paths)
+// for an own-AI profile. core.local is true for the latter.
+async function clientOf(ctx) {
+  const p = ctx.config.require(ctx.flags.profile);
+  if (p.kind !== 'local') return { core: forProfile(p), profile: p };
+  return { core: await require('../local').clientFor(ctx), profile: p };
 }
 
 function partsText(c) {
@@ -62,6 +71,8 @@ async function filePart(core, file, { cwd = process.cwd(), signal } = {}) {
   const name = path.basename(abs);
   if (IMAGE_TYPES[ext]) {
     if (st.size > MAX_UPLOAD) throw usage(`${file} is over 25 MB.`);
+    // Own AI: no file store; the picture goes to the provider inside the message, as the app does.
+    if (core.local) return { type: 'image_url', image_url: { url: `data:${IMAGE_TYPES[ext]};base64,${fs.readFileSync(abs).toString('base64')}` } };
     const r = await core.fetch(`${core.base}/api/files?name=${encodeURIComponent(name)}`, {
       method: 'POST', headers: core.headers({ 'content-type': IMAGE_TYPES[ext] }), body: fs.readFileSync(abs), signal,
     });
@@ -80,6 +91,7 @@ async function filePart(core, file, { cwd = process.cwd(), signal } = {}) {
 // A web page through the Core's fetch_url tool, as a text part.
 async function urlPart(core, url, { signal } = {}) {
   if (!/^https?:\/\//i.test(url)) throw usage(`--url takes a web address starting with http:// or https://, not ${url}`);
+  if (core.local) throw needsCore('Reading a web page');
   const r = await core.post('/api/tools/fetch_url/run', { args: { url } }, { signal, timeoutMs: 120000 });
   if (!r.ok) throw new CliError(`Could not read ${url}: ${String(r.result).slice(0, 300)}`, { type: 'fetch_failed' });
   return { type: 'text', text: `Web page ${url}:\n${r.result}` };
@@ -225,6 +237,7 @@ function launchDesktop(bin, args, { spawnFn = require('child_process').spawn } =
 
 // Opens a conversation in the desktop app or the browser. how: 'auto' | 'desktop' | 'browser' | 'print'.
 function openConversation(ctx, profile, id, how = 'auto') {
+  if (!profile || profile.kind === 'local') throw new CliError(`Own-AI chats live on this computer, not in the app. See it with \`teknik chats show ${String(id).slice(0, 8)}\`.`, { type: 'needs_core', exit: EXIT.needsCore });
   const url = `${profile.core}/c/${id}`;
   if (how === 'print') return { id, url, opened: null };
   if (how !== 'browser') {
@@ -305,7 +318,7 @@ refused). With --json the replies come back as one JSON value at the end.`,
   complete(ctx, words) { return words[words.length - 1] === '--approve' ? ['ask', 'once', 'always', 'refuse'] : []; },
   async run(ctx) {
     const { flags, paint, render } = ctx;
-    const { core, profile } = coreFor(ctx, 'Chat');
+    const { core, profile } = await clientOf(ctx);
     if (flags.continue && flags.last) throw usage('Use --continue <id> or --last, not both.');
     let approve = approvalWord(flags.approve);
     const interactive = ctx.interactive !== undefined ? !!ctx.interactive : !!(ctx.stdin.isTTY && ctx.stderr.isTTY);
@@ -522,6 +535,6 @@ refused). With --json the replies come back as one JSON value at the end.`,
 
 module.exports = chat;
 Object.assign(module.exports, {
-  coreFor, partsText, modeName, sourceName, resolveConversation, latestConversation, filePart, urlPart, buildContent,
+  coreFor, clientOf, partsText, modeName, sourceName, resolveConversation, latestConversation, filePart, urlPart, buildContent,
   decideCall, approvalWord, streamTurn, renderConversation, findDesktop, launchDesktop, openConversation, DECISION_WORDS, UUID,
 });

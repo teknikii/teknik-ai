@@ -7,17 +7,19 @@ const path = require('path');
 const { forProfile } = require('./core');
 const { CliError, EXIT, usage, needsCore } = require('./errors');
 
-// The backend for a feature. Core profiles get the Core client. Own-AI profiles get the local store when the feature
-// works without a Core (opts.local) and packages/cli/local provides client(profile, env) answering the same /api
-// paths the app's local backend answers; otherwise exit 4 naming the feature.
+// The backend for a feature. Core profiles get the Core client. Own-AI profiles get the own-AI backend
+// (packages/cli/local clientFor, the same /api paths the app's local backend answers) when the feature works without
+// a Core (opts.local); otherwise exit 4 naming the feature. The own-AI client opens on first use, so callers keep
+// writing `api(ctx).get(...)`.
 function backend(ctx, feature, { local = false } = {}) {
   const p = ctx.config.require(ctx.flags.profile);
   if (p.kind === 'local') {
-    if (local) {
-      const store = loadLocal();
-      if (store && typeof store.client === 'function') return store.client(p, ctx.env);
-    }
-    throw needsCore(feature);
+    const mod = local ? loadLocal() : null;
+    if (!mod || typeof mod.clientFor !== 'function') throw needsCore(feature);
+    let opened = null;
+    const open = () => (opened = opened || mod.clientFor(ctx));
+    const call = (name) => async (...a) => (await open())[name](...a);
+    return { local: true, base: 'local', get: call('get'), post: call('post'), patch: call('patch'), del: call('del'), request: call('request'), open };
   }
   return forProfile(p);
 }

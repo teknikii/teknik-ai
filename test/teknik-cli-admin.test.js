@@ -157,13 +157,16 @@ test.after(async () => {
 test('an own-AI profile gets exit 4 naming the feature; no profile at all is exit 3', async () => {
   const d = dirsFor();
   new Config(cleanEnv(d)).load().setProfile('mine', { kind: 'local', provider: { preset: 'custom', base_url: 'https://api.example.com/v1', model: 'm' } }, { provider_key: 'sk-x' });
-  for (const argv of [['images'], ['say', 'hi'], ['listen', 'x.wav'], ['search', 'a'], ['fetch', 'https://example.org'], ['providers'], ['keys'], ['settings'], ['security'], ['activity'], ['backup'], ['computers']]) {
+  for (const argv of [['images'], ['say', 'hi'], ['listen', 'x.wav'], ['search', 'a'], ['fetch', 'https://example.org'], ['providers'], ['keys'], ['settings', 'permissions'], ['security'], ['activity'], ['backup'], ['computers']]) {
     const r = await run([...argv, '--json'], { d, env: { TEKNIK_CORE: null, TEKNIK_API_KEY: null } });
     assert.equal(r.code, 4, `${argv[0]}: ${r.out}`);
     assert.equal(r.json.error.type, 'needs_core');
   }
   const b = await run(['backup', '--json'], { d, env: { TEKNIK_CORE: null, TEKNIK_API_KEY: null } });
   assert.match(b.json.error.message, /teknik sync/, 'own-AI backups point at sync and export');
+  // Instructions and the default model are kept on this computer for own AI (WP-T3).
+  const own = await run(['settings', '--json'], { d, env: { TEKNIK_CORE: null, TEKNIK_API_KEY: null } });
+  assert.equal(own.code, 0, own.out); assert.equal(own.json.instructions, '');
   // The terminal's own settings still work without a Core.
   const t = await run(['settings', 'terminal', 'color', 'never', '--json'], { d, env: { TEKNIK_CORE: null, TEKNIK_API_KEY: null } });
   assert.equal(t.code, 0); assert.equal(t.json.color, 'never');

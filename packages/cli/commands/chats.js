@@ -78,7 +78,7 @@ module.exports = {
   },
   async run(ctx) {
     const { flags } = ctx;
-    const { core } = chat.coreFor(ctx, 'Chats');
+    const { core } = await chat.clientOf(ctx);
     let [sub, ...words] = ctx.args;
     if (!sub) sub = 'list';
     if (!SUBS.includes(sub)) {
@@ -93,7 +93,9 @@ module.exports = {
       if (q) qs.set('q', q);
       if (flags.project) qs.set('project_id', flags.project);
       if (flags.before) { if (!Date.parse(flags.before)) throw usage('--before is a time like 2026-12-01 or 2026-12-01T10:00:00Z.'); qs.set('before', new Date(flags.before).toISOString()); }
-      const data = (await core.get(`/api/conversations?${qs}`)).data || [];
+      let data = (await core.get(`/api/conversations?${qs}`)).data || [];
+      // The own-AI store answers with every match, newest first: page it here the way a Core does.
+      if (core.local) data = data.filter((c) => !flags.before || String(c.updated_at) < new Date(flags.before).toISOString()).slice(0, limit);
       return { data, ...(q ? { query: q } : {}) };
     }
     if (sub === 'new') {
