@@ -19,7 +19,7 @@ const TOOLS = [
     slug: 'core', name: 'Teknik Core', kind: 'For your computer or a server',
     tagline: 'The brain: your chats, Crew, memory and tools, on your own computer or a server.',
     blurb: 'Teknik Core is what you install: on your computer it is a tray app that keeps your chats and runs your models. On a server it runs with Docker, and your computer joins it to run the models, connecting out so you never open a port at home. Every Teknik app then shares one history, one memory and one set of tools.',
-    img: 'app-desktop-approval.webp', imgAlt: 'A command waiting for approval in Hands-on mode',
+    img: 'ext-02-approval.webp', imgAlt: 'A command waiting for approval in Hands-on mode, with Allow and Deny',
     status: 'Available',
     points: ['OpenAI-compatible API for any tool you already use', 'Hands-on mode: the AI works in a folder on your computer, you approve each command', 'Web search, memory, Crew, schedules, voice and image tools'],
   },
@@ -41,88 +41,93 @@ const TOOLS = [
   },
 ];
 
-function toolCard(t) {
-  return `<a class="tool-card" href="/tools/${t.slug}">
-  <div class="tool-shot"><img src="/static/img/${t.img}" alt="${esc(t.imgAlt)}" loading="lazy"></div>
-  <div class="tool-body">
-    <div class="kind">${esc(t.kind)}</div>
-    <h3>${esc(t.name)}</h3>
+// One row per app: name, what it is, links, and a picture (or the command, for Teknik Code).
+function appShot(t) {
+  if (t.slug === 'code') return `<div class="app-shot ink-block" aria-hidden="true"><pre><code>$ cd my-project
+$ teknik-code</code></pre></div>`;
+  if (t.slug === 'teknik') {
+    return `<div class="app-shot crop-bottom"><picture><source srcset="/static/img/app-desktop-chat.webp" media="(prefers-color-scheme: dark)"><img src="/static/img/app-desktop-light.webp" alt="${esc(t.imgAlt)}" width="1600" height="1000" loading="lazy"></picture></div>`;
+  }
+  return `<div class="app-shot${t.slug === 'chrome' ? ' crop-top' : ''}"><img src="/static/img/${t.img}" alt="${esc(t.imgAlt)}" loading="lazy"></div>`;
+}
+
+function appList(tools, level = 'h3') {
+  return `<ul class="app-list">${tools.map((t) => `<li class="app-row">
+  <div class="app-text">
+    <${level}><a href="/tools/${t.slug}">${esc(t.name)}</a></${level}>
+    <p class="app-kind">${esc(t.kind)}</p>
     <p>${esc(t.tagline)}</p>
-    <span class="more">Learn more ${ICONS.arrow}</span>
   </div>
-</a>`;
+  ${appShot(t)}
+</li>`).join('')}</ul>`;
+}
+
+// The setup builder. Options and the empty state are plain HTML; site.js writes the steps.
+const SETUP = [
+  { name: 'ai', legend: 'Where does your AI run?', opts: [
+    ['gpu', 'On my computer', 'Teknik Core runs models on your GPU'],
+    ['key', 'With an API key', 'OpenAI, Anthropic, OpenRouter and others'],
+    ['local', 'In Ollama or LM Studio', 'Already running on your machine'],
+    ['shared', 'On someone else\'s Core', 'A friend or your team gave you access'],
+  ] },
+  { name: 'data', legend: 'Where should your chats live?', opts: [
+    ['browser', 'Only in this browser', 'Nothing leaves your device'],
+    ['core', 'On my Teknik Core', 'Shared by all your apps and devices'],
+  ] },
+  { name: 'bk', legend: 'Backups', opts: [
+    ['file', 'A file I keep', 'Download and restore by hand'],
+    ['webdav', 'My WebDAV folder', 'Nextcloud, a NAS or any WebDAV server'],
+    ['cloud', 'A Teknik Cloud server', 'Ours at cloud.teknik.sh is free, or run your own'],
+    ['none', 'No backups', 'You can add them later'],
+  ] },
+];
+
+function setupBuilder() {
+  const sets = SETUP.map((q) => `<fieldset>
+    <legend>${esc(q.legend)}</legend>
+    <div class="opts">${q.opts.map(([v, title, sub]) => `<label class="opt"><input type="radio" name="${q.name}" value="${v}"><span class="opt-title">${esc(title)}</span><span class="opt-sub">${esc(sub)}</span></label>`).join('')}</div>
+  </fieldset>`).join('\n  ');
+  return `<form class="builder" id="setup" aria-label="Plan your setup">
+  <div class="questions">
+  ${sets}
+  </div>
+  <aside class="plan" aria-labelledby="plan-title">
+    <h2 id="plan-title">Your setup</h2>
+    <ol class="plan-steps" id="setup-steps" aria-live="polite"><li class="plan-empty">Answer the questions and the steps show up here.</li></ol>
+    <noscript><p class="plan-empty">The steps need JavaScript. Everything is also on the <a href="/download">download page</a> and in the <a href="/docs">docs</a>.</p></noscript>
+  </aside>
+</form>`;
 }
 
 function home() {
   const body = `
-<section class="hero">
-  <div class="hero-copy">
-    <p class="eyebrow">Open source. MIT licensed.</p>
-    <h1>AI tools you run with <span class="accent">your own AI</span>.</h1>
-    <p class="lede">Teknik, Teknik Core, a browser extension and Teknik Code. Bring your API key, or run models on your own GPU. Nothing goes through us.</p>
-    <div class="cta-row">
-      <a class="btn primary" href="/download">${ICONS.download}<span>Download</span></a>
-      <a class="btn" href="/tools">Explore the tools</a>
-      <a class="btn" href="/code">${ICONS.folder}<span>Browse the code</span></a>
-    </div>
-  </div>
-  <div class="hero-shot">
-    <picture>
-      <source srcset="/static/img/app-desktop-light.webp" media="(prefers-color-scheme: light)">
-      <img src="/static/img/app-desktop-approval.webp" alt="Teknik in Hands-on mode asking to run a command" width="1600" height="1000">
-    </picture>
-    <img class="hero-phone" src="/static/img/app-phone-chat.webp" alt="Teknik on a phone" loading="lazy">
-  </div>
+<section class="top">
+  <h1>AI apps that fit the setup you already have.</h1>
+  <p class="lede">Teknik is open source and doesn't need our servers. Tell it where your AI runs and where your chats should live, and it shows you the steps.</p>
 </section>
 
-<section class="strip" aria-label="Highlights">
-  <div><strong>Your AI</strong><span>OpenAI, OpenRouter, Ollama, llama.cpp or anything OpenAI-compatible</span></div>
-  <div><strong>Your hardware</strong><span>Teknik Core runs models on your own GPU, no ports opened</span></div>
-  <div><strong>Your data</strong><span>History lives in your browser or on your own server</span></div>
-  <div><strong>Your code</strong><span>MIT licensed, fork it, ship it, sell it</span></div>
+${setupBuilder()}
+
+<section class="section apps" aria-labelledby="apps-title">
+  <div class="section-head"><h2 id="apps-title">The apps</h2><p>Use one on its own, or connect them all to one Teknik Core so they share history, memory and tools.</p></div>
+  ${appList(TOOLS)}
+  <p class="apps-more"><a href="/tools">All the details on each app</a></p>
 </section>
 
-<section class="section">
-  <div class="section-head"><h2>The tools</h2><p>Use one, or connect them all to your own Teknik Core so they share history, memory and tools.</p></div>
-  <div class="tool-grid">${TOOLS.map(toolCard).join('')}</div>
-  <a class="cloud-strip" href="/cloud"><span class="status-pill">Free</span><strong>Teknik Cloud</strong><span>End-to-end encrypted sync and backup for your Teknik tools.</span>${ICONS.arrow}</a>
-</section>
-
-<section class="section how">
-  <div class="section-head"><h2>How it fits together</h2><p>Every app speaks the same API. Start in the browser, pick it up in the terminal.</p></div>
-  <div class="diagram" role="img" aria-label="Apps connect to Teknik Core or straight to your AI provider; Teknik Core runs the models on your computer">
-    <div class="d-row">
-      <div class="d-box">Teknik</div><div class="d-box">Teknik for Chrome</div><div class="d-box">Teknik Code</div><div class="d-box">Your own scripts</div>
-    </div>
-    <div class="d-line"></div>
-    <div class="d-row"><div class="d-box core">Teknik Core <small>or any OpenAI-compatible endpoint</small></div></div>
-    <div class="d-line"></div>
-    <div class="d-row"><div class="d-box">Your API key</div><div class="d-box">Your computer <small>your GPU: llama.cpp, Vulkan, CUDA or Metal</small></div></div>
-  </div>
-</section>
-
-<section class="section split">
-  <div>
-    <h2>You approve what it does</h2>
-    <p>In Hands-on mode the AI can run commands and edit files on your computer, inside one workspace folder, in a sandbox. Every command waits for your Allow, unless you choose otherwise.</p>
-    <a class="text-link" href="/tools/core">How Hands-on mode works ${ICONS.arrow}</a>
-  </div>
-  <img src="/static/img/ext-02-approval.webp" alt="An approval card with Allow and Deny" loading="lazy" width="800" height="500" class="framed narrow">
-</section>
-
-<section class="section open">
-  <div class="open-card">
-    <h2>Read every line</h2>
-    <p>The source is browsable right here, project by project, with history, diffs and downloads.</p>
+<section class="section source" aria-labelledby="source-title">
+  <div class="source-text">
+    <h2 id="source-title">Read every line</h2>
+    <p>All of Teknik is MIT licensed. You can browse the source here, project by project, with its history and diffs, or download all of it.</p>
     <div class="cta-row"><a class="btn primary" href="/code">Browse the code</a><a class="btn" href="/code/all/archive/main.zip">${ICONS.download}<span>Download all of it (ZIP)</span></a></div>
   </div>
+  <div class="source-cmd">${codeBlock(`git clone ${GH}.git`, 'Or clone it with git')}</div>
 </section>`;
   return page({ title: '', body, path: '/', active: '' });
 }
 
 function toolsIndex() {
   const body = `<section class="page-head"><h1>Tools</h1><p>Open-source apps that work with the AI you already have.</p></section>
-<div class="tool-grid">${TOOLS.map(toolCard).join('')}</div>`;
+${appList(TOOLS, 'h2')}`;
   return page({ title: 'Tools', body, path: '/tools', active: '/tools', description: 'Teknik, Teknik Core, Teknik for Chrome and Teknik Code.' });
 }
 
@@ -168,19 +173,19 @@ function toolPage(slug) {
   const t = TOOLS.find((x) => x.slug === slug);
   if (!t) return null;
   const body = `
-<nav class="crumbs"><a href="/tools">Tools</a><span>/</span><span>${esc(t.name)}</span></nav>
+<nav class="crumbs" aria-label="Breadcrumb"><a href="/tools">Tools</a><span aria-hidden="true">/</span><span>${esc(t.name)}</span></nav>
 <section class="tool-hero">
   <div>
-    <div class="kind">${esc(t.kind)}</div>
     <h1>${esc(t.name)}</h1>
+    <p class="app-kind">${esc(t.kind)}</p>
     <p class="lede">${esc(t.tagline)}</p>
     <p>${esc(t.blurb)}</p>
-    <span class="status-pill">${esc(t.status)}</span>
+    <p class="status-line"><span class="status-pill">${esc(t.status)}</span></p>
     ${t.open ? `<div class="cta-row"><a class="btn primary" href="${esc(t.open.href)}">${esc(t.open.label)}</a>${t.more ? `<a class="btn" href="${esc(t.more.href)}">${esc(t.more.label)}</a>` : ''}</div>` : ''}
   </div>
-  <img class="framed" src="/static/img/${t.img}" alt="${esc(t.imgAlt)}">
+  ${appShot(t).replace('class="app-shot', 'class="tool-shot app-shot').replace(' loading="lazy"', '')}
 </section>
-<ul class="points">${t.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>
+<ul class="checks points">${t.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>
 <section class="prose">${INSTALL[slug]()}</section>`;
   return page({ title: t.name, body, path: `/tools/${slug}`, active: '/tools', description: t.tagline });
 }

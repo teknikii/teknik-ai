@@ -1,4 +1,4 @@
-// teknik.sh: menu toggle, copy buttons, ref picker. Plain script, no dependencies.
+// teknik.sh: menu toggle, copy buttons, ref picker, download button, setup builder. Plain script, no dependencies.
 (function () {
   const btn = document.querySelector('.menu-btn');
   const nav = document.getElementById('site-nav');
@@ -54,5 +54,49 @@
     prim.forEach((a) => { if (a.dataset.os === os) a.hidden = false; });
     const card = document.querySelector(`.dl-card[data-os="${os}"]`);
     if (card) card.classList.add('mine');
+  }
+
+  // Home page setup builder: the questions are plain HTML radios; this writes the matching steps.
+  const form = document.getElementById('setup');
+  const list = document.getElementById('setup-steps');
+  if (form && list) {
+    const CHAT = 'https://chat.teknik.sh/';
+    // Each step: [bold first sentence, rest, links [[href, label]], optional command]
+    const coreSetup = ['Set up Teknik Core on your computer or a server.', 'On a computer it is a tray app. On a server, one command installs it with Docker.',
+      [['/download#teknik-core', 'Teknik Core for your computer'], ['/docs#server', 'Server guide']], 'curl -fsSL https://teknik.sh/install/self-host.sh | bash'];
+    const STEPS = {
+      ai: {
+        gpu: [['Install Teknik Core on your computer.', 'It finds your GPU and suggests models that fit. Windows, macOS and Linux.', [['/download#teknik-core', 'Download Teknik Core']]]],
+        key: [['Paste your API key into Teknik.', 'Your browser or the app sends it straight to the provider. Any OpenAI-compatible service works, and Anthropic too.', [['/tools/teknik', 'How Teknik connects']]]],
+        local: [['Point Teknik at your local server.', 'Ollama listens on port 11434, LM Studio on 1234. In a browser, allow the site in the server\'s CORS setting.', [['/help/local-ai', 'Local model help']], 'http://localhost:11434/v1']],
+        shared: [['Enter the Core address and the code you were given.', 'Open that address in a browser, or add it in the desktop or phone app.', [['/docs#apps', 'Connecting apps']]]],
+      },
+      data: {
+        browser: [['Open Teknik in your browser.', 'Chats stay in that browser and nowhere else. Use chat.teknik.sh or any copy you host yourself.', [[CHAT, 'chat.teknik.sh'], ['/download#web-app', 'Install it as an app']]]],
+        core: [['Sign in to your Core from each app.', 'History, memory and tools follow you between the web, desktop, phone, Chrome and the terminal.', [['/download', 'Get the apps'], ['/docs#apps', 'Connecting apps']]]],
+      },
+      bk: {
+        file: [['Settings, Backups, Download a backup.', 'It is encrypted with a passphrase you choose. Keep the file wherever you like.', []]],
+        webdav: [['Settings, Backups, WebDAV.', 'Add the folder URL and an app password from Nextcloud, your NAS or any WebDAV server.', []]],
+        cloud: [['Settings, Backups, Teknik Cloud server.', 'Enter any Teknik Cloud server: cloud.teknik.sh is free, or run your own. Your device encrypts everything first.', [['/cloud', 'About Teknik Cloud'], ['/cloud#run-your-own', 'Run your own']]]],
+        none: [['No backups for now.', 'You can turn them on later in Settings, Backups.', []]],
+      },
+    };
+    const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const empty = list.innerHTML;
+    const render = () => {
+      const pick = (n) => { const el = form.querySelector(`input[name="${n}"]:checked`); return el ? el.value : ''; };
+      const ai = pick('ai'); const data = pick('data'); const bk = pick('bk');
+      const out = [];
+      if (ai) out.push(...STEPS.ai[ai]);
+      // Chats on a Core need a Core, unless Teknik Core is already on this computer or someone else runs it.
+      if (data === 'core' && ai !== 'gpu' && ai !== 'shared') out.push(coreSetup);
+      if (data) out.push(...STEPS.data[data]);
+      if (bk) out.push(...STEPS.bk[bk]);
+      list.innerHTML = out.length ? out.map(([b, rest, links, cmd]) => `<li><strong>${esc(b)}</strong> ${esc(rest)}${cmd ? `<code>${esc(cmd)}</code>` : ''}${links && links.length ? `<span class="plan-links">${links.map(([h, l]) => `<a href="${esc(h)}">${esc(l)}</a>`).join('')}</span>` : ''}</li>`).join('') : empty;
+    };
+    form.addEventListener('change', render);
+    form.addEventListener('submit', (e) => e.preventDefault());
+    render();
   }
 })();

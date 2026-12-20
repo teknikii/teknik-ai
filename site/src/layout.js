@@ -16,8 +16,8 @@ const NAV = [
   ['/docs', 'Docs'],
   ['/code', 'Code'],
   ['/plugins', 'Plugins'],
-  ['/download', 'Download'],
   ['/cloud', 'Cloud'],
+  ['/download', 'Download'],
 ];
 
 const ICONS = {
@@ -52,7 +52,7 @@ function fingerprintImages(html) {
 
 function page({ title, description = 'Open-source AI tools you run with your own AI.', path = '/', body, wide = false, active = '', extraHead = '', scripts = [] }) {
   const fullTitle = title ? `${title} - Teknik` : 'Teknik: open-source AI tools, your own AI';
-  const nav = NAV.map(([href, label]) => `<a href="${href}"${active === href ? ' aria-current="page"' : ''}>${label}</a>`).join('');
+  const nav = NAV.map(([href, label]) => `<a href="${href}"${href === '/download' ? ' class="nav-cta"' : ''}${active === href ? ' aria-current="page"' : ''}>${label}</a>`).join('');
   return fingerprintImages(`<!doctype html>
 <html lang="en">
 <head>
@@ -68,11 +68,12 @@ function page({ title, description = 'Open-source AI tools you run with your own
 <meta property="og:url" content="${SITE}${esc(path)}">
 <meta property="og:image" content="${SITE}/static/img/og.png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#0b0e0f" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#f6f8f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d1f1c" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f7f6" media="(prefers-color-scheme: light)">
 <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/static/img/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
+<link rel="preload" href="/static/fonts/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/site.css?v=${VERSION}">
 ${extraHead}
 </head>
