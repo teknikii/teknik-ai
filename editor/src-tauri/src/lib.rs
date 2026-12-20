@@ -12,6 +12,9 @@ use portable_pty::{native_pty_system, Child as PtyChild, CommandBuilder, MasterP
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
+/// Farewell build: Teknik Code is now the Code view of Teknik (hand-off file, sign-in file, banner).
+mod farewell;
+
 fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
@@ -575,9 +578,19 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_dir, read_file, write_file, create_file, create_dir, rename_path, remove_path, search,
             pty_spawn, pty_write, pty_resize, pty_kill, lsp_start, lsp_send, lsp_stop, git_run, check_updates,
-            get_auto_updates, set_auto_updates
+            get_auto_updates, set_auto_updates, farewell::code_credentials_get, farewell::code_credentials_set,
+            farewell::code_credentials_clear, farewell::code_host_name, farewell::farewell_info, farewell::farewell_handoff,
+            farewell::farewell_dismiss, farewell::farewell_open_download
         ])
         .setup(|app| {
+            // Built here (not in tauri.conf.json) so the page knows it is the farewell build and shows the banner.
+            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+                .title("Teknik Code")
+                .inner_size(1360.0, 860.0)
+                .min_inner_size(720.0, 480.0)
+                .disable_drag_drop_handler()
+                .initialization_script(farewell::INIT_SCRIPT)
+                .build()?;
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(30)).await;

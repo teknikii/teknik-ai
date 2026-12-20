@@ -49,6 +49,8 @@ jobs:
       - run: npx tauri icon ../app/icons/icon-512.png
       - run: node scripts/fetch-node.mjs x86_64-unknown-linux-gnu
       - run: node scripts/prepare-bundle.mjs
+      # Unit tests of the native side (farewell hand-off, WP-D7).
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
       - name: Build (retry once if a bundler download drops)
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
