@@ -15,7 +15,7 @@ on:
     tags: ['v*']
     # Build-only check (no release) when the native side changes on main, so a compile error shows before a tag.
     branches: [main, 'wp/**']
-    paths: ['desktop/src-tauri/**', 'desktop/package.json', '.github/workflows/apps.yml']
+    paths: ['desktop/src-tauri/**', 'desktop/package.json', '.github/workflows/apps.yml', 'packages/core-runtime/**', 'desktop/scripts/prepare-core-pack.mjs', 'desktop/scripts/fetch-node.mjs']
 
 permissions:
   contents: read
@@ -191,6 +191,76 @@ jobs:
   #         APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
   #         APPLE_API_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
   #         APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+
+  # Core pack: the Teknik Core runtime the app downloads only when its owner picks "Run Teknik Core on this
+  # computer" (docs/contracts.md section 29). One Linux job builds every target: the bundle is pure JavaScript and
+  # WebAssembly, only Node differs. It writes core-pack.json and signs it:
+  #   - v* tag: with the updater key (secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD,
+  #     the same key as the app's updater files), so installed apps check it with the public key they already have.
+  #   - any other run: with a throwaway key made in the job, only to test the signing and checking path.
+  # Then the packs are checked twice: by the script (signature, sizes, sha256, layout) and by the app's own Rust
+  # code (core_here::pack tests verify the manifest, unpack this runner's pack and run its Node).
+  core-pack:
+    name: Core pack (all targets)
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: desktop/src-tauri -> target }
+      - name: System libraries (the Rust tests build the app crate)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev build-essential file
+      - name: Tauri CLI (signing), icons and app files (the Rust tests build the app crate)
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm run icons
+          npm run prepare-app
+      - name: Build the packs (TeknikCorePack-<target>.tar.gz + core-pack.json)
+        run: node desktop/scripts/prepare-core-pack.mjs build --out core-pack
+      - name: Sign core-pack.json
+        working-directory: desktop
+        env:
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          PACK_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PACK_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ "$IS_TAG" = "true" ]; then
+            [ -n "$PACK_KEY" ] || { echo "TAURI_SIGNING_PRIVATE_KEY secret is missing"; exit 1; }
+            npx tauri signer sign -k "$PACK_KEY" -p "$PACK_KEY_PASSWORD" ../core-pack/core-pack.json
+            node -p "require('./src-tauri/tauri.conf.json').plugins.updater.pubkey" > "$RUNNER_TEMP/pack.pub"
+          else
+            # Throwaway test key: made here, used once, never stored.
+            npx tauri signer generate --ci -p throwaway -w "$RUNNER_TEMP/pack-test.key"
+            npx tauri signer sign -f "$RUNNER_TEMP/pack-test.key" -p throwaway ../core-pack/core-pack.json
+            cp "$RUNNER_TEMP/pack-test.key.pub" "$RUNNER_TEMP/pack.pub"
+            rm -f "$RUNNER_TEMP/pack-test.key"
+          fi
+          ls -la ../core-pack
+      - name: Check the signed packs (script)
+        run: node desktop/scripts/prepare-core-pack.mjs verify --dir core-pack --pubkey "@$RUNNER_TEMP/pack.pub"
+      - name: Check the signed packs (the app's Rust code verifies, unpacks and runs this runner's pack)
+        working-directory: desktop
+        env:
+          TEKNIK_CORE_PACK_DIR: ${{ github.workspace }}/core-pack
+        run: |
+          set -euo pipefail
+          export TEKNIK_CORE_PACK_PUBKEY="$(cat "$RUNNER_TEMP/pack.pub")"
+          cargo test --manifest-path src-tauri/Cargo.toml --lib core_here::pack -- --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teknik-core-pack
+          path: |
+            core-pack/TeknikCorePack-*.tar.gz
+            core-pack/core-pack.json
+            core-pack/core-pack.json.sig
+          if-no-files-found: error
 
   release:
     name: Publish release

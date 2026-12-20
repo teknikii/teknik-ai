@@ -113,6 +113,6 @@ test('each app shows the switch and a manual check', () => {
   assert.match(ed, /'Check for updates automatically'/);
   const edLib = fs.readFileSync(path.join(ROOT, 'editor/src-tauri/src/lib.rs'), 'utf8');
   assert.match(edLib, /get_auto_updates, set_auto_updates/);
-  const settings = require('../core-app/runtime/settings.js');
+  const settings = require('../packages/core-runtime/settings.js');
   assert.deepEqual(settings.defaults().updates, { auto: true });
 });

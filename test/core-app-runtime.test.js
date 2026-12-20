@@ -8,8 +8,8 @@ const fs = require('fs');
 const path = require('path');
 const { ROOT, BIN, HW, dataDir, waitFor, workspace } = require('./core-app-helpers');
 
-const { App } = require(path.join(ROOT, 'core-app/runtime/main.js'));
-const { createControl } = require(path.join(ROOT, 'core-app/runtime/control.js'));
+const { App } = require(path.join(ROOT, 'packages/core-runtime/main.js'));
+const { createControl } = require(path.join(ROOT, 'packages/core-runtime/control.js'));
 
 const noReleases = { llamaCpp: () => { throw new Error('engine is preinstalled in tests'); }, llamaSwap: () => { throw new Error('no'); }, hfFile: () => { throw new Error('no'); } };
 let app1; let app2; let ctl; let ctlUrl;

@@ -1,6 +1,6 @@
 //! Teknik Core desktop shell: a tray app that keeps your AI running.
 //!
-//! The shell starts the bundled Node runtime (core-app/runtime/main.js) as a sidecar, reads its JSON
+//! The shell starts the bundled Node runtime (packages/core-runtime/main.js) as a sidecar, reads its JSON
 //! events from stdout (ready, status, open) and sends tray commands on stdin (start, stop, restart,
 //! open, quit). The dashboard window is bundled; "Open Teknik" opens the local Core's web app in a
 //! second window, signed in through a one-time loopback link.
@@ -150,7 +150,7 @@ fn start_runtime(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let res = app.path().resource_dir()?.join("teknik");
     let data = app.path().app_data_dir()?;
     std::fs::create_dir_all(&data)?;
-    let main_js = res.join("core-app").join("runtime").join("main.js");
+    let main_js = res.join("packages").join("core-runtime").join("main.js");
     let (mut rx, child) = app
         .shell()
         .sidecar("node")?

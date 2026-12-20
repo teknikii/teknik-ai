@@ -41,8 +41,8 @@ test.before(async () => {
   if (skip) return;
   await ready;
   const { ROOT, BIN, HW, dataDir, workspace } = require('./core-app-helpers');
-  const { App } = require(path.join(ROOT, 'core-app/runtime/main.js'));
-  const { createControl } = require(path.join(ROOT, 'core-app/runtime/control.js'));
+  const { App } = require(path.join(ROOT, 'packages/core-runtime/main.js'));
+  const { createControl } = require(path.join(ROOT, 'packages/core-runtime/control.js'));
   const releases = {
     llamaCpp: () => { throw new Error('preinstalled'); }, llamaSwap: () => { throw new Error('preinstalled'); },
     hfFile: async (repo, file) => { const b = blobs.get(file) || crypto.randomBytes(256 * 1024); blobs.set(file, b); return { url: `${process.env.HF_ENDPOINT}/blob/${file}`, size: b.length, sha256: crypto.createHash('sha256').update(b).digest('hex') }; },

@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { App } = require('../core-app/runtime/main.js');
+const { App } = require('../packages/core-runtime/main.js');
 
 function makeApp() {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-status-'));

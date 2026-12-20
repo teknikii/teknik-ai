@@ -21,7 +21,7 @@ async function dataDir(opts = {}) {
   const s = { core: { port: await freePort(), lan: false }, swapPort: await freePort(), endpoint: { enabled: true, lan: false, requireKey: false, port: await freePort(), key: 'tke_testkey_0123456789abcdef' }, ...(opts.settings || {}) };
   fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify(s));
   for (const id of opts.models || []) {
-    const cat = require(path.join(ROOT, 'core-app/runtime/engine/catalog.js'));
+    const cat = require(path.join(ROOT, 'packages/core-runtime/engine/catalog.js'));
     const m = cat.byId(id);
     fs.mkdirSync(path.join(dir, 'models', id), { recursive: true });
     for (const f of m.files) fs.writeFileSync(path.join(dir, 'models', id, f.file), 'fake gguf');

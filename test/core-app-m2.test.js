@@ -17,10 +17,10 @@ const ex = require('../packages/hf-models/extras');
 const hf = require('../packages/hf-models');
 const gpumem = require('../packages/hf-models/gpumem');
 const { ModelStore } = require('../packages/hf-models/store');
-const hardware = require('../core-app/runtime/engine/hardware');
+const hardware = require('../packages/core-runtime/engine/hardware');
 const remote = require('../node/engine/remote');
-const { Engine } = require('../core-app/runtime/engine/manager');
-const { createSettings } = require('../core-app/runtime/settings');
+const { Engine } = require('../packages/core-runtime/engine/manager');
+const { createSettings } = require('../packages/core-runtime/settings');
 process.env.TEKNIK_NO_SHARED_FOLDERS = '1';
 const GiB = 1024 ** 3;
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
@@ -369,8 +369,8 @@ test('Tailscale: not installed, installed but signed out, connected (with and wi
 });
 
 test('desktop app: GET /remote for local and attach mode, and the shared op exists for the terminal', async () => {
-  const { App } = require('../core-app/runtime/main.js');
-  const { createControl } = require('../core-app/runtime/control.js');
+  const { App } = require('../packages/core-runtime/main.js');
+  const { createControl } = require('../packages/core-runtime/control.js');
   const ts = { installed: true, running: true, dnsName: 'desk.ts.net', ip: '100.1.2.3', serving: [] };
   const data = await dataDir({ settings: { mode: 'local' } });
   const app = new App({ data, resources: ROOT, hw: HW, binDir: BIN, workspace: workspace(), tailscale: async () => ts });

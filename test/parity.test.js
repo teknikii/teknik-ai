@@ -14,7 +14,7 @@ const ops = require('../packages/core-ops');
 const admin = require('../node/engine/admin');
 const dashboard = require('../node/engine/dashboard');
 const picker = require('../node/engine/picker');
-const { createControl } = require('../core-app/runtime/control');
+const { createControl } = require('../packages/core-runtime/control');
 const UI = fs.readFileSync(path.join(ROOT, 'core-app', 'ui', 'ui.js'), 'utf8');
 const HTML = fs.readFileSync(path.join(ROOT, 'core-app', 'ui', 'index.html'), 'utf8');
 
@@ -73,7 +73,7 @@ test('the installer picker and the desktop first-run wizard show the same setup 
   for (const id of shared) assert.ok(UI.includes(`'data-step': '${id}'`), `the wizard draws step ${id}`);
   // Role sources come from the same list in both (titles shown as headings / option groups).
   assert.match(fs.readFileSync(path.join(ROOT, 'node', 'engine', 'picker.js'), 'utf8'), /requireCoreOps\(\)\.ROLE_SOURCES/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'core-app', 'runtime', 'main.js'), 'utf8'), /sources: ops\.ROLE_SOURCES/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'packages', 'core-runtime', 'main.js'), 'utf8'), /sources: ops\.ROLE_SOURCES/);
   assert.deepEqual(ops.ROLE_SOURCES.map((s) => s.id), ['found', 'recommended', 'search', 'uncensored', 'none']);
 });
 

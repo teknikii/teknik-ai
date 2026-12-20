@@ -13,9 +13,8 @@ rmSync(join(app, 'bundle'), { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 const skip = (src) => /[\\/](dev|test|node_modules|\.git)([\\/]|$)/.test(src);
 for (const d of ['core', 'app', 'packages', 'migrations', 'node']) cpSync(join(repo, d), join(out, d), { recursive: true, filter: (s) => !skip(s.slice(repo.length)) });
-mkdirSync(join(out, 'core-app'), { recursive: true });
-cpSync(join(app, 'runtime'), join(out, 'core-app', 'runtime'), { recursive: true });
-copyFileSync(join(app, 'package.json'), join(out, 'core-app', 'package.json'));
+// The runtime now lives in packages/core-runtime (copied with packages/ above); the shell starts
+// packages/core-runtime/main.js from the bundle.
 for (const f of ['package.json', 'package-lock.json', 'LICENSE']) copyFileSync(join(repo, f), join(out, f));
 // Kokoro text to speech server (installed with npm on first use of Voice; see engine/manager.js installTts).
 mkdirSync(join(out, 'computer'), { recursive: true });

@@ -1,0 +1,19 @@
+{
+  "format": "teknik-core-pack",
+  "schema": 1,
+  "version": "9.9.9",
+  "pub_date": "2026-12-20T00:00:00Z",
+  "node": "20.20.2",
+  "files": {
+    "linux-x86_64": {
+      "url": "TeknikCorePack-linux-x86_64.tar.gz",
+      "sha256": "a0d6eecfaa4e9befd50e311060f96769088774b2217781e00fdf2925a5d545ef",
+      "size": 1234
+    },
+    "windows-x86_64": {
+      "url": "TeknikCorePack-windows-x86_64.tar.gz",
+      "sha256": "85ef0f6b0fa8a3a847c24408d9cac4b3a9a4bc52a3ab2f0184418484f32436d7",
+      "size": 2345
+    }
+  }
+}

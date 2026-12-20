@@ -15,8 +15,8 @@ const CHROME = process.env.CHROMIUM || '/usr/bin/chromium';
 const SHOTS = process.env.CORE_APP_SHOTS || '';
 const skip = !fs.existsSync(PW) || !fs.existsSync(CHROME) ? 'playwright-core or chromium not found' : false;
 
-const { App } = require(path.join(ROOT, 'core-app/runtime/main.js'));
-const { createControl } = require(path.join(ROOT, 'core-app/runtime/control.js'));
+const { App } = require(path.join(ROOT, 'packages/core-runtime/main.js'));
+const { createControl } = require(path.join(ROOT, 'packages/core-runtime/control.js'));
 
 let app; let ctl; let control; let files; let ui; let browser; const calls = []; const hfCalls = []; let extraFolder;
 process.env.TEKNIK_NO_SHARED_FOLDERS = '1'; // only the folders this test sets up

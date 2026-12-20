@@ -14,7 +14,8 @@
     "android:init": "tauri android init --ci && node scripts/android-permissions.mjs && npm run icons",
     "android:build": "npm run prepare-app && tauri android build --debug --apk",
     "tauri": "tauri",
-    "android:release": "npm run prepare-app && tauri android build --apk --target aarch64"
+    "android:release": "npm run prepare-app && tauri android build --apk --target aarch64",
+    "prepare-core-pack": "node scripts/prepare-core-pack.mjs build --out ../core-pack"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",
