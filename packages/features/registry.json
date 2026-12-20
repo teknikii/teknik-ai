@@ -1185,7 +1185,7 @@
         "terminal"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik code"
       }
     },
@@ -1197,7 +1197,7 @@
         "terminal"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik code"
       }
     },

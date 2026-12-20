@@ -183,13 +183,9 @@ const startsWith = (argv, toks) => toks.every((t, i) => argv[i] === t);
 
 // Commands another work package brings; until then their entries keep today's way in (teknik-code). Once the command
 // exists this list must shrink (checked below), and the home shows it by itself (also checked).
-const PENDING = { code: 'WP-T6 (teknik code launcher)', commit: 'WP-T6 (teknik commit)' };
+const PENDING = { commit: 'teknik commit (planned)' };
 // Entries that stay "gains": what is missing.
-const NOT_BUILT = {
-  K4: 'teknik-core serve arrives with WP-X2',
-  C11: 'reached through teknik code (WP-T6); teknik-code has it today',
-  C12: 'reached through teknik code (WP-T6); teknik-code has it today',
-};
+const NOT_BUILT = {};
 // Commands reached from the home in another way than their own name.
 const HOME_OTHERWISE = { decide: 'the Approvals section decides with `teknik approvals allow|always|deny`' };
 
