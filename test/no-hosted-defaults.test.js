@@ -8,7 +8,11 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const DIRS = ['core', 'app', 'extension', 'core-app', 'desktop', 'editor/src-tauri', 'node', 'packages', 'cloud', 'computer', 'install', 'store', 'migrations'];
+// 'editor' and 'core-app' are the farewell builds of the old apps (one-app plan 4.8): drop them here when they are
+// deleted in v0.9.0. '.github/workflows' holds the release notes people read.
+const DIRS = ['core', 'app', 'extension', 'core-app', 'desktop', 'editor', 'node', 'packages', 'cloud', 'computer', 'install', 'store', 'migrations', '.github/workflows'];
+// Folders of the one app that must be scanned (each lies inside one of DIRS; docs/plans/one-app.md 4.9).
+const MUST_COVER = ['desktop/code', 'desktop/computer', 'desktop/connect', 'packages/cli', 'packages/core-runtime', 'packages/connect'];
 const SKIP_DIRS = new Set(['node_modules', 'target', 'dist', 'build', 'gen', '.git']);
 const TEXT = /\.(js|mjs|cjs|ts|json|html|css|sh|ps1|rs|toml|sql|yml|yaml|conf|service|txt)$/i;
 const HOSTED = /\b(?:ai|chat|cloud)\.teknik\.sh\b/;
@@ -56,4 +60,9 @@ test('the allowlisted server list is a plain choice, with nothing marked as the 
 test('the guard sees the folders it is meant to check', () => {
   let n = 0; for (const d of DIRS) for (const _ of walk(d)) n++; // eslint-disable-line no-unused-vars
   assert.ok(n > 200, `only ${n} files scanned`);
+  for (const d of MUST_COVER) {
+    assert.ok(fs.existsSync(path.join(ROOT, d)), `${d} exists`);
+    assert.ok(DIRS.some((x) => d === x || d.startsWith(`${x}/`)), `${d} is scanned`);
+    assert.ok([...walk(d)].length > 0, `${d} has files to scan`);
+  }
 });

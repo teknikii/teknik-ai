@@ -126,6 +126,54 @@ test('GitHub answers are cached, and a rate limit keeps the last good release', 
   assert.ok(!/Builds coming soon/.test(r.text));
 });
 
+test('one app per OS: Code and Teknik Core are inside Teknik, old app names only as a note', async () => {
+  mode = 'ok'; releases()._reset();
+  RELEASE.assets.push(...['core-pack.json', 'core-pack.json.sig', 'TeknikCorePack-linux-x86_64.tar.gz', 'teknik-firefox.zip', 'TeknikCode-windows-x64-setup.exe', 'TeknikCore-linux-x86_64.AppImage']
+    .map((name) => ({ name, size: 1000, browser_download_url: `https://example.invalid/${name}` })));
+  try {
+    const r = await get('/download');
+    const main = r.text.split('<main')[1].split('</main>')[0];
+    assert.match(main, /includes Code \(the editor\) and, if you choose, Teknik Core on this computer/);
+    assert.equal((main.match(/class="dl-card"/g) || []).length, 4, 'one set of cards: Windows, macOS, Linux, Android');
+    assert.doesNotMatch(main, /TeknikCode-|TeknikCore-|TeknikCorePack-|core-pack\.json/, 'no old apps or pack files as downloads');
+    assert.match(main, /Already using the Teknik Code or Teknik Core app\? Their last update offers to move you to Teknik/);
+    // The terminal: the one installer for Linux, macOS and Windows, then teknik and teknik code.
+    const cli = main.split('id="cli"')[1].split('id="web-app"')[0];
+    assert.match(cli, /curl -fsSL https:\/\/teknik\.sh\/install\/teknik\.sh \| bash/);
+    assert.match(cli, /irm https:\/\/teknik\.sh\/install\/teknik\.ps1/);
+    assert.match(cli, /teknik code/);
+    // Chrome and Firefox, server, phone.
+    assert.ok(main.includes('href="/dl/teknik-chrome.zip"') && main.includes('href="/dl/teknik-firefox.zip"'));
+    assert.match(main, /about:debugging/);
+    assert.match(main, /teknik\.sh\/install\/self-host\.sh/);
+    assert.match(main, /data-os="android"/);
+    // Copy rules: no hosted Core or Cloud as a default, no em dashes, no emojis.
+    assert.doesNotMatch(main, /ai\.teknik\.sh|cloud\.teknik\.sh/);
+    assert.ok(!main.includes('\u2014'), 'no em dashes');
+    assert.doesNotMatch(main, /\p{Extended_Pictographic}/u, 'no emojis');
+    // Every /download#anchor the site links to lands on this page.
+    const ids = new Set([...r.text.matchAll(/ id="([\w-]+)"/g)].map((m) => m[1]));
+    for (const id of ['apps', 'teknik-code', 'teknik-core', 'cli', 'web-app', 'chrome', 'firefox', 'self-host']) assert.ok(ids.has(id), `#${id}`);
+    const srcs = ['site/src/pages.js', 'site/src/extra.js', 'site/src/layout.js', 'site/public/site.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')).join('\n');
+    const linked = [...srcs.matchAll(/\/download#([\w-]+)/g)].map((m) => m[1]);
+    assert.ok(linked.length >= 5);
+    for (const a of linked) assert.ok(ids.has(a), `/download#${a} has a target`);
+    for (const a of [...main.matchAll(/href="#([\w-]+)"/g)].map((m) => m[1])) assert.ok(ids.has(a), `#${a} has a target`);
+  } finally {
+    RELEASE.assets.splice(8);
+  }
+});
+
+test('/dl knows the Core pack and keeps the old app names for two releases', async () => {
+  mode = 'ok'; releases()._reset();
+  for (const f of ['core-pack.json', 'core-pack.json.sig', 'TeknikCorePack-darwin-aarch64.tar.gz', 'TeknikCore-linux-amd64.deb', 'latest-core.json', 'latest-code.json', 'TeknikCode-SHA256SUMS']) {
+    const r = await get(`/dl/${f}`);
+    assert.equal(r.status, 302, f);
+    assert.equal(r.location, `https://github.com/teknikii/teknik-ai/releases/latest/download/${f}`, f);
+  }
+  assert.equal((await get('/dl/TeknikCorePack-plan9-mips.tar.gz')).status, 404);
+});
+
 test('site.js reveals the right button for each platform', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'site', 'public', 'site.js'), 'utf8');
   const cases = [
