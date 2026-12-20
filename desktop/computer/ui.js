@@ -47,10 +47,11 @@
   };
   const native = (name, args) => tauri.invoke(NATIVE[name], args);
   const SECTIONS = ['home', 'models', 'memory', 'context', 'connections', 'logs', 'health', 'settings'];
-  // #extras is a part of Models; any other unknown section opens Home.
+  // #extras is a part of Models, #folders a part of Settings; any other unknown section opens Home.
   function sectionFromHash() {
     const h = decodeURIComponent((location.hash || '').slice(1)).toLowerCase();
     if (h === 'extras') return { page: 'models', anchor: 'extras' };
+    if (h === 'folders') return { page: 'settings', anchor: 'shared-folders' };
     return { page: SECTIONS.includes(h) ? h : 'home', anchor: null };
   }
   if (inTeknik) { document.title = 'This computer'; const b = document.getElementById('brand'); if (b) b.textContent = 'This computer'; }
@@ -436,6 +437,35 @@
   }
 
   let coreSettings = null;
+  // Shared folders (docs/contracts.md section 34): folders the Teknik app may open on this computer besides the
+  // workspace. Only this window adds or removes them (control API /shared-folders); Teknik Core cannot.
+  // The typed path and label are kept here so a re-render (status events) does not clear them.
+  let shared = null; const sharedDraft = { path: '', label: '', readOnly: false };
+  function sharedFoldersCard() {
+    if (!shared) { api('GET', '/shared-folders').then((x) => { shared = x; render(); }).catch(() => {}); }
+    const pathIn = el('input', { value: sharedDraft.path, placeholder: 'Folder path, like ~/Projects/app', 'data-shared': 'path', oninput: (ev) => { sharedDraft.path = ev.target.value; } });
+    const labelIn = el('input', { value: sharedDraft.label, placeholder: 'Name (optional)', 'data-shared': 'label', oninput: (ev) => { sharedDraft.label = ev.target.value; } });
+    const ro = el('input', { type: 'checkbox', checked: sharedDraft.readOnly, 'data-shared': 'read-only', onchange: (ev) => { sharedDraft.readOnly = ev.target.checked; } });
+    const rows = shared ? shared.folders.map((f) => el('div', { class: 'row small', 'data-shared-folder': f.path },
+      el('strong', { text: f.label || f.path.split(/[\\/]/).filter(Boolean).pop() || f.path }),
+      el('span', { class: 'code', text: f.path }),
+      el('span', { class: `badge ${f.write ? 'ok' : 'warn'}`, text: f.write ? 'Can change files' : 'Read only' }),
+      el('button', { class: 'btn', onclick: (ev) => { if (confirm('Stop sharing this folder? Nothing in it is deleted.')) act(async () => { shared = await api('POST', '/shared-folders/remove', { path: f.path }); }, 'Folder removed')(ev); } }, 'Remove'))) : [];
+    return el('div', { class: 'card', id: 'shared-folders', 'data-section': 'shared-folders' },
+      el('h3', { text: 'Shared folders' }),
+      el('p', { class: 'muted small', text: 'Folders you add here become visible to you from your phone and browser through your Teknik Core, so you can browse, edit and run code in them. Only this computer can add or remove them.' }),
+      shared ? el('p', { class: 'muted small', text: `Always shared: your workspace (${shared.workspace}).` }) : null,
+      el('div', { 'data-shared': 'list' }, rows.length ? rows : shared ? el('p', { class: 'muted small', text: 'No other folders yet.' }) : null),
+      el('div', { class: 'row' },
+        el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Folder' }), pathIn),
+        el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Name' }), labelIn)),
+      el('label', { class: 'toggle' }, ro, 'Read only (files can be opened but not changed)'),
+      el('p', { class: 'muted small', text: 'Your whole disk and your whole home folder cannot be shared. Pick a folder inside them.' }),
+      el('button', { class: 'btn', 'data-shared': 'add', onclick: act(async () => {
+        shared = await api('POST', '/shared-folders/add', { path: sharedDraft.path, label: sharedDraft.label.trim() || undefined, readOnly: sharedDraft.readOnly });
+        sharedDraft.path = ''; sharedDraft.label = ''; sharedDraft.readOnly = false;
+      }, 'Folder shared') }, 'Add folder'));
+  }
   function pageSettings() {
     const s = state; const st = s.settings;
     const backend = el('select', { onchange: act(() => api('POST', '/settings', { engine: { backend: backend.value || null } }), 'Saved. The engine downloads the matching build next start.') },
@@ -458,6 +488,8 @@
         el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Hugging Face token' }), hft),
         s.mode === 'attach' ? el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Teknik API key (for Memory and chat history from your Core)' }), ak) : null,
         el('button', { class: 'btn', 'data-action': 'settings.set', onclick: act(async () => { coreSettings = await api('POST', '/core-settings', { name: nm.value, ...(hft.value ? { hfToken: hft.value } : {}), ...(ak.value ? { coreApiKey: ak.value } : {}) }); }, 'Saved') }, 'Save')),
+      el('div', { style: 'height:14px' }),
+      sharedFoldersCard(),
       el('div', { style: 'height:14px' }),
       el('div', { class: 'card' },
         el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: st.autoStart, onchange: act(() => api('POST', '/settings', { engine: { autoStart: !st.autoStart } })) }), 'Start the AI when Teknik Core starts'),

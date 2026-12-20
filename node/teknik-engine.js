@@ -496,6 +496,13 @@ function startNode(cfg, opts = {}) {
   return {
     status: () => ({ ...st, sandbox: capabilities.sandbox, workspace: wsReal }),
     refreshModels: async () => { const models = await localModels(); setSt({ models }); send({ t: 'models', models }); return models; },
+    // The folders list changed on this computer: announce the new roots now (hello again replaces the old list).
+    refreshRoots: async () => {
+      if (!cfg.tools) return [];
+      const now = files.roots();
+      if (JSON.stringify(now) !== JSON.stringify(capabilities.roots)) { capabilities.roots = now; if (st.connected) send({ t: 'hello', name: cfg.name, version: VERSION, models: await localModels(), capabilities }); }
+      return now;
+    },
     stop() {
       stopped = true; clearTimeout(reconnectTimer); clearInterval(modelTimer);
       for (const kill of state.running) kill();

@@ -58,6 +58,48 @@ test('local mode: Core runs on PGlite, the engine starts, this computer is its n
   assert.equal(fs.statSync(path.join(app1.data, 'settings.json')).mode & 0o777, 0o600);
 });
 
+test('shared folders: the This computer list reaches the node\'s hello roots; nothing from the Core can add one', async () => {
+  const os = require('os');
+  const cookie = await signIn(app1);
+  const name = `${os.hostname()} (this computer)`;
+  const roots = async () => { const r = await fetch(`${app1.coreUrl}/api/computers/${encodeURIComponent(name)}/roots`, { headers: { cookie, 'x-teknik-app': '1' } }); assert.equal(r.status, 200); return (await r.json()).data; };
+  assert.deepEqual(await roots(), [{ id: 'workspace', label: 'Workspace', write: true }]);
+  const empty = await api('GET', '/shared-folders');
+  assert.equal(empty.workspace, app1.workspace); assert.deepEqual(empty.folders, []);
+
+  const app = workspace(); const docs = workspace();
+  await api('POST', '/shared-folders/add', { path: app, label: 'app' });
+  const after = await api('POST', '/shared-folders/add', { path: docs, label: 'docs', readOnly: true });
+  assert.deepEqual(after.folders.map((f) => [f.label, f.write]), [['app', true], ['docs', false]]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(app1.data, 'settings.json'), 'utf8')).sharedFolders.map((f) => f.path), [app, docs], 'kept in the local settings file');
+  // Announced at once (a second hello), not at the next 30 s check.
+  const want = [{ id: 'workspace', label: 'Workspace', write: true }, { id: 'f1', label: 'app', write: true }, { id: 'f2', label: 'docs', write: false }];
+  await waitFor(async () => JSON.stringify(await roots()) === JSON.stringify(want), 5000);
+
+  // The disk root and the home folder are refused, like `teknik-core settings folders add`.
+  await assert.rejects(api('POST', '/shared-folders/add', { path: '/' }), (e) => e.status === 400 && /whole disk/.test(e.message));
+  await assert.rejects(api('POST', '/shared-folders/add', { path: os.homedir() }), (e) => e.status === 400 && /home folder/.test(e.message));
+  await assert.rejects(api('POST', '/shared-folders/add', { path: path.join(app, 'missing') }), (e) => e.status === 400);
+
+  // Nothing the Core sends can add a root: no engine_admin op is about shared folders, and the ones that take
+  // settings or folders leave the list alone.
+  const admin = app1.adminOps();
+  assert.deepEqual(admin.list().map((o) => o.name).filter((n) => /shared|root|^files/.test(n)), []);
+  const evil = workspace();
+  await assert.rejects(admin.run('settings.set', { sharedFolders: [{ path: evil }], folders: [{ path: evil }], confirm: true }), /nothing to change/);
+  await admin.run('models.folders', { action: 'add', path: evil, confirm: true }).catch(() => {});
+  assert.deepEqual(require(path.join(ROOT, 'node/engine/files.js')).OPS.filter((o) => !['roots', 'list', 'read', 'write', 'search', 'git_status', 'git_diff', 'run'].includes(o)), [], 'no files op edits the roots');
+  assert.deepEqual((await api('GET', '/shared-folders')).folders.map((f) => f.path), [app, docs]);
+  await app1.node.refreshRoots();
+  assert.deepEqual(await roots(), want);
+
+  const left = await api('POST', '/shared-folders/remove', { path: app });
+  assert.deepEqual(left.folders.map((f) => f.path), [docs]);
+  await waitFor(async () => JSON.stringify((await roots()).map((r) => r.id)) === JSON.stringify(['workspace', 'f1']), 5000);
+  await api('POST', '/shared-folders/remove', { path: docs });
+  await assert.rejects(api('POST', '/shared-folders/remove', { path: docs }), (e) => e.status === 400);
+});
+
 test('Teknik web app: one-time sign-in link, then a chat answered by this computer', async () => {
   const url = await app1.openUrl();
   const first = await fetch(url, { redirect: 'manual' });

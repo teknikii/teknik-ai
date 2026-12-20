@@ -245,6 +245,38 @@ test('in Teknik: Start with my computer, and Turn off hands over to Teknik (whic
   assert.deepEqual(errors, []);
 });
 
+test('in Teknik: Settings > Shared folders adds, labels, marks read only and removes; #folders opens it', { skip }, async () => {
+  const { p, errors } = await page({ path: '/computer/index.html#folders' });
+  const card = p.locator('#shared-folders');
+  await card.getByText('No other folders yet.').waitFor();
+  assert.equal(await p.locator('#nav button[aria-current="page"]').innerText(), 'Settings');
+  await card.getByText('become visible to you from your phone and browser through your Teknik Core').waitFor();
+  // The home folder is refused with the runtime's reason.
+  await card.locator('[data-shared="path"]').fill(require('os').homedir());
+  await card.locator('[data-shared="add"]').click();
+  await p.locator('#toast.error').getByText(/home folder cannot be shared/).waitFor();
+  const dir = workspace();
+  await card.locator('[data-shared="path"]').fill(dir);
+  await card.locator('[data-shared="label"]').fill('notes');
+  await card.locator('[data-shared="read-only"]').check();
+  await card.locator('[data-shared="add"]').click();
+  const row = card.locator(`[data-shared-folder="${dir}"]`);
+  await row.getByText('Read only').waitFor();
+  assert.equal(await row.locator('strong').innerText(), 'notes');
+  assert.deepEqual(app.settings.get().sharedFolders, [{ path: dir, label: 'notes', write: false }]);
+  assert.equal(await card.locator('[data-shared="path"]').inputValue(), '', 'the form is cleared after adding');
+  await card.scrollIntoViewIfNeeded(); await shot(p, 'shared-folders');
+  // Remove asks first; cancelling keeps it.
+  p.once('dialog', (d) => d.dismiss());
+  await row.getByRole('button', { name: 'Remove' }).click();
+  assert.equal((app.settings.get().sharedFolders || []).length, 1);
+  p.once('dialog', (d) => d.accept());
+  await row.getByRole('button', { name: 'Remove' }).click();
+  await card.getByText('No other folders yet.').waitFor();
+  assert.deepEqual(app.settings.get().sharedFolders, []);
+  assert.deepEqual(errors.filter((e) => !/status of 400/.test(e)), []);
+});
+
 test('in Teknik: while the Core pack downloads the window shows its progress, then loads', { skip }, async () => {
   const t0 = Date.now();
   const { p, errors } = await page({ path: '/computer/index.html', invoke: (cmd, args, normal) => {
