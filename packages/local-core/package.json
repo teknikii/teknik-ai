@@ -1,0 +1,8 @@
+{
+  "name": "@teknik/local-core",
+  "version": "1.0.0",
+  "description": "Own-AI mode without a Teknik Core: the Core-shaped API, the turn loop with remember/recall, export/import and the sync adapter. Shared by the Teknik app (browser) and the teknik command (Node). No dependencies.",
+  "type": "module",
+  "main": "index.js",
+  "license": "MIT"
+}

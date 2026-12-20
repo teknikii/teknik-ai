@@ -19,6 +19,9 @@ Run it from a checkout with `node packages/cli/bin/teknik.js`, or `npm link` in 
 | `prompt.js` | numbered prompts on stderr; without a terminal a prompt is a usage error naming the option to pass |
 | `providers.js` | loads `packages/providers` (or `vendor/providers/index.js` in an installed copy) |
 | `passthrough.js` | finding and running another program with this terminal and its exit code (`teknik core`, `teknik server`) |
+| `local/index.js` | own-AI mode: `clientFor(ctx)` (below), the store, `packages/local-core` |
+| `local/opencode.js` | `teknik code` in own-AI mode: the opencode.json provider and plugin entries |
+| `local/sync.js` | own-AI sync: Teknik Cloud, WebDAV folder, push into a Core |
 | `commands/*.js` | one file per area |
 
 ## Adding a command
@@ -43,6 +46,26 @@ module.exports = {
 `exitCode`. Throw `CliError` / `usage()` / `notSetUp()` / `needsCore(feature)` from `errors.js` for the exit codes.
 The unit test checks that every feature id a command lists exists in the registry and that every registry entry
 naming the command is listed by it.
+
+## Own AI, no Core
+
+An own-AI profile (`teknik setup --own-ai`) has only a provider and a key. Commands that do not need a Core work the
+same way with it, through one client:
+
+```js
+const { clientFor } = require('../local');
+const client = await clientFor(ctx);          // the Core client, or a LocalCore for an own-AI profile
+const conv = await client.post('/api/conversations', { title: null });
+for await (const { event, data } of client.sse('POST', `/api/conversations/${conv.id}/messages`, { content: 'hi' }, { signal: ctx.signal })) {
+  // start, delta, reasoning, tool_call, tool_result, error, done: the same events as a Core
+}
+```
+
+`client.local` is true for own AI. `get/post/patch/del/request/sse` take the Core's paths and give its answers:
+conversations (list, search with `?q=`, get, rename, delete), messages, memories, projects, settings and status.
+Anything else throws `needsCore` (exit 4, "Crew needs a Teknik Core"). History lives in `$TEKNIK_HOME/local`
+(`packages/local-store`), so `teknik chat`, `teknik ask`, `teknik chats` and `teknik code` (through the OpenCode
+plugin's local mode) share it. `teknik sync` and `teknik export` / `teknik import` work on it with any profile.
 
 ## Passthroughs
 
