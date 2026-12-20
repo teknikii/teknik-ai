@@ -1,6 +1,6 @@
 'use strict';
 // Phase 8: per-key scopes, key minting limits, instant revocation of node tokens and keys.
-// Own database teknik_ai_test_sec (wiped at start).
+// Own database teknik_ai_test_sec (wiped at start; TEKNIK_TEST_DB names another spare test database).
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
@@ -8,7 +8,7 @@ const fs = require('fs');
 const WebSocket = require('ws');
 
 const envFile = fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8');
-process.env.DATABASE_URL = envFile.match(/DATABASE_URL=(.*)/)[1].replace(/\/teknik_ai$/, '/teknik_ai_test_sec');
+process.env.DATABASE_URL = envFile.match(/DATABASE_URL=(.*)/)[1].replace(/\/teknik_ai$/, `/${process.env.TEKNIK_TEST_DB || 'teknik_ai_test_sec'}`);
 process.env.NODE_ENV = 'test';
 process.env.TEKNIK_FILES_DIR = path.join(require('os').tmpdir(), `teknik-sec-files-${process.pid}`);
 process.env.TEKNIK_UPSTREAM_TIMEOUT_MS = '15000';
@@ -17,7 +17,16 @@ const db = require('../core/db');
 const auth = require('../core/auth');
 const nodes = require('../core/nodes');
 const tools = require('../core/tools');
-const { createServer } = require('../core/server');
+const { createServer, _router } = require('../core/server');
+
+// Stand-ins for the remote plan's routes (contracts 31, 34, 35) until WP-R1/R4/R5a register the real ones: the scope
+// check under test lives in core/server.js and core/auth.js, not in the handlers.
+const okJson = (req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); };
+_router.add('GET', '/api/computers', okJson, { scope: ['computers', 'conversations'] });
+_router.add('GET', '/api/computers/:name/roots', okJson);
+_router.add('POST', '/api/computers/:name/run', okJson);
+_router.add('GET', '/api/live', okJson);
+_router.add('POST', '/api/live/:id/input', okJson);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let core; let base; let full; let chatKey; let convKey; let adminKey;
@@ -100,6 +109,42 @@ test('scopes are enforced per route family', async () => {
   assert.equal(auth.scopeFor('/api/some-new-thing'), 'admin');
   assert.equal((await call('GET', '/api/admin/health', undefined, chatKey)).status, 403);
   assert.equal((await call('GET', '/api/admin/health', undefined, adminKey)).status, 200);
+});
+
+test('remote plan scopes: /api/computers needs computers, /api/live needs conversations (contract 17)', async () => {
+  assert.ok(auth.SCOPES.computers, 'the computers scope exists');
+  assert.equal(auth.scopeFor('/api/computers'), 'computers');
+  assert.equal(auth.scopeFor('/api/computers/vps/file'), 'computers');
+  assert.equal(auth.scopeFor('/api/computers/vps/sessions'), 'computers');
+  assert.equal(auth.scopeFor('/api/computersx'), 'admin', 'only the /api/computers family');
+  assert.equal(auth.scopeFor('/api/live'), 'conversations');
+  assert.equal(auth.scopeFor('/api/live/abc/stream'), 'conversations');
+  assert.equal(auth.normalizeScopes(['computers']).join(), 'computers', 'keys can be made with it');
+  const pcKey = await auth.createApiKey('owner', 'computers-only', ['computers']);
+  const want = [
+    [convKey, 'GET', '/api/computers/vps/roots', undefined, 403],
+    [convKey, 'POST', '/api/computers/vps/run', {}, 403],
+    [chatKey, 'GET', '/api/computers', undefined, 403],
+    [adminKey, 'GET', '/api/computers/vps/roots', undefined, 403],
+    [convKey, 'GET', '/api/computers', undefined, 200], // the chat picker reads the list with conversations
+    [pcKey, 'GET', '/api/computers', undefined, 200],
+    [pcKey, 'GET', '/api/computers/vps/roots', undefined, 200],
+    [pcKey, 'POST', '/api/computers/vps/run', {}, 200],
+    [full, 'GET', '/api/computers/vps/roots', undefined, 200],
+    [convKey, 'GET', '/api/live', undefined, 200],
+    [convKey, 'POST', '/api/live/abc/input', {}, 200],
+    [chatKey, 'GET', '/api/live', undefined, 403],
+    [pcKey, 'GET', '/api/live', undefined, 403],
+  ];
+  for (const [k, m, p, b, code] of want) {
+    const r = await call(m, p, b, k);
+    assert.equal(r.status, code, `${m} ${p} with ${k.slice(0, 6)}`);
+    if (code === 403) assert.equal(r.json.error.type, 'insufficient_scope', p);
+  }
+  const r = await call('GET', '/api/computers', undefined, chatKey);
+  assert.match(r.json.error.message, /"computers" or "conversations"/);
+  const listed = await call('GET', '/api/keys', undefined, full);
+  assert.ok(listed.json.available_scopes.computers, 'GET /api/keys offers the computers scope');
 });
 
 test('keys list their scopes; a key cannot mint a broader key', async () => {

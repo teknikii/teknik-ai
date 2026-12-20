@@ -1,5 +1,5 @@
 {
-  "$comment": "Every user-facing feature from docs/plans/one-app.md section 2. lives: where it is after the merge. terminal.status: has (works today), gains (the plan adds it), n/a (reason given). terminal.command: the planned `teknik` subcommand. app: the app tabs (Settings data-tab), pages (route prefixes) and modes (chat mode switch) that show it. Checked by test/parity-surfaces.test.js.",
+  "$comment": "Every user-facing feature from docs/plans/one-app.md section 2 and docs/plans/remote.md section 2 (refs R*). lives: where it is after the merge. terminal.status: has (works today), gains (the plan adds it), n/a (reason given). terminal.command: the planned `teknik` subcommand. app: the app tabs (Settings data-tab), pages (route prefixes) and modes (chat mode switch) that show it. Checked by test/parity-surfaces.test.js.",
   "version": 1,
   "enums": {
     "lives": [
@@ -1295,6 +1295,190 @@
         "status": "n/a",
         "reason": "Needs the browser page itself (page context, screenshots).",
         "instead": "teknik ask --url"
+      }
+    },
+    {
+      "id": "chat.hands-on-computer",
+      "ref": "R101",
+      "name": "Hands-on picks which computer (per chat, with a default)",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik chat --computer <name>",
+        "note": "Also /computer in the chat REPL. The mode itself is chat.hands-on."
+      }
+    },
+    {
+      "id": "chat.tool-computer",
+      "ref": "R102",
+      "name": "Tool cards and approvals show which computer ran the call",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik chat",
+        "note": "Tool lines print [on <computer>]."
+      }
+    },
+    {
+      "id": "computers.default",
+      "ref": "R103",
+      "name": "Default computer for Hands-on",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik computers default [name]"
+      }
+    },
+    {
+      "id": "cli.ssh",
+      "ref": "R201",
+      "name": "Code on another computer over SSH, the AI key stays here",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik code --ssh <target>"
+      }
+    },
+    {
+      "id": "cli.remote-install",
+      "ref": "R202",
+      "name": "Install teknik on another computer over SSH (asks first)",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik remote install <target>"
+      }
+    },
+    {
+      "id": "code.remote",
+      "ref": "R301",
+      "name": "Open a remote folder over SSH in the Code view",
+      "lives": [
+        "code"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik code --ssh <target>"
+      }
+    },
+    {
+      "id": "code.remote-recent",
+      "ref": "R302",
+      "name": "Recent remotes in the Code view",
+      "lives": [
+        "code"
+      ],
+      "terminal": {
+        "status": "n/a",
+        "reason": "The terminal's list is ~/.ssh/config and shell history.",
+        "instead": "teknik code --ssh <target>"
+      }
+    },
+    {
+      "id": "cli.remote-helper",
+      "ref": "R303",
+      "name": "teknik remote --stdio, the helper behind remote folders",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik remote --stdio"
+      }
+    },
+    {
+      "id": "computer.files",
+      "ref": "R401",
+      "name": "Files on a linked computer from the app: browse, view, edit",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik computers files <pc> [path]"
+      }
+    },
+    {
+      "id": "computer.run",
+      "ref": "R402",
+      "name": "Run a command and see git status on a linked computer from the app",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik computers run <pc> -- <cmd>"
+      }
+    },
+    {
+      "id": "computer.folders",
+      "ref": "R403",
+      "name": "Folders a computer allows (set only on that computer)",
+      "lives": [
+        "computer"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik core settings folders"
+      }
+    },
+    {
+      "id": "live.share",
+      "ref": "R501",
+      "name": "Share a running terminal session with your Core (full or view-only, revocable)",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik code --share"
+      }
+    },
+    {
+      "id": "live.watch",
+      "ref": "R502",
+      "name": "Watch and steer a shared session from the app: messages, approvals, interrupt, stop",
+      "lives": [
+        "chat"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik live"
+      }
+    },
+    {
+      "id": "live.chat-share",
+      "ref": "R503",
+      "name": "Share a teknik chat session",
+      "lives": [
+        "terminal"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik chat --share"
+      }
+    },
+    {
+      "id": "computer.sessions",
+      "ref": "R601",
+      "name": "Start a coding session on a linked computer from the app",
+      "lives": [
+        "chat",
+        "computer"
+      ],
+      "terminal": {
+        "status": "gains",
+        "command": "teknik computers session <pc> <folder>"
       }
     }
   ]

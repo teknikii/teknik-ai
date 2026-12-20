@@ -1,5 +1,6 @@
 'use strict';
-// Feature parity guard for the one-app plan (docs/plans/one-app.md section 5.5).
+// Feature parity guard for the one-app plan (docs/plans/one-app.md section 5.5) and the remote plan
+// (docs/plans/remote.md, refs R*: its section 2 rows are features too).
 // packages/features/registry.json lists every user-facing feature from the plan's section 2, where it lives after
 // the merge, and what the `teknik` terminal command does about it. This test keeps the registry honest:
 //   - its shape (unique ids, required fields, valid enums, a `teknik` command for every has/gains entry),
@@ -23,7 +24,7 @@ const features = registry.features;
 const LIVES = ['chat', 'code', 'computer', 'terminal', 'extension', 'core'];
 const STATUS = ['has', 'gains', 'n/a'];
 const ID = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/;
-const REF = /^[ASEKCTMX]\d+$/;
+const REF = /^[ASEKCTMXR]\d+$/;
 const COMMAND = /^teknik( \S.*)?$/;
 const APP_KEYS = ['tabs', 'pages', 'modes'];
 
@@ -58,12 +59,18 @@ function appModes() {
   return modes;
 }
 
-function planRefs() {
-  const plan = read('docs/plans/one-app.md');
+function sectionTwoRefs(file) {
+  const plan = read(file);
   const start = plan.indexOf('\n## 2. ');
   const end = plan.indexOf('\n## 3. ');
-  assert.ok(start > 0 && end > start, 'plan section 2 not found');
+  assert.ok(start > 0 && end > start, `${file}: section 2 not found`);
   return [...plan.slice(start, end).matchAll(/^\| ([A-Z]\d+) \|/gm)].map((m) => m[1]);
+}
+
+function planRefs() {
+  const remote = sectionTwoRefs('docs/plans/remote.md');
+  assert.ok(remote.length >= 15 && remote.every((r) => /^R\d+$/.test(r)), `remote plan rows: ${remote}`);
+  return [...sectionTwoRefs('docs/plans/one-app.md'), ...remote];
 }
 
 // ---------- shape ----------
@@ -183,9 +190,30 @@ const startsWith = (argv, toks) => toks.every((t, i) => argv[i] === t);
 
 // Commands another work package brings; until then their entries keep today's way in (teknik-code). Once the command
 // exists this list must shrink (checked below), and the home shows it by itself (also checked).
-const PENDING = { commit: 'teknik commit (planned)' };
-// Entries that stay "gains": what is missing.
-const NOT_BUILT = {};
+const PENDING = {
+  commit: 'teknik commit (planned)',
+  remote: 'teknik remote install / --stdio (WP-R2, WP-R3a)',
+  live: 'teknik live (WP-R5b)',
+};
+// Entries that stay "gains": what is missing. Until built, an entry here is exempt from the "command lists it" and
+// "home reaches it" checks (its base command must still exist or be PENDING); each work package deletes its lines,
+// flips the entry to "has" and adds the feature id and home entry when it builds it.
+const NOT_BUILT = {
+  R101: 'WP-R1: teknik chat --computer, /computer',
+  R102: 'WP-R1: [on <computer>] on tool lines',
+  R103: 'WP-R1: teknik computers default',
+  R201: 'WP-R2: teknik code --ssh',
+  R202: 'WP-R2: teknik remote install',
+  R301: 'WP-R3b: Open remote folder in the Code view',
+  R303: 'WP-R3a: teknik remote --stdio',
+  R401: 'WP-R4: teknik computers files|cat|edit',
+  R402: 'WP-R4: teknik computers run',
+  R403: 'WP-R4: teknik core settings folders',
+  R501: 'WP-R5a: teknik code --share',
+  R502: 'WP-R5b: teknik live',
+  R503: 'WP-R5b: teknik chat --share',
+  R601: 'WP-R6: teknik computers session',
+};
 // Commands reached from the home in another way than their own name.
 const HOME_OTHERWISE = { decide: 'the Approvals section decides with `teknik approvals allow|always|deny`' };
 
@@ -196,6 +224,10 @@ test('every has/gains entry is a teknik command that lists the feature (or one a
     const w = words(f.terminal.command);
     if (!w.length) continue; // plain `teknik`: the home itself (next test)
     const base = w[0];
+    if (NOT_BUILT[f.ref]) {
+      assert.ok(PENDING[base] || COMMANDS.has(base), `${f.ref} ${f.id}: teknik ${base} neither exists nor is PENDING`);
+      continue;
+    }
     if (PENDING[base]) {
       assert.ok(!COMMANDS.has(base), `teknik ${base} exists now: take it out of PENDING (${PENDING[base]}) in this test`);
       continue;
@@ -210,14 +242,14 @@ test('every has/gains entry is reachable from the teknik home screen', () => {
   for (const f of terminalEntries()) {
     const w = words(f.terminal.command);
     if (!w.length) { assert.equal(typeof home.run, 'function', `${f.ref}: plain teknik opens the home`); continue; }
-    if (PENDING[w[0]]) continue;
+    if (PENDING[w[0]] || NOT_BUILT[f.ref]) continue;
     assert.ok(REACH.some((r) => startsWith(r.argv, w)), `${f.ref} ${f.id}: no home entry runs \`${f.terminal.command}\``);
   }
   // A command another package brings shows up on the home as soon as it is registered.
   const withPending = new Map(COMMANDS);
   for (const name of Object.keys(PENDING)) withPending.set(name, { name, run() {}, flags: {}, features: [] });
   const later = home.reachable(withPending);
-  for (const f of terminalEntries().filter((x) => PENDING[words(x.terminal.command)[0]])) {
+  for (const f of terminalEntries().filter((x) => PENDING[words(x.terminal.command)[0]] && !NOT_BUILT[x.ref])) {
     const w = words(f.terminal.command).filter((t) => !/^<|^\[/.test(t));
     assert.ok(later.some((r) => startsWith(r.argv, w)), `${f.ref} ${f.id}: the home has no entry for \`${f.terminal.command}\` once it exists`);
   }
