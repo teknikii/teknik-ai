@@ -4,7 +4,7 @@
   "version": "0.7.0",
   "identifier": "sh.teknik.core",
   "build": {
-    "frontendDist": "../ui"
+    "frontendDist": "../../desktop/computer"
   },
   "app": {
     "windows": [],

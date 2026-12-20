@@ -52,7 +52,7 @@ test.before(async () => {
   ctl = createControl(app); control = `http://127.0.0.1:${await ctl.listen(0)}`;
   await app.init();
   ui = http.createServer((req, res) => {
-    const f = path.join(ROOT, 'core-app', 'ui', decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html');
+    const f = path.join(ROOT, 'desktop', 'computer', decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html');
     if (!fs.existsSync(f)) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'content-type': { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res);
   });

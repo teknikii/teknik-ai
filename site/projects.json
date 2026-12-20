@@ -76,7 +76,8 @@
       "name": "Desktop and Android apps",
       "description": "Tauri 2 shell that ships Teknik (the app) for Windows, macOS, Linux and Android.",
       "roots": [
-        "desktop"
+        "desktop",
+        "packages/connect"
       ],
       "uses": [
         "app",
@@ -367,7 +368,7 @@
       "note": "vendored DOMPurify"
     },
     {
-      "path": "core-app/ui/logo.svg",
+      "path": "desktop/computer/logo.svg",
       "project": "brand",
       "target": "brand/teknik-logo.svg"
     }

@@ -111,8 +111,8 @@ test('each app shows the switch and a manual check', () => {
   const desk = fs.readFileSync(path.join(ROOT, 'desktop/src-tauri/src/lib.rs'), 'utf8');
   assert.match(desk, /CheckMenuItemBuilder::with_id\("auto-updates", "Check for updates automatically"\)/);
   assert.match(desk, /"check-updates", "Check for updates\.\.\."/);
-  const coreUi = fs.readFileSync(path.join(ROOT, 'core-app/ui/ui.js'), 'utf8');
-  assert.match(coreUi, /'Check for updates automatically'/); assert.match(coreUi, /invoke\('check_updates'\)/);
+  const coreUi = fs.readFileSync(path.join(ROOT, 'desktop/computer/ui.js'), 'utf8');
+  assert.match(coreUi, /'Check for updates automatically'/); assert.match(coreUi, /checkUpdates: 'check_updates'/); assert.match(coreUi, /native\('checkUpdates'\)/);
   const coreLib = fs.readFileSync(path.join(ROOT, 'core-app/src-tauri/src/lib.rs'), 'utf8');
   assert.match(coreLib, /generate_handler!\[[^\]]*check_updates/);
   const ed = fs.readFileSync(path.join(ROOT, 'desktop/code/src/settings.js'), 'utf8');
