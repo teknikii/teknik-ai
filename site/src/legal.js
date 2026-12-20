@@ -9,7 +9,7 @@ const REPORT = 'https://github.com/teknikii/teknik-ai/security/advisories/new';
 const ISSUES = 'https://github.com/teknikii/teknik-ai/issues';
 
 const updated = `<p class="legal-meta">Last updated ${UPDATED}.</p>`;
-const nav = `<p class="legal-nav"><a href="/legal">Legal</a> · <a href="/legal/privacy">Privacy</a> · <a href="/legal/terms">Terms</a></p>`;
+const nav = `<nav class="legal-nav" aria-label="Legal pages"><a href="/legal">Legal</a><a href="/legal/privacy">Privacy</a><a href="/legal/terms">Terms</a></nav>`;
 
 function index() {
   const body = `<article class="prose">

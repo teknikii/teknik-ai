@@ -36,7 +36,7 @@ function changelog(data) {
     const items = g.commits.map((c) => `<li class="cl-item ${kindOf(c.subject)}"><a class="cl-sha" href="${esc(data.links.commit(c.sha))}">${esc(c.short)}</a><span>${esc(c.subject)}</span></li>`).join('');
     const head = g.unreleased
       ? `<h2 id="unreleased">${esc(g.name)}</h2><p class="cl-meta">On <code>${esc(data.branch)}</code>, not in a release yet.</p>`
-      : `<h2 id="${esc(g.name)}">${esc(g.name)}</h2><p class="cl-meta">${esc(ymd(g.date))}. <a href="${esc(data.links.tree(g.name))}">Browse this version</a>${i === 0 ? ' · <a href="/download">Download</a>' : ''}</p>`;
+      : `<h2 id="${esc(g.name)}">${esc(g.name)}</h2><p class="cl-meta">${esc(ymd(g.date))}. <a href="${esc(data.links.tree(g.name))}">Browse this version</a>${i === 0 ? ` or <a href="/download">download it</a>` : ''}</p>`;
     return `<section class="cl-group">${head}<ul class="cl-list">${items}</ul>${g.more ? `<p class="cl-meta">And more: <a href="${esc(data.links.commits(g.sha))}">full history</a>.</p>` : ''}</section>`;
   }).join('');
   const body = `<section class="page-head"><h1>Changelog</h1><p>Every change to Teknik, grouped by release. Generated from the <a href="${esc(data.links.home())}">source code</a> history.</p></section>
