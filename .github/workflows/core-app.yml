@@ -8,7 +8,7 @@ on:
   push:
     tags: ['v*']
     # Build-only check (no release) when the native side changes on main, so a compile error shows before a tag.
-    branches: [main]
+    branches: [main, 'wp/**']
     paths: ['core-app/src-tauri/**', 'core-app/package.json', '.github/workflows/core-app.yml']
   workflow_dispatch:
     inputs:

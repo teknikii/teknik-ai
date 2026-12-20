@@ -14,7 +14,7 @@ on:
   push:
     tags: ['v*']
     # Build-only check (no release) when the native side changes on main, so a compile error shows before a tag.
-    branches: [main]
+    branches: [main, 'wp/**']
     paths: ['desktop/src-tauri/**', 'desktop/package.json', '.github/workflows/apps.yml']
 
 permissions:
