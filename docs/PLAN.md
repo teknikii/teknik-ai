@@ -3,7 +3,7 @@
 The single place that records what Teknik is, every decision made so far, what exists today, and what comes next.
 If you are picking this project up (a person or an AI session), read this file first, then `docs/contracts.md`.
 
-Last updated: 2026-12-18.
+Last updated: 2026-12-20.
 
 ---
 
@@ -233,9 +233,9 @@ Each phase lists tasks and the "done when" check. Phases 1 to 3 are the "one eco
 - M2: voice + image models in the engine, remote access without a server, any-GGUF downloads, measured VRAM per model, signing.
 - **Done when:** a new user installs one app on Windows, macOS or Linux, picks a model, and chats, with no terminal.
 
-### Phase 13: Teknik Core (headless) as a full installer + manager (owner 2026-12-19)
+### Phase 13: Teknik Core (headless) as a full installer + manager (owner 2026-12-19) [DONE: models + lifecycle live; real-PC run pending (Phase 0)]
 - Models: Hugging Face search for any GGUF as Main/Coder/Quick (uncensored searchable, 18+ badges, never filtered), fit + auto-tuning from the GGUF header, manager to swap/edit/replace/delete/rescan with safe restart + rollback. DONE 2026-12-19 (packages/hf-models, node/engine/*, /api/engines, Settings > Computers, desktop Models page).
-- Lifecycle: BUILT 2026-12-19, not deployed (contracts section 22; tests engine-lifecycle-{update,remote,cli,app}). `teknik-core update` (engine + llama.cpp/llama-swap/whisper/sd) with rollback, start/stop/restart/status, autostart, `doctor` (diagnose + offer fixes), logs + redacted bug-report bundle, `bench` (measure tok/s, tune), backend switch (Vulkan/ROCm/CUDA/CPU), add/remove components (voice, images, sandbox, MCP), pair/re-pair by code, settings (workspace, ports, local endpoint, HF token, move models dir), clean uninstall (ask what to keep).
+- Lifecycle: BUILT 2026-12-19, LIVE since v0.4.x (v0.5.0 on 2026-12-20) (contracts section 22; tests engine-lifecycle-{update,remote,cli,app}). `teknik-core update` (engine + llama.cpp/llama-swap/whisper/sd) with rollback, start/stop/restart/status, autostart, `doctor` (diagnose + offer fixes), logs + redacted bug-report bundle, `bench` (measure tok/s, tune), backend switch (Vulkan/ROCm/CUDA/CPU), add/remove components (voice, images, sandbox, MCP), pair/re-pair by code, settings (workspace, ports, local endpoint, HF token, move models dir), clean uninstall (ask what to keep).
 - Everywhere: same ops in the terminal (`teknik-engine ...`), Teknik Core for your computer, and the Teknik app (Settings > Computers) via Core; destructive ops confirm and are audit-logged.
 - **Done when:** a new user installs, picks models from HF, updates, diagnoses and uninstalls the computer without touching config files.
 
