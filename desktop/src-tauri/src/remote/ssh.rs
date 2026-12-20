@@ -308,8 +308,9 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad:?} should be refused");
         }
-        assert!(parse(&"a".repeat(256)).is_err());
-        assert!(parse(&"a".repeat(255)).is_ok());
+        assert!(parse(&format!("me@{}", "a".repeat(253))).is_err(), "256 characters");
+        assert!(parse(&format!("me@{}", "a".repeat(252))).is_ok(), "255 characters");
+        assert!(parse(&"a".repeat(254)).is_err(), "host names stop at 253");
         assert_eq!(parse("-x").unwrap_err(), BAD_TARGET);
     }
 
