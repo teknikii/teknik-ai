@@ -12,9 +12,10 @@ the first-run choice **Run Teknik Core on this computer** (never on by default).
 | `latest-core.json`, `TeknikCore-*` downloads | Teknik's one updater (`latest.json`). One last farewell version (built by `.github/workflows/core-app.yml` on the v0.8.0 tag) offers "Move to Teknik"; Teknik adopts its data folder in place. `core-app/` and that workflow are deleted in v0.9.0 |
 
 Without a desktop: `teknik-core` (alias `teknik core`) keeps running Teknik Core on a Linux computer headless: it
-joins a Core and runs its models, with the same model, context and lifecycle commands. `teknik-core serve`, which
-runs the same Core-on-PGlite runtime headless for one person without Docker, is WP-X2 of the plan (in progress
-2026-12-20); check `teknik-core --help` on your version.
+joins a Core and runs its models, with the same model, context and lifecycle commands. `teknik-core serve`
+(also `teknik core serve`) runs the same Core-on-PGlite runtime headless for one person without Docker. It listens
+on 127.0.0.1 unless you pass `--lan`, and prints a one-time sign-in link. When Core runs inside Teknik or under
+`serve`, the Core's model admin pages act on that runtime's own models and model server.
 
 Built and checked in CI (the `core-pack` job verifies, unpacks and starts a real pack on Linux x64). Not yet tried on a
 real desktop: the tray, "Start with my computer", the pack download on Windows and macOS, and the move from the old
