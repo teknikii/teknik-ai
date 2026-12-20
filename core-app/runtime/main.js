@@ -200,6 +200,12 @@ class App extends EventEmitter {
     if (b.endpoint && b.endpoint.newKey) next.endpoint.key = `tke_${crypto.randomBytes(18).toString('base64url')}`;
     if (b.engine) next.engine = { ...s.engine, ...pick(b.engine, ['autoStart', 'backend']) };
     if (b.core) next.core = { ...s.core, ...pick(b.core, ['lan', 'port']) };
+    if (b.core && b.core.publicUrl !== undefined) {
+      const u = require(path.join(this.res, 'node', 'engine', 'remote.js')).cleanUrl(b.core.publicUrl);
+      if (b.core.publicUrl && !u) throw Object.assign(new Error('That is not a web address (it starts with http:// or https://).'), { status: 400 });
+      next.core.publicUrl = u || null;
+    }
+    if (b.updates && typeof b.updates === 'object') next.updates = { ...(s.updates || {}), ...(typeof b.updates.auto === 'boolean' ? { auto: b.updates.auto } : {}) };
     if (b.tuning && typeof b.tuning === 'object') next.tuning = { ...s.tuning, ...b.tuning };
     if (b.roles && typeof b.roles === 'object') next.roles = { ...s.roles, ...b.roles };
     if (b.autostartAsked !== undefined) next.autostartAsked = !!b.autostartAsked;
@@ -234,7 +240,7 @@ class App extends EventEmitter {
       node: this.node ? this.node.status() : null,
       endpoint: { enabled: s.endpoint.enabled, lan: s.endpoint.lan, requireKey: s.endpoint.requireKey, key: s.endpoint.key,
         url: ep ? `http://127.0.0.1:${ep.port}/v1` : null, lanUrl: ep && ep.host === '0.0.0.0' && lanIp ? `http://${lanIp.address}:${ep.port}/v1` : null },
-      settings: { autoStart: s.engine.autoStart, backend: s.engine.backend, tuning: s.tuning, ports: { core: s.core.port, endpoint: s.endpoint.port }, autostartAsked: s.autostartAsked },
+      settings: { autoStart: s.engine.autoStart, backend: s.engine.backend, tuning: s.tuning, ports: { core: s.core.port, endpoint: s.endpoint.port }, autostartAsked: s.autostartAsked, publicUrl: s.core.publicUrl || null, updates: { auto: !s.updates || s.updates.auto !== false } },
     };
   }
 
@@ -304,8 +310,9 @@ class App extends EventEmitter {
     const s = this.settings.get();
     return { mode: s.mode, core: s.mode === 'attach' ? s.attach.core : this.coreUrl || null, name: s.attach.name, connected: s.mode === 'attach' ? !!(this.node && this.node.connected) : !!this.core, apiKey: s.mode === 'local' ? true : !!s.attach.apiKey };
   }
-  // Reach this Core from a phone away from home: Tailscale when it is on this computer (no server, no relay),
-  // or pair with a Teknik Core on a server. Same-network address when "Allow devices on my network" is on.
+  // Reach this Core from a phone away from home: the user's own address (VPN, tunnel or reverse proxy), Tailscale
+  // when it is on this computer, or pairing with a Teknik Core on a server. Same-network address when "Allow devices
+  // on my network" is on.
   async remoteAccess() {
     const remote = require(path.join(this.res, 'node', 'engine', 'remote.js'));
     const s = this.settings.get();
@@ -315,19 +322,23 @@ class App extends EventEmitter {
         steps: [`Your phone uses the Teknik Core this computer joined: open ${s.attach.core} in its browser and sign in.`] };
     }
     const lanIp = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
-    const p = remote.plan(ts, { port: s.core.port, lan: !!s.core.lan });
-    return { mode: s.mode || null, ...p, lanUrl: s.core.lan && lanIp ? `http://${lanIp.address}:${s.core.port}` : null,
-      server: 'Or run Teknik Core for servers (teknik.sh/docs/self-host) and pair this computer with it (Settings: join a Core): the server is always reachable and this computer lends it the GPU.' };
+    const p = remote.plan(ts, { port: s.core.port, lan: !!s.core.lan, publicUrl: s.core.publicUrl });
+    return { mode: s.mode || null, ...p, lanUrl: s.core.lan && lanIp ? `http://${lanIp.address}:${s.core.port}` : null };
   }
   coreSettings() {
     const s = this.settings.get(); const mask = (v) => (v ? `${String(v).slice(0, 6)}...${String(v).slice(-4)}` : null);
-    return { name: s.attach.name, core: this.connection().core, modelsDir: this.engine.modelsDir, modelFolders: s.modelFolders || [], hfToken: mask(s.hfToken), coreApiKey: mask(s.attach.apiKey) };
+    return { name: s.attach.name, core: this.connection().core, publicUrl: s.core.publicUrl || null, modelsDir: this.engine.modelsDir, modelFolders: s.modelFolders || [], hfToken: mask(s.hfToken), coreApiKey: mask(s.attach.apiKey) };
   }
   setCoreSettings(b) {
     const s = this.settings.get();
     if (typeof b.name === 'string' && b.name.trim()) this.settings.patch({ attach: { ...this.settings.get().attach, name: b.name.trim().slice(0, 60) } });
     if (b.hfToken !== undefined) this.settings.patch({ hfToken: b.hfToken ? String(b.hfToken).trim() : null });
     if (b.coreApiKey !== undefined) this.settings.patch({ attach: { ...this.settings.get().attach, apiKey: b.coreApiKey ? String(b.coreApiKey).trim() : null } });
+    if (b.publicUrl !== undefined) {
+      const u = require(path.join(this.res, 'node', 'engine', 'remote.js')).cleanUrl(b.publicUrl);
+      if (b.publicUrl && !u) throw Object.assign(new Error('That is not a web address (it starts with http:// or https://).'), { status: 400 });
+      this.settings.patch({ core: { ...this.settings.get().core, publicUrl: u || null } });
+    }
     void s; return this.coreSettings();
   }
 

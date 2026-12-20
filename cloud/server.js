@@ -85,6 +85,40 @@ function clientIp(req) {
   return sock || 'unknown';
 }
 
+// This server's own address: CLOUD_PUBLIC_URL, else from the request (Host; X-Forwarded-Proto/-Host from a trusted proxy).
+function publicUrlFor(cfg, req) {
+  if (cfg.publicUrl) return cfg.publicUrl;
+  const sock = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const first = (v) => String(v || '').split(',')[0].trim();
+  let proto = req.socket.encrypted ? 'https' : 'http';
+  let host = first(req.headers.host);
+  if (TRUSTED.has(sock)) {
+    const p = first(req.headers['x-forwarded-proto']).toLowerCase();
+    if (p === 'https' || p === 'http') proto = p;
+    if (first(req.headers['x-forwarded-host'])) host = first(req.headers['x-forwarded-host']);
+  }
+  if (!/^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?$/.test(host)) return '';
+  return `${proto}://${host.toLowerCase()}`;
+}
+
+const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// GET /: a plain page that says what this server is. No outside assets, no tracking.
+function homePage(cfg, req) {
+  const url = publicUrlFor(cfg, req) || 'this server\'s address';
+  const src = /^https?:\/\//.test(cfg.sourceUrl) ? cfg.sourceUrl : '';
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teknik Cloud server</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem;color:#d8dee0;background:#0b0e0f}code{background:#161b1d;padding:.1rem .3rem;border-radius:4px}a{color:#4fc3ad}</style>
+</head><body>
+<h1>Teknik Cloud server</h1>
+<p>This server stores end-to-end encrypted sync data and backups for Teknik apps. It only ever sees encrypted data.</p>
+<p>To use it, open Settings &gt; Sync and backup in the Teknik app, or Settings &gt; Backups in Teknik Core, choose "A Teknik Cloud server" and enter <code>${escHtml(url)}</code>.</p>
+<p>API details: <code>GET /v1/info</code>.${src ? ` The server is open source: <a href="${escHtml(src)}">${escHtml(src)}</a>.` : ''}</p>
+</body></html>`;
+}
+
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 const COLLECTION_RE = /^[a-z][a-z0-9_-]{0,39}$/;
 const ITEM_ID_RE = /^[A-Za-z0-9._:@-]{1,128}$/;
@@ -442,7 +476,7 @@ function createApp(cfg, pool) {
   /* ---------- dispatch ---------- */
   async function handle(req, res) {
     const url = new URL(req.url, 'http://cloud');
-    // Bearer tokens only, never cookies, so any origin may call (the app at chat.teknik.sh, a self-hosted app).
+    // Bearer tokens only, never cookies, so any origin may call (the web app on any address, a self-hosted app).
     res.setHeader('access-control-allow-origin', '*');
     res.setHeader('access-control-allow-headers', 'authorization, content-type');
     res.setHeader('access-control-allow-methods', 'GET, POST, PUT, DELETE, OPTIONS');
@@ -459,7 +493,11 @@ function createApp(cfg, pool) {
       hit = r; r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); }); break;
     }
     if (!hit) {
-      if (req.method === 'GET' && url.pathname === '/') { res.writeHead(302, { location: 'https://teknik.sh/cloud' }); return res.end(); }
+      if (req.method === 'GET' && url.pathname === '/') {
+        if (/^https?:\/\//.test(cfg.homeUrl)) { res.writeHead(302, { location: cfg.homeUrl }); return res.end(); }
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'cache-control': 'no-cache' });
+        return res.end(homePage(cfg, req));
+      }
       throw fail(404, `No route for ${req.method} ${url.pathname}`, 'not_found');
     }
     if (!hit.opts.public) {

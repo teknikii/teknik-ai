@@ -7,8 +7,9 @@
 // No open ports needed. Protocol: docs/contracts.md section 10.
 //
 // Config: ~/.config/teknik/engine.json (old name node.json is still read)
-//   {"core":"https://ai.teknik.sh","token":"tn_...","backend":"http://127.0.0.1:8080",
-//    "name":"home-pc","workspace":"~/TeknikWork","tools":true}
+//   {"core":"https://core.example.com","token":"tn_...","backend":"http://127.0.0.1:8080",
+//    "name":"my-computer","workspace":"~/TeknikWork","tools":true}
+// There is no default Core: until this computer joins one, its models run locally only and nothing is dialed.
 // or env TEKNIK_CORE / TEKNIK_ENGINE_TOKEN (or TEKNIK_NODE_TOKEN) / TEKNIK_BACKEND / TEKNIK_ENGINE_NAME (or TEKNIK_NODE_NAME)
 //   / TEKNIK_WORKSPACE / TEKNIK_TOOLS; TEKNIK_ENGINE_CONFIG (or TEKNIK_NODE_CONFIG) points at a config file.
 const fs = require('fs');
@@ -47,7 +48,7 @@ function loadConfig() {
   const toolsEnv = process.env.TEKNIK_TOOLS;
   return {
     cfgFile,
-    core: (process.env.TEKNIK_CORE || fileCfg.core || 'https://ai.teknik.sh').replace(/\/$/, ''),
+    core: String(process.env.TEKNIK_CORE || fileCfg.core || '').trim().replace(/\/$/, ''),
     token: process.env.TEKNIK_ENGINE_TOKEN || process.env.TEKNIK_NODE_TOKEN || fileCfg.token,
     backend: (process.env.TEKNIK_BACKEND || fileCfg.backend || 'http://127.0.0.1:8080').replace(/\/$/, ''),
     name: process.env.TEKNIK_ENGINE_NAME || process.env.TEKNIK_NODE_NAME || fileCfg.name || os.hostname(),
@@ -482,10 +483,27 @@ function main(argv = process.argv.slice(2)) {
     if (ok) return require('./engine/cli').main(['ui']);
   }
   const cfg = loadConfig();
-  if (!cfg.token) { console.error(`No token. Pair this computer (teknik-core pair <code>) or put the token in ${cfg.cfgFile} (or TEKNIK_ENGINE_TOKEN).`); process.exit(1); }
+  if (!cfg.core || !cfg.token) return standalone(cfg);
   const node = startNode(cfg);
   process.on('SIGTERM', () => { node.stop(); process.exit(0); });
 }
 
+// Not joined to a Teknik Core: dial nothing. The models keep running on this computer (the model server is its own
+// service); this process waits and starts the link once a pairing writes an address and a token.
+function standalone(cfg) {
+  log(`This computer has not joined a Teknik Core, so it runs on its own: models stay on this computer (${cfg.backend}) and nothing connects out.`);
+  log(`To join one: teknik-core pair <code> --core https://your-core (make the code in Teknik: Settings > Computers), or put "core" and "token" in ${cfg.cfgFile}.`);
+  const timer = setInterval(() => {
+    let next; try { next = loadConfig(); } catch { return; }
+    if (!next.core || !next.token) return;
+    clearInterval(timer);
+    log(`Joined ${next.core}; connecting.`);
+    const node = startNode(next);
+    process.on('SIGTERM', () => { node.stop(); process.exit(0); });
+  }, Number(process.env.TEKNIK_STANDALONE_POLL_MS || 30000));
+  process.on('SIGTERM', () => { clearInterval(timer); process.exit(0); });
+  return { standalone: true, stop() { clearInterval(timer); } };
+}
+
 if (require.main === module) main();
-module.exports = { main, startNode, startEngine: startNode, loadConfig, resolveInside, bwrapArgs, detectSandbox, runTool, looksBinary, createMcpHost, mcpSpawnArgs, ALLOWED, VERSION };
+module.exports = { main, standalone, startNode, startEngine: startNode, loadConfig, resolveInside, bwrapArgs, detectSandbox, runTool, looksBinary, createMcpHost, mcpSpawnArgs, ALLOWED, VERSION };

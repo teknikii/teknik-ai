@@ -1,8 +1,11 @@
 'use strict';
-// Reaching a Teknik Core from a phone when you are not at home, without a server and without a relay run by
-// Teknik: Tailscale (free private network between your own devices, works through home routers) is detected
-// and the address to use is shown. The other option stays: pair this computer with a Teknik Core on a server.
-// Teknik never changes Tailscale settings itself; it shows the one command to run (`tailscale serve`).
+// Reaching a Teknik Core from a phone when you are away from home. Any of these works, and none is required:
+//  - a VPN you already use (Tailscale, WireGuard, ZeroTier): Tailscale is detected and its address shown,
+//  - a tunnel (Cloudflare Tunnel or similar) to this computer's port,
+//  - your own reverse proxy with HTTPS,
+//  - pairing this computer with a Teknik Core on a server.
+// The user can type the address they set up ("Your address"); the app then shows and uses that address.
+// Teknik never changes VPN or Tailscale settings itself; for Tailscale it shows the one command to run.
 // Used by the desktop app (GET /remote) and the headless Core (`remote.status` op). Never throws.
 const fs = require('fs');
 const path = require('path');
@@ -46,20 +49,41 @@ async function tailscaleStatus({ runCmd = run, exists = (f) => { try { return fs
   return out;
 }
 
-// What to show for a Core listening on `port`. lan: whether it accepts connections from other devices.
-// -> {tailscale, port, lan, url, https, serveCommand, steps:[...], ready}
-function plan(ts, { port, lan }) {
-  const served = (ts.serving || []).find((s) => new RegExp(`(127\\.0\\.0\\.1|localhost):${port}(/|$)`).test(s.target));
-  const host = ts.dnsName || ts.ip;
-  const url = served ? served.url : ts.running && lan && host ? `http://${host}:${port}` : null;
-  const serveCommand = `tailscale serve --bg ${port}`;
-  const steps = [];
-  if (!ts.installed) steps.push('Install Tailscale on this computer and on your phone (tailscale.com, free for personal use), and sign in to the same account on both.');
-  else if (!ts.running) steps.push('Open Tailscale on this computer and sign in (it is installed but not connected).');
-  if (ts.installed && !served) steps.push(`For an https address (needed to install Teknik as an app on the phone), run once on this computer: ${serveCommand}`);
-  if (ts.installed && !served && !lan) steps.push('Or turn on "Allow devices on my network" to use the plain address.');
-  steps.push('On your phone, open the address in the browser and sign in with your Teknik password.');
-  return { tailscale: ts, port, lan: !!lan, url, https: !!served, serveCommand, steps, ready: !!url };
+// Clean up an address the user typed: http(s) only, no trailing slash. '' when empty or not a web address.
+function cleanUrl(v) {
+  const t = String(v || '').trim().replace(/\/+$/, '');
+  if (!t) return '';
+  try { const u = new URL(t); return /^https?:$/.test(u.protocol) && u.hostname ? t : ''; } catch { return ''; }
 }
 
-module.exports = { tailscaleStatus, tailscaleBins, plan };
+// The ways to reach a Core from outside the home network, as equal choices. Tailscale's line reflects what was
+// detected on this computer; the rest are generic.
+function options(ts, port) {
+  return [
+    { id: 'vpn', title: 'A VPN you already use', detail: `Tailscale, WireGuard, ZeroTier or another VPN: connect the phone to it and open this computer's VPN address on port ${port}.${ts.installed ? ` Tailscale is ${ts.running ? `connected here as ${ts.dnsName || ts.ip}` : 'installed here but not connected'}.` : ''}` },
+    { id: 'tunnel', title: 'A tunnel', detail: `Cloudflare Tunnel or a similar service: point it at http://127.0.0.1:${port} and use the address it gives you.` },
+    { id: 'proxy', title: 'Your own reverse proxy', detail: `nginx, Caddy or another web server with HTTPS that forwards to this computer on port ${port}.` },
+    { id: 'server', title: 'A Teknik Core on a server', detail: 'Run Teknik Core on a server you control and pair this computer with it. The server is always reachable and this computer lends it the GPU.' },
+  ];
+}
+
+// What to show for a Core listening on `port`. lan: whether it accepts connections from other devices.
+// publicUrl: the address the user typed (wins over anything detected).
+// -> {tailscale, port, lan, url, https, serveCommand, steps:[...], options:[...], publicUrl, ready}
+function plan(ts, { port, lan, publicUrl } = {}) {
+  const served = (ts.serving || []).find((s) => new RegExp(`(127\\.0\\.0\\.1|localhost):${port}(/|$)`).test(s.target));
+  const host = ts.dnsName || ts.ip;
+  const own = cleanUrl(publicUrl);
+  const detected = served ? served.url : ts.running && lan && host ? `http://${host}:${port}` : null;
+  const url = own || detected;
+  const serveCommand = `tailscale serve --bg ${port}`;
+  // Steps for Tailscale only, shown when it is on this computer (it is one option among several).
+  const steps = [];
+  if (ts.installed && !ts.running) steps.push('Tailscale: open it on this computer and sign in (it is installed but not connected).');
+  if (ts.installed && !served) steps.push(`Tailscale: for an https address (needed to install Teknik as an app on the phone), run once on this computer: ${serveCommand}`);
+  if (ts.installed && !served && !lan) steps.push('Tailscale: or turn on "Allow devices on my network" to use the plain address.');
+  if (url) steps.push('On your phone, open the address in the browser and sign in with your Teknik password.');
+  return { tailscale: ts, port, lan: !!lan, url, https: own ? own.startsWith('https:') : !!served, serveCommand, steps, options: options(ts, port), publicUrl: own || null, ready: !!url };
+}
+
+module.exports = { tailscaleStatus, tailscaleBins, plan, options, cleanUrl };

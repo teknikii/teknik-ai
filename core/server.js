@@ -5,6 +5,7 @@ const db = require('./db');
 const auth = require('./auth');
 const nodes = require('./nodes');
 const { Router, error } = require('./http');
+const publicUrl = require('./public-url');
 
 const router = new Router();
 require('./api/system').register(router);
@@ -63,7 +64,7 @@ async function handle(req, res) {
 
 function createServer() {
   const server = http.createServer((req, res) => {
-    handle(req, res).catch((e) => {
+    publicUrl.run(req, () => handle(req, res)).catch((e) => {
       if (!e.status || e.status >= 500) console.error('[core]', req.method, req.url, e);
       if (!res.headersSent) error(res, e.status || 500, e.status ? e.message : 'internal error');
       else res.end();
@@ -85,6 +86,10 @@ async function main() {
   await require('./cloud-backup').start();
   require('./connectors/watchers').start();
   server.listen(config.port, config.host, () => console.log(`[core] Teknik Core listening on ${config.host}:${config.port}`));
+  if (!config.publicUrlConfigured) {
+    console.warn('[core] TEKNIK_PUBLIC_URL is not set: links in installers, pairing, sign-in with Google/Microsoft and passkeys use the address each request came in on.'
+      + ' Set TEKNIK_PUBLIC_URL in .env (for example https://core.example.com) if people reach this Core through a proxy that does not send X-Forwarded-Proto.');
+  }
   const stop = () => { console.log('[core] shutting down'); schedules.stop(); require('./cloud-backup').stop(); require('./connectors/watchers').stop(); require('./mcp/manager').closeAll().catch(() => {}); nodes.closeAll(); server.close(() => db.pool.end().then(() => process.exit(0))); setTimeout(() => process.exit(0), 5000).unref(); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);

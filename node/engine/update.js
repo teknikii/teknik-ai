@@ -2,7 +2,8 @@
 // Updating the Teknik Engine itself and its components (llama.cpp, llama-swap, whisper.cpp,
 // stable-diffusion.cpp). Every update keeps the previous version next to the new one and can roll back.
 //
-// Engine:  files come from the Teknik Core it is connected to (GET /install/engine-manifest.json lists each
+// Engine:  files come from the Teknik Core it is connected to (or TEKNIK_UPDATE_SOURCE / the update-source setting;
+//          there is no default server) (GET /install/engine-manifest.json lists each
 //          file with its sha256). They are staged, verified, swapped in atomically (old folder kept as .prev),
 //          then finalize.js restarts the service from outside it and rolls back if the new Engine does not
 //          reconnect to Core within 60 s. The outcome lives in update-state.json; the Engine reports it to Core.
@@ -57,8 +58,7 @@ async function getBuffer(url, onProgress) {
 
 // ---------- the Engine itself ----------
 function manifestUrl(source) {
-  const core = (source || process.env.TEKNIK_UPDATE_SOURCE || common.readConfig().core || 'https://ai.teknik.sh').replace(/\/$/, '');
-  return `${core}/install/engine-manifest.json`;
+  return `${common.fileSource(source)}/install/engine-manifest.json`;
 }
 async function checkEngine({ source } = {}) {
   const m = await getJson(manifestUrl(source));

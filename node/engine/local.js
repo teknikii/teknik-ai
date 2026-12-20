@@ -113,7 +113,7 @@ async function addComponent(what, opts = {}) {
     await installRelease('whisper.cpp', /whisper-bin-ubuntu-x64\.tar\.gz$/, 'ggml-org/whisper.cpp');
     if (!opts.skipModels) await fetchHf(WHISPER_MODEL, token);
     const tts = path.join(home, 'tts'); fs.mkdirSync(tts, { recursive: true });
-    const core = (cfg.core || 'https://ai.teknik.sh').replace(/\/$/, '');
+    const core = common.fileSource();
     for (const [name, dest] of [['teknik-tts.js', 'teknik-tts.js'], ['tts-package.json', 'package.json']]) {
       const r = await fetch(`${core}/install/files/${name}`, { signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error(`could not download ${name} from ${core}`);
       fs.writeFileSync(path.join(tts, dest), Buffer.from(await r.arrayBuffer()));
@@ -189,7 +189,8 @@ async function switchBackend(name) {
 // ---------- pairing ----------
 async function pair(code, { core, name } = {}) {
   const cfg = common.readConfig();
-  const base = (core || cfg.core || 'https://ai.teknik.sh').replace(/\/$/, '');
+  const base = String(core || cfg.core || '').trim().replace(/\/$/, '');
+  if (!base) throw Object.assign(new Error('Which Teknik Core should this computer join? Add its address: teknik-core pair <code> --core https://your-core'), { code: 'no_core' });
   const r = await fetch(`${base}/api/nodes/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: name || cfg.name || os.hostname() }), signal: AbortSignal.timeout(20000) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((j.error && j.error.message) || `the Core answered HTTP ${r.status}`);
@@ -206,7 +207,9 @@ const SETTINGS = {
   workspace: { get: (c) => c.workspace, set: (v) => ({ workspace: path.resolve(common.expandHome(v)) }), restart: true },
   'hf-token': { get: (c) => (c.hfToken ? `hf_...${String(c.hfToken).slice(-4)}` : ''), set: (v) => ({ hfToken: v || undefined }) },
   backend: { get: (c) => c.backend || 'http://127.0.0.1:8080', set: (v) => ({ backend: v.replace(/\/$/, '') }), restart: true },
-  core: { get: (c) => c.core, set: (v) => ({ core: v.replace(/\/$/, '') }), restart: true },
+  core: { get: (c) => c.core, set: (v) => ({ core: v.replace(/\/$/, '') || undefined }), restart: true },
+  // Where Teknik Core updates come from when it is not the joined Core (empty = the joined Core).
+  'update-source': { get: (c) => c.updateSource || '', set: (v) => ({ updateSource: v.replace(/\/$/, '') || undefined }) },
   tools: { get: (c) => (c.tools === false ? 'off' : 'on'), set: (v) => ({ tools: /^(on|true|1|yes)$/i.test(v) }), restart: true },
   mcp: { get: (c) => (c.mcp === false ? 'off' : 'on'), set: (v) => ({ mcp: /^(on|true|1|yes)$/i.test(v) }), restart: true },
   admin: { get: (c) => (c.admin === false ? 'off' : 'on'), set: (v) => ({ admin: /^(on|true|1|yes)$/i.test(v) }), restart: true },

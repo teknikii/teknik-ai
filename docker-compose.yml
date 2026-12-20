@@ -8,7 +8,8 @@
 #   POSTGRES_PASSWORD   random, URL-safe
 #   TEKNIK_SECRET_KEY   random; encrypts stored provider keys (used by Core 0.3+)
 #   SEARXNG_SECRET      random
-#   TEKNIK_PUBLIC_URL   the address people use, e.g. https://ai.example.com or http://203.0.113.5:3420
+#   TEKNIK_PUBLIC_URL   the address people use, e.g. https://ai.example.com or http://203.0.113.5:3420 (recommended;
+#                       when empty, Core uses the address each request came in on)
 #   TEKNIK_DOMAIN       only with the https profile, e.g. ai.example.com
 #   TEKNIK_BIND         host address Core is published on: 127.0.0.1 behind Caddy/nginx, 0.0.0.0 to expose it
 #   TEKNIK_HOST_PORT    host port for Core (default 3420)
@@ -26,7 +27,7 @@ services:
       searxng: { condition: service_healthy }
     environment:
       DATABASE_URL: postgres://teknik:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/teknik
-      TEKNIK_PUBLIC_URL: ${TEKNIK_PUBLIC_URL:?set TEKNIK_PUBLIC_URL in .env}
+      TEKNIK_PUBLIC_URL: ${TEKNIK_PUBLIC_URL:-}
       TEKNIK_SECRET_KEY: ${TEKNIK_SECRET_KEY:-}
       TEKNIK_SEARXNG_URL: http://searxng:8080
       TEKNIK_DIRECT_BACKENDS: ${TEKNIK_DIRECT_BACKENDS:-[]}
@@ -68,7 +69,7 @@ services:
     mem_limit: 512m
     networks: [back]
 
-  # Optional: your own Teknik Cloud. Point the app (Settings > Teknik Cloud > self-hosted) and Core
+  # Optional: your own Teknik Cloud server. Point the app (Settings > Sync and backup) and Core
   # (Settings > Backups) at http(s)://<this server>:3430, ideally behind HTTPS.
   cloud:
     image: teknik-core:local

@@ -173,4 +173,16 @@ async function applyConfig({ restart = true, st = store() } = {}) {
 const fmtGB = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 const roleLabel = (r) => ({ main: 'Main', coder: 'Coder', fast: 'Quick' })[r] || r;
 
-module.exports = { CORE_UNIT, LEGACY_UNITS, unitDir, engineUnit, requireHf, requireTui, requireCoreOps, installedExtras, paths, readConfig, writeConfig, configFile, findFile, service, swapHealthy, hardware, store, readExtras, buildConfig, applyConfig, expandHome, fmtGB, roleLabel, SERVICES };
+// Where Teknik Core files (updates, voice) come from: an explicit source, TEKNIK_UPDATE_SOURCE, the "updateSource"
+// setting, else the Teknik Core this computer joined. There is no built-in default server.
+function fileSource(explicit) {
+  const c = readConfig();
+  const src = String(explicit || process.env.TEKNIK_UPDATE_SOURCE || c.updateSource || c.core || '').trim().replace(/\/+$/, '');
+  if (!src) {
+    throw Object.assign(new Error('This computer has not joined a Teknik Core, so there is no place to get Teknik Core files from. '
+      + 'Join one with "teknik-core pair <code> --core https://your-core", or set TEKNIK_UPDATE_SOURCE (or "teknik-core settings set update-source <url>") to a Teknik Core address.'), { code: 'no_source' });
+  }
+  return src;
+}
+
+module.exports = { fileSource, CORE_UNIT, LEGACY_UNITS, unitDir, engineUnit, requireHf, requireTui, requireCoreOps, installedExtras, paths, readConfig, writeConfig, configFile, findFile, service, swapHealthy, hardware, store, readExtras, buildConfig, applyConfig, expandHome, fmtGB, roleLabel, SERVICES };
