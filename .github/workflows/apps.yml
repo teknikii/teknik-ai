@@ -47,6 +47,8 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run icons
       - run: npm run prepare-app
+      # Rust unit tests (Code view path and git argument checks, window labels, recent folders).
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
       - run: npx tauri build --bundles deb,appimage
         env:
           # Signs the updater files (*.sig) so installed apps accept the update. Key: secrets/tauri-updater.key on the server.

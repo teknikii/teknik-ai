@@ -1,0 +1,128 @@
+'use strict';
+// The desktop app shows a remote Teknik Core page in its main window and the Code view in `code-*` windows on the
+// bundled origin. Tauri checks every IPC call against the calling window's capability and URL, but only checks app
+// commands when the app declares an app manifest (build.rs). These checks keep that boundary in place:
+// remote pages get no capability, and the Code commands are granted to `code-*` windows only.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+
+const TAURI = path.join(__dirname, '..', 'desktop', 'src-tauri');
+const read = (...p) => fs.readFileSync(path.join(TAURI, ...p), 'utf8');
+const caps = fs.readdirSync(path.join(TAURI, 'capabilities'))
+  .filter((f) => f.endsWith('.json'))
+  .map((f) => ({ file: f, ...JSON.parse(read('capabilities', f)) }));
+const cap = (id) => caps.find((c) => c.identifier === id);
+
+// Tauri window globs: `*` matches anything.
+const globMatch = (glob, label) => new RegExp(`^${glob.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(label);
+const kebab = (cmd) => cmd.replace(/_/g, '-');
+
+function registeredCommands() {
+  const lib = read('src', 'lib.rs');
+  const m = lib.match(/generate_handler!\[([\s\S]*?)\]/);
+  assert.ok(m, 'lib.rs has an invoke_handler with generate_handler!');
+  return m[1].split(',').map((s) => s.trim()).filter(Boolean).map((p) => p.split('::').pop());
+}
+
+function manifestCommands() {
+  const build = read('build.rs');
+  const m = build.match(/const COMMANDS: &\[&str\] = &\[([\s\S]*?)\];/);
+  assert.ok(m, 'build.rs lists COMMANDS');
+  return [...m[1].matchAll(/"([a-z0-9_]+)"/g)].map((x) => x[1]);
+}
+
+function declaredCommands() {
+  const out = [];
+  const walk = (d) => {
+    for (const f of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, f.name);
+      if (f.isDirectory()) walk(p);
+      else if (f.name.endsWith('.rs')) {
+        const src = fs.readFileSync(p, 'utf8');
+        for (const m of src.matchAll(/#\[tauri::command\]\s*pub(?:\([a-z]+\))?\s+(?:async\s+)?fn\s+([a-z0-9_]+)/g)) out.push(m[1]);
+        assert.ok(!/#\[tauri::command\]\s*(?:async\s+)?fn/.test(src), `${path.relative(TAURI, p)}: commands must be pub so lib.rs can register them`);
+      }
+    }
+  };
+  walk(path.join(TAURI, 'src'));
+  return out;
+}
+
+test('no capability covers remote URLs, and the config opens no remote IPC', () => {
+  for (const c of caps) {
+    assert.equal(c.remote, undefined, `${c.file} must not grant anything to remote URLs`);
+    assert.ok(Array.isArray(c.windows) && c.windows.length, `${c.file} names its windows`);
+    assert.ok(!c.windows.includes('*'), `${c.file} must not cover every window`);
+  }
+  const conf = JSON.parse(read('tauri.conf.json'));
+  assert.equal(conf.app.withGlobalTauri, true, 'the Code view reads window.__TAURI__');
+  assert.equal(JSON.stringify(conf).includes('dangerousRemoteDomainIpcAccess'), false);
+  assert.equal(conf.app.security.capabilities, undefined, 'every file in capabilities/ is active (none silently dropped)');
+});
+
+test('the main window gets core:default only, and no app command', () => {
+  const main = caps.filter((c) => c.windows.some((w) => globMatch(w, 'main')));
+  assert.deepEqual(main.map((c) => c.identifier), ['default']);
+  assert.deepEqual(cap('default').permissions, ['core:default']);
+});
+
+test('app commands are under the ACL: build.rs manifest matches the registered commands', () => {
+  const build = read('build.rs');
+  assert.match(build, /AppManifest::new\(\)\.commands\(COMMANDS\)/, 'without an app manifest Tauri lets any page call app commands');
+  const registered = registeredCommands().sort();
+  assert.deepEqual(manifestCommands().sort(), registered, 'build.rs COMMANDS and generate_handler! list the same commands');
+  assert.deepEqual(declaredCommands().sort(), registered, 'every #[tauri::command] is registered, and only those');
+});
+
+test('Code commands are granted to code-* windows only', () => {
+  const code = cap('code');
+  assert.ok(code, 'capabilities/code.json exists');
+  assert.deepEqual(code.windows, ['code-*']);
+  for (const other of ['main', 'computer', 'connect']) assert.ok(!globMatch('code-*', other), other);
+  assert.ok(globMatch('code-1a2b3c4d', 'code-1a2b3c4d') && globMatch('code-*', 'code-1a2b3c4d'));
+  assert.deepEqual(code.platforms.sort(), ['linux', 'macOS', 'windows'], 'no Code view on Android or iOS');
+  const want = registeredCommands().map((c) => `allow-${kebab(c)}`).sort();
+  const appPerms = code.permissions.filter((p) => !p.includes(':')).sort();
+  assert.deepEqual(appPerms, want, 'code.json grants exactly the registered commands');
+  assert.ok(code.permissions.includes('dialog:allow-open'), 'folder picker');
+  for (const c of caps) {
+    if (c.identifier === 'code') continue;
+    const granted = c.permissions.filter((p) => typeof p === 'string' ? !p.includes(':') : true);
+    assert.deepEqual(granted, [], `${c.file} grants app commands outside code-* windows`);
+  }
+});
+
+test('Code windows: label scheme, URL and desktop-only module', () => {
+  const lib = read('src', 'lib.rs');
+  assert.match(lib, /#\[cfg\(desktop\)\]\s*mod code;/, 'the Code module is left out of Android builds');
+  const mod = read('src', 'code', 'mod.rs');
+  assert.match(mod, /pub const LABEL_PREFIX: &str = "code-";/);
+  assert.match(mod, /"http:\/\/localhost\/code\/index\.html"/, 'window URL is code/index.html?folder= (contract with WP-D1)');
+  assert.match(mod, /append_pair\("folder", folder\)/);
+  assert.match(mod, /\.on_navigation\(/, 'Code windows refuse navigation off the bundled origin');
+  const cargo = read('Cargo.toml');
+  const desktopDeps = cargo.split("[target.'cfg(not(any(target_os = \"android\", target_os = \"ios\")))'.dependencies]")[1] || '';
+  for (const dep of ['portable-pty', 'ignore', 'sha2']) assert.match(desktopDeps.split('[profile')[0], new RegExp(`^${dep} = `, 'm'), `${dep} is a desktop-only dependency`);
+});
+
+test('every native call the Code view makes is a registered command', () => {
+  const candidates = [
+    path.join(__dirname, '..', 'desktop', 'code', 'src', 'adapter-tauri.js'),
+    path.join(__dirname, '..', 'editor', 'web', 'src', 'adapter-tauri.js'),
+  ];
+  const file = candidates.find((f) => fs.existsSync(f));
+  assert.ok(file, 'adapter-tauri.js found');
+  const src = fs.readFileSync(file, 'utf8');
+  const calls = [...src.matchAll(/invoke\('([^']+)'/g)].map((m) => m[1]);
+  assert.ok(calls.length > 10);
+  const registered = new Set(registeredCommands());
+  for (const c of calls) {
+    if (c.startsWith('plugin:')) {
+      assert.equal(c, 'plugin:dialog|open', `${c}: only the folder picker plugin call is granted`);
+      continue;
+    }
+    assert.ok(registered.has(c), `${c} is called by the Code view but not registered in desktop/src-tauri`);
+  }
+});

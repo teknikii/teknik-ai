@@ -1,1 +1,32 @@
-fn main() { tauri_build::build() }
+// The app commands are listed here so Tauri's ACL applies to them. Without an app manifest every app command
+// would be callable from any page, including a remote Teknik Core page shown in the main window. With it, a command
+// runs only in windows whose capability grants `allow-<command>` (capabilities/code.json: `code-*` windows only).
+// Keep this list in sync with the invoke_handler in src/lib.rs (test/desktop-capabilities.test.js checks both).
+const COMMANDS: &[&str] = &[
+    "list_dir",
+    "read_file",
+    "write_file",
+    "create_file",
+    "create_dir",
+    "rename_path",
+    "remove_path",
+    "search",
+    "pty_spawn",
+    "pty_write",
+    "pty_resize",
+    "pty_kill",
+    "lsp_start",
+    "lsp_send",
+    "lsp_stop",
+    "git_run",
+    "check_updates",
+    "get_auto_updates",
+    "set_auto_updates",
+];
+
+fn main() {
+    tauri_build::try_build(
+        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("failed to run tauri-build");
+}

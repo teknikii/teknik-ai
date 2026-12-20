@@ -1,0 +1,30 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "code",
+  "description": "Code windows (one per project folder, bundled origin only): core events, the folder picker and the Code view commands in src/code (files, search, git, terminal, language servers) plus the update settings. Never granted to the main window or to any remote URL.",
+  "windows": ["code-*"],
+  "platforms": ["linux", "macOS", "windows"],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "allow-list-dir",
+    "allow-read-file",
+    "allow-write-file",
+    "allow-create-file",
+    "allow-create-dir",
+    "allow-rename-path",
+    "allow-remove-path",
+    "allow-search",
+    "allow-pty-spawn",
+    "allow-pty-write",
+    "allow-pty-resize",
+    "allow-pty-kill",
+    "allow-lsp-start",
+    "allow-lsp-send",
+    "allow-lsp-stop",
+    "allow-git-run",
+    "allow-check-updates",
+    "allow-get-auto-updates",
+    "allow-set-auto-updates"
+  ]
+}

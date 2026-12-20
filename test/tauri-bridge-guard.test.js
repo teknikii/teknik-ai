@@ -20,3 +20,13 @@ for (const app of ['core-app', 'editor', 'desktop']) {
     if (users.length) assert.equal(conf.app.withGlobalTauri, true, `${app} reads window.__TAURI__ in ${users.map((f) => path.relative(ROOT, f)).join(', ')} but tauri.conf.json does not set app.withGlobalTauri`);
   });
 }
+
+// The desktop app holds the Code view (code-* windows), which reads window.__TAURI__, so the global is on for the
+// whole app. That is safe only because the shim injected into every page, remote Teknik Core pages included,
+// never uses the IPC bridge: remote pages get no capability (test/desktop-capabilities.test.js).
+test('desktop: withGlobalTauri is on for the Code view, and the shim never touches the IPC bridge', () => {
+  const conf = JSON.parse(fs.readFileSync(path.join(ROOT, 'desktop', 'src-tauri', 'tauri.conf.json'), 'utf8'));
+  assert.equal(conf.app.withGlobalTauri, true, 'desktop Code windows need window.__TAURI__');
+  const shim = fs.readFileSync(path.join(ROOT, 'desktop', 'shim', 'teknik-native.js'), 'utf8');
+  assert.doesNotMatch(shim, /__TAURI__|__TAURI_INTERNALS__|\binvoke\s*\(/, 'the shim runs on remote pages and must work by navigation only');
+});
