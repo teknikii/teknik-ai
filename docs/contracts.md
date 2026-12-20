@@ -1607,6 +1607,23 @@ mode}`, `live.input {id, type, length}` (never the text), `live.decide {id, requ
 approval buttons, a composer (not in `view`), Interrupt and "Stop sharing", a header with folder, host and computer.
 The sidebar shows a "Live" entry while `GET /api/live` (polled every 10 s) is not empty.
 
+**Built by WP-R5a (2026-12-20).** `core/live.js` (hub), `core/api/live.js` (routes), approvals kind `live` in
+`core/api/approvals.js`, the OpenCode plugin (`createLiveShare` in `packages/opencode-plugin/lib.js`), `teknik code
+--share[=view]`, and `app/js/live.js` + `app/live.css` (page `/live/<id>`, sidebar "Live" list). Details fixed while
+building:
+- OpenCode 2.6.4's `permission.reply` takes `{sessionID, requestID, decision}` (the HTTP route's params plus body), so
+  the plugin sends the reply word as `decision`. `permission.asked` data is the request (`id`, `sessionID`, `action`,
+  `resources`, `metadata`); `permission.replied` is `{sessionID, requestID, reply}`.
+- `teknik code --share` puts `share:{mode}` in the child's `TEKNIK_PLUGIN_OPTIONS` (never in `opencode.json`) and runs a
+  private server (`--standalone`, as for `--continue`); the plugin reads `share` from its options or from that variable.
+- `/host` lines carry `id: <seq>`; a reconnecting host may send `Last-Event-ID` or `?after=<seq>` to skip commands it
+  has, otherwise unacknowledged commands are sent again (the host acts on each `seq` once). The viewer stream with no
+  `Last-Event-ID` (or `?after=`) replays the whole buffer.
+- A live approval item leaves the list as soon as it is decided (a second decide is 404); the host's
+  `permission_resolved` then removes it for good.
+- Text parts are `part_id = <assistantMessageID>:<ordinal>`; tool calls in subagent sessions carry `subagent` (the agent
+  name). An app message is shown as `user_message {from:'app'}` when OpenCode enqueues it.
+
 ## 36. Sessions on a linked computer (2026-12-20, remote plan R6)
 
 Plan: `docs/plans/remote.md` section 9. Built by WP-R6, after a spike that fixes how `teknik code --headless` runs
