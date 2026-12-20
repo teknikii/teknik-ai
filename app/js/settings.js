@@ -312,7 +312,7 @@ export class Settings {
       this.pairStep(),
       el('div', { class: 'install-step' },
         el('h4', { text: 'Teknik Core on another computer (runs the models)' }),
-        el('p', { text: 'Easiest: install the Teknik Core app on that computer (teknik.sh/download), choose "Join another Teknik Core" and pair it with the code above. On a Linux machine without a desktop, run this instead (the token comes from the server: node bin/teknik.js engine-token create home-pc).' }),
+        el('p', { text: 'Easiest: install the Teknik Core app on that computer (downloads at teknik.sh/download, or build it from the source), choose "Join another Teknik Core" and pair it with the code above. On a Linux machine without a desktop, run this instead (make the token on the server: node bin/teknik.js engine-token create my-computer).' }),
         cmdBox(`curl -fsSL ${ORIGIN}/install/core.sh | bash -s -- --token <computer token>`)),
       el('div', { class: 'install-step' },
         el('h4', { text: 'Teknik Code CLI (terminal agent)' }),

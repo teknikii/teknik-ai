@@ -1,6 +1,6 @@
 'use strict';
 // "Recommended for you": a short, tested list per role. Everything else comes from searching Hugging Face.
-// Shared by the Engine installer (home-pc/hf-pick.js) and Teknik Core for your computer (core-app).
+// Shared by the Engine installer (computer/hf-pick.js) and Teknik Core for your computer (core-app).
 // Sizes are bytes (decimal, as Hugging Face reports them); apps refresh size + sha256 from the HF API.
 const GB = 1e9;
 

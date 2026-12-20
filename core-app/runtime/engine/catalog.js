@@ -1,5 +1,5 @@
 'use strict';
-// Model catalog, "does it fit" and the llama-server tuning (same math as home-pc/install.sh, generalized).
+// Model catalog, "does it fit" and the llama-server tuning (same math as computer/install.sh, generalized).
 // Sizes are bytes (decimal, as Hugging Face reports them); the app refreshes size + sha256 from the HF API.
 const GB = 1e9;
 

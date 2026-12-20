@@ -42,7 +42,7 @@ function createMockCore() {
     if (p === '/api/status') {
       return json(res, 200, {
         version: '0.2.0', default_model: 'teknik',
-        nodes: [{ name: 'home-pc', version: '0.2.0', models: ['main', 'fast'], capabilities: { tools: ['pc_shell'], workspace: '/home/u/TeknikWork', sandbox: 'bwrap' }, connected_at: new Date().toISOString(), busy: 0 }],
+        nodes: [{ name: 'my-computer', version: '0.2.0', models: ['main', 'fast'], capabilities: { tools: ['pc_shell'], workspace: '/home/u/TeknikWork', sandbox: 'bwrap' }, connected_at: new Date().toISOString(), busy: 0 }],
         models: [{ id: 'teknik', available: true }, { id: 'teknik-code', available: false }, { id: 'teknik-fast', available: true }],
         features: { voice_in: false, voice_out: false, images: false, pc_tools: true, web_search: true },
       });
@@ -102,7 +102,7 @@ function createMockCore() {
       let closed = false;
       res.on('close', () => { if (!res.writableFinished) { closed = true; log.aborted++; } });
       const send = (ev, d) => { if (!closed) res.write(`event: ${ev}\ndata: ${JSON.stringify(d)}\n\n`); };
-      send('start', { conversation_id: c.id, user_message_id: c.messages.length, model: b.model, via: 'home-pc' });
+      send('start', { conversation_id: c.id, user_message_id: c.messages.length, model: b.model, via: 'my-computer' });
       send('reasoning', { text: 'Looking at the request.' });
       const toolCalls = [];
       if (/\brun\b/i.test(question)) {
@@ -138,7 +138,7 @@ function createMockCore() {
         c.messages.push({ id: c.messages.length + 1, role: 'tool', content: t.result, tool_call_id: t.call.call_id, name: t.call.name, created_at: new Date().toISOString() });
       }
       c.messages.push({ id: c.messages.length + 1, role: 'assistant', content: out, reasoning: 'Looking at the request.', partial: closed, created_at: new Date().toISOString() });
-      send('done', { message_id: c.messages.length, content: out, usage: null, partial: false, model: 'main', via: 'home-pc' });
+      send('done', { message_id: c.messages.length, content: out, usage: null, partial: false, model: 'main', via: 'my-computer' });
       return res.end();
     }
     err(res, 404, `no route for ${req.method} ${p}`, 'not_found');

@@ -41,7 +41,7 @@ seed('Summarize this article', 4 * 86400e3, 'chrome');
 
 const status = (online = true) => ({
   version: '0.4.0-mock', default_model: 'main',
-  nodes: online ? [{ name: 'home-pc', version: '0.2.0', models: ['main', 'fast', 'whisper', 'tts', 'image'], capabilities: { tools: ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir'], workspace: '/home/teknik/TeknikWork', sandbox: 'bwrap' }, connected_at: now(), busy: 0 }] : [],
+  nodes: online ? [{ name: 'my-computer', version: '0.2.0', models: ['main', 'fast', 'whisper', 'tts', 'image'], capabilities: { tools: ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir'], workspace: '/home/teknik/TeknikWork', sandbox: 'bwrap' }, connected_at: now(), busy: 0 }] : [],
   models: [
     { id: 'main', label: 'Main', role: 'main', available: online, description: 'Main: the everyday brain' },
     { id: 'coder', label: 'Coder', role: 'coder', available: false, description: 'Coder: coding' },
@@ -72,7 +72,7 @@ async function streamReply(req, res, conv, body) {
   conv.updated_at = now();
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
   let closed = false; res.on('close', () => { closed = true; });
-  sse(res, 'start', { conversation_id: conv.id, user_message_id: userMsg.id, model: body.model || conv.model, via: 'home-pc' });
+  sse(res, 'start', { conversation_id: conv.id, user_message_id: userMsg.id, model: body.model || conv.model, via: 'my-computer' });
   const text = typeof body.content === 'string' ? body.content : body.content.filter((x) => x.type === 'text').map((x) => x.text).join(' ');
   for (const w of ['Let me ', 'check what ', 'tools I need.']) { if (closed) return; sse(res, 'reasoning', { text: w }); await sleep(40); }
 
@@ -113,7 +113,7 @@ async function streamReply(req, res, conv, body) {
   const final = { id: msgId++, role: 'assistant', content: closed ? reply.slice(0, 40) : reply, reasoning: 'Let me check what tools I need.', model: 'main', partial: closed, usage: { prompt_tokens: 40, completion_tokens: 80 }, created_at: now() };
   list.push(final);
   if (closed) return;
-  sse(res, 'done', { message_id: final.id, content: reply, usage: final.usage, partial: false, model: 'main', via: 'home-pc' });
+  sse(res, 'done', { message_id: final.id, content: reply, usage: final.usage, partial: false, model: 'main', via: 'my-computer' });
   res.end();
 }
 

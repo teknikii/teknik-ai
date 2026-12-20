@@ -379,7 +379,7 @@ ${codeBlock(`curl -fsSL https://teknik.sh/install/self-host.sh | bash -s -- --do
 
 <h2 id="engine">Join your computer to it</h2>
 <p>A computer with a GPU runs the models and connects out to your server. On Windows, macOS or a Linux desktop, install Teknik Core there, choose "Join another Teknik Core", then pair it with a code from Settings, Install. On a Linux machine without a desktop, use the computer token the server installer printed and run the installer for Teknik Core without a window. It installs the Vulkan driver, llama.cpp, llama-swap, the models and two systemd user services.</p>
-${codeBlock('cd /opt/teknik && docker compose exec core node bin/teknik.js engine-token create home-pc', 'Server (if you need another token)')}
+${codeBlock('cd /opt/teknik && docker compose exec core node bin/teknik.js engine-token create my-computer', 'Server (if you need another token)')}
 ${codeBlock('curl -fsSL https://ai.example.com/install/core.sh | bash -s -- --token tn_...', 'Teknik Core without a window (Linux)')}
 <p>Options: <code>--models main,coder,fast</code>, <code>--voice</code>, <code>--images</code>, <code>--name</code>. Edit <code>~/.config/teknik/llama-swap.yaml</code> to tune VRAM: raise <code>--n-cpu-moe</code> if a model does not fit, lower it for speed.</p>
 

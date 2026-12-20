@@ -128,7 +128,7 @@ done
 if [ "$FIRST" = 1 ]; then
   printf '%s\n' "$PASSWORD" | $DOCKER compose exec -T core node bin/teknik.js password set >/dev/null
   KEY="$($DOCKER compose exec -T core node bin/teknik.js key create first-key | tail -1)"
-  NODE_TOKEN="$($DOCKER compose exec -T core node bin/teknik.js node-token create home-pc | tail -1)"
+  NODE_TOKEN="$($DOCKER compose exec -T core node bin/teknik.js node-token create my-computer | tail -1)"
   say "Teknik is running at $PUBLIC_URL"
   cat <<EOF
 

@@ -35,7 +35,7 @@ Owner password is set on the server: `node bin/teknik.js password set` (single u
 `GET /api/status` ->
 ```json
 { "version":"0.2.0", "default_model":"teknik",
-  "nodes":[{"name":"home-pc","version":"0.2.0","models":["main","fast","whisper","tts","image"],
+  "nodes":[{"name":"my-computer","version":"0.2.0","models":["main","fast","whisper","tts","image"],
             "capabilities":{"tools":["pc_shell","pc_read_file","pc_write_file","pc_list_dir"],
                             "workspace":"/home/u/TeknikWork","sandbox":"bwrap"|"none"},
             "connected_at":"...","busy":0}],

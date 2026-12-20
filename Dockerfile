@@ -28,7 +28,7 @@ COPY migrations ./migrations
 COPY bin ./bin
 COPY app ./app
 COPY node ./node
-COPY home-pc ./home-pc
+COPY computer ./computer
 COPY --from=extension /src/dist ./dist
 RUN mkdir -p /data/files && chown -R node:node /data
 USER node

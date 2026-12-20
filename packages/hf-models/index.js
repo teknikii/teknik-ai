@@ -2,7 +2,7 @@
 // Teknik's one Hugging Face model layer: search GGUF repos, list their files, group by quantization,
 // read the GGUF header over HTTP Range requests, and work out how a model runs on this machine
 // (fits on the GPU / GPU + RAM / CPU / too big) with the llama.cpp tuning to match.
-// Used by the Engine installer (home-pc/hf-pick.js) and Teknik Core for your computer (core-app).
+// Used by the Engine installer (computer/hf-pick.js) and Teknik Core for your computer (core-app).
 // Dependency-free CommonJS, Node 18+ (global fetch). Never filters results: the person chooses.
 const curated = require('./curated');
 

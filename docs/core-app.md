@@ -45,7 +45,7 @@ Node 20 sidecar. Not yet built: the Rust shell on any OS (first run of `core-app
 
 ### Voice and images in the app
 
-Same servers as `home-pc/install.sh --voice --images`, registered in llama-swap the same way (`whisper`, `tts`,
+Same servers as `computer/install.sh --voice --images`, registered in llama-swap the same way (`whisper`, `tts`,
 `image`), so voice and Image Studio work with the app. Every download is checked: the server builds against GitHub's
 sha256 digest, model files against Hugging Face's sha256, npm against a pinned sha512. A part with no build for this
 computer is shown as not available with the reason and skipped; the rest still installs (`GET /extras` ->
@@ -61,7 +61,7 @@ release listings):
 NVIDIA uses the Vulkan image build too (the CUDA build needs a separate 560 MB runtime). Linux needs
 `LD_LIBRARY_PATH`, macOS `DYLD_LIBRARY_PATH`, Windows nothing (DLLs sit next to the exe).
 
-**Kokoro decision:** keep `home-pc/teknik-tts.js` with `kokoro-js` (ONNX Runtime for Node ships builds for Windows,
+**Kokoro decision:** keep `computer/teknik-tts.js` with `kokoro-js` (ONNX Runtime for Node ships builds for Windows,
 macOS and Linux on x64 and ARM), run by the app's own bundled Node. The bundle has no npm, so on first use the app
 uses the npm next to Node if there is one, else downloads npm 10.9.2 from the npm registry, checks it against the
 pinned sha512 and keeps it in `<data>/engine/npm`. `prepare-bundle.mjs` now ships `teknik-tts.js` +

@@ -9,10 +9,10 @@ Open-source AI tools you run with your own AI. One codebase, MIT licensed. Websi
 | Name | What it is | Where |
 |---|---|---|
 | **Teknik** | The app you open: chat, Crew, projects, tools. Web (chat.teknik.sh or your own Core), desktop and Android. | `app/`, `desktop/` |
-| **Teknik Core** | What you install on a computer. It is your brain (history, memory, Crew, tools, model routing, API) and runs your models, or it joins another Teknik Core and runs the models for it. Tray app for your computer, Docker for servers, and a headless install (`teknik-core`) for Linux machines without a desktop. | `core/`, `core-app/`, `node/`, `home-pc/`, `Dockerfile` |
+| **Teknik Core** | What you install on a computer. It is your brain (history, memory, Crew, tools, model routing, API) and runs your models, or it joins another Teknik Core and runs the models for it. Tray app for your computer, Docker for servers, and a headless install (`teknik-core`) for Linux machines without a desktop. | `core/`, `core-app/`, `node/`, `computer/`, `Dockerfile` |
 | **Teknik for Chrome / Firefox** | Browser side panel with page context and screenshots. | `extension/` |
 | **Teknik Code** | Desktop code editor with an AI panel. | `editor/` |
-| **Teknik Code CLI** | Terminal coding agent (OpenCode + our plugin), sessions shared with your Core. | `packages/opencode-plugin/`, `home-pc/code.sh` |
+| **Teknik Code CLI** | Terminal coding agent (OpenCode + our plugin), sessions shared with your Core. | `packages/opencode-plugin/`, `computer/code.sh` |
 | **Teknik Cloud** | Free, end-to-end encrypted sync (own-AI mode) and Core backups. Self-hostable. | `cloud/`, `packages/cloud-client/` |
 
 ```

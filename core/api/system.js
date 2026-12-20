@@ -23,8 +23,8 @@ const INSTALL_FILES = {
   'tui-index.js': path.join(config.ROOT, 'packages', 'tui', 'index.js'),
   'core-ops-index.js': path.join(config.ROOT, 'packages', 'core-ops', 'index.js'),
   'core-ops-client.js': path.join(config.ROOT, 'packages', 'core-ops', 'client.js'),
-  'teknik-tts.js': path.join(config.ROOT, 'home-pc', 'teknik-tts.js'),
-  'tts-package.json': path.join(config.ROOT, 'home-pc', 'tts-package.json'),
+  'teknik-tts.js': path.join(config.ROOT, 'computer', 'teknik-tts.js'),
+  'tts-package.json': path.join(config.ROOT, 'computer', 'tts-package.json'),
 };
 
 // name in INSTALL_FILES -> place inside the Engine's install folder (teknik-engine/)
@@ -82,7 +82,7 @@ function register(router) {
   // Teknik Core installer for a computer without a window. /install/core.sh is the name; /install/engine.sh and
   // /install/node.sh are the old names (same script).
   const engineInstaller = async (req, res) => {
-    const script = fs.readFileSync(path.join(config.ROOT, 'home-pc', 'install.sh'), 'utf8')
+    const script = fs.readFileSync(path.join(config.ROOT, 'computer', 'install.sh'), 'utf8')
       .replace(/__TEKNIK_CORE_URL__/g, config.publicUrl);
     res.writeHead(200, { 'content-type': 'text/x-shellscript; charset=utf-8' });
     res.end(script);
@@ -92,7 +92,7 @@ function register(router) {
   router.add('GET', '/install/node.sh', engineInstaller, { public: true });
 
   router.add('GET', '/install/code.sh', async (req, res) => {
-    const file = path.join(config.ROOT, 'home-pc', 'code.sh');
+    const file = path.join(config.ROOT, 'computer', 'code.sh');
     if (!fs.existsSync(file)) return error(res, 404, 'not available yet', 'not_found');
     res.writeHead(200, { 'content-type': 'text/x-shellscript; charset=utf-8' });
     res.end(fs.readFileSync(file, 'utf8').replace(/__TEKNIK_CORE_URL__/g, config.publicUrl));
