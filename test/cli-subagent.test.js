@@ -118,3 +118,27 @@ test('plugin: if session.get fails, the session is mirrored as before (its own c
     assert.ok(calls.some((c) => c.method === 'PUT' && decodeURIComponent(c.path).endsWith(`opencode:${CHILD}`)));
   } finally { globalThis.fetch = realFetch; }
 });
+
+test('plugin: subagent rounds written while the Core is down reach the parent conversation after a restart', async () => {
+  const lib = await import('../packages/opencode-plugin/lib.js');
+  const { createTeknikPlugin } = await import('../packages/opencode-plugin/index.js');
+  const storage = lib.memoryStorage();
+  const infos = { [PARENT]: { id: PARENT }, [CHILD]: { id: CHILD, parentID: PARENT, agent: 'general' } };
+  const base = { options: { core: 'http://core.test', key: 'tk_test', tools: false, context: false, commands: false, websearch: false },
+    storage, session: { get: async ({ sessionID }) => infos[sessionID] } };
+  const stop1 = await createTeknikPlugin({ fetch: async () => { throw new TypeError('fetch failed'); } })
+    .setup({ ...base, event: { subscribe: () => (async function* () { for (const e of EVENTS) yield e; })() } });
+  await new Promise((r) => setTimeout(r, 300));
+  await stop1();
+  assert.ok(storage._map.size >= 3, 'the parent turns and the subagent round wait in storage');
+  const calls = [];
+  const stop2 = await createTeknikPlugin({ fetch: fakeFetch(calls) }).setup({ ...base, event: { subscribe: () => (async function* () {})() } });
+  for (let i = 0; i < 50 && storage._map.size; i++) await new Promise((r) => setTimeout(r, 20));
+  await stop2();
+  assert.equal(storage._map.size, 0);
+  const imports = calls.filter((c) => c.path.endsWith('/import'));
+  assert.ok(imports.every((c) => decodeURIComponent(c.path) === `/api/conversations/conv-opencode:${PARENT}/import`));
+  const all = imports.flatMap((c) => c.body.messages);
+  assert.ok(all.some((m) => m.role === 'tool' && m.name === 'subagent' && /42 files/.test(m.content)));
+  assert.ok(!calls.some((c) => c.method === 'PUT' && decodeURIComponent(c.path).includes(CHILD)));
+});

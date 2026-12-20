@@ -1,27 +1,45 @@
-# Nightly compatibility check: the Teknik plugin against the LATEST OpenCode release.
-# Runs the plugin unit tests, then a real headless OpenCode session against a Teknik Core started in this job
-# (Postgres service + test/cli-mock-model.js, a mock model that ends streams with finish_reason as OpenCode requires), and checks the session was mirrored into Core.
-# On failure it opens (or comments on) one GitHub issue labeled "opencode-compat"; on success it closes it.
+# Nightly compatibility check: the Teknik plugin against the pinned OpenCode (2.6.4) and the LATEST release.
+# Runs the plugin unit tests, then real headless OpenCode against a Teknik Core started in this job
+# (Postgres service + test/cli-mock-model.js, a mock model that ends streams with finish_reason as OpenCode requires,
+# + a tiny fake SearXNG so the Core has web search) and checks:
+#   - a session is mirrored into Core
+#   - the Teknik slash commands are listed, and one runs
+#   - OpenCode web search routed to the "Teknik" provider returns the Core's search results
+#   - a session mirrored while the Core is unreachable is sent by the next OpenCode start (persistent queue)
+# On a scheduled failure it opens (or comments on) one GitHub issue labeled "opencode-compat"; a later pass closes it.
+# Also runs on pushes to wp/** work branches that touch the plugin.
 name: OpenCode nightly
 
 on:
   schedule:
     - cron: '17 6 * * *'
   workflow_dispatch:
+  push:
+    branches: ['wp/**']
+    paths:
+      - 'packages/opencode-plugin/**'
+      - 'test/cli-plugin.test.js'
+      - 'test/cli-subagent.test.js'
+      - 'test/cli-mock-model.js'
+      - '.github/workflows/opencode-nightly.yml'
 
 permissions:
   contents: read
   issues: write
 
 concurrency:
-  group: opencode-nightly
+  group: opencode-nightly-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   compat:
-    name: Teknik plugin vs latest OpenCode
+    name: Teknik plugin vs OpenCode ${{ matrix.opencode }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        opencode: ['2.6.4', 'latest']
     services:
       postgres:
         image: postgres:16
@@ -39,6 +57,10 @@ jobs:
       TEKNIK_PUBLIC_URL: http://127.0.0.1:3420
       NODE_ENV: test
       TEKNIK_DIRECT_BACKENDS: '[{"name":"mock","url":"http://127.0.0.1:4466"}]'
+      TEKNIK_SEARXNG_URL: http://127.0.0.1:4467
+      # The plugin reaches Core through a pass-through on this port, so the queue check can take Core away from the
+      # plugin while the model (straight to :3420) keeps working.
+      PLUGIN_CORE: http://127.0.0.1:3421
     outputs:
       opencode: ${{ steps.oc.outputs.version }}
     steps:
@@ -47,15 +69,15 @@ jobs:
         with: { node-version: 20 }
       - run: npm ci --no-audit --no-fund
 
-      - name: Install the latest OpenCode
+      - name: Install OpenCode ${{ matrix.opencode }}
         id: oc
         run: |
           mkdir -p "$RUNNER_TEMP/oc" && cd "$RUNNER_TEMP/oc"
           echo '{"name":"oc","private":true}' > package.json
-          npm install --no-audit --no-fund @opencode/cli@latest
+          npm install --no-audit --no-fund "@opencode/cli@${{ matrix.opencode }}"
           V="$(./node_modules/.bin/opencode --version | head -1)"
           echo "OpenCode: $V"
-          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if [ "${{ matrix.opencode }}" = latest ]; then echo "version=$V" >> "$GITHUB_OUTPUT"; fi
           echo "$RUNNER_TEMP/oc/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Plugin unit tests
@@ -63,8 +85,22 @@ jobs:
           node --test test/cli-plugin.test.js
           node --test test/cli-subagent.test.js
 
-      - name: Start Teknik Core and the mock model
+      - name: Start Teknik Core, the mock model and a fake search
         run: |
+          cat > "$RUNNER_TEMP/searx.js" <<'EOF'
+          // Fake SearXNG: /search?q=..&format=json
+          require('http').createServer((req, res) => {
+            const q = new URL(req.url, 'http://x').searchParams.get('q') || '';
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ results: [{ title: 'Result for ' + q, url: 'https://search.example/' + encodeURIComponent(q), content: 'TEKNIK_SEARCH_OK' }] }));
+          }).listen(4467, '127.0.0.1');
+          EOF
+          cat > "$RUNNER_TEMP/proxy.js" <<'EOF'
+          // TCP pass-through 3421 -> 3420
+          const net = require('net');
+          net.createServer((c) => { const u = net.connect(3420, '127.0.0.1'); c.pipe(u).pipe(c); u.on('error', () => c.destroy()); c.on('error', () => u.destroy()); }).listen(3421, '127.0.0.1');
+          EOF
+          nohup node "$RUNNER_TEMP/searx.js" > "$RUNNER_TEMP/searx.log" 2>&1 &
           printf 'TEKNIK_SECRET_KEY=%s\n' "$(openssl rand -hex 32)" > .env
           printf '{"default":"teknik","aliases":{"teknik":{"target":"mock-coder"},"teknik-code":{"target":"mock-coder"},"teknik-fast":{"target":"mock-coder"}}}\n' > "$RUNNER_TEMP/models.json"
           echo "TEKNIK_MODELS_FILE=$RUNNER_TEMP/models.json" >> "$GITHUB_ENV"
@@ -72,7 +108,9 @@ jobs:
           node bin/teknik.js migrate
           node bin/teknik.js key create nightly > "$RUNNER_TEMP/key"
           nohup node test/cli-mock-model.js 4466 > "$RUNNER_TEMP/mock.log" 2>&1 &
-          nohup node core/server.js > "$RUNNER_TEMP/core.log" 2>&1 &
+          nohup node "$RUNNER_TEMP/proxy.js" > /dev/null 2>&1 & echo $! > "$RUNNER_TEMP/proxy.pid"
+          # NODE_ENV=test would skip the search check at start; the Core itself behaves the same.
+          NODE_ENV=production nohup node core/server.js > "$RUNNER_TEMP/core.log" 2>&1 &
           for i in $(seq 1 40); do
             if curl -sf http://127.0.0.1:3420/health >/dev/null \
               && curl -sf -H "authorization: Bearer $(cat "$RUNNER_TEMP/key")" http://127.0.0.1:3420/v1/models | grep -q '"teknik-code".*"available":true'; then
@@ -102,7 +140,7 @@ jobs:
               "models": { "teknik-code": { "name": "Teknik Code", "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
                 "limit": { "context": 32768, "output": 4096 } } } } },
             "plugins": [ { "package": "$GITHUB_WORKSPACE/packages/opencode-plugin",
-              "options": { "core": "$TEKNIK_PUBLIC_URL", "keyEnv": "TEKNIK_API_KEY", "mirror": true, "tools": true, "context": true } } ]
+              "options": { "core": "$PLUGIN_CORE", "keyEnv": "TEKNIK_API_KEY", "mirror": true, "tools": true, "context": true } } ]
           }
           EOF
           cd "$RUNNER_TEMP/proj" && git init -q
@@ -127,11 +165,75 @@ jobs:
           done
           echo "the OpenCode session was not mirrored into Teknik Core"; exit 1
 
+      - name: Teknik commands are listed and run, web search is routed to Teknik
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/home" XDG_CONFIG_HOME="$RUNNER_TEMP/home/.config" XDG_DATA_HOME="$RUNNER_TEMP/home/.local/share" \
+                 XDG_STATE_HOME="$RUNNER_TEMP/home/.local/state" XDG_CACHE_HOME="$RUNNER_TEMP/home/.cache"
+          cd "$RUNNER_TEMP/proj"
+          KEY="$(cat "$RUNNER_TEMP/key")"
+          opencode serve --hostname 127.0.0.1 --port 4481 > "$RUNNER_TEMP/serve.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/serve.pid"
+          for i in $(seq 1 30); do grep -q '^server password ' "$RUNNER_TEMP/serve.log" && break; sleep 1; done
+          export OPENCODE_PASSWORD="$(sed -n 's/^server password //p' "$RUNNER_TEMP/serve.log")"
+          O="opencode api --server http://127.0.0.1:4481"
+          # Plugins load when the folder is first used, so ask until the commands are there.
+          for i in $(seq 1 30); do
+            $O GET /api/command > "$RUNNER_TEMP/commands.json" 2>/dev/null || true
+            grep -q '"name":"approvals"' "$RUNNER_TEMP/commands.json" && break
+            sleep 2
+          done
+          node -e '
+            const names = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).data.map((c) => c.name);
+            const want = ["teknik", "memory", "remember", "chats", "crew", "image", "approvals"];
+            const missing = want.filter((n) => !names.includes(n));
+            console.log("commands:", names.join(" "));
+            if (missing.length) { console.error("missing Teknik commands: " + missing.join(", ")); process.exit(1); }' "$RUNNER_TEMP/commands.json"
+          $O GET /api/websearch/provider | tee "$RUNNER_TEMP/providers.json"
+          grep -q '"id":"teknik"' "$RUNNER_TEMP/providers.json" || { echo "Teknik is not an OpenCode web search provider"; exit 1; }
+          $O POST /api/websearch -d '{"query":"teknik nightly","providerID":"teknik"}' | tee "$RUNNER_TEMP/search.json"
+          grep -q 'TEKNIK_SEARCH_OK' "$RUNNER_TEMP/search.json" || { echo "web search did not come back from Teknik Core"; exit 1; }
+          grep -q 'https://search.example/teknik%20nightly' "$RUNNER_TEMP/search.json" || { echo "web search results lost their URL"; exit 1; }
+          SID="$($O POST /api/session -d '{}' | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write((j.data||j).id)})')"
+          $O POST "/api/session/$SID/command" -d '{"name":"remember","text":"NIGHTLY_COMMAND_OK"}'
+          curl -sf -H "authorization: Bearer $KEY" "$TEKNIK_PUBLIC_URL/api/memories" | grep -q NIGHTLY_COMMAND_OK \
+            || { echo "/remember did not reach Teknik Core"; exit 1; }
+          $O GET "/api/session/$SID/inbox" | grep -q 'Saved to memory: NIGHTLY_COMMAND_OK' \
+            || { echo "/remember did not post its notice in the session"; exit 1; }
+          echo "commands and web search ok"
+          kill "$(cat "$RUNNER_TEMP/serve.pid")" || true
+
+      - name: A session mirrored while Core is unreachable is sent on the next start
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/home" XDG_CONFIG_HOME="$RUNNER_TEMP/home/.config" XDG_DATA_HOME="$RUNNER_TEMP/home/.local/share" \
+                 XDG_STATE_HOME="$RUNNER_TEMP/home/.local/state" XDG_CACHE_HOME="$RUNNER_TEMP/home/.cache"
+          cd "$RUNNER_TEMP/proj"
+          KEY="$(cat "$RUNNER_TEMP/key")"
+          MARK="queued$(date +%s)"
+          found() { curl -sf -H "authorization: Bearer $KEY" "$TEKNIK_PUBLIC_URL/api/conversations?q=$MARK" | grep -q '"source":"cli"'; }
+          # Run 1: the plugin's Core address is down (the model still answers through :3420).
+          kill "$(cat "$RUNNER_TEMP/proxy.pid")"; sleep 1
+          timeout 180 opencode run --standalone --auto "hello $MARK" 2>&1 | tee "$RUNNER_TEMP/queue1.log"
+          grep -q "Hello from the Teknik mock model" "$RUNNER_TEMP/queue1.log" || { echo "the model did not answer in run 1"; exit 1; }
+          sleep 3
+          if found; then echo "run 1 should not have reached Core"; exit 1; fi
+          # Run 2: Core is reachable again; starting OpenCode with the plugin sends what run 1 left.
+          nohup node "$RUNNER_TEMP/proxy.js" > /dev/null 2>&1 &
+          sleep 1
+          timeout 180 opencode run --standalone --auto "second run" > "$RUNNER_TEMP/queue2.log" 2>&1
+          for i in $(seq 1 20); do
+            if found; then echo "queued session sent after restart"; exit 0; fi
+            sleep 2
+          done
+          echo "the session from run 1 never reached Teknik Core"; cat "$RUNNER_TEMP/queue2.log"; exit 1
+
       - name: Logs
         if: failure()
         run: |
           echo "--- core ---"; tail -n 80 "$RUNNER_TEMP/core.log" || true
           echo "--- mock ---"; tail -n 40 "$RUNNER_TEMP/mock.log" || true
+          echo "--- opencode serve ---"; tail -n 40 "$RUNNER_TEMP/serve.log" || true
 
   report:
     name: Report to the opencode-compat issue
