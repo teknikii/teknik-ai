@@ -61,7 +61,8 @@
       "name": "Teknik Core for your computer",
       "description": "Teknik Core for your computer: the tray app. Use it as your Teknik Core, or join another one and run its models. Start, stop, model catalog, pairing.",
       "roots": [
-        "core-app"
+        "core-app",
+        "packages/core-runtime"
       ],
       "uses": [
         "core",
