@@ -653,7 +653,7 @@ export function clientFromStore(store) {
 // hooks: prompt(sessionID, text), reply(sessionID, requestID, reply), interrupt(sessionID), createSession() -> id,
 //        rootOf(sessionID) -> {root, child, agent}, notice(sessionID, text) (optional)
 export const LIVE_EVENTS = ['session.inbox.enqueued', 'session.text.delta', 'session.text.ended', 'session.reasoning.delta',
-  'session.tool.called', 'session.tool.success', 'session.tool.failed', 'session.execution.started',
+  'session.tool.input.started', 'session.tool.called', 'session.tool.success', 'session.tool.failed', 'session.execution.started',
   'session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted', 'permission.asked',
   'permission.replied'];
 const PREVIEW = 4000;
@@ -789,10 +789,14 @@ export function createLiveShare({ api, core, key, fetchImpl = globalThis.fetch, 
       case 'session.text.delta': if (!k.child) queue({ type: 'text', part_id: part(d), delta: String(d.delta || '') }); return;
       case 'session.text.ended': if (!k.child) queue({ type: 'text_end', part_id: part(d) }); return;
       case 'session.reasoning.delta': if (!k.child) queue({ type: 'reasoning', part_id: part(d), delta: String(d.delta || '') }); return;
-      case 'session.tool.called':
-        toolNames.set(d.id, d.name || 'tool');
-        queue({ type: 'tool', call_id: String(d.id), name: d.name || 'tool', input_preview: preview(d.input || {}), status: 'running', ...(sub ? { subagent: sub } : {}) });
+      // OpenCode 2.6.4 names the tool on input.started; tool.called carries the input but not always the name.
+      case 'session.tool.input.started': if (d.name) toolNames.set(d.id, d.name); return;
+      case 'session.tool.called': {
+        const name = d.name || toolNames.get(d.id) || 'tool';
+        toolNames.set(d.id, name);
+        queue({ type: 'tool', call_id: String(d.id), name, input_preview: preview(d.input || {}), status: 'running', ...(sub ? { subagent: sub } : {}) });
         return;
+      }
       case 'session.tool.success':
       case 'session.tool.failed': {
         const ok = ev.type === 'session.tool.success';

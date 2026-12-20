@@ -594,7 +594,9 @@ test('live: --share registers with the Core, maps OpenCode events, and answers a
   emit({ type: 'session.execution.started', data: { sessionID: 'ses_root' } });
   emit({ type: 'session.text.delta', data: { sessionID: 'ses_root', assistantMessageID: 'msg_a', ordinal: 0, delta: 'On it.' } });
   emit({ type: 'session.text.ended', data: { sessionID: 'ses_root', assistantMessageID: 'msg_a', ordinal: 0, text: 'On it.' } });
-  emit({ type: 'session.tool.called', data: { sessionID: 'ses_root', assistantMessageID: 'msg_a', id: 'call_1', name: 'edit', input: { file: 'a.js' } } });
+  // As in OpenCode 2.6.4: the name comes with input.started, tool.called has only the input.
+  emit({ type: 'session.tool.input.started', data: { sessionID: 'ses_root', assistantMessageID: 'msg_a', id: 'call_1', name: 'edit' } });
+  emit({ type: 'session.tool.called', data: { sessionID: 'ses_root', assistantMessageID: 'msg_a', id: 'call_1', input: { file: 'a.js' } } });
   emit({ type: 'permission.asked', data: { id: 'per_1', sessionID: 'ses_root', action: 'edit', resources: ['a.js'], metadata: { diff: 'x'.repeat(5000) } } });
   emit({ type: 'session.tool.called', data: { sessionID: 'ses_child', assistantMessageID: 'msg_c', id: 'call_2', name: 'grep', input: { q: 'x' } } });
   emit({ type: 'session.inbox.enqueued', data: { sessionID: 'ses_other_root', item: { type: 'user', payload: { text: 'not this one' } } } });
