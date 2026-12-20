@@ -1,0 +1,8 @@
+{
+  "name": "@teknik/cloud-client",
+  "version": "1.0.0",
+  "description": "Teknik Cloud client: end-to-end encryption (PBKDF2 + AES-256-GCM), the sync engine and the HTTP API. No dependencies; browsers and Node 18+.",
+  "type": "module",
+  "main": "index.js",
+  "license": "MIT"
+}
