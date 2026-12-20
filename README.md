@@ -13,6 +13,7 @@ Open-source AI tools you run with your own AI. One codebase, MIT licensed. Websi
 | **Teknik for Chrome / Firefox** | Browser side panel with page context and screenshots. | `extension/` |
 | **Teknik Code** | Desktop code editor with an AI panel. | `editor/` |
 | **Teknik Code CLI** | Terminal coding agent (OpenCode + our plugin), sessions shared with your Core. | `packages/opencode-plugin/`, `home-pc/code.sh` |
+| **Teknik Cloud** | Free, end-to-end encrypted sync (own-AI mode) and Core backups. Self-hostable. | `cloud/`, `packages/cloud-client/` |
 
 ```
  Teknik (web, desktop, phone)   Teknik for Chrome   Teknik Code / CLI   your scripts

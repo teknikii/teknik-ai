@@ -2,6 +2,7 @@
 #
 #   docker compose up -d --build                  # Core on http://<server>:3420 (or 127.0.0.1, see TEKNIK_BIND)
 #   docker compose --profile https up -d --build  # plus Caddy with automatic HTTPS for TEKNIK_DOMAIN
+#   docker compose --profile cloud up -d --build  # plus your own Teknik Cloud (E2E sync + backup) on :3430
 #
 # Settings live in .env next to this file (install/self-host.sh writes it). Keys used:
 #   POSTGRES_PASSWORD   random, URL-safe
@@ -12,6 +13,7 @@
 #   TEKNIK_BIND         host address Core is published on: 127.0.0.1 behind Caddy/nginx, 0.0.0.0 to expose it
 #   TEKNIK_HOST_PORT    host port for Core (default 3420)
 #   TEKNIK_DIRECT_BACKENDS  optional JSON list of OpenAI-compatible backends [{"name","url","apiKey"}]
+#   CLOUD_BIND / CLOUD_HOST_PORT / CLOUD_QUOTA_MB / CLOUD_GLOBAL_CAP_MB / CLOUD_SECRET   only with the cloud profile
 name: teknik
 
 services:
@@ -66,6 +68,37 @@ services:
     mem_limit: 512m
     networks: [back]
 
+  # Optional: your own Teknik Cloud. Point the app (Settings > Teknik Cloud > self-hosted) and Core
+  # (Settings > Backups) at http(s)://<this server>:3430, ideally behind HTTPS.
+  cloud:
+    image: teknik-core:local
+    build: .
+    profiles: [cloud]
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    command: ["node", "cloud/server.js"]
+    environment:
+      CLOUD_DATABASE_URL: postgres://teknik:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/teknik_cloud
+      CLOUD_CREATE_DB: "1"
+      CLOUD_HOST: 0.0.0.0
+      CLOUD_PORT: "3430"
+      CLOUD_DATA_DIR: /data/cloud
+      CLOUD_PUBLIC_URL: ${CLOUD_PUBLIC_URL:-}
+      CLOUD_SECRET: ${CLOUD_SECRET:-}
+      CLOUD_QUOTA_MB: ${CLOUD_QUOTA_MB:-1024}
+      CLOUD_GLOBAL_CAP_MB: ${CLOUD_GLOBAL_CAP_MB:-20480}
+    volumes:
+      - cloud-data:/data
+    ports:
+      - "${CLOUD_BIND:-127.0.0.1}:${CLOUD_HOST_PORT:-3430}:3430"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3430/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks: [front, back]
+
   caddy:
     image: caddy:2-alpine
     profiles: [https]
@@ -83,6 +116,7 @@ volumes:
   db-data:
   core-files:
   caddy-data:
+  cloud-data:
 
 networks:
   front:

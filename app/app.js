@@ -714,6 +714,8 @@ async function startApp() {
     loadConversations(),
     api.get('/api/settings').then((s) => { state.settings = s; renderModelSelect(); }).catch(() => {}),
   ]);
+  // Own-AI mode: Teknik Cloud sync (if this browser connected an account and auto-sync is on).
+  if (backendKind() === 'local') import('./js/cloud-sync.js').then((m) => m.startAuto({ onSynced: () => { loadConversations(); projectsUI.load(); } })).catch(() => {});
   clearInterval(statusTimer);
   statusTimer = setInterval(() => { refreshStatus(); crewUI.load(); }, 20000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStatus(); });

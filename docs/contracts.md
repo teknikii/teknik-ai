@@ -723,3 +723,88 @@ action has no engine op or desktop route.
   serving:[{url, target}]}, port, lan, url, https, serveCommand, steps:[...], ready, lanUrl, server}`; in attach mode
   `{mode:'attach', core, url, tailscale, steps, ready}`. Engine op `remote.status` -> `{mode:'joined', core, url,
   tailscale, steps, ready}`.
+
+## 24. Teknik Cloud: free, end-to-end encrypted sync + backup (2026-12-20)
+
+A separate small service (`cloud/server.js`, only dependency `pg`, own database `teknik_cloud`, `127.0.0.1:3430`,
+public at `https://cloud.teknik.sh`; self-hosters: `docker compose --profile cloud`). It never touches AI. The shared
+client (`packages/cloud-client`, copied to `app/js/cloud/` by `bin/sync-providers.sh`) does all encryption.
+Errors are `{error:{message,type,code}}`. Auth: `Authorization: Bearer tc_...` (no cookies; CORS `*`).
+
+### 24.1 Encryption (client side only)
+
+- Key: PBKDF2-SHA256 over the **sync passphrase** (NFKC), the account's random 16-byte salt, `iterations` from the
+  server (clients refuse < 600,000) -> 32 bytes -> AES-256-GCM key. The passphrase and key never leave the device
+  (Core keeps the derived key encrypted with `TEKNIK_SECRET_KEY` so daily backups can run).
+- Item: `base64(0x01 | iv[12] | ciphertext+tag)`, additional data `"<collection>/<id>"` (the server cannot move items
+  between slots). Plaintext is JSON `{data, updated_at}` or a tombstone `{deleted:true, updated_at}`.
+- Blob (backups): `"TKC1" | 0x01 | iv[12] | ciphertext+tag`, additional data `teknik-core-backup` for Core backups.
+  Core backup plaintext = gzip of JSON `{format:'teknik-core-backup', version:1, created_at, include_secrets,
+  include_files, settings, tables:{providers, memories, projects, files?, project_files, images, crew_members,
+  conversations, messages, conversation_summaries, crew_routines, crew_tasks, schedules}, file_bytes:{id: base64}, counts}`.
+- Key check: item `meta/key-check` encrypting a fixed string; stored on the server so a wrong passphrase is caught
+  before anything is written.
+
+### 24.2 Accounts, devices, usage
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/v1/info` (public) | | `{name, version, end_to_end_encrypted:true, signups_open, limits:{quota_bytes, max_upload_bytes, max_item_bytes, backups_keep, idle_delete_days}, kdf:{alg, iterations}, pow:{alg, difficulty}}` |
+| POST | `/v1/signup/challenge` (public) | | `{challenge, difficulty, expires_at}` (signed, 10 min, single use); 507 when the server is full, 403 when sign-ups are closed |
+| POST | `/v1/signup` (public) | `{username, password, challenge, solution, device_name?}` | 201 `{token, session_id, account}`. Proof of work: `SHA-256("<challenge>:<solution>")` starts with `difficulty` zero bits, else 400 `pow_required`. Username 3-32 `[a-z0-9._-]`, password >= 10. 409 `username_taken`, 429 after 5 sign-ups per address per hour, 507 `cloud_full` |
+| POST | `/v1/login` (public) | `{username, password, device_name?}` | `{token, session_id, account}`; 401; 429 after 10 failures per address (or 20 per username) in 15 min |
+| POST | `/v1/logout` | | `{ok:true}` (this device's token) |
+| GET | `/v1/account` | | `account = {username, created_at, kdf:{alg:'pbkdf2-sha256', iterations, salt}, key_check, usage:{used, quota, items, backups}, idle_warning:null|{warned_at, delete_after}}` |
+| PUT | `/v1/account/key-check` | `{key_check, replace?}` | set once; 409 `key_check_set` if already set unless `replace:true`, which deletes every item and backup (new passphrase) |
+| POST | `/v1/account/password` | `{old_password, new_password}` | `{ok:true}`; other devices are signed out |
+| DELETE | `/v1/account` | `{password}` | `{deleted:true}`; rows and backup files removed at once |
+| GET | `/v1/devices` | | `{data:[{id, name, created_at, last_seen_at, current}]}` |
+| DELETE | `/v1/devices/:id` | | `{revoked:true}` (that token stops working) |
+| GET | `/v1/usage` | | `{used, quota, items_bytes, backups_bytes, items, backups, max_upload, backups_keep, server:{full}}` |
+
+Per-address limits use the socket address; `X-Real-IP` / the last `X-Forwarded-For` entry are trusted only from
+127.0.0.1/::1 (or `CLOUD_TRUSTED_PROXIES`). Any authenticated request counts as activity for the idle policy.
+
+### 24.3 Sync and backups
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/v1/changes?since=<cursor>&limit=<1..1000>` | | `{items:[{collection, id, rev, seq, deleted, ciphertext, updated_at}], cursor, more}`: items with `seq > since` in order; `cursor` = last seq returned. `seq` comes from one server sequence; writes for one account are serialized, so a cursor never skips a change |
+| PUT | `/v1/items` | `{items:[{collection, id, base_rev, ciphertext, deleted?}]}` (1-500) | 200 `{results:[{collection, id, rev, seq}], conflicts:[]}`, or **409** with the same shape plus `conflicts:[{collection, id, current: item|null}]` when `base_rev` is not the server's rev (0 = new). Non-conflicting items in the batch are applied. Collection `[a-z][a-z0-9_-]{0,39}`, id `[A-Za-z0-9._:@-]{1,128}`, ciphertext base64 <= `CLOUD_MAX_ITEM_KB`. Over the account quota: **507** `quota_exceeded`; server cap reached: **507** `cloud_full`; the whole batch is then rolled back |
+| GET | `/v1/backups` | | `{data:[{id, name, kind, size, sha256, created_at}], keep}` newest first |
+| POST | `/v1/backups?name=&kind=core` | raw encrypted bytes | 201 `{id, name, kind, size, created_at, removed:[ids]}`; streamed to `CLOUD_DATA_DIR/backups/<account>/<id>`; only the newest `CLOUD_BACKUPS_KEEP` (7) per kind are kept. 413 over `CLOUD_MAX_UPLOAD_MB` (50), 507 over quota or cap |
+| GET | `/v1/backups/:id` | | the bytes |
+| DELETE | `/v1/backups/:id` | | `{deleted:true}` |
+
+**Client sync policy** (`sync()` in packages/cloud-client): pull changes since the cursor, then push. An item changed
+on one side only flows to the other; changed on both sides, the newer `updated_at` inside the encrypted payload wins
+(last writer wins); deletes are tombstones; a 409 is merged the same way and retried. State kept per device:
+`{cursor, items:{"coll/id":{rev, hash}}}`.
+
+What the app syncs (own-AI mode): `conversations/<id>` (conversation + its messages), `projects/<id>`,
+`memories/<sha256("memory:"+text)[:32]>`, `settings/app` (instructions, default model, tools), `settings/providers`
+(provider list without API keys and model lists; with keys only when "Sync API keys" is on; without it each browser
+keeps its own key). Local storage key `teknik.cloud.v1` holds the Cloud address, username, token, the raw key and the
+sync state.
+
+**Limits (env):** `CLOUD_QUOTA_MB` 100 per account (sync + backups), `CLOUD_MAX_UPLOAD_MB` 50, `CLOUD_GLOBAL_CAP_MB`
+4096 for the whole server (past it sign-ups close and uploads get 507; reads still work), `CLOUD_BACKUPS_KEEP` 7,
+`CLOUD_POW_BITS` 16. Idle accounts: `node cloud/cli.js idle` marks accounts idle for 335 days and deletes those idle
+365 days that were marked at least 14 days before (any activity clears the mark). Not a cron: run by hand.
+
+### 24.4 Teknik Core: Settings > Backups (`/api/cloud*`, scope `admin`)
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/api/cloud` | | `{linked:false, default_url}` or `{linked:true, url, username, include_secrets, include_files, schedule:'daily'|'off', last_backup_at, last_status, next_run_at, running}` (never the token or key) |
+| POST | `/api/cloud/link` | `{url?, username, password, passphrase, create?}` | signs in (or creates the account, solving the proof of work), unlocks with the passphrase (sets the key check on a new account, 400 "does not match" on a wrong one), stores token + key encrypted (migration 015 `cloud_links`). Audit `cloud.link` |
+| DELETE | `/api/cloud/link` | | signs this Core out of the Cloud and forgets it |
+| PATCH | `/api/cloud` | `{include_secrets?, include_files?, schedule?}` | the link view |
+| GET | `/api/cloud/backups` | | `{data, keep, usage}` from the Cloud |
+| POST | `/api/cloud/backups` | | backs up now: 201 `{id, size, counts}`; 409 not linked / already running; 413 when the encrypted backup is over the Cloud's upload limit |
+| POST | `/api/cloud/backups/:id/restore` | `{mode:'merge'|'replace', confirm:true}` | `{mode, counts}`. **merge** adds conversations, projects and files whose ids are not here, memories whose text is not here, Crew members by name (with their routines and tasks only when new), schedules by name; settings fill only what is unset. **replace** deletes this user's conversations, memories, projects, Crew and schedules (and files, if the backup has them) and writes the backup (uuids kept, serial ids renumbered with references fixed). Providers are matched by slug in both modes; a backup without keys never removes a key that is here. Audit `cloud.restore` |
+| DELETE | `/api/cloud/backups/:id` | | `{deleted:true}` |
+
+Daily schedule: `core/cloud-backup.js` checks every 10 minutes and backs up links with `schedule='daily'` that are due
+(next run 24 h after a success, 6 h after a failure). Not in backups: Core passwords, API keys of this Core, sessions,
+2FA, computers and their tokens, connector logins, MCP servers, plugins, push subscriptions.

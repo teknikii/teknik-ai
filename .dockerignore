@@ -16,3 +16,5 @@ app/dev
 extension/dev
 **/*.test.js
 **/.DS_Store
+cloud/data
+cloud/.env

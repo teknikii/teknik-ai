@@ -85,7 +85,7 @@ function home() {
 <section class="section">
   <div class="section-head"><h2>The tools</h2><p>Use one, or connect them all to your own Teknik Core so they share history, memory and tools.</p></div>
   <div class="tool-grid">${TOOLS.map(toolCard).join('')}</div>
-  <a class="cloud-strip" href="/cloud"><span class="status-pill soon">Coming soon</span><strong>Teknik Cloud</strong><span>Hosted storage and sync for your Teknik tools.</span>${ICONS.arrow}</a>
+  <a class="cloud-strip" href="/cloud"><span class="status-pill">Free</span><strong>Teknik Cloud</strong><span>End-to-end encrypted sync and backup for your Teknik tools.</span>${ICONS.arrow}</a>
 </section>
 
 <section class="section how">
@@ -186,18 +186,49 @@ function toolPage(slug) {
 }
 
 function cloud() {
-  const body = `<section class="placeholder cloud">
-  <span class="status-pill soon">Coming soon</span>
+  const body = `<article class="prose cloud-page">
+  <span class="status-pill">Free</span>
   <h1>Teknik Cloud</h1>
-  <p class="lede">Hosted storage and sync for your Teknik tools.</p>
+  <p class="lede">Free sync and backup for Teknik, end-to-end encrypted. Your chats are scrambled on your device with a passphrase only you know, so Teknik Cloud stores data it cannot read.</p>
   <ul class="checks left">
-    <li>Your files, chats and settings in sync across desktop, phone and browser</li>
-    <li>Share files and folders with a link</li>
-    <li>Works alongside your own Teknik Core, or on its own</li>
+    <li><strong>Sync</strong> your chats, projects, memories and settings between browsers and devices when you use Teknik with your own AI.</li>
+    <li><strong>Back up</strong> your Teknik Core (chats, memory, projects, Crew, schedules, settings) every day or with one click, and restore it on the same or another computer.</li>
+    <li><strong>Never touches your AI.</strong> Bring your own AI stays the default: Teknik Cloud only stores encrypted copies, it does not run or route any model.</li>
+    <li><strong>Free.</strong> No email, no card, no ads. Just a username and a password.</li>
   </ul>
-  <div class="cta-row"><a class="btn primary" href="/tools">See the tools available today</a></div>
-</section>`;
-  return page({ title: 'Cloud', body, path: '/cloud', active: '/cloud', description: 'Teknik Cloud: hosted storage and sync for your Teknik tools. Coming soon.' });
+
+  <h2 id="how">How it works</h2>
+  <ol class="steps">
+    <li>You pick a <strong>password</strong> (to sign in) and a separate <strong>sync passphrase</strong> (to encrypt).</li>
+    <li>Your device turns the passphrase into a key (PBKDF2-SHA256, 600,000 rounds, a random salt per account) and encrypts each item with AES-256-GCM before it is sent.</li>
+    <li>Teknik Cloud keeps only the encrypted items, the time they changed and their size. Every other device you connect uses the same passphrase to read them.</li>
+  </ol>
+  <p><strong>If you lose the sync passphrase, your Cloud data cannot be recovered</strong>, by you or by us. The copy on your own devices is not affected. Write the passphrase down somewhere safe.</p>
+
+  <h2 id="limits">Limits</h2>
+  <table>
+    <tr><th>Space per account</th><td>100 MB (sync and backups together)</td></tr>
+    <tr><th>Largest single upload</th><td>50 MB</td></tr>
+    <tr><th>Backups kept</th><td>the newest 7; older ones are deleted automatically</td></tr>
+    <tr><th>Unused accounts</th><td>deleted after 12 months without any sign-in or sync; the app warns you first if you open it</td></tr>
+  </table>
+  <p>Teknik Cloud runs on a small server. When it is full, new sign-ups and uploads pause with a clear message; data already stored stays available to download. Provider API keys are left out unless you turn them on, and Core backups leave out uploaded files unless you include them.</p>
+
+  <h2 id="use">How to use it</h2>
+  <ul>
+    <li><strong>Teknik on the web</strong> (<a href="https://chat.teknik.sh">chat.teknik.sh</a>, your own AI): Settings, Teknik Cloud. Create an account, set the sync passphrase, and turn on auto-sync. On your other browsers, sign in with the same passphrase.</li>
+    <li><strong>Teknik Core</strong>: in the app, Settings, Backups. Connect an account, then back up now or every day. Restore adds what is missing, or replaces this Core's data with the backup (it asks first).</li>
+  </ul>
+
+  <h2 id="run-your-own">Run your own</h2>
+  <p>Teknik Cloud is part of the same MIT-licensed code as the rest of Teknik (<a href="/code/cloud">cloud/</a>). It needs Node.js 18+ and PostgreSQL. With the Docker self-host stack:</p>
+  <div class="cmd"><pre>docker compose --profile cloud up -d --build</pre></div>
+  <p>Then point the app and Core at your server (Settings, Teknik Cloud or Backups, "Use another Teknik Cloud"). Quotas and limits are set with environment variables; see the README in <code>cloud/</code>.</p>
+
+  <p class="legal-meta">Teknik Cloud is provided as is, with no warranty. See the <a href="/legal/privacy#cloud">privacy policy</a> and <a href="/legal/terms#cloud">terms</a>.</p>
+  <div class="cta-row"><a class="btn primary" href="https://chat.teknik.sh">Open Teknik</a><a class="btn" href="/download">Get Teknik Core</a></div>
+</article>`;
+  return page({ title: 'Cloud', body, path: '/cloud', active: '/cloud', description: 'Teknik Cloud: free, end-to-end encrypted sync and backup for Teknik. 100 MB per account, no email needed, never touches your AI.' });
 }
 
 function chat() {
