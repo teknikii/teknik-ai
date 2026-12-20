@@ -171,9 +171,14 @@ test('ustar: round trip, long names, modes; the CLI file set matches the install
   const dests = files.map((f) => f.dest);
   assert.ok(dests.includes('bin/teknik.js') && dests.includes('ssh/proxy.js') && dests.includes('vendor/providers/index.js') && dests.includes('vendor/local-store/index.js'));
   assert.ok(!dests.some((d) => d.endsWith('.test.js') || d.includes('node_modules')));
-  process.env.TEKNIK_ENV_FILE = process.env.TEKNIK_ENV_FILE || path.join(os.tmpdir(), 'teknik-no-such.env'); // never the live .env
-  const { cliFiles } = require('../core/api/system');
-  assert.deepEqual(dests.slice().sort(), Object.values(cliFiles()).map((f) => f.dest).sort(), 'same files as /install/cli-manifest.json');
+  // The same vendor list as the install manifest (CLI_VENDOR in core/api/system.js, read as text: no Core deps here)
+  // and install/teknik.sh copy_cli_from_checkout.
+  const sys = fs.readFileSync(path.join(ROOT, 'core', 'api', 'system.js'), 'utf8');
+  const block = sys.slice(sys.indexOf('const CLI_VENDOR'), sys.indexOf('function cliFiles'));
+  const manifest = [...block.matchAll(/\['([\w-]+)', \[([^\]]*)\]\]/g)].map((m) => [m[1], [...m[2].matchAll(/'([^']+)'/g)].map((x) => x[1])]);
+  assert.deepEqual(manifest, tar.VENDOR, 'same vendor files as /install/cli-manifest.json');
+  const sh = fs.readFileSync(path.join(ROOT, 'install', 'teknik.sh'), 'utf8');
+  for (const [pkg, names] of tar.VENDOR) for (const n of names) assert.ok(sh.includes(`${pkg}/${n}`), `teknik.sh copies ${pkg}/${n}`);
   if (!WIN) { // the system tar reads it
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'teknik-tar-'));
     fs.writeFileSync(path.join(d, 'a.tar'), buf);
@@ -409,7 +414,7 @@ if (a[0] === '--version') { console.log('2.6.4'); process.exit(0); }
 `;
 
 function world({ node = true } = {}) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-ssh-'));
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tk-ssh-'))); // macOS: /var is /private/var
   const w = {
     root: d, local: path.join(d, 'local'), remote: path.join(d, 'remote'), state: path.join(d, 'state'),
     log: path.join(d, 'ssh.jsonl'), ocOut: path.join(d, 'oc.jsonl'), oc: path.join(d, 'remote-oc', 'opencode'),
