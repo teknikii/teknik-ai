@@ -192,7 +192,6 @@ const startsWith = (argv, toks) => toks.every((t, i) => argv[i] === t);
 // exists this list must shrink (checked below), and the home shows it by itself (also checked).
 const PENDING = {
   commit: 'teknik commit (planned)',
-  live: 'teknik live (WP-R5b)',
 };
 // Entries that stay "gains": what is missing. Until built, an entry here is exempt from the "command lists it" and
 // "home reaches it" checks (its base command must still exist or be PENDING); each work package deletes its lines,
@@ -201,8 +200,6 @@ const NOT_BUILT = {
   R401: 'WP-R4: teknik computers files|cat|edit',
   R402: 'WP-R4: teknik computers run',
   R403: 'WP-R4: teknik core settings folders',
-  R502: 'WP-R5b: teknik live',
-  R503: 'WP-R5b: teknik chat --share',
   R601: 'WP-R6: teknik computers session',
 };
 // Commands reached from the home in another way than their own name.

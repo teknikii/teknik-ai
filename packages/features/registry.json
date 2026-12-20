@@ -1452,7 +1452,7 @@
         "chat"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik live"
       },
       "app": {
@@ -1469,7 +1469,7 @@
         "terminal"
       ],
       "terminal": {
-        "status": "gains",
+        "status": "has",
         "command": "teknik chat --share"
       }
     },
