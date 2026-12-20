@@ -109,14 +109,18 @@ registerOp('jobs.get', async (a) => { const j = jobs.get(String(a.id)); if (!j) 
 registerOp('image.info', async () => {
   const p = common.paths();
   const read = (f) => { try { return require('fs').readFileSync(f, 'utf8'); } catch { return ''; } };
-  const text = read(p.swapConfig) || read(p.extrasYaml);
-  const at = text.search(/^\s*"?image"?\s*:/m);
+  return imageInfo(read(p.swapConfig) || read(p.extrasYaml));
+}, { describe: 'which image model the image entry runs' });
+
+// The "image" entry of a llama-swap config (text) -> {installed, file?, family?}. The desktop runtime uses it too.
+function imageInfo(text) {
+  const at = String(text || '').search(/^\s*"?image"?\s*:/m);
   if (at < 0) return { installed: false };
   const block = text.slice(at, at + 4000).split(/\n(?=\s{2}"?[\w-]+"?\s*:\s*$)/m)[0];
   const m = block.match(/--diffusion-model\s+(\S+)/) || block.match(/(?:^|\s)(?:-m|--model)\s+(\S+)/);
   const file = m ? require('path').basename(m[1].replace(/[\\"']/g, '')) : null;
   return { installed: true, file, family: imageFamily(file || '') };
-}, { describe: 'which image model the image entry runs' });
+}
 
 function imageFamily(f) {
   const n = f.toLowerCase();
@@ -136,7 +140,7 @@ registerOp('engine.restart', async () => { common.service('restart', 'swap'); re
 // {curated:'qwen3-8b'} | {repo, quant} | {repo, file}: the choice the model store registers.
 async function resolveChoice(a) { return (await modelManager(common.store()).resolveChoice(a)).choice; }
 
-module.exports = { registerOp, run, listOps, startJob, jobs, resolveChoice, defaultCtx, modelManager, ops };
+module.exports = { registerOp, run, listOps, startJob, jobs, resolveChoice, defaultCtx, modelManager, ops, view, imageInfo };
 
 // Lifecycle ops (status, updates, doctor, logs, bench, bug report) register themselves here, then the
 // dashboard ops (memory, context, history, connection, settings, folders, extras).
