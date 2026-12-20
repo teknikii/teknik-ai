@@ -25,7 +25,7 @@ export class AiPanel {
     this.adapter = adapter; this.openFile = openFile; this.onFilesChanged = onFilesChanged || (() => {});
     this.proposals = []; this.proposalCard = null; this.reviewing = null;
     this.messages = []; this.abort = null; this.mode = 'edit';
-    this.history = new CodeHistory({ target: () => this.historyTarget(), folder: () => this.getRoot(),
+    this.history = new CodeHistory({ target: () => this.historyTarget(), folder: () => this.getRoot(), remote: () => (adapter && adapter.remote) || null,
       onError: (e) => toast(`This conversation could not be saved to your Teknik history: ${e.message || e}`, 'bad') });
     this.label = el('span', { class: 'ai-provider' });
     this.list = el('div', { class: 'ai-messages', 'aria-live': 'polite' });

@@ -5,7 +5,8 @@ export class LspManager {
   constructor({ adapter, root, settings, onStatus }) {
     this.adapter = adapter; this.root = root; this.settings = settings; this.onStatus = onStatus || (() => {});
     this.clients = new Map(); this.failed = new Set();
-    this.unsub = adapter.lsp.available ? adapter.lsp.onMessage((id, msg) => { for (const c of this.clients.values()) if (c.id === id) for (const h of c.handlers) h(msg); }) : () => {};
+    // Subscribe even when not available yet: a remote window learns it from the helper's hello after connecting.
+    this.unsub = adapter.lsp.onMessage ? adapter.lsp.onMessage((id, msg) => { for (const c of this.clients.values()) if (c.id === id) for (const h of c.handlers) h(msg); }) : () => {};
   }
 
   serverFor(lang) {

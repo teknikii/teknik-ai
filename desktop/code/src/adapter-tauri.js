@@ -15,6 +15,9 @@ export function createTauriAdapter() {
     async defaultFolder() { return null; },
     // One window per folder: Rust opens (or focuses) the folder's own window, with the picker when `pick`.
     openFolderWindow: (folder, pick) => invoke('code_open_folder', { folder: folder || null, pick: !!pick }),
+    // Remote folders (contract section 33): Rust opens (or focuses) the remote folder's own window.
+    openRemote: (target, folder) => invoke('code_open_remote', { target, folder: folder || null }),
+    recentRemotes: () => invoke('remote_recent'),
     checkUpdates: () => invoke('check_updates'),
     getAutoUpdates: () => invoke('get_auto_updates'),
     setAutoUpdates: (enabled) => invoke('set_auto_updates', { enabled }),

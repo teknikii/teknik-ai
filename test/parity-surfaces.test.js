@@ -204,7 +204,7 @@ const NOT_BUILT = {
   R103: 'WP-R1: teknik computers default',
   R201: 'WP-R2: teknik code --ssh',
   R202: 'WP-R2: teknik remote install',
-  R301: 'WP-R3b: Open remote folder in the Code view',
+  R301: 'WP-R2: its terminal half, teknik code --ssh (the Code view half is built by WP-R3b)',
   R303: 'WP-R3a: teknik remote --stdio',
   R401: 'WP-R4: teknik computers files|cat|edit',
   R402: 'WP-R4: teknik computers run',
