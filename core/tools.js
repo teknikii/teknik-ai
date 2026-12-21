@@ -5,11 +5,17 @@ const nodes = require('./nodes');
 const files = require('./files');
 const upstream = require('./upstream');
 const { safeFetch, htmlToText } = require('./safe-fetch');
+const browser = require('./browser');
 
 const SEARXNG = process.env.TEKNIK_SEARXNG_URL || 'http://127.0.0.1:8888';
 const CHAT_TOOLS = ['web_search', 'fetch_url', 'remember', 'recall', 'generate_image', 'edit_image'];
 const PC_TOOLS = ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir'];
 const NEEDS_APPROVAL = new Set(['pc_shell', 'pc_write_file']);
+// Phase 18 (docs/plans/browser-control.md): browser_* run in the AI's own browser on the Hands-on computer or in the
+// owner's browser through the extension (conversations.meta.browser); computer_* only on the Hands-on computer, and
+// only when computer use was turned on at that computer. Which of them ask first is decided per call (approvalFor).
+const { BROWSER_TOOLS, COMPUTER_TOOLS } = browser;
+const HANDS_TOOLS = [...BROWSER_TOOLS, ...COMPUTER_TOOLS];
 
 const DEFS = {
   web_search: { description: 'Search the web. Use for anything recent or that you are unsure about. Returns titles, URLs and snippets.',
@@ -32,6 +38,7 @@ const DEFS = {
     parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } },
   pc_list_dir: { description: "List a folder in the workspace on the owner's computer.",
     parameters: { type: 'object', properties: { path: { type: 'string' } } } },
+  ...browser.DEFS,
 };
 
 let searchOk = false;
@@ -43,18 +50,25 @@ if (process.env.NODE_ENV !== 'test') { checkSearch(); setInterval(checkSearch, 5
 // Which tools work right now. The pc_* tools depend on the computer (contracts section 31): {node} is the one this
 // turn uses (null: none); {userId} without node means any of that user's computers; neither means no pc_* tools.
 // {userId} also scopes the image tools to the computers whose models that user may use; none means no image tools.
-function availability({ node, userId } = {}) {
+function availability({ node, userId, conv } = {}) {
   const pc = (t) => (node !== undefined ? !!(node && node.capabilities.tools.includes(t)) : userId !== undefined && userId !== null ? !!nodes.pickToolNode(t, { userId }) : false);
+  // browser_*: the chat's browser (meta.browser): this computer's own browser, or the owner's browser when connected.
+  const yours = browser.whereOf(conv) === 'your-browser';
+  const ep = yours ? browser.endpoint() : null;
+  const epUp = !!(ep && userId !== undefined && userId !== null && safeAvailable(ep, userId));
   return {
     web_search: searchOk, fetch_url: true, remember: true, recall: true,
     // Image tools: only a computer this user may use for models (contracts section 31).
     generate_image: upstream.available('image', userId),
     edit_image: upstream.available('image', userId),
     ...Object.fromEntries(PC_TOOLS.map((t) => [t, pc(t)])),
+    ...Object.fromEntries(BROWSER_TOOLS.map((t) => [t, yours ? epUp : pc(t)])),
+    ...Object.fromEntries(COMPUTER_TOOLS.map((t) => [t, pc(t)])),
   };
 }
+function safeAvailable(ep, userId) { try { return !!ep.available({ userId }); } catch { return false; } }
 
-function defaultTools(mode) { return (mode === 'cowork' || mode === 'hands-on') ? [...CHAT_TOOLS, ...PC_TOOLS] : [...CHAT_TOOLS]; }
+function defaultTools(mode) { return (mode === 'cowork' || mode === 'hands-on') ? [...CHAT_TOOLS, ...PC_TOOLS, ...HANDS_TOOLS] : [...CHAT_TOOLS]; }
 
 // OpenAI `tools` array for the enabled + currently available tools.
 function schemaFor(enabled, opts = {}) {
@@ -130,6 +144,7 @@ async function run(name, args, ctx) {
         return { ok: true, result: `Edited image created from ${src.url} (strength ${strength}) and shown to the owner (${f.url}).`, file: { id: f.id, url: f.url, mime: f.mime } };
       }
       default: {
+        if (HANDS_TOOLS.includes(name)) return await runHands(name, args, ctx);
         if (!PC_TOOLS.includes(name)) return { ok: false, result: `unknown tool ${name}` };
         // The computer this turn uses (ctx.target from agent.runTurn), else the same choice made here. Never another one.
         const target = ctx.target || nodes.resolveTarget({ userId: ctx.userId, conv: await convFor(ctx), settings: await require('./settings').get(ctx.userId) });
@@ -144,6 +159,77 @@ async function run(name, args, ctx) {
   }
 }
 
+// ---------- browser_* and computer_* (Phase 18) ----------
+// Whether a call asks the owner first, and why: {needs, reason?, sensitive?, site?, decisions?, install?}.
+// pc_* keep their fixed rule (NEEDS_APPROVAL unless auto-approved); browser_* and computer_* are decided per call by
+// core/browser.js from the page the chat last saw (a new site, a control that submits, a password or card field).
+function approvalFor(name, args, { settings: s, computer, convId, conv, target } = {}) {
+  if (!HANDS_TOOLS.includes(name)) return { needs: NEEDS_APPROVAL.has(name) && !require('./settings').autoApproved(s, name, computer) };
+  const onComputer = !BROWSER_TOOLS.includes(name) || browser.whereOf(conv) === 'computer';
+  return browser.classify(name, args, { convId, settings: s, target: onComputer ? browserTarget(target) : null });
+}
+// The Hands-on computer as the browser rules see it: its name, and the download size when its browser is missing.
+function browserTarget(target) {
+  if (!target || !target.node) return null;
+  const b = target.node.capabilities && target.node.capabilities.browser;
+  const needsInstall = b && b.ready === false && b.download ? `${Math.round((Number(b.download.size) || 0) / 1e6) || 'about 120'} MB` : null;
+  return { name: target.name, needsInstall };
+}
+
+/**
+ * The seam between the B0 contract and its two targets. Routes one browser_* call to the chat's browser and
+ * resolves the raw result (see core/browser.js): the AI's own browser on the Hands-on computer (the engine answers
+ * a tool frame with the raw result as JSON), or the owner's browser through core/browser-endpoint.js when that module
+ * is installed and the chat is set to your-browser. computer_* always go to the Hands-on computer.
+ * Never rejects: {ok:false, error} on any failure.
+ */
+async function routeBrowser(name, args, ctx) {
+  const where = BROWSER_TOOLS.includes(name) ? browser.whereOf(ctx.conv) : 'computer';
+  if (where === 'your-browser') {
+    const ep = browser.endpoint();
+    if (!ep) return { ok: false, error: 'Using your own browser needs the Teknik extension endpoint, which this Teknik Core does not have yet. Switch this chat to the browser on your computer.' };
+    if (!safeAvailable(ep, ctx.userId)) return { ok: false, error: 'Your browser is not connected. Open the Teknik extension and pair it in Settings > Computers, or switch this chat to the browser on your computer.' };
+    const onAbort = () => { try { ep.stop({ userId: ctx.userId, convId: ctx.convId }); } catch { /* endpoint gone */ } };
+    if (ctx.signal) ctx.signal.addEventListener('abort', onAbort, { once: true });
+    try { return (await ep.run(name, args, { userId: ctx.userId, convId: ctx.convId, signal: ctx.signal })) || { ok: false, error: `${name} returned nothing` }; } catch (e) { return { ok: false, error: e.message }; } finally { if (ctx.signal) ctx.signal.removeEventListener('abort', onAbort); }
+  }
+  const target = ctx.target;
+  const failed = targetProblem(target, name);
+  if (failed) return { ok: false, error: failed };
+  const install = !!(ctx.approval && ctx.approval.install && ctx.approved);
+  const r = await nodes.tool(target.node, name, install ? { ...args, _install: true } : args, install ? 600 : 120, ctx.signal);
+  if (!r.ok) return { ok: false, error: r.error || 'failed', code: r.code || null };
+  try { return JSON.parse(r.result); } catch { return { ok: false, error: `${target.name} sent a result Teknik could not read` }; }
+}
+
+async function runHands(name, args, ctx) {
+  const conv = ctx.conv || await convFor(ctx);
+  const target = ctx.target || nodes.resolveTarget({ userId: ctx.userId, conv, settings: await require('./settings').get(ctx.userId) });
+  const c = { ...ctx, conv, target };
+  if (ctx.signal && ctx.signal.aborted) return { ok: false, result: 'Stopped by the owner.' };
+  const raw = await routeBrowser(name, args && typeof args === 'object' ? args : {}, c);
+  if (BROWSER_TOOLS.includes(name)) browser.remember(ctx.convId, raw);
+  const shown = browser.present(name, raw);
+  const out = { ok: shown.ok, result: shown.result };
+  const save = async (img, label) => {
+    if (!img || typeof img.data !== 'string') return null;
+    const mime = img.mime === 'image/png' ? 'image/png' : 'image/jpeg';
+    try { const f = await files.save(ctx.userId, `${label}.${mime === 'image/png' ? 'png' : 'jpg'}`, mime, Buffer.from(img.data, 'base64')); return { id: f.id, url: f.url, mime: f.mime }; } catch { return null; }
+  };
+  // The screenshot the tool was asked for goes to the model too (core/agent.js); a preview after an action is for
+  // the owner to watch, so the model only gets the snapshot text.
+  if (shown.image) { out.file = await save(shown.image, name.startsWith('computer') ? 'screen' : 'page'); if (out.file) out.see = true; }
+  else if (shown.preview) { const f = await save(shown.preview, 'preview'); if (f) { out.file = f; out.preview = true; } }
+  const a = args && typeof args === 'object' ? args : {};
+  require('./audit').record(null, BROWSER_TOOLS.includes(name) ? 'browser.action' : 'computer.action', {
+    userId: ctx.userId, target: ctx.convId ? `conversation:${ctx.convId}` : null,
+    details: { tool: name, where: BROWSER_TOOLS.includes(name) ? browser.whereOf(conv) : 'computer', computer: target && target.name ? target.name : null,
+      host: browser.hostOf(raw && raw.url) || browser.hostOf(a.url), ref: typeof a.ref === 'string' ? a.ref.slice(0, 20) : undefined,
+      chars: typeof a.text === 'string' ? a.text.length : undefined, x: a.x, y: a.y, ok: shown.ok, approved: ctx.approval && ctx.approval.needs ? !!ctx.approved : undefined },
+  });
+  return out;
+}
+
 // Why a pc_* tool cannot run on this target, or null when it can.
 function targetProblem(target, name) {
   if (!target || target.reason === 'none' || (!target.node && !target.name)) {
@@ -151,7 +237,11 @@ function targetProblem(target, name) {
     return 'Your computer is offline (or has computer tools turned off), so these tools are unavailable.';
   }
   if (!target.node) return `your computer ${target.name} is offline, so ${name} did not run. Hands-on never uses another computer instead.`;
-  if (!target.node.capabilities.tools.includes(name)) return `${name} is turned off on your computer ${target.name}.`;
+  if (!target.node.capabilities.tools.includes(name)) {
+    if (COMPUTER_TOOLS.includes(name)) return `Computer use is off on ${target.name}. Only someone at that computer can turn it on: teknik-core settings set computer-use on (see Settings > Computers).`;
+    if (BROWSER_TOOLS.includes(name)) return `The browser is turned off on ${target.name} (teknik-core settings set browser on), or its Teknik Core is too old for it.`;
+    return `${name} is turned off on your computer ${target.name}.`;
+  }
   return null;
 }
 // The conversation (for meta.computer) when a caller passed only its id.
@@ -218,4 +308,4 @@ function fitSize(w, h) {
   return { width: snap(w), height: snap(h) };
 }
 
-module.exports = { DEFS, CHAT_TOOLS, PC_TOOLS, NEEDS_APPROVAL, availability, targetProblem, defaultTools, schemaFor, run, imageSize, fitSize, _setSearchOk: (v) => { searchOk = v; } };
+module.exports = { DEFS, CHAT_TOOLS, PC_TOOLS, BROWSER_TOOLS, COMPUTER_TOOLS, HANDS_TOOLS, NEEDS_APPROVAL, availability, targetProblem, defaultTools, schemaFor, run, approvalFor, routeBrowser, imageSize, fitSize, _setSearchOk: (v) => { searchOk = v; } };

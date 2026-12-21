@@ -9,7 +9,8 @@
 // Config: ~/.config/teknik/engine.json (old name node.json is still read)
 //   {"core":"https://core.example.com","token":"tn_...","backend":"http://127.0.0.1:8080",
 //    "name":"my-computer","workspace":"~/TeknikWork","tools":true,
-//    "folders":[{"path":"~/src/app","label":"app","write":true}]}   (more folders the app may open, section 34)
+//    "folders":[{"path":"~/src/app","label":"app","write":true}],   (more folders the app may open, section 34)
+//    "browser":true, "browserWindow":false, "computerUse":false}     (Phase 18: the AI's browser, desktop control)
 // There is no default Core: until this computer joins one, its models run locally only and nothing is dialed.
 // or env TEKNIK_CORE / TEKNIK_ENGINE_TOKEN (or TEKNIK_NODE_TOKEN) / TEKNIK_BACKEND / TEKNIK_ENGINE_NAME (or TEKNIK_NODE_NAME)
 //   / TEKNIK_WORKSPACE / TEKNIK_TOOLS; TEKNIK_ENGINE_CONFIG (or TEKNIK_NODE_CONFIG) points at a config file.
@@ -30,6 +31,10 @@ const ALLOWED = [
 ];
 const FORWARD_HEADERS = ['content-type', 'accept'];
 const TOOL_NAMES = ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir'];
+// Phase 18 (docs/plans/browser-control.md): the AI's own browser (on with tools unless engine.json says browser:
+// false) and desktop computer use (off unless engine.json says computerUse: true; Core can never turn it on).
+const BROWSER_TOOLS = ['browser_open', 'browser_snapshot', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back', 'browser_screenshot', 'browser_tabs'];
+const COMPUTER_TOOLS = ['computer_screenshot', 'computer_click', 'computer_type', 'computer_key', 'computer_scroll', 'computer_move'];
 const SHELL_OUTPUT_CAP = 100 * 1024;
 const READ_CAP = 200 * 1024;
 const WRITE_CAP = 10 * 1024 * 1024;
@@ -63,7 +68,27 @@ function loadConfig() {
     // Folders besides the workspace that the owner may open from the app (contracts section 34). Only this computer
     // edits the list (teknik-core settings folders add|rm|list); it is read again while running.
     folders: Array.isArray(fileCfg.folders) ? fileCfg.folders : [],
+    browser: fileCfg.browser !== false,
+    browserWindow: fileCfg.browserWindow === true,
+    computerUse: fileCfg.computerUse === true,
   };
+}
+
+// The Phase 18 switches, read from engine.json on every use (so a change applies without a restart). An engine with no
+// config file (the desktop app) passes them in cfg.
+function liveSwitches(cfg) {
+  if (!cfg.cfgFile) return { browser: cfg.browser !== false, browserWindow: cfg.browserWindow === true, computerUse: cfg.computerUse === true };
+  try {
+    const j = JSON.parse(fs.readFileSync(cfg.cfgFile, 'utf8'));
+    return { browser: j.browser !== false, browserWindow: j.browserWindow === true, computerUse: j.computerUse === true };
+  } catch { return { browser: cfg.browser !== false, browserWindow: cfg.browserWindow === true, computerUse: false }; }
+}
+function saveSwitch(cfg, key, value) {
+  if (!cfg.cfgFile) { cfg[key] = value; return; }
+  let j = {}; try { j = JSON.parse(fs.readFileSync(cfg.cfgFile, 'utf8')); } catch { /* new file */ }
+  j[key] = value;
+  fs.mkdirSync(path.dirname(cfg.cfgFile), { recursive: true });
+  fs.writeFileSync(cfg.cfgFile, JSON.stringify(j, null, 2), { mode: 0o600 });
 }
 
 // ---------- stdio MCP servers (Phase 4) ----------
@@ -349,8 +374,18 @@ function startNode(cfg, opts = {}) {
   // for an engine with no config file); only with tools on.
   const sessions = require('./engine/sessions').createSessions({ send: (m) => send(m), wsReal, getFolders: folderSource, coreUrl: () => cfg.core, log,
     isOn: () => !!cfg.tools && require('./engine/sessions').switchFrom(cfg.cfgFile, cfg.sessions)(), ...(opts.sessions || {}) });
+  // Phase 18: the AI's browser and desktop computer use (node/engine/browser.js, node/engine/computer-use.js).
+  let capsChanged = () => {};
+  const browser = require('./engine/browser').createBrowser({ wsReal, log, sandbox: () => state.sandbox,
+    settings: () => ({ showWindow: liveSwitches(cfg).browserWindow }), saveSetting: (k, v) => saveSwitch(cfg, k, v), onChange: () => capsChanged(), ...(opts.browser || {}) });
+  const computer = require('./engine/computer-use').createComputerUse({ log, isOn: () => !!cfg.tools && liveSwitches(cfg).computerUse, onChange: () => capsChanged(), ...(opts.computerUse || {}) });
+  const toolList = () => {
+    if (!cfg.tools) return [];
+    const sw = liveSwitches(cfg);
+    return [...TOOL_NAMES, ...(sw.browser ? BROWSER_TOOLS : []), ...(computer.status().ready ? COMPUTER_TOOLS : [])];
+  };
   const capabilities = {
-    tools: cfg.tools ? TOOL_NAMES : [],
+    tools: toolList(),
     files: !!cfg.tools,
     roots: cfg.tools ? files.roots() : [],
     workspace: wsReal,
@@ -360,7 +395,18 @@ function startNode(cfg, opts = {}) {
     models_admin: cfg.admin !== false,
     admin_ops: cfg.admin !== false ? (adminCtx ? adminCtx.list().map((o) => o.name) : adminOps()) : [],
     sessions: sessions.capability(),
+    browser: cfg.tools && liveSwitches(cfg).browser ? browser.status() : null,
+    computer_use: cfg.tools ? computer.status() : null,
   };
+  // Re-read the Phase 18 state; true when it changed (then hello goes out again).
+  const refreshHands = () => {
+    const before = JSON.stringify([capabilities.tools, capabilities.browser, capabilities.computer_use]);
+    capabilities.tools = toolList();
+    capabilities.browser = cfg.tools && liveSwitches(cfg).browser ? (({ profile, ...b }) => b)(browser.status()) : null;
+    capabilities.computer_use = cfg.tools ? computer.status() : null;
+    return JSON.stringify([capabilities.tools, capabilities.browser, capabilities.computer_use]) !== before;
+  };
+  refreshHands();
   log(`teknik-core ${VERSION}: workspace ${wsReal}, tools ${cfg.tools ? 'on' : 'off'}, sandbox ${state.sandbox.kind}`);
   try { require('./engine/lifecycle').setLink(() => ({ ...st })); } catch { /* lifecycle module missing in very old installs */ }
 
@@ -379,6 +425,11 @@ function startNode(cfg, opts = {}) {
   }
 
   function send(msg) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); }
+  let lastModels = [];
+  function sendHello() { if (st.connected) send({ t: 'hello', name: cfg.name, version: VERSION, models: lastModels, capabilities }); }
+  // A browser started or was installed, computer use became active or stopped: tell Core (debounced).
+  let helloTimer = null;
+  capsChanged = () => { clearTimeout(helloTimer); helloTimer = setTimeout(() => { if (refreshHands()) sendHello(); }, 200); };
 
   async function handleReq(msg) {
     const { id } = msg;
@@ -409,11 +460,24 @@ function startNode(cfg, opts = {}) {
     }
   }
 
+  const toolAborts = new Map(); // tool id -> AbortController (Stop in the chat sends tool_cancel)
   async function handleTool(msg) {
     const { id, name } = msg;
     const t0 = Date.now();
     try {
       if (!capabilities.tools.includes(name)) throw new Error(`tool not available on this PC: ${name}`);
+      if (BROWSER_TOOLS.includes(name) || COMPUTER_TOOLS.includes(name)) {
+        // The B0 contract: the raw result as JSON (core/browser.js). Errors are results too ({ok:false, error}).
+        const ac = new AbortController(); toolAborts.set(id, ac);
+        const args = msg.args && typeof msg.args === 'object' ? { ...msg.args } : {};
+        const install = args._install === true; delete args._install;
+        let raw;
+        try { raw = BROWSER_TOOLS.includes(name) ? await browser.run(name, args, { signal: ac.signal, install }) : await computer.run(name, args, { signal: ac.signal }); } finally { toolAborts.delete(id); }
+        log(`tool ${name} ${raw.ok ? 'ok' : `failed: ${raw.error}`} (${Date.now() - t0} ms)`);
+        send({ t: 'tool_result', id, ok: true, result: JSON.stringify(raw) });
+        if (install && refreshHands()) sendHello();
+        return;
+      }
       const result = await runTool(state, name, msg.args);
       log(`tool ${name} ok (${Date.now() - t0} ms)`);
       send({ t: 'tool_result', id, ok: true, result: String(result) });
@@ -431,6 +495,27 @@ function startNode(cfg, opts = {}) {
       log(`files ${msg.op} ${out.ok ? 'ok' : `failed (${out.code})`} (${Date.now() - t0} ms)`);
       send(out);
     });
+  }
+
+  // The AI's browser and computer use from Settings > Computers: {t:'browser_admin', id, op, args} ->
+  // {t:'browser_admin_result', id, ok, result|error}. Computer use can be turned off here, never on.
+  async function handleBrowserAdmin(msg) {
+    const reply = (ok, result, error) => send({ t: 'browser_admin_result', id: msg.id, ok, result, error });
+    try {
+      if (!cfg.tools) throw new Error('tools are turned off on this computer');
+      let result;
+      switch (msg.op) {
+        case 'status': result = { browser: liveSwitches(cfg).browser ? browser.status() : null, computer_use: computer.status() }; break;
+        case 'install': await browser.install(); result = { browser: browser.status() }; break;
+        case 'clear': result = await browser.clear(); break;
+        case 'show_window': result = { browser: await browser.setShowWindow(!!(msg.args && msg.args.on)) }; break;
+        case 'computer_use_off': saveSwitch(cfg, 'computerUse', false); computer.stop('turned off from Teknik'); result = { computer_use: computer.status() }; break;
+        default: throw new Error(`unknown op ${msg.op}`);
+      }
+      log(`browser admin ${msg.op} ok`);
+      reply(true, result);
+    } catch (e) { log(`browser admin ${msg.op} failed: ${e.message}`); reply(false, null, e.message); }
+    if (refreshHands()) sendHello();
   }
 
   // Engine admin over the node protocol: {t:'engine_admin', id, op, args} -> {t:'engine_admin_result', id, ok, result|error}
@@ -461,6 +546,7 @@ function startNode(cfg, opts = {}) {
       if (upd) { capabilities.update = { phase: upd.phase, from: upd.from, to: upd.to, error: upd.error || null, at: upd.finished_at || upd.at || null, kind: upd.kind || 'engine' }; if (upd.phase === 'healthy' || upd.phase === 'rolled_back') log(`update ${upd.from} -> ${upd.to}: ${upd.phase}${upd.error ? ` (${upd.error})` : ''}`); }
       if (cfg.tools) capabilities.roots = files.roots();
       capabilities.sessions = sessions.capability();
+      lastModels = models; refreshHands();
       send({ t: 'hello', name: cfg.name, version: VERSION, models, capabilities });
       // The teknik and OpenCode versions take a moment to look up; hello again once they are known (section 36).
       sessions.refresh().then((ses) => { if (JSON.stringify(ses) !== JSON.stringify(capabilities.sessions)) { capabilities.sessions = ses; send({ t: 'hello', name: cfg.name, version: VERSION, models, capabilities }); } }).catch(() => {});
@@ -470,8 +556,8 @@ function startNode(cfg, opts = {}) {
         // A folder added or removed on this computer: announce the new list (hello again replaces the old one).
         // So does turning coding sessions on or off here (section 36).
         if (cfg.tools) {
-          const now = files.roots(); const ses = await sessions.refresh();
-          if (JSON.stringify(now) !== JSON.stringify(capabilities.roots) || JSON.stringify(ses) !== JSON.stringify(capabilities.sessions)) { capabilities.roots = now; capabilities.sessions = ses; send({ t: 'hello', name: cfg.name, version: VERSION, models: await localModels(), capabilities }); }
+          const now = files.roots(); const ses = await sessions.refresh(); const hands = refreshHands();
+          if (hands || JSON.stringify(now) !== JSON.stringify(capabilities.roots) || JSON.stringify(ses) !== JSON.stringify(capabilities.sessions)) { capabilities.roots = now; capabilities.sessions = ses; lastModels = await localModels(); send({ t: 'hello', name: cfg.name, version: VERSION, models: lastModels, capabilities }); }
         }
       }, 30000);
     });
@@ -479,6 +565,8 @@ function startNode(cfg, opts = {}) {
       let msg; try { msg = JSON.parse(raw); } catch { return; }
       if (msg.t === 'req') handleReq(msg);
       else if (msg.t === 'tool') handleTool(msg);
+      else if (msg.t === 'tool_cancel') { const ac = toolAborts.get(msg.id); if (ac) ac.abort(); }
+      else if (msg.t === 'browser_admin') handleBrowserAdmin(msg);
       else if (msg.t === 'cancel') { const ac = active.get(msg.id); if (ac) ac.abort(); }
       else if (msg.t === 'mcp_start') { if (cfg.mcp) mcpHost.start(msg); else send({ t: 'mcp_exit', id: msg.id, code: null, error: 'MCP is turned off on this PC' }); }
       else if (msg.t === 'mcp_msg') mcpHost.message(msg);
@@ -496,6 +584,8 @@ function startNode(cfg, opts = {}) {
       for (const ac of active.values()) ac.abort();
       active.clear();
       mcpHost.stopAll(); // Core starts them again on the next use
+      for (const ac of toolAborts.values()) ac.abort(); // nobody is watching: browser and computer actions end
+      computer.stop('lost the link to Teknik Core');
       setSt({ connected: false });
       if (stopped) return;
       log(`disconnected (${code}), retrying in ${Math.round(backoff / 1000)}s`);
@@ -521,6 +611,7 @@ function startNode(cfg, opts = {}) {
       for (const kill of state.running) kill();
       mcpHost.stopAll();
       sessions.stopAll();
+      browser.stopAll(); browser.close().catch(() => {}); computer.close(); clearTimeout(helloTimer);
       if (ws) { try { ws.close(1000); } catch { /* closed */ } }
     },
   };
@@ -561,4 +652,4 @@ function standalone(cfg) {
 }
 
 if (require.main === module) main();
-module.exports = { main, standalone, startNode, startEngine: startNode, loadConfig, resolveInside, bwrapArgs, detectSandbox, runTool, looksBinary, createMcpHost, mcpSpawnArgs, ALLOWED, VERSION };
+module.exports = { main, standalone, startNode, startEngine: startNode, loadConfig, liveSwitches, BROWSER_TOOLS, COMPUTER_TOOLS, resolveInside, bwrapArgs, detectSandbox, runTool, looksBinary, createMcpHost, mcpSpawnArgs, ALLOWED, VERSION };

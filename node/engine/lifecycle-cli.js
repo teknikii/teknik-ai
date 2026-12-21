@@ -165,8 +165,11 @@ const COMMANDS = {
     const { pos, flags } = parse(argv);
     if (!pos[0] || pos[0] === 'get') { const s = local.settingsGet(); return print(flags, s, Object.entries(s).map(([k, v]) => `${k.padEnd(11)}${v}`).join('\n')); }
     if (pos[0] === 'folders') return foldersCmd(pos.slice(1), flags);
+    if (pos[0] === 'set' && pos[1] === 'computer-use' && /^(on|true|1|yes)$/i.test(String(pos[2] || '')) && !flags.json) {
+      console.log('Computer use lets the AI in a Hands-on chat see this whole screen and use the mouse and keyboard, in any app,\nwith your sign-ins. Only turn it on if you watch it work. Stop it any time: Stop in the chat, Ctrl+Alt+Shift+Esc\n(macOS: Control+Option+Shift+Esc), or push the mouse into the top-left corner of the screen.');
+    }
     if (pos[0] === 'set' && pos[1]) { const r = await local.settingsSet(pos[1], pos[2] ?? '', { deleteOld: !!flags['delete-old'] }); return print(flags, r, Object.entries(r).map(([k, v]) => `${k}: ${v}`).join('\n')); }
-    throw new Error('teknik-core settings [get] | settings set <name|workspace|hf-token|backend|core|tools|mcp|admin|sessions|models-dir> <value> | settings folders [list|add <path> [--label L] [--read-only]|rm <path>]');
+    throw new Error('teknik-core settings [get] | settings set <name|workspace|hf-token|backend|core|tools|mcp|admin|sessions|browser|browser-window|computer-use|models-dir> <value> | settings folders [list|add <path> [--label L] [--read-only]|rm <path>]');
   },
 
   // Start over: models (and, unless kept, conversations) go; then pick new models with teknik-core models setup.

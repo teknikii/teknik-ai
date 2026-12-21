@@ -23,10 +23,11 @@ function view(n) {
   return {
     name: n.name, online: true, version: n.version || null, workspace: c.workspace || null, sandbox: c.sandbox || null,
     tools: nodes.hasTools(n), files: c.files === true, roots, sessions: c.sessions === true,
+    browser: c.browser || null, computer_use: c.computer_use || null, // Phase 18
     connected_at: n.connectedAt ? n.connectedAt.toISOString() : null,
   };
 }
-const offline = (name) => ({ name, online: false, version: null, workspace: null, sandbox: null, tools: false, files: false, roots: [], sessions: false, connected_at: null });
+const offline = (name) => ({ name, online: false, version: null, workspace: null, sandbox: null, tools: false, files: false, roots: [], sessions: false, browser: null, computer_use: null, connected_at: null });
 
 // The user's computers for the picker: connected ones (one row per name, the one with tools first) plus the default.
 function computersOf(userId, def) {
@@ -56,7 +57,38 @@ async function setDefault(req, res) {
   json(res, 200, { default: out.default_computer || null });
 }
 
+// ---------- the AI's browser and computer use on one computer (Phase 18) ----------
+//   GET  /api/computers/:name/browser                 {browser, computer_use} as the computer reports them now
+//   POST /api/computers/:name/browser {action, confirm} install | clear | show_window {on} | computer_use_off
+// install downloads the pinned browser (owner rule: installers ask, so confirm: true is required); clear deletes the
+// AI browser's cookies and history; computer_use_off turns desktop control off (turning it on is only possible at the
+// computer itself: teknik-core settings set computer-use on).
+const BROWSER_ACTIONS = ['install', 'clear', 'show_window', 'computer_use_off'];
+async function browserStatus(req, res, { name }) {
+  if (!ownerOnly(req, res)) return;
+  const n = nodes.byName(name, { userId: req.user.userId });
+  if (!n) return error(res, 404, `${name} is not connected`, 'not_found');
+  const r = await nodes.browserAdmin(n, 'status', {});
+  if (!r.ok) return error(res, 502, r.error || 'the computer did not answer', 'computer_error');
+  json(res, 200, r.result || {});
+}
+async function browserAction(req, res, { name }) {
+  if (!ownerOnly(req, res)) return;
+  const b = await readJson(req);
+  const action = String((b && b.action) || '');
+  if (!BROWSER_ACTIONS.includes(action)) return error(res, 400, `action is one of ${BROWSER_ACTIONS.join(', ')}`, 'invalid_request');
+  if (b.confirm !== true) return error(res, 400, 'send confirm: true', 'confirm_required');
+  const n = nodes.byName(name, { userId: req.user.userId });
+  if (!n) return error(res, 404, `${name} is not connected`, 'not_found');
+  const r = await nodes.browserAdmin(n, action, { on: b.on === true }, action === 'install' ? 900 : 60);
+  audit.event(req, `browser.${action}`, `computer:${name}`, { name, ok: r.ok, ...(action === 'show_window' ? { on: b.on === true } : {}) });
+  if (!r.ok) return error(res, 502, r.error || 'the computer did not answer', 'computer_error');
+  json(res, 200, r.result || {});
+}
+
 function register(router) {
+  router.add('GET', '/api/computers/:name/browser', browserStatus, { scope: 'computers' });
+  router.add('POST', '/api/computers/:name/browser', browserAction, { scope: 'computers' });
   router.add('GET', '/api/computers', list, { scope: ['computers', 'conversations'] });
   router.add('PUT', '/api/computers/default', setDefault, { scope: 'computers' });
 }
