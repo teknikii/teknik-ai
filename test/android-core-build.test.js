@@ -102,7 +102,7 @@ const MANIFEST = `<?xml version="1.0" encoding="utf-8"?>
 </manifest>
 `;
 
-test('manifest: the :core foreground service, its permissions and plain http to this phone only, in a block of its own', async () => {
+test('manifest: the :core foreground service, its permissions and the network config, in a block of its own', async () => {
   const s = await load('desktop/scripts/android-setup.mjs');
   const xml = s.coreManifest(s.manifest(MANIFEST));
   assert.equal(s.coreManifest(xml), xml, 'running it twice changes nothing');
@@ -118,9 +118,8 @@ test('manifest: the :core foreground service, its permissions and plain http to 
   assert.match(xml, /android.intent.action.SEND/);
   assert.match(xml, /EmojiCompatInitializer/);
   const net = read('desktop/mobile/android/core/network_security_config.xml');
-  assert.match(net, /<domain includeSubdomains="false">127\.0\.0\.1<\/domain>/);
-  assert.doesNotMatch(net, /base-config[^>]*cleartextTrafficPermitted="true"/, 'plain http only to this phone itself');
-  assert.equal((net.match(/<domain[\s>]/g) || []).length, 2);
+  // Plain http is permitted here and limited to the owner's own network by the app (android-plain-http.test.js).
+  assert.match(net, /base-config cleartextTrafficPermitted="true"/);
 });
 
 test('gradle: CMake shim with the shared C++ library, native libraries extracted, smoke flag off unless asked', async () => {

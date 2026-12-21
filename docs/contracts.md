@@ -2448,8 +2448,7 @@ This phone uses the same pages as This computer. There is no autostart on a phon
 - Node: `node main.js --data <filesDir>/core --resources <filesDir>/teknik --bin <nativeLibraryDir> --ready-file
   <filesDir>/core-ready.json --no-stdin`, environment `HOME`, `TMPDIR`, `LD_LIBRARY_PATH=<nativeLibraryDir>`,
   `TEKNIK_DEVICE_NAME` (the phone's name), `TEKNIK_CORE_DATA`.
-- Network: cleartext http only to `127.0.0.1` and `localhost` (`network_security_config.xml`); everything else keeps
-  Android's default.
+- Network: see 47.6 (plain http is permitted by the XML and limited by the app to the owner's own network).
 
 ### 47.3 Runtime additions (packages/core-runtime)
 
@@ -2470,3 +2469,33 @@ This phone uses the same pages as This computer. There is no autostart on a phon
   start and WebView debugging. The release APK never sets it.
 - `android-smoke.sh` scenario `core-ready`; `android-smoke-report.mjs` passes it only with `state: ready` and the page
   at `http://127.0.0.1:<port>/` with `GET /api/me` 200 (`android-smoke-page.mjs`, through DevTools).
+
+### 47.5 A phone serving other devices ("Let other devices use this phone's AI")
+
+- Off by default. The runtime starts a phone's Core with `TEKNIK_LINK_SERVE=0` (or `1` when the runtime setting
+  `linkOthers` is true) and `TEKNIK_LINK_LAN=0`. Computers and servers are unchanged (serving is always on there).
+- Only the phone itself turns it on or off: control API `PUT /phone-link/serving {on: true|false}` (control token,
+  so only the app's own page) -> `{linkOthers, serving, network: {on, port}}`; 400 on a computer. Core's own API has
+  no route for it. `GET /phone-link` (control and `/api/phone-link`) gains `serving`.
+- Off: `POST /api/phone-link/offers` answers 403 `link_off`; no network listener, no relay stream; every frame from
+  another device is dropped without an answer. Turning it off ends every open link (frame `{t:'error', code:
+  'link_off'}`), drops codes and waiting asks, and closes the listener and the relay. Stopping Teknik Core ends them
+  too (the process ends). Linked devices stay in the list and reconnect when it is on again.
+- On: the same as a computer (section 46): a code on the phone (This phone, Connections, Link a device), the network
+  listener on port 47325 (on with the switch, whatever `TEKNIK_LINK_LAN` says), the relay when needed (default relay
+  as on a computer).
+
+### 47.6 Plain http from the phone apps
+
+- `network_security_config.xml` now has `<base-config cleartextTrafficPermitted="true">` with the system's
+  certificates only (no user-added CAs), and no domain list: Android cannot list address ranges.
+- The app enforces the rule instead. `privateHost(host)` in `packages/phone-link` (the same rule in
+  `packages/connect isPrivateHost`, kept equal by a test): localhost and `*.localhost`, 127/8, 10/8, 172.16/12,
+  192.168/16, 169.254/16, 100.64/10, ::1, fc00::/7, fe80::/10, IPv4-mapped forms of these, `*.local`, `*.ts.net`.
+  `plainOk(url)`: https and wss always; http and ws only to such a host.
+- Where: `app/js/plain-http.js` wraps `fetch`, `EventSource` and `WebSocket` in the phone apps (Android and iPhone;
+  the first line of `app/app.js`), rejecting with code `not_private`; the page's own origin is always allowed. The
+  phone link drops public plain-http addresses and relays from codes, from what a computer reports on connect, and
+  from saved records (`routesOf`, `Pipe`). The address typed under Advanced: `normalizeAddress` and the page's
+  stand-in refuse it ("Use https, unless the Teknik Core is on your own network.").
+

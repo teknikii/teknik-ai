@@ -219,3 +219,61 @@ test('the smoke build: hello answers smoke, and the page starts Teknik Core, set
     assert.ok(!plain.asked.includes('start'), 'no start without the smoke build');
   } finally { await done(rt); }
 });
+
+test('This phone, Connections: "Let other devices use this phone\'s AI" is off until the phone turns it on', { skip }, async () => {
+  const rt = await runtime(12);
+  try {
+    await rt.app.setupLocal();
+    let serving = false; const puts = [];
+    rt.app.phoneLink = async () => ({ uid: 1, mod: { status: async () => ({ serving, devices: [], asks: [], network: { on: serving } }) } });
+    const real = rt.app.setLinkOthers.bind(rt.app);
+    rt.app.setLinkOthers = async (on) => { puts.push(on); const r = await real(on); serving = on; return r; };
+    const { p, errors, ctx } = await page(rt, { path: '/index.html#/models/this/connections', started: true });
+    const box = p.locator('input[data-action="phone.serve"]');
+    await box.waitFor({ timeout: 60000 });
+    await p.waitForFunction(() => { const b = document.querySelector('input[data-action="phone.serve"]'); return b && !b.disabled; }, null, { timeout: 30000 });
+    assert.equal(await box.isChecked(), false, 'off by default');
+    assert.match(await p.locator('[data-serve-note]').innerText(), /battery drains faster and the phone can get warm/);
+    assert.equal(await p.locator('#here-phone-link').count(), 0, 'no code to show while off');
+    assert.equal(await p.getByText('A browser on your network').count(), 0);
+    assert.doesNotMatch(await p.locator('.cm-here').innerText(), /[Tt]his computer/);
+    await shot(p, 'ac3-serve-off');
+    await box.click();
+    await p.locator('#here-phone-link').waitFor({ timeout: 10000 });
+    assert.deepEqual(puts, [true]);
+    assert.equal(rt.app.settings.get().linkOthers, true);
+    assert.equal(await p.locator('input[data-action="phone.serve"]').isChecked(), true);
+    await shot(p, 'ac3-serve-on');
+    await p.locator('input[data-action="phone.serve"]').click();
+    await p.waitForFunction(() => !document.querySelector('#here-phone-link'), null, { timeout: 10000 });
+    assert.deepEqual(puts, [true, false]);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  } finally { await done(rt); }
+});
+
+test('the phone apps send plain http only inside your own network; desktop and browsers are left alone', { skip }, async () => {
+  const rt = await runtime(8);
+  try {
+    const probe = async (pg) => pg.evaluate(async () => {
+      const one = async (u) => { try { await fetch(u, { signal: AbortSignal.timeout(400) }); return 'ok'; } catch (e) { return e && e.code === 'not_private' ? 'refused' : 'tried'; } };
+      const ctor = (C, u) => { try { const x = new C(u); x.close(); return 'tried'; } catch (e) { return e && e.code === 'not_private' ? 'refused' : 'tried'; } };
+      return {
+        publicHttp: await one('http://203.0.113.7:9/x'), publicHttps: await one('https://203.0.113.7:9/x'), lan: await one('http://192.168.255.254:9/x'),
+        own: await one('/index.html'), es: ctor(EventSource, 'http://203.0.113.7:9/e'), ws: ctor(WebSocket, 'ws://203.0.113.7:9/w'), wsLan: ctor(WebSocket, 'ws://10.255.255.254:9/w'),
+      };
+    });
+    const phone = await page(rt, { path: '/index.html' });
+    await phone.p.locator('#choice-here').waitFor({ timeout: 30000 });
+    assert.deepEqual(await probe(phone.p), { publicHttp: 'refused', publicHttps: 'tried', lan: 'tried', own: 'ok', es: 'refused', ws: 'refused', wsLan: 'tried' });
+    await phone.ctx.close(); open.delete(phone.ctx);
+    // The desktop app (Linux shim, desktop user agent): no guard.
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }); open.add(ctx);
+    await ctx.addInitScript(bundleShim({}));
+    const pg = await ctx.newPage();
+    await pg.goto(`http://127.0.0.1:${bundle.address().port}/index.html`);
+    await pg.waitForFunction(() => document.readyState === 'complete');
+    const d = await probe(pg);
+    assert.equal(d.publicHttp, 'tried'); assert.equal(d.es, 'tried');
+  } finally { await done(rt); }
+});

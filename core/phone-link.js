@@ -36,10 +36,17 @@ function defaultRelay(env = process.env) {
 }
 const relayUrlOf = (ident) => (ident.relayUrl === '' ? null : ident.relayUrl || defaultRelay());
 const LAN_ON = () => /^(1|on|true|yes)$/i.test(String(process.env.TEKNIK_LINK_LAN || ''));
+// Serving other devices at all (contracts section 47.5): on for a computer or a server. A phone's Core starts with it
+// off (TEKNIK_LINK_SERVE=0) and only the phone's own app turns it on (setServing, from the runtime's control API).
+// While off: no codes, no network listener, no relay, and every frame from another device is dropped.
+const SERVE_ENV = () => !/^(0|off|false|no)$/i.test(String(process.env.TEKNIK_LINK_SERVE == null ? '1' : process.env.TEKNIK_LINK_SERVE));
+const serving = () => (st.serving == null ? SERVE_ENV() : st.serving);
+// The network listener: the env switch on a computer; turned on with serving on a phone.
+const lanWanted = () => serving() && (st.serving === true || LAN_ON());
 
 const st = {
   ident: null, offers: new Map(), asks: new Map(), sessions: new Map(), box: null, local: null,
-  lan: null, lanPort: null, relay: null, server: null, fails: [], sweep: null, publishAt: 0,
+  lan: null, lanPort: null, relay: null, server: null, fails: [], sweep: null, publishAt: 0, serving: null,
 };
 
 const bad = (message, status = 400, type = 'invalid_request') => Object.assign(new Error(message), { status, type });
@@ -95,6 +102,7 @@ function sweepNow() {
 }
 
 async function createOffer(userId) {
+  if (!serving()) throw bad('Other devices cannot use this phone. Turn on "Let other devices use this phone\'s AI" on the phone first.', 403, 'link_off');
   const L = await lib(); const ident = await identity();
   sweepNow();
   const mine = [...st.offers.values()].filter((o) => o.userId === userId && !o.used && o.expires > Date.now()).sort((a, b) => a.expires - b.expires);
@@ -189,6 +197,7 @@ function sendTo(s, obj) {
 
 /** A message from a phone. via: 'lan' | 'direct' | 'relay'; reply(text) sends one message back on the same channel. */
 async function receive(via, ch, text, reply) {
+  if (!serving()) return; // a phone that does not serve other devices answers nobody
   let frame; try { frame = JSON.parse(text); } catch { return; }
   if (!frame || typeof frame !== 'object') return;
   const key = `${via}:${ch}`;
@@ -327,11 +336,11 @@ function corsHeaders(res) {
 }
 /** Core's main server: the same mailbox on Core's own address (`/v1/relay/<id>/up|down`). Returns true if handled. */
 function handleDirect(req, res, url) {
-  if (!st.box || !st.ident) return false;
+  if (!st.box || !st.ident || !serving()) return false;
   return st.box.handle(req, res, url, { only: st.ident.relayId, computerSide: false });
 }
 async function startLan() {
-  if (st.lan || !LAN_ON()) return;
+  if (st.lan || !lanWanted()) return;
   const server = http.createServer((req, res) => {
     corsHeaders(res);
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
@@ -389,6 +398,7 @@ function startRelay() {
 // The relay stream is only kept open while it can be needed: a phone is linked, or a code is out.
 function ensureRelay() { const url = st.ident && relayUrlOf(st.ident); if (url && (!st.relay || st.relay.url !== url)) startRelay(); }
 async function relayNeeded() {
+  if (!serving()) return false;
   if ([...st.offers.values()].some((o) => !o.used && o.expires > Date.now())) return true;
   if ((await db.query('SELECT 1 FROM phone_links WHERE revoked_at IS NULL LIMIT 1')).rows.length) return true;
   // Signed in to a Teknik Cloud account: a phone may "Sign in instead" and ask through the relay.
@@ -415,7 +425,7 @@ async function setRelay(url) {
   }
   await db.query('UPDATE phone_link_identity SET relay_url = $1 WHERE id = 1', [clean || '']);
   ident.relayUrl = clean || '';
-  startRelay();
+  if (serving()) startRelay(); else stopRelay();
   publishSoon(0);
   return relayInfo(ident);
 }
@@ -462,7 +472,7 @@ async function status(userId) {
     direct: directUrls(), network: { on: !!st.lan, port: st.lanPort || null },
     relay: relayUrlOf(ident) ? { url: relayUrlOf(ident), id: ident.relayId, default: ident.relayUrl == null, connected: !!(st.relay && st.relay.connected), error: (st.relay && st.relay.error) || null } : null,
     default_relay: defaultRelay(),
-    devices: await devices(userId), asks: asksFor(),
+    serving: serving(), devices: await devices(userId), asks: asksFor(),
     cloud: (await db.query("SELECT url FROM cloud_links WHERE user_id = $1 AND coalesce(kind, 'cloud') = 'cloud'", [userId])).rows[0]?.url || null,
   };
 }
@@ -489,7 +499,27 @@ function stop() {
   if (st.lan) { st.lan.close(); st.lan.closeAllConnections?.(); st.lan = null; st.lanPort = null; }
   if (st.box) { st.box.close(); st.box = null; st.local = null; }
 }
-function _reset() { stop(); st.ident = null; st.offers.clear(); st.asks.clear(); st.fails = []; }
+/**
+ * Turn serving other devices on or off (a phone's switch; the runtime's control API only, so only the phone itself).
+ * Off ends every open link at once: sessions, codes, waiting asks, the network listener and the relay. Linked devices
+ * stay in the list and reconnect when it is on again.
+ */
+async function setServing(on) {
+  st.serving = !!on;
+  if (!st.serving) {
+    for (const k of [...st.sessions.keys()]) endSession(k, { t: 'error', code: 'link_off', message: 'This phone stopped sharing its AI.' });
+    st.offers.clear();
+    for (const a of st.asks.values()) if (a.status === 'waiting') try { a.reply(JSON.stringify({ t: 'error', code: 'link_off', message: 'This phone stopped sharing its AI.' })); } catch { /* gone */ }
+    st.asks.clear();
+    stopRelay();
+    if (st.lan) { st.lan.close(); st.lan.closeAllConnections?.(); st.lan = null; st.lanPort = null; }
+  } else if (st.box) {
+    await startLan();
+    if (await relayNeeded()) ensureRelay();
+  }
+  return { serving: st.serving, network: { on: !!st.lan, port: st.lanPort || null } };
+}
+function _reset() { stop(); st.ident = null; st.offers.clear(); st.asks.clear(); st.fails = []; st.serving = null; }
 
-module.exports = { start, stop, status, createOffer, offerStatus, cancelOffer, devices, unlink, asksFor, decideAsk, setRelay, publish,
+module.exports = { start, stop, status, setServing, serving, createOffer, offerStatus, cancelOffer, devices, unlink, asksFor, decideAsk, setRelay, publish,
   handleDirect, receive, lanAddresses, directUrls, identity, defaultRelay, _reset, _state: st };

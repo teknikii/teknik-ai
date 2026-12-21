@@ -1,4 +1,5 @@
 // Teknik (the app): entry point.
+import { guardPlainHttp } from './js/plain-http.js';
 import { api, streamMessage, setUnauthorizedHandler, setBackend, backendKind, savedMode, saveMode, detect } from './js/api.js';
 import * as localCfg from './js/local/config.js';
 import { el, ICONS, TurnView, renderUserMessage, renderStored } from './js/render.js';
@@ -33,6 +34,7 @@ import { isBundled, savedChoice, currentChoice, nativeGo, connectCore, saveChoic
 import * as linkTransport from './js/link-transport.js'; // Phase 19: this phone linked to a computer (contracts 46)
 import { setTransport } from './js/api.js';
 import { startLinkMedia, stopLinkMedia } from './js/link-media.js'; // pictures and downloads through the link (contracts 46.6)
+guardPlainHttp(); // phone apps: plain http only inside your own network (contracts 47.6)
 
 const $ = (sel) => document.querySelector(sel);
 let projectsUI = null; // set once the projects module is wired (below)

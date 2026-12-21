@@ -89,3 +89,13 @@ on the server: the Kotlin and C++ are checked by static tests here, and compiled
   Android jobs skip `wp/` branches, so this is proven on the first push to main.
 - **Open, needs the owner's phone (AC4):** a real model end to end on arm64, tokens per second, the notification and
   Stop, Android ending the service under memory pressure, whether the defaults feel right.
+
+### Round 2 (2026-12-21, wp/android-core-2, owner's answers)
+
+- Plain http to the home network: allowed, so a linked phone reaches its computer directly on the same Wi-Fi. The XML
+  permits plain http; the app allows it only to private addresses (contracts 47.6).
+- "Let other devices use this phone's AI": a switch in This phone, Connections, off by default, only on the phone
+  itself; battery and heat said plainly; off or Stop ends every link (contracts 47.5).
+- Autostart stays off (only when the owner starts it). Qwen3 1.7B stays in the shared list. Voice and images on the
+  phone come later.
+

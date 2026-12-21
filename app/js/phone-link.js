@@ -5,7 +5,7 @@
 //
 // What the relay (or anyone on the Wi-Fi) sees: ids, channel ids, public keys, counters and ciphertext. Requests,
 // answers and the computer's API key never leave the two ends in the clear.
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 export const OFFER_TTL_MS = 10 * 60 * 1000;
 const CHUNK = 192 * 1024; // body bytes per frame
 const enc = new TextEncoder();
@@ -82,16 +82,55 @@ async function unseal(key, b64) {
 /** A short fingerprint of a public key, for "is this the same computer" (not secret). */
 export async function fingerprint(pub) { return b64u(await sha256(unb64u(pub))).slice(0, 16); }
 
+/* ---------- plain http: only inside the owner's own network ---------- */
+const ipv4 = (h) => { const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h); if (!m) return null; const n = m.slice(1).map(Number); return n.some((x) => x > 255) ? null : n; };
+/**
+ * True for a host on this device or the owner's own network, where plain http is allowed (what goes over the phone
+ * link is end-to-end encrypted anyway): localhost, 127/8, 10/8, 172.16/12, 192.168/16, 169.254/16 (link-local),
+ * 100.64/10 (carrier-grade NAT, Tailscale), ::1, fc00::/7, fe80::/10, IPv4-mapped forms of those, *.local and
+ * *.ts.net (Tailscale names, inside its encrypted network). Anything else needs https. `host` is URL.hostname.
+ */
+export function privateHost(host) {
+  let h = String(host || '').toLowerCase().replace(/\.$/, '');
+  if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1);
+  if (!h) return false;
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.ts.net')) return true;
+  const v4 = ipv4(h);
+  if (v4) {
+    const [a, b] = v4;
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+  }
+  if (!h.includes(':')) return false;
+  if (h === '::1') return true;
+  const mapped = /^::ffff:(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/.exec(h);
+  if (mapped) {
+    if (mapped[1]) return privateHost(mapped[1]);
+    const hi = parseInt(mapped[2], 16); const lo = parseInt(mapped[3], 16);
+    return privateHost(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  }
+  const first = h.startsWith('::') ? 0 : parseInt(h.split(':')[0], 16);
+  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
+}
+/** May this address be used? https always; http, ws only to a private host (privateHost). */
+export function plainOk(url) {
+  let u; try { u = new URL(String(url)); } catch { return false; }
+  if (u.protocol === 'https:' || u.protocol === 'wss:') return true;
+  if (u.protocol === 'http:' || u.protocol === 'ws:') return privateHost(u.hostname);
+  return false;
+}
+
 /* ---------- the link in the QR code ---------- */
 const ID = /^[A-Za-z0-9_-]{16,64}$/;
 function cleanDirect(d) {
   const s = String(d || '').trim();
   if (!s) return null;
   const url = /^https?:\/\//i.test(s) ? s : `http://${s}`;
-  try { const u = new URL(url); return /^https?:$/.test(u.protocol) && u.hostname ? u.origin : null; } catch { return null; }
+  try { const u = new URL(url); return /^https?:$/.test(u.protocol) && u.hostname && plainOk(u.origin) ? u.origin : null; } catch { return null; }
 }
+const cleanDirects = (list) => (Array.isArray(list) ? list : []).map(cleanDirect).filter(Boolean).slice(0, 8);
+function cleanRelayInfo(r) { const url = r && cleanRelay(r.url); return url && ID.test(String(r.id || '')) ? { url, id: r.id } : null; }
 function cleanRelay(r) {
-  try { const u = new URL(String(r || '')); return /^https?:$/.test(u.protocol) && u.hostname ? `${u.origin}${u.pathname.replace(/\/+$/, '')}` : null; } catch { return null; }
+  try { const u = new URL(String(r || '')); return /^https?:$/.test(u.protocol) && u.hostname && plainOk(u.origin) ? `${u.origin}${u.pathname.replace(/\/+$/, '')}` : null; } catch { return null; }
 }
 /**
  * The text of the QR code. {name, pub, secret, direct:[base URLs], relay:{url,id}|null}. With a relay the code is an
@@ -251,6 +290,7 @@ export function readEvents(res, onData) {
 export class Pipe {
   // route: {kind:'direct'|'relay', url, id}
   constructor(route, { fetch: f = null } = {}) {
+    if (!route || !plainOk(route.url)) throw Object.assign(new Error('Plain http is only used inside your own network. Use an https address.'), { code: 'not_private' });
     this.route = route; this.ch = newChannel(); this.fetch = f || ((...a) => globalThis.fetch(...a));
     this.base = `${route.url.replace(/\/+$/, '')}/v1/relay/${encodeURIComponent(route.id)}`;
     this.abort = new AbortController(); this.queue = Promise.resolve(); this.closed = false; this.onMessage = () => {}; this.onClose = () => {};
@@ -280,8 +320,8 @@ export class Pipe {
 
 /** The routes to try, in order: the computer's own addresses first, the relay last. */
 export function routesOf(rec) {
-  const out = (rec.direct || []).map((url) => ({ kind: 'direct', url, id: (rec.relay && rec.relay.id) || 'direct' }));
-  if (rec.relay && rec.relay.url && rec.relay.id) out.push({ kind: 'relay', url: rec.relay.url, id: rec.relay.id });
+  const out = (rec.direct || []).filter(plainOk).map((url) => ({ kind: 'direct', url, id: (rec.relay && rec.relay.id) || 'direct' }));
+  if (rec.relay && rec.relay.url && rec.relay.id && plainOk(rec.relay.url)) out.push({ kind: 'relay', url: rec.relay.url, id: rec.relay.id });
   return out;
 }
 
@@ -299,7 +339,7 @@ function waitFor(pipe, pred, ms) {
  */
 async function firstRoute(routes, first, { fetch: f, openMs = 3500, onTry = () => {} } = {}) {
   let last = null;
-  for (const route of routes) {
+  for (const route of routes.filter((r) => r && plainOk(r.url))) {
     onTry(route);
     const pipe = new Pipe(route, { fetch: f });
     try {
@@ -364,8 +404,8 @@ export async function askToLink(entry, { name = 'Phone', platform = '', fetch: f
 
 function recordFrom(src, phone, info) {
   return { v: 1, device_id: String(info.device_id), name: String(info.name || src.name || 'Your computer').slice(0, 60), pub: src.pub,
-    key: { pub: phone.pub, jwk: phone.jwk }, direct: Array.isArray(info.direct) ? info.direct : (src.direct || []),
-    relay: info.relay !== undefined ? info.relay : (src.relay || null), linked_at: new Date().toISOString() };
+    key: { pub: phone.pub, jwk: phone.jwk }, direct: cleanDirects(Array.isArray(info.direct) ? info.direct : (src.direct || [])),
+    relay: cleanRelayInfo(info.relay !== undefined ? info.relay : (src.relay || null)), linked_at: new Date().toISOString() };
 }
 
 /** Reconnect a linked phone: the computer's addresses first, then the relay. -> Connection. */
@@ -382,8 +422,8 @@ export async function connect(record, { fetch: f, openMs, onTry } = {}) {
   }, { fetch: f, openMs, onTry });
   const { session, info } = await finishSession({ phone, eph, computerPub: record.pub, frame: out.welcome });
   // The computer tells its current addresses each time (a new Wi-Fi address, a relay chosen later).
-  if (Array.isArray(info.direct)) record.direct = info.direct;
-  if (info.relay !== undefined) record.relay = info.relay;
+  if (Array.isArray(info.direct)) record.direct = cleanDirects(info.direct);
+  if (info.relay !== undefined) record.relay = cleanRelayInfo(info.relay);
   if (info.name) record.name = String(info.name).slice(0, 60);
   return new Connection(out.pipe, session, record, { fetch: f });
 }

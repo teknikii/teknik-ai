@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Teknik Core on the phone (docs/contracts.md section 47): the page and the app talk to the Core running on this
-     phone over plain http on 127.0.0.1 (it never leaves the phone). Everything else keeps Android's default. -->
+<!-- Plain http (docs/contracts.md section 47.6). Android cannot list address ranges here, so plain http is permitted
+     and the app's own code allows it only to this phone and the owner's own network (app/js/plain-http.js and
+     packages/phone-link privateHost: 127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, ::1, fc00::/7,
+     fe80::/10, *.local, *.ts.net); everything else must be https. Uses: Teknik Core on this phone (127.0.0.1), a
+     linked computer's own listener on the same Wi-Fi (port 47325; the phone link is end-to-end encrypted), and a
+     Teknik Core typed under Advanced. Certificates: the system's, as by default. -->
 <network-security-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">localhost</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
 </network-security-config>
