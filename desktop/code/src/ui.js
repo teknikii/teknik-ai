@@ -22,7 +22,10 @@ export function icon(name) {
     chevleft: 'M15 6l-6 6 6 6', spark: 'M12 4v4 M12 16v4 M4 12h4 M16 12h4 M7 7l2 2 M15 15l2 2 M17 7l-2 2 M9 15l-2 2', chat: 'M5 5h14v11H10l-4 3v-3H5z',
     globe: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z M3.5 12h17 M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z',
     split: 'M4 5h16v14H4z M12 5v14', check: 'M5 12.5l4.5 4.5L19 7.5', live: 'M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M7.8 7.8a6 6 0 0 0 0 8.4 M16.2 7.8a6 6 0 0 1 0 8.4',
-    open: 'M3 6h6l2 2h10v11H3z', send: 'M4 12l16-8-6 16-2-6z', stop: 'M7 7h10v10H7z', refresh: 'M20 12a8 8 0 1 1-2.3-5.7 M20 4v5h-5',
+    open: 'M3 6h6l2 2h10v11H3z', code: 'M3.5 6.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z M7.5 9.5l3 2.5-3 2.5 M12.5 15h4',
+    dockleft: 'M3.5 6.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z M9 4.5v15', dockbottom: 'M3.5 6.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z M3.5 14h17',
+    dockright: 'M3.5 6.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z M15 4.5v15', history: 'M4 12a8 8 0 1 0 2.4-5.7 M4 4v4h4 M12 8v4l3 2',
+    arrowright: 'M5 12h14 M13 6l6 6-6 6', send: 'M4 12l16-8-6 16-2-6z', stop: 'M7 7h10v10H7z', refresh: 'M20 12a8 8 0 1 1-2.3-5.7 M20 4v5h-5',
   };
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'ico'); svg.setAttribute('aria-hidden', 'true');

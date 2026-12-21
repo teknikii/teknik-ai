@@ -34,12 +34,44 @@ export function createMockAdapter() {
   }
 
 
-  // A small in-memory git: HEAD is the demo project as committed, plus an index. Enough for the UI and tests.
+  // A small in-memory git: HEAD is the demo project as committed, plus an index. Enough for the UI and tests. Its
+  // history has a merged branch (feature/login), an open one (docs) and a tag, so the History graph shows lanes.
   const rel = (p) => p.slice(ROOT.length + 1);
+  const H = (n) => n.repeat(40).slice(0, 40);
+  const day = 86400; const now = Math.floor(Date.now() / 1000);
+  const C = (hash, parents, subject, ago, files, author = 'You') => ({ hash, parents, subject, at: now - ago, author, files });
+  const commits = [
+    C(H('c6'), [H('a5')], 'Report script for the weekly numbers', 2 * 3600, [['tools/report.py', 6, 0]]),
+    C(H('d2'), [H('b4')], 'Docs: how to run the server', 5 * 3600, [['README.md', 2, 0]], 'Sam'),
+    C(H('a5'), [H('b4'), H('f2')], 'Merge feature/login', 9 * 3600, [['src/util.js', 3, 0]]),
+    C(H('f2'), [H('f1')], 'Login: remember me', 1 * day, [['src/util.js', 2, 1]], 'Sam'),
+    C(H('b4'), [H('3e')], 'Styles for the page', 1 * day + 3600, [['src/styles.css', 4, 0]]),
+    C(H('f1'), [H('3e')], 'Login form', 2 * day, [['src/util.js', 1, 0]], 'Sam'),
+    C(H('3e'), [H('2d')], 'Add slugify', 3 * day, [['src/util.js', 3, 0]]),
+    C(H('2d'), [H('1c')], 'Health check on /health', 4 * day, [['src/server.js', 14, 0]]),
+    C(H('1c'), [], 'Initial commit', 5 * day, [['README.md', 3, 0], ['package.json', 6, 0]]),
+  ];
   const git = {
     head: new Map([...files].map(([p, v]) => [rel(p), v])),
-    index: null, branch: 'main', branchList: ['main', 'feature/login'], commits: [{ hash: 'a1b2c3d', author: 'You', when: '2 days ago', subject: 'Initial commit' }],
+    index: null, branch: 'main', branchList: ['main', 'feature/login', 'docs'], commits,
+    heads: { main: H('c6'), 'feature/login': H('f2'), docs: H('d2') }, tags: { 'v1.0': H('a5') }, detached: null,
   };
+  const ago = (at) => { const s = Math.max(0, now - at); return s < 3600 ? 'just now' : s < day ? `${Math.floor(s / 3600)} hours ago` : `${Math.floor(s / day)} days ago`; };
+  const find = (h) => git.commits.find((c) => c.hash === h || (h.length >= 7 && c.hash.startsWith(h)));
+  const headHash = () => git.detached || git.heads[git.branch] || null;
+  function refsOf(hash) {
+    const out = [];
+    if (git.detached === hash) out.push({ name: 'HEAD', kind: 'head', head: true });
+    for (const [b, h] of Object.entries(git.heads)) if (h === hash) out.push({ name: b, kind: 'branch', head: !git.detached && b === git.branch });
+    for (const [t, h] of Object.entries(git.tags)) if (h === hash) out.push({ name: t, kind: 'tag' });
+    return out.sort((a, b) => (b.head ? 1 : 0) - (a.head ? 1 : 0));
+  }
+  // Reachable from the given tips, children before parents (the list is kept newest first, which is topological).
+  function reachable(tips) {
+    const seen = new Set(); const todo = [...tips];
+    while (todo.length) { const h = todo.pop(); if (!h || seen.has(h)) continue; seen.add(h); const c = find(h); if (c) todo.push(...c.parents); }
+    return git.commits.filter((c) => seen.has(c.hash));
+  }
   const idx = () => git.index || (git.index = new Map(git.head));
   function statusFiles() {
     const work = new Map([...files].map(([p, v]) => [rel(p), v]));
@@ -58,20 +90,50 @@ export function createMockAdapter() {
   }
   const gitApi = {
     async isRepo() { return true; },
-    async status() { return { branch: git.branch, files: statusFiles() }; },
+    async status() { return { branch: git.detached ? 'HEAD' : git.branch, files: statusFiles() }; },
     async headText(root, p) { return git.head.has(p) ? git.head.get(p) : null; },
     async stage(root, rels) { const ix = idx(); for (const r of rels) { const w = files.get(`${ROOT}/${r}`); if (w === undefined) ix.delete(r); else ix.set(r, w); } },
     async unstage(root, rels) { const ix = idx(); for (const r of rels) { if (git.head.has(r)) ix.set(r, git.head.get(r)); else ix.delete(r); } },
     async commit(root, message) {
       if (!String(message || '').trim()) throw new Error('Write a commit message first');
       const ix = idx(); if ([...ix].every(([k, v]) => git.head.get(k) === v) && ix.size === git.head.size) throw new Error('nothing to commit');
-      git.head = new Map(ix); const hash = Math.random().toString(16).slice(2, 9);
-      git.commits.unshift({ hash, author: 'You', when: 'just now', subject: String(message).trim().split('\n')[0] });
-      return hash;
+      const changed = [...new Set([...ix.keys(), ...git.head.keys()])].filter((k) => ix.get(k) !== git.head.get(k)).map((k) => [k, (ix.get(k) || '').split('\n').length, (git.head.get(k) || '').split('\n').length - 1]);
+      git.head = new Map(ix);
+      const hash = Array.from({ length: 40 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');
+      git.commits.unshift({ hash, parents: headHash() ? [headHash()] : [], subject: String(message).trim().split('\n')[0], at: Math.floor(Date.now() / 1000), author: 'You', files: changed });
+      if (git.detached) git.detached = hash; else git.heads[git.branch] = hash;
+      return hash.slice(0, 7);
     },
-    async branches() { return { current: git.branch, list: [...git.branchList] }; },
-    async switchBranch(root, name) { if (!git.branchList.includes(name)) throw new Error(`invalid reference: ${name}`); git.branch = name; },
-    async log(root, n = 20) { return git.commits.slice(0, n); },
+    async branches() { return { current: git.detached ? 'HEAD' : git.branch, list: [...git.branchList] }; },
+    async switchBranch(root, name) { if (!git.branchList.includes(name)) throw new Error(`invalid reference: ${name}`); git.branch = name; git.detached = null; },
+    async log(root, n = 20) { return reachable([headHash()]).slice(0, n).map((c) => ({ hash: c.hash.slice(0, 7), author: c.author, when: ago(c.at), subject: c.subject })); },
+    async graph(root, { skip = 0, max = 400, all = true } = {}) {
+      const list = reachable(all ? [headHash(), ...Object.values(git.heads), ...Object.values(git.tags)] : [headHash()]);
+      return list.slice(skip, skip + max).map((c) => ({ hash: c.hash, parents: [...c.parents], refs: refsOf(c.hash), author: c.author, at: c.at, subject: c.subject }));
+    },
+    async filesMatch(root, query) {
+      const q = String(query || '').toLowerCase();
+      return new Set(q ? git.commits.filter((c) => c.files.some(([f]) => f.toLowerCase().includes(q))).map((c) => c.hash) : []);
+    },
+    async commitFiles(root, hash) {
+      const c = find(hash); if (!c) throw new Error(`unknown revision ${hash}`);
+      const list = c.files.map(([path, add, del]) => ({ path, add, del, binary: false }));
+      return { files: list, add: list.reduce((n, f) => n + f.add, 0), del: list.reduce((n, f) => n + f.del, 0) };
+    },
+    async commitPatch(root, hash) {
+      const c = find(hash); if (!c) throw new Error(`unknown revision ${hash}`);
+      return c.files.map(([path, add, del]) => {
+        const text = (git.head.get(path) || '').split('\n');
+        return [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, `@@ -1,${del} +1,${add} @@`,
+          ...Array.from({ length: del }, (_, i) => `-${text[i] || ''} (before)`), ...Array.from({ length: add }, (_, i) => `+${text[i] || ''}`)].join('\n');
+      }).join('\n') + '\n';
+    },
+    async checkout(root, target) {
+      if (git.branchList.includes(target)) { git.branch = target; git.detached = null; return; }
+      const c = /^[0-9a-f]{7,40}$/.test(target) ? find(target) : null;
+      if (!c) throw new Error(`invalid reference: ${target}`);
+      git.detached = c.hash;
+    },
     _state: git,
   };
 

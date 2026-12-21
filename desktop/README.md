@@ -35,6 +35,21 @@ Code view and Core here are compiled out. User guide: [docs/desktop.md](../docs/
   <dir>` opens a folder in its own window (`code-<id>`, one per folder). A folder path that comes from a remote page
   always goes through the folder picker. With a Core, the Code view signs in by device link (approve it in Teknik
   under Settings, API keys); its key is kept in `<config>/credentials.json`, never in localStorage.
+- **Chat | Code.** A project window has two views, switched in the title bar or with Ctrl+E (Cmd+E on macOS). Chat
+  is the conversation with the project's files beside it. Code is the editor with three docks: files on the left
+  (Ctrl+B), the terminal, AI terminal and Problems at the bottom (Ctrl+`), and the AI on the right (Ctrl+L; with
+  text selected Ctrl+L quotes it). The dock buttons sit at the left of the status bar; docks are dragged (or moved
+  with the arrow keys on their edge) to size. The view, the docks and their sizes are remembered per project
+  (`localStorage` key `teknik.code.layout:<kind>:<computer>:<folder>`, `code/src/workspace.js`). The editor splits
+  into two groups (the arrow in the path bar, "Split the editor right", or drag a tab to the right edge); each group
+  has its own tabs, an unsaved file moves with its changes. Under 700px wide Code shows one thing at a time (files
+  as a drawer, the terminal in the editor's place) and the AI is the Chat view.
+- **History.** "Git: History", the branch chip, the branch in the status bar or the Changes tab open a History tab
+  (`code/src/history-view.js`): every branch with its lane and colour (`git log --all --topo-order`, 2000 commits at
+  most, read 400 at a time while you scroll), search by message, author, hash or file name, and a picked commit's
+  strip with its files, Show changes, Ask AI about it and Check out (asked first; a branch tip switches to that
+  branch, any other commit is checked out detached). Lane colours are `--lane-0` to `--lane-5` in
+  `code/styles.css`. A folder without git, or the browser-only folder, shows a calm note instead.
 - **Teknik Core on this computer.** Choice 3 downloads the Core pack for this OS from next to the update feed (see
   below), checks its signature and sha256, unpacks it into `<app data>/core-pack/<version>/` and runs
   `node teknik/packages/core-runtime/main.js` from it. Chat then opens on `http://127.0.0.1:<port>`, signed in.

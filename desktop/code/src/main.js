@@ -18,6 +18,9 @@ import { GitPanel } from './git-panel.js';
 import { commandPalette, picker, listProjectFiles, shortcutsDialog } from './palette.js';
 import { isFarewell, startFarewell } from './farewell.js';
 import { loadShared } from './ai-config.js';
+import { Workspace } from './workspace.js';
+import { HistoryView, commitView } from './history-view.js';
+import { forEachDiagnostic } from '@codemirror/lint';
 
 // The folder this window was opened for: code/index.html?folder=<path>, or ?remote=<ssh target>&folder=<path> for a
 // folder on another computer (contract section 33), where files, search, git, the terminal and language servers go
@@ -58,10 +61,13 @@ function applyTheme() {
 window.addEventListener('teknik-native-theme', () => { if (settings.editor.theme === 'system') applyTheme(); });
 
 const lsp = new LspManager({ adapter, root: () => root, settings: () => settings, onStatus: (s) => { $('st-lsp').textContent = s.message; $('st-lsp').dataset.state = s.state; } });
-const editor = new EditorManager({ host: $('editor-host'), adapter, lsp, onChange: (e) => onEditorChange(e) });
-editor.confirmDiscard = (tab) => dialog({ title: `Close ${baseName(tab.path)}?`, message: 'It has changes that are not saved. They will be lost.', okText: 'Close without saving', danger: true });
-const tree = new FileTree({ host: $('tree'), adapter, onOpen: (p) => openFile(p), moreMenu: (p, dir) => (shell ? shell.fileMenuItems(p, dir) : []), onRenamed: (a, b) => { editor.renamed(a, b); gitRefreshSoon(); }, onRemoved: (p) => { editor.removed(p); gitRefreshSoon(); }, decorate: (p, dir) => git.badgeFor(p, dir) });
-const git = new GitPanel({ host: $('git'), adapter, getRoot: () => root, onOpenDiff: (p, f) => openDiff(p, f), onChanged: () => { tree.render(); updateGitStatus(); } });
+// Two editor groups (workspace.js): group 1 is `editor` (AI reviews, diffs), group 2 has its own manager.
+const editor = new EditorManager({ host: $('editor-host'), adapter, lsp, onChange: (e) => onEditorChange(e, editor) });
+const editor2 = new EditorManager({ host: $('editor-host-2'), adapter, lsp, onChange: (e) => onEditorChange(e, editor2) });
+const editors = [editor, editor2];
+for (const m of editors) m.confirmDiscard = (tab) => dialog({ title: `Close ${baseName(tab.path)}?`, message: 'It has changes that are not saved. They will be lost.', okText: 'Close without saving', danger: true });
+const tree = new FileTree({ host: $('tree'), adapter, onOpen: (p) => openFile(p), moreMenu: (p, dir) => (shell ? shell.fileMenuItems(p, dir) : []), onRenamed: (a, b) => { for (const m of editors) m.renamed(a, b); gitRefreshSoon(); }, onRemoved: (p) => { for (const m of editors) m.removed(p); gitRefreshSoon(); }, decorate: (p, dir) => git.badgeFor(p, dir) });
+const git = new GitPanel({ host: $('git'), adapter, getRoot: () => root, onOpenDiff: (p, f) => openDiff(p, f), onChanged: () => { tree.render(); updateGitStatus(); }, onHistory: () => openHistory() });
 let gitTimer = null;
 function gitRefreshSoon() { clearTimeout(gitTimer); gitTimer = setTimeout(() => git.refresh(), 250); }
 function updateGitStatus() {
@@ -70,11 +76,16 @@ function updateGitStatus() {
   const br = git.repo && git.branches ? git.branches.current : null;
   $('st-branch').hidden = !br; $('st-branch').textContent = br ? `${br}${n ? ` (${n} changed)` : ''}` : '';
   if (shell) shell.branch(br, n);
+  // The History tab follows new commits, branch switches and check outs.
+  const tip = `${br}:${git.log && git.log[0] ? git.log[0].hash : ''}`;
+  if (tip !== lastTip) { const was = lastTip; lastTip = tip; if (was !== null && history && ws.hasView('history')) history.load(); }
 }
+let lastTip = null;
 async function openDiff(path, f) {
   try {
     if (f && f.index === 'D' || (f && f.work === 'D')) { toast('The file was deleted; nothing to show'); return; }
-    await editor.open(path);
+    ws.setMode('code');
+    await ws.openFile(path, { group: 1 });
     const head = await adapter.git.headText(root, relPath(root, path).replace(/\\/g, '/'));
     if (head === null) { toast('New file: every line is new'); }
     if (editor.inReview()) { toast('Finish the AI review in this file first', 'bad'); return; }
@@ -95,10 +106,70 @@ const projectHooks = {
   aiTerminal: (r) => { if (shell) shell.aiRan(r); },
   showAiTerminal: (id) => { if (shell) shell.showRun(id); },
 };
+// The AI opens what it changed in group 1, where its reviews are.
 const ai = createAiPanel({ host: $('ai'), editor, adapter, getSettings: () => settings, getRoot: () => root, openSettings: () => showSettings(),
-  openFile: (p, o) => openFile(p, o), onFilesChanged: () => { tree.render(); gitRefreshSoon(); }, project: projectHooks });
+  openFile: (p, o) => openFile(p, { ...(o && typeof o === 'object' ? o : {}), group: 1 }), onFilesChanged: () => { tree.render(); gitRefreshSoon(); }, project: projectHooks });
 
-for (const [id, name] of [['btn-palette', 'search'], ['btn-open', 'open'], ['btn-terminal', 'terminal'], ['btn-ai', 'split'], ['btn-settings', 'gear'], ['tree-new-file', 'plus'], ['tree-new-folder', 'newfolder'], ['tree-refresh', 'refresh'], ['term-close', 'x']]) $(id).append(icon(name));
+for (const [id, name] of [['btn-palette', 'search'], ['btn-open', 'open'], ['btn-settings', 'gear'], ['tree-new-file', 'plus'], ['tree-new-folder', 'newfolder'], ['tree-refresh', 'refresh'], ['term-close', 'x']]) $(id).append(icon(name));
+
+// Chat | Code, the docks and the editor groups (workspace.js).
+const ws = new Workspace({ editor, editor2, adapter, getRoot: () => root,
+  onMode: (m) => { if (m === 'chat') document.body.classList.remove('side-open'); updateStatus(); if (terminal) requestAnimationFrame(() => terminal.fit()); },
+  onDocks: () => { if (terminal) terminal.fit(); for (const m of editors) m.view.requestMeasure(); },
+  onFocus: () => { updateStatus(); updateReview(); },
+  toggleTerminal: (on, opts) => toggleTerminal(on, opts),
+  toggleDrawer: (on) => { const open = on !== undefined ? !!on : !document.body.classList.contains('side-open'); document.body.classList.toggle('side-open', open); $('btn-side').setAttribute('aria-expanded', String(open)); },
+  focusAi: () => { if (ai.input && document.body.classList.contains('has-folder')) ai.input.focus(); } });
+
+// History (an editor tab) and one commit's changes.
+const history = new HistoryView({ adapter, getRoot: () => root,
+  onShowChanges: (c) => showCommit(c),
+  onAsk: (c) => {
+    ws.toggleDock('right', true);
+    if (ws.mode !== 'code' || !ws.dockShown('right') || getComputedStyle($('convo')).display === 'none') ws.setMode('chat');
+    const q = `About commit ${c.hash.slice(0, 7)} ("${c.subject}"): what does it change, and why?`;
+    ai.input.value = ai.input.value.trim() ? `${q}\n\n${ai.input.value}` : q;
+    ai.input.focus(); ai.input.setSelectionRange(ai.input.value.length, ai.input.value.length);
+  },
+  onCheckout: (c) => checkoutCommit(c),
+  onOpenFile: (rel) => { const sep = /\\/.test(root) && adapter.kind !== 'remote' ? '\\' : '/'; openFile(`${root.replace(/[\\/]+$/, '')}${sep}${rel.replace(/\//g, sep)}`); } });
+function openHistory() {
+  if (!root) { toast('Open a project first', 'bad'); return; }
+  ws.setMode('code');
+  const fresh = !ws.hasView('history');
+  // Beside the open files when there is room, as in a split; else as a tab where the focus is.
+  const g1 = ws.group(1);
+  const group = fresh && !ws.split && g1.order.some((id) => id.startsWith('f:')) && innerWidth > 1100 ? 2 : undefined;
+  ws.openView('history', { title: 'History', icon: 'history', node: history.node }, { group });
+  if (fresh) history.load();
+  requestAnimationFrame(() => history.draw());
+}
+async function showCommit(c) {
+  if (!c) return;
+  const id = `c:${c.hash}`;
+  try {
+    const patch = await adapter.git.commitPatch(root, c.hash);
+    const g = ws.groupOfView('history');
+    ws.openView(id, { title: `Changes in ${c.hash.slice(0, 7)}`, icon: 'branch', node: commitView({ commit: c, patch }) }, { group: g ? g.n : undefined });
+  } catch (e) { toast(e.message || String(e), 'bad'); }
+}
+async function checkoutCommit(c) {
+  const branch = c.refs.find((r) => r.kind === 'branch' && !r.head);
+  const cur = c.refs.find((r) => r.head);
+  if (cur) { toast(`${cur.name === 'HEAD' ? 'This commit' : cur.name} is already checked out`); return; }
+  const target = branch ? branch.name : c.hash;
+  const changed = git.repo ? git.status.files.filter((f) => !f.untracked).length : 0;
+  const ok = await dialog({ title: branch ? `Switch to ${branch.name}?` : `Check out ${c.hash.slice(0, 7)}?`,
+    message: `${branch ? `Your files change to the branch ${branch.name}.` : 'Your files change to this commit, with no branch checked out (new commits here belong to no branch until you make one).'}${changed ? ` You have ${changed} changed ${changed === 1 ? 'file' : 'files'}; git stops if they would be overwritten.` : ''}`,
+    okText: branch ? 'Switch branch' : 'Check out' });
+  if (!ok) return;
+  try { await adapter.git.checkout(root, target); toast(branch ? `Switched to ${branch.name}` : `Checked out ${c.hash.slice(0, 7)}`); }
+  catch (e) { toast(e.message || String(e), 'bad'); }
+  await git.refresh(); history.load();
+  for (const m of editors) for (const t of [...m.tabs]) if (!m.isDirty(t.path === m.active ? { ...t, state: m.view.state } : t)) {
+    const text = await adapter.readFile(t.path).catch(() => null); if (text !== null && text !== t.saved) m.externalWrite(t.path, text);
+  }
+}
 
 applyTheme();
 editor.setFontSize(settings.editor.fontSize);
@@ -120,21 +191,26 @@ function showSettings() {
   } });
 }
 
-// Opening a file shows the editor beside the conversation; an agent change waiting for it is marked for review.
+// Opening a file switches to Code; an agent change waiting for it is marked for review (in group 1).
 async function openFile(path, line, col) {
-  if (line && typeof line === 'object') ({ line, col } = line);
+  let group;
+  if (line && typeof line === 'object') ({ line, col, group } = line);
   try {
-    if (shell) shell.showEditor(true);
-    await editor.open(path); if (line) editor.goto(line, col);
-    if (shell) shell.reviewIfPending(path);
+    ws.setMode('code');
+    if (narrowNow()) { document.body.classList.remove('side-open'); if (!$('terminal-panel').hidden) toggleTerminal(false); }
+    const g = await ws.openFile(path, { group });
+    if (line) g.mgr.goto(line, col);
+    if (shell && g.n === 1) shell.reviewIfPending(path);
   } catch (e) { toast(e.message || String(e), 'bad'); }
 }
+const narrowNow = () => matchMedia('(max-width: 700px)').matches;
 
 async function openFolder(path) {
   if (!path) return;
-  for (const t of [...editor.tabs]) if (!(await editor.close(t.path))) return;
+  for (const m of editors) for (const t of [...m.tabs]) if (!(await m.close(t.path))) return;
   await lsp.stopAll();
   root = path;
+  ws.reset(); lastTip = null;
   // The welcome list is for folders on this computer; remote folders have their own list (Rust keeps it).
   if (adapter.kind !== 'remote' && !WEB) { settings.recent = [path, ...(settings.recent || []).filter((p) => p !== path)].slice(0, 8); saveSettings(settings); }
   document.body.classList.add('has-folder');
@@ -142,6 +218,7 @@ async function openFolder(path) {
   shell.opened(path);
   document.title = `${(WEB && adapter.displayName) || baseName(path)}${on} - Teknik`;
   quickFiles = null;
+  ws.load(path);
   await tree.setRoot(path);
   git.refresh();
   if (terminal) await terminal.restart();
@@ -169,27 +246,19 @@ async function openRemoteFolder() {
   if (r) adapter.openRemote(r.target, r.folder).catch((e) => toast(e.message || String(e), 'bad'));
 }
 
-function renderTabs() {
-  const bar = $('tabs');
-  bar.replaceChildren(...editor.tabs.map((t) => {
-    const dirty = editor.isDirty(t.path === editor.active ? { ...t, state: editor.view.state } : t);
-    return el('div', { class: `tab${t.path === editor.active ? ' active' : ''}${dirty ? ' dirty' : ''}`, role: 'tab', 'aria-selected': String(t.path === editor.active), title: t.path,
-      onclick: () => editor.activate(t.path), onauxclick: (e) => { if (e.button === 1) editor.close(t.path); } },
-      el('span', { class: 'tab-name', text: baseName(t.path) }),
-      el('button', { class: 'tab-close', 'aria-label': `Close ${baseName(t.path)}`, onclick: (e) => { e.stopPropagation(); editor.close(t.path); } }, el('span', { class: 'dot' }), icon('x')));
-  }));
-  $('editor-empty').hidden = editor.tabs.length > 0;
-}
+function renderTabs() { ws.render(); }
+// Group 1 shows a view (History) instead of its file: the file's review and diff bars wait.
+const g1File = () => { const g = ws.group(1); return !!(g.active && g.active.startsWith('f:')); };
 
 function updateDiff() {
-  const on = editor.inDiff();
+  const on = editor.inDiff() && g1File();
   $('diff-bar').hidden = !on;
   if (on) { const t = editor.activeTab(); $('diff-text').textContent = `Changes in ${relPath(root, t.path)} since the last commit (${editor.chunks()} ${editor.chunks() === 1 ? 'change' : 'changes'})`; }
 }
 
 function updateReview() {
   updateDiff();
-  const on = editor.inReview();
+  const on = editor.inReview() && g1File();
   $('review-bar').hidden = !on;
   const agent = on ? editor.agentReview() : null;
   $('review-bar').classList.toggle('agent', !!agent);
@@ -202,40 +271,68 @@ function updateReview() {
 }
 
 function updateStatus() {
-  const t = editor.activeTab();
+  // The file in focus; when the focused group shows a view (History), the other group's file.
+  const isFile = (x) => !!(x.active && x.active.startsWith('f:'));
+  const g = isFile(ws.cur()) ? ws.cur() : ws.groups.find(isFile);
+  const ed = g ? g.mgr : editor;
+  const t = g ? ed.activeTab() : null;
   $('st-path').textContent = t ? relPath(root, t.path) : (root ? baseName(root) : 'No folder open');
   $('st-lang').textContent = t ? t.lang.name : '';
-  const c = t ? editor.cursorInfo() : null;
+  const c = t ? ed.cursorInfo() : null;
   $('st-pos').textContent = c ? `Ln ${c.line}, Col ${c.col}` : '';
+  $('st-indent').textContent = t ? (settings.editor.insertSpaces !== false ? `Spaces: ${settings.editor.tabSize || 2}` : `Tab size: ${settings.editor.tabSize || 2}`) : '';
   $('st-ai').textContent = aiConfigured(settings.ai) ? `AI: ${providerFrom(settings.ai).label}` : 'AI: not set up';
-  const lg = editor.isLarge(); $('st-large').hidden = !lg;
+  const lg = t ? ed.isLarge() : null; $('st-large').hidden = !lg;
   if (lg) $('st-large').title = lg === 'plain' ? 'Large file mode: no syntax highlighting, bracket matching, autocomplete, folding or language server for this file' : 'Large file mode: bracket matching, autocomplete, folding and the language server are off for this file';
 }
 
 // A save that fails (a file changed on a linked computer meanwhile, a folder gone) says why and keeps the edit.
+// Save in whichever group has the file (the group in focus when no path is given).
 async function saveTab(path) {
-  try { await editor.save(path); } catch (e) { toast(e.message || String(e), 'bad'); }
+  const m = path ? editors.find((x) => x.tabs.some((t) => t.path === path)) || editor : ws.curEditor();
+  try { await m.save(path || m.active); } catch (e) { toast(e.message || String(e), 'bad'); }
 }
 let autosaveTimer = null;
-function onEditorChange(e) {
+function onEditorChange(e, m = editor) {
   if (e.type === 'tabs' || e.type === 'dirty' || e.type === 'saved' || e.type === 'saved-quiet') renderTabs();
   if (e.type === 'saved') { toast(`Saved ${baseName(e.path)}`); gitRefreshSoon(); }
-  if (e.type === 'review' || e.type === 'dirty' || e.type === 'diff' || e.type === 'tabs') updateReview();
-  if (e.type === 'review') ai.onReviewChange();
-  if (shell && (e.type === 'cursor' || e.type === 'tabs')) shell.selectionChanged();
+  if (m === editor && (e.type === 'review' || e.type === 'dirty' || e.type === 'diff' || e.type === 'tabs')) updateReview();
+  if (m === editor && e.type === 'review') ai.onReviewChange();
+  if (m === editor && shell && (e.type === 'cursor' || e.type === 'tabs')) shell.selectionChanged();
   if (e.type === 'dirty' && settings.editor.autosave === 'delay') {
     clearTimeout(autosaveTimer);
-    autosaveTimer = setTimeout(() => { if (editor.active && !editor.inReview() && editor.isDirty({ ...editor.activeTab(), state: editor.view.state })) saveTab(); }, 1200);
+    autosaveTimer = setTimeout(() => { for (const x of editors) if (x.active && !x.inReview() && x.isDirty({ ...x.activeTab(), state: x.view.state })) saveTab(x.active); }, 1200);
   }
-  updateStatus();
+  if (e.type === 'effects' || e.type === 'tabs' || e.type === 'saved' || e.type === 'saved-quiet') problemsSoon();
+  if (e.type !== 'effects') updateStatus();
 }
 window.addEventListener('blur', () => {
   if (settings.editor.autosave !== 'focus') return;
-  for (const t of editor.tabs) { const st = t.path === editor.active ? editor.view.state : t.state; if (st.doc.toString() !== t.saved && !(t.review && !t.diff)) saveTab(t.path); }
+  for (const m of editors) for (const t of m.tabs) { const st = t.path === m.active ? m.view.state : t.state; if (st.doc.toString() !== t.saved && !(t.review && !t.diff)) saveTab(t.path); }
 });
+
+// Problems: what the language servers report for the open files, in the status bar and the terminal dock's tab.
+let problemsTimer = null;
+function problemsSoon() { clearTimeout(problemsTimer); problemsTimer = setTimeout(renderProblems, 150); }
+function renderProblems() {
+  const list = [];
+  for (const m of editors) for (const t of m.tabs) {
+    const st = t.path === m.active ? m.view.state : t.state;
+    try { forEachDiagnostic(st, (d, from) => list.push({ path: t.path, line: st.doc.lineAt(from).number, col: from - st.doc.lineAt(from).from + 1, severity: d.severity, message: d.message })); } catch { /* no lint state */ }
+  }
+  const n = list.length;
+  $('st-problems').hidden = !root; $('st-problems').textContent = `${n} ${n === 1 ? 'problem' : 'problems'}`;
+  $('st-problems').classList.toggle('has', n > 0);
+  $('problems-count').hidden = !n; $('problems-count').textContent = String(n);
+  $('problems').replaceChildren(...(n ? list.slice(0, 500).map((p) => el('button', { type: 'button', class: `prob ${p.severity}`, role: 'listitem', onclick: () => openFile(p.path, p.line, p.col) },
+    el('span', { class: 'prob-sev', text: p.severity === 'error' ? 'Error' : p.severity === 'warning' ? 'Warning' : 'Note' }),
+    el('span', { class: 'prob-msg', text: p.message }), el('span', { class: 'prob-at', text: `${relPath(root, p.path)}:${p.line}` })))
+    : [el('p', { class: 'prob-none', text: 'No problems in the open files. Language servers report them as you edit.' })]));
+}
 
 // sidebar tabs
 function showSide(which) {
+  if (root && ws.mode === 'code' && !ws.state.left && !narrowNow()) ws.toggleDock('left', true);
   for (const b of document.querySelectorAll('.side-tab')) b.setAttribute('aria-selected', String(b.dataset.side === which));
   $('tree').hidden = which !== 'files'; $('search').hidden = which !== 'search'; $('git').hidden = which !== 'git'; $('tree-actions').hidden = which !== 'files';
   if (which === 'search') search.focus(editor.selection() ? editor.selection().text.split('\n')[0] : '');
@@ -244,30 +341,46 @@ function showSide(which) {
 // The terminal sits under the editor pane: your own terminal, and the AI terminal (what the agent ran, and for
 // which conversation).
 let termTab = 'shell';
-async function openTerminal(tab = 'shell') {
-  shell.showEditor(true);
+async function openTerminal(tab = 'shell', { keepMode = false } = {}) {
+  if (!keepMode) ws.setMode('code');
   $('terminal-panel').hidden = false;
-  termTab = tab === 'ai' ? 'ai' : 'shell';
+  ws.bottomShown(true);
+  termTab = tab === 'ai' || tab === 'problems' ? tab : 'shell';
   for (const b of document.querySelectorAll('.term-tab')) b.setAttribute('aria-selected', String(b.dataset.term === termTab));
-  $('terminal').hidden = termTab !== 'shell'; $('ai-terminal').hidden = termTab !== 'ai'; $('term-restart').hidden = termTab !== 'shell';
+  $('terminal').hidden = termTab !== 'shell'; $('ai-terminal').hidden = termTab !== 'ai'; $('problems').hidden = termTab !== 'problems'; $('term-restart').hidden = termTab !== 'shell';
   if (termTab === 'ai') { const log = $('ai-terminal'); log.scrollTop = log.scrollHeight; return; }
+  if (termTab === 'problems') { renderProblems(); return; }
   if (!terminal) terminal = new TerminalPanel({ host: $('terminal'), adapter, getCwd: () => root });
-  await terminal.start(); terminal.fit(); terminal.focus();
+  await terminal.start(); terminal.fit(); if (!keepMode) terminal.focus();
 }
-async function toggleTerminal(force) {
+async function toggleTerminal(force, opts) {
   const panel = $('terminal-panel');
-  const show = force !== undefined ? force : (panel.hidden || !shell.editorShown());
-  if (show) await openTerminal(termTab); else panel.hidden = true;
+  const show = force !== undefined ? force : (panel.hidden || ws.mode !== 'code');
+  if (show) await openTerminal(termTab, opts); else { panel.hidden = true; ws.bottomShown(false); }
 }
-// Ctrl+L: the selection goes into the conversation as a quote; with nothing selected, the message box.
-function askAi() { if (!shell.quoteSelection()) ai.input.focus(); }
+// Ctrl+L: the selection goes into the conversation as a quote (the AI dock opens for it). With nothing selected it
+// puts the cursor in the AI dock's message box (showing the dock if hidden), and a second press from there hides
+// the dock again. In Chat it puts the cursor in the message box.
+function askAi() {
+  const g1 = ws.group(1);
+  const sel = ws.mode === 'code' && ws.cur() === g1 && g1File() && editor.selection();
+  if (sel && sel.text.trim()) {
+    if (narrowNow()) ws.setMode('chat'); else ws.toggleDock('right', true);
+    shell.quoteSelection(); return;
+  }
+  if (ws.mode !== 'code' || narrowNow()) { ws.setMode('chat'); ai.input.focus(); return; }
+  if (ws.dockShown('right') && $('convo').contains(document.activeElement)) { ws.toggleDock('right', false); ws.focusEditor(); return; }
+  if (!ws.dockShown('right')) ws.toggleDock('right', true);
+  ai.input.focus();
+}
 
 document.querySelectorAll('.side-tab').forEach((b) => b.addEventListener('click', () => showSide(b.dataset.side)));
 $('btn-open').addEventListener('click', () => shell.openSheet('local'));
 $('welcome-open').addEventListener('click', pickFolder);
 $('welcome-remote').addEventListener('click', openRemoteFolder);
 $('btn-terminal').addEventListener('click', () => toggleTerminal());
-$('btn-ai').addEventListener('click', () => shell.showEditor());
+$('st-branch').addEventListener('click', () => openHistory());
+$('st-problems').addEventListener('click', () => openTerminal('problems'));
 $('btn-settings').addEventListener('click', showSettings);
 $('term-restart').addEventListener('click', () => terminal && terminal.restart());
 $('term-close').addEventListener('click', () => toggleTerminal(false));
@@ -300,21 +413,27 @@ const COMMANDS = [
   { id: 'new-conversation', title: 'New conversation', keys: 'Ctrl+N', run: () => shell.newConversation() },
   { id: 'waiting', title: 'Waiting for you', run: () => shell.openWaiting() },
   { id: 'back', title: 'Back to all conversations', when: () => !!host(), run: () => shell.toChat() },
-  { id: 'save', title: 'Save', keys: 'Ctrl+S', when: () => !!editor.active, run: () => saveTab() },
-  { id: 'save-all', title: 'Save all', keys: 'Ctrl+Alt+S', when: () => editor.tabs.length > 0, run: async () => { for (const t of editor.tabs) { const st = t.path === editor.active ? editor.view.state : t.state; if (st.doc.toString() !== t.saved) await saveTab(t.path); } } },
-  { id: 'close-tab', title: 'Close tab', keys: 'Ctrl+W', when: () => !!editor.active, run: () => editor.close(editor.active) },
+  { id: 'save', title: 'Save', keys: 'Ctrl+S', when: () => !!ws.curEditor().active, run: () => saveTab() },
+  { id: 'save-all', title: 'Save all', keys: 'Ctrl+Alt+S', when: () => editors.some((m) => m.tabs.length > 0), run: async () => { for (const m of editors) for (const t of [...m.tabs]) { const st = t.path === m.active ? m.view.state : t.state; if (st.doc.toString() !== t.saved) await saveTab(t.path); } } },
+  { id: 'close-tab', title: 'Close tab', keys: 'Ctrl+W', when: () => ws.mode === 'code' && !!ws.cur().active, run: () => ws.closeActive() },
   { id: 'new-file', title: 'New file', keys: 'Ctrl+Alt+N', when: () => !!root, run: () => tree.newFile() },
   { id: 'find-files', title: 'Search in files', keys: 'Ctrl+Shift+F', run: () => showSide('search') },
   { id: 'show-files', title: 'Show files', keys: 'Ctrl+Shift+E', run: () => showSide('files') },
   { id: 'show-git', title: 'Show source control (Git)', keys: 'Ctrl+Shift+G', run: () => showSide('git') },
+  { id: 'git-history', title: 'Git: History', when: () => !!root, run: () => openHistory() },
   { id: 'git-commit', title: 'Git: Commit', when: () => git.repo, run: () => { showSide('git'); git.msg.focus(); } },
   { id: 'git-stage-all', title: 'Git: Stage all changes', when: () => git.repo, run: () => git.stageAll() },
   { id: 'git-switch', title: 'Git: Switch branch', when: () => git.repo, run: switchBranchPicker },
-  { id: 'git-diff', title: 'Git: Show changes in this file', when: () => git.repo && !!editor.active, run: () => openDiff(editor.active, git.byPath.get(relPath(root, editor.active).replace(/\\/g, '/'))) },
-  { id: 'terminal', title: 'Toggle terminal', keys: 'Ctrl+`', run: () => toggleTerminal() },
+  { id: 'git-diff', title: 'Git: Show changes in this file', when: () => git.repo && !!ws.curEditor().active, run: () => { const p = ws.curEditor().active; openDiff(p, git.byPath.get(relPath(root, p).replace(/\\/g, '/'))); } },
+  { id: 'mode', title: 'Switch between Chat and Code', keys: 'Ctrl+E', when: () => !!root, run: () => ws.toggleMode() },
+  { id: 'files-dock', title: 'Show or hide the files dock', keys: 'Ctrl+B', when: () => !!root, run: () => ws.toggleDock('left') },
+  { id: 'terminal', title: 'Show or hide the terminal dock', keys: 'Ctrl+`', run: () => toggleTerminal() },
+  { id: 'ai', title: 'Show or hide the AI dock (with a selection: add it to the conversation)', keys: 'Ctrl+L', run: askAi },
   { id: 'ai-terminal', title: 'Show the AI terminal', run: () => openTerminal('ai') },
-  { id: 'editor', title: 'Show or hide the editor', keys: 'Ctrl+E', run: () => shell.showEditor() },
-  { id: 'ai', title: 'Add the selection to the conversation', keys: 'Ctrl+L', run: askAi },
+  { id: 'problems', title: 'Show the problems', run: () => openTerminal('problems') },
+  { id: 'split-right', title: 'Split the editor right', when: () => !!root && !ws.split, run: () => { ws.setMode('code'); ws.splitRight(); } },
+  { id: 'move-tab', title: 'Move the tab to the other group', when: () => ws.split && !!ws.cur().active, run: () => ws.moveActive(ws.cur()) },
+  { id: 'close-group', title: 'Close the second editor group', when: () => ws.split, run: () => ws.unsplit() },
   { id: 'keep', title: 'Keep the AI\'s change', keys: 'Ctrl+Enter', when: () => !!editor.agentReview(), run: () => { shell.keep(); updateReview(); } },
   { id: 'ai-project', title: 'AI: Change the project (multi-file)', when: () => !ai.sessionList, run: () => { ai.setMode('project'); ai.input.focus(); } },
   { id: 'settings', title: 'Open settings', keys: 'Ctrl+,', run: () => showSettings() },
@@ -345,10 +464,10 @@ document.addEventListener('keydown', (e) => {
   }
 }, true);
 let leaving = false; // the person already said yes in the sidebar's question
-const anyDirty = () => editor.tabs.some((t) => editor.isDirty(t.path === editor.active ? { ...t, state: editor.view.state } : t));
+const anyDirty = () => editors.some((m) => m.tabs.some((t) => m.isDirty(t.path === m.active ? { ...t, state: m.view.state } : t)));
 window.addEventListener('beforeunload', (e) => { if (!leaving && anyDirty()) { e.preventDefault(); e.returnValue = ''; } });
 
-shell = new ProjectShell({ adapter, editor, getRoot: () => root, getSettings: () => settings, getAi: () => ai, openFile, openTerminal,
+shell = new ProjectShell({ adapter, editor, workspace: ws, openHistory: () => openHistory(), getRoot: () => root, getSettings: () => settings, getAi: () => ai, openFile, openTerminal,
   isDirty: anyDirty, setLeaving: () => { leaving = true; }, commands: () => COMMANDS,
   files: async () => { if (!quickFiles) quickFiles = await listProjectFiles(adapter, root); return quickFiles; },
   showSide, keySetupDialog, pickFolder, openRecentFolder, afterUndo: () => { tree.render(); gitRefreshSoon(); renderTabs(); updateReview(); },
@@ -373,7 +492,7 @@ else if (adapter.kind === 'remote') { recent.hidden = true; } else { renderRecen
 if (!WEB) renderRemotes();
 if (!WEB) $('welcome-remote').hidden = adapter.kind === 'mock';
 function canOpenLocal() { return typeof window.showDirectoryPicker === 'function' && !web.computers.list.length; }
-if (WEB) sidebarDrawer();
+sidebarDrawer(); // the files drawer on narrow windows: phones (web and the Android app), a folded foldable
 // Why the agent is not here (a computer with sessions off, a folder in the browser): one line above the conversation.
 if (adapter.agentMissing) $('ai').prepend(el('div', { class: 'agent-note web-agent-note', role: 'note', text: adapter.agentMissing }));
 const startFolder = params.get('folder');
@@ -451,4 +570,4 @@ setInterval(() => { if (!document.hidden && shell) shell.loadWaiting(); }, 20000
 if (isFarewell()) aiReady.then(() => startFarewell({ invoke: window.__TAURI__.core.invoke, getSettings: () => settings, loadShared, toast })).catch(() => {});
 
 // test and debugging hook
-window.__teknik = { adapter, editor, openFolder, openFile, toggleTerminal, openTerminal, ai, git, commands: COMMANDS, showSide, settings: () => settings, shell };
+window.__teknik = { adapter, editor, editor2, ws, history, openHistory, openFolder, openFile, toggleTerminal, openTerminal, ai, git, commands: COMMANDS, showSide, settings: () => settings, shell };

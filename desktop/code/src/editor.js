@@ -40,6 +40,7 @@ export class EditorManager {
       EditorView.updateListener.of((u) => {
         if (u.docChanged) { const t = this.tabs.find((x) => x.state === u.startState) || this.activeTab(); if (t) t.state = u.state; this.afterChange(); }
         if (u.selectionSet || u.docChanged) this.onChange({ type: 'cursor' });
+        else if (u.transactions.some((tr) => tr.effects.length)) this.onChange({ type: 'effects' }); // e.g. a language server's problems
         // Accepting a change only moves the diff's original side (no doc change), so watch the chunk count itself.
         const tab = this.activeTab();
         if (tab && tab.review && !tab.diff) {
@@ -60,10 +61,11 @@ export class EditorManager {
     return !d.eq(s);
   }
 
-  async open(path) {
+  // `preset` ({text, saved}): a file moved here from the other editor group, with its unsaved text.
+  async open(path, preset) {
     let tab = this.tabs.find((t) => t.path === path);
     if (!tab) {
-      const text = await this.adapter.readFile(path);
+      const text = preset ? preset.text : await this.adapter.readFile(path);
       const lang = langFor(path);
       const lines = text.length ? text.split('\n').length : 1;
       // large: skip per-keystroke extras; plain: also no syntax highlighting (re-highlighting a multi-MB file on
@@ -72,6 +74,7 @@ export class EditorManager {
       tab.lspExt = this.lsp && !tab.large ? await this.lsp.extensionFor(path, lang).catch(() => null) : null;
       tab.state = EditorState.create({ doc: text, extensions: this.extensions(tab) });
       tab.savedDoc = tab.state.doc;
+      if (preset && preset.saved !== text) { tab.saved = preset.saved; tab.savedDoc = null; }
       this.tabs.push(tab);
     }
     this.activate(path);
@@ -108,6 +111,16 @@ export class EditorManager {
   }
 
   async confirmDiscard() { return true; } // replaced by the workbench with a real dialog
+
+  // Take a tab out without asking (it moves to the other editor group): its text and what is saved on disk.
+  async release(path) {
+    const tab = this.tabs.find((t) => t.path === path); if (!tab) return null;
+    if (tab.path === this.active) tab.state = this.view.state;
+    if (tab.review || tab.diff) return null;
+    const out = { text: tab.state.doc.toString(), saved: tab.saved };
+    await this.close(path, { force: true });
+    return out;
+  }
 
   async save(path = this.active) {
     const tab = this.tabs.find((t) => t.path === path);

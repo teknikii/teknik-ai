@@ -483,7 +483,7 @@ export class AgentPanel {
     // the AI terminal.
     const fileTool = d.kind !== 'shell' && d.kind !== 'search' && d.kind !== 'web' && !!d.target;
     const targetEl = !target ? null : fileTool
-      ? el('button', { type: 'button', class: 'agent-tool-target agent-link', text: target, title: `Open ${target} beside the conversation`, onclick: () => this.openFile(this.absPath(d.target), { beside: true }) })
+      ? el('button', { type: 'button', class: 'agent-tool-target agent-link', text: target, title: `Open ${target} in Code`, onclick: () => this.openFile(this.absPath(d.target), { beside: true }) })
       : el('code', { class: 'agent-tool-target', text: target, title: target });
     const head = el('div', { class: 'agent-tool-head' },
       el('span', { class: 'agent-tool-verb', text: d.verb }),
@@ -503,7 +503,7 @@ export class AgentPanel {
         card.append(el('pre', { class: 'agent-diff', 'aria-label': `Changes to ${rel}` }, ...lines.map((l) => el('div', { class: `dl ${l.type}`, text: `${l.type === 'add' ? '+' : l.type === 'del' ? '-' : l.type === 'hunk' ? '' : ' '}${l.text}` }))));
         const actions = el('div', { class: 'agent-actions' });
         if (f.lines.length > DIFF_LINES && !it.open) actions.append(el('button', { class: 'btn small ghost', text: `Show all ${f.lines.length} lines`, onclick: () => { it.open = true; this.render(); } }));
-        if (it.status === 'ok') actions.append(el('button', { class: 'btn small agent-open-beside', text: 'Open beside', title: 'Open the file beside the conversation, with the change marked', onclick: () => this.openFile(this.absPath(f.file), { beside: true }) }));
+        if (it.status === 'ok') actions.append(el('button', { class: 'btn small agent-open-beside', text: 'Open in Code', title: 'Open the file in Code, with the change marked', onclick: () => this.openFile(this.absPath(f.file), { beside: true }) }));
         if (actions.childElementCount) card.append(actions);
       }
     } else if (d.kind === 'shell') {

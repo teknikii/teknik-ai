@@ -45,6 +45,15 @@
   grid-template-rows: calc(var(--fold-start) - var(--titlebar)) var(--fold-gap) minmax(0, 1fr); }
 :root[data-fold="tabletop"] .split[data-editor="1"] .convo { display: flex; grid-row: 1; border-right: 0; }
 :root[data-fold="tabletop"] .split[data-editor="1"] #editor-pane { grid-row: 3; }
+/* Code (workspace.js) on a foldable: the files dock keeps its side of a vertical hinge whatever its switch says, the
+   AI dock gives way to the editor there; across a horizontal fold the conversation sits above and the editor below.
+   Nothing is dragged to a size here: the hinge decides. */
+:root[data-fold="book"] body.has-folder[data-mode] { grid-template-columns: var(--fold-start) var(--fold-gap) minmax(0, 1fr); }
+:root[data-fold="book"] body.has-folder[data-mode] .psidebar { display: flex; position: static; transform: none; width: auto; box-shadow: none; }
+:root[data-fold] .rsz, :root[data-fold] #dock-right { display: none !important; }
+:root[data-fold="tabletop"] .split[data-editor="1"] .convo, :root[data-fold="tabletop"] .split[data-editor="1"] #editor-pane { grid-column: 1; }
+:root[data-fold="tabletop"] .groups[data-split="1"] { grid-template-columns: minmax(0, 1fr); }
+:root[data-fold="tabletop"] .groups[data-split="1"] .egroup:not(.focused), :root[data-fold="tabletop"] .gsplit { display: none !important; }
 
 /* The browser's own bits (WP-W1). */
 .web-agent-note { margin: 10px auto 0; max-width: 780px; width: calc(100% - 32px); padding: 8px 12px; border-radius: var(--r-ctl); background: var(--surface-2); color: var(--ink-2); font-size: var(--fs-sm); }

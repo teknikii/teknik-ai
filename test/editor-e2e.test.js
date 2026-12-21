@@ -473,6 +473,7 @@ test('Teknik Core: sign in by device link, then the conversation is saved to the
   assert.match(await page.textContent('#st-ai'), /Teknik Core, coder/);
   assert.ok(!(await page.evaluate(() => Object.values(localStorage).some((v) => v.includes('tk_linked')))), 'the linked key is not in localStorage');
   await page.click('.seg:has-text("Ask")');
+  await page.click('#mode-chat'); // the conversations are in Chat
   await page.click('#ps-conv-new'); // RD3: the project sidebar's New conversation
   const n = await page.locator('.ai-msg.assistant').count();
   await page.fill('.ai-input', 'What does this file do?');

@@ -203,14 +203,15 @@ test('a reload opens the same session again', { skip, timeout: 45000 }, async ()
 // its conversation), Ctrl+L quotes the editor selection into the next message, and the file menu lists the
 // conversations that changed a file.
 test('the project page: sidebar conversation, tool links, AI terminal, Ctrl+L quote, file menu', { skip, timeout: 60000 }, async () => {
+  await page.click('#mode-chat'); // the project's conversations are in Chat
   const cur = page.locator('#ps-convs .ps-conv.cur');
   await cur.waitFor();
   assert.match(await cur.getAttribute('data-session'), /^ses_/);
   const title = (await cur.textContent()).trim();
   assert.strictEqual((await page.textContent('#crumb-conv')).trim(), title);
   assert.strictEqual(await page.textContent('#crumb-project'), 'demo');
-  // The write card's file: opens beside the conversation.
-  assert.strictEqual(await page.getAttribute('#split', 'data-editor'), '0', 'the editor opens on demand');
+  // The write card's file: from Chat it switches to Code, the conversation in the AI dock beside it.
+  assert.strictEqual(await page.getAttribute('#split', 'data-editor'), '0', 'Chat has no editor');
   await mockWrite('/demo/hello.js', 'console.log(2)\n');
   await page.click(`${panel} .agent-tool[data-tool="write"] .agent-link`);
   await page.waitForSelector('#split[data-editor="1"]');
@@ -222,9 +223,9 @@ test('the project page: sidebar conversation, tool links, AI terminal, Ctrl+L qu
   assert.strictEqual(await page.textContent('#ai-terminal .ait-who'), `The AI ran this for "${title}".`);
   assert.match(await page.textContent('#ai-terminal .ait-cmd'), /node hello\.js$/);
   await shot('05-project');
-  await page.click('#pane-close');
+  await page.click('#mode-chat');
   assert.strictEqual(await page.getAttribute('#split', 'data-editor'), '0');
-  await page.click('#btn-ai');
+  await page.click('#mode-code');
   assert.strictEqual(await page.getAttribute('#split', 'data-editor'), '1');
   // Ctrl+L: the selection goes into the next message as a quote, and the message shows where it came from.
   await page.click('.cm-content');

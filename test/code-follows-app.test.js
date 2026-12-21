@@ -144,6 +144,7 @@ test('signed in to a Teknik Core in the chat: Code collects its key, offers the 
   await page.waitForSelector('#ps-waiting-count[hidden]', { state: 'attached' });
   await page.keyboard.press('Escape');
   await page.waitForSelector('.waiting-sheet', { state: 'detached' });
+  await page.click('#mode-chat'); // the other conversations are listed in Chat
   await page.click('#ps-other summary');
   await page.click('#ps-other-list .ps-conv:has-text("Plan the launch")');
   for (let i = 0; i < 40 && !nav.length; i++) await page.waitForTimeout(50);
