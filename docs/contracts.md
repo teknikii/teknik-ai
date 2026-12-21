@@ -2362,3 +2362,61 @@ the computer. The phone tries the addresses in the link first and the relay last
 - Android: `teknik://link?...` opens the app (intent filter); `MainActivity` hands it to the page as `{link}`
   (`window.teknikPendingLink`, event `teknik-phone-link`). Camera permission is requested by the WebView when Scan is
   tapped.
+
+## 47. Teknik Core on an Android phone (2026-12-21, docs/plans/android-core.md)
+
+### 47.1 What the app offers the page (CoreBridge.kt)
+
+- `window.teknikAndroidCore = {supported, engine, abi}` on every page (document-start script, frozen, no secrets).
+  `supported`: libnode.so, libteknikcore.so and `assets/teknik-core.json` are in this APK. `engine`: the model server
+  is too (`libllama-server.so`; arm64 builds only, never the x86_64 smoke build).
+- `window.teknikCore`, a WebMessageListener channel offered to `http://tauri.localhost` only (the app's own page, main
+  frame). A Teknik Core page (127.0.0.1 or elsewhere) and remote pages never get it, so they never see the token. The
+  existing `teknikAndroid` channel is unchanged.
+- Messages are JSON strings `{do, id}`; each reply is `{id, ...}`:
+
+| `do` | Reply |
+|---|---|
+| `hello` | `{hello: true}`, plus `smoke: "core"` once in the smoke build when started with the extra `sh.teknik.app.SMOKE=core` |
+| `status` | `{state: off\|starting\|ready\|stopping\|failed, supported, engine, message?, control?, token?}`; `control` (always `http://127.0.0.1:<port>`) and `token` only when `ready` |
+| `start` | starts the foreground service (`sh.teknik.app.CORE_START`), then a status |
+| `stop` | `POST <control>/quit` with the token, then the `:core` process ends (Node starts once per process) |
+| `restart` | stop, wait up to 20 s for the `:core` process to go, start |
+| `log` | `{log: [line]}`, the last 200 lines of `core.log` |
+
+The page (`app/js/android-core.js`) maps the desktop app's `core_here_*` commands onto these (`here.js native()`), so
+This phone uses the same pages as This computer. There is no autostart on a phone.
+
+### 47.2 The service and its files (CoreService.kt, process `:core`)
+
+- Foreground service, type `specialUse` (subtype: runs the person's own AI server on the phone), `exported=false`,
+  notification channel `teknik-core` with Stop. `START_NOT_STICKY`: it runs while the person asks for it.
+- `filesDir/teknik/`: the bundle, unpacked from `assets/teknik-core.zip` when its sha256 (in `teknik-core.json`)
+  differs from `filesDir/teknik/.sha256`; entries outside the folder are refused. `filesDir/core/`: the data.
+- `filesDir/core-state.json` `{state, pid, boot, at, message?}`, written by the service. `filesDir/core-ready.json`
+  (mode 0600), written by the runtime. `filesDir/core.log`: Node's stdout and stderr (also logcat tag `TeknikCore`).
+- Node: `node main.js --data <filesDir>/core --resources <filesDir>/teknik --bin <nativeLibraryDir> --ready-file
+  <filesDir>/core-ready.json --no-stdin`, environment `HOME`, `TMPDIR`, `LD_LIBRARY_PATH=<nativeLibraryDir>`,
+  `TEKNIK_DEVICE_NAME` (the phone's name), `TEKNIK_CORE_DATA`.
+- Network: cleartext http only to `127.0.0.1` and `localhost` (`network_security_config.xml`); everything else keeps
+  Android's default.
+
+### 47.3 Runtime additions (packages/core-runtime)
+
+- `--bin <dir>`: llama-server and llama-swap are taken from there (`lib<name>.so` on Android, `binName()`); with
+  `--bin` and no program there, installing the engine fails with `ENGINE_NOT_BUNDLED` instead of downloading.
+- `--ready-file <file>`: `{event: "ready", control, token, data, core, pid, at}`, written whole then renamed, mode
+  0600, rewritten on change, removed on quit; a stale file is removed at start. With it, the `ready` line on stdout
+  carries no token.
+- `--no-stdin`: no shell on stdin; `POST /quit` (control token) ends the runtime (404 when not offered, as on the
+  desktop).
+- On Android: hardware `{phone: true}`, the fit rule keeps max(4 GB, 40 percent) free, the phone defaults need an
+  easy fit at 8K context (Qwen3 4B, 1.7B, 0.6B by memory; none on 4 GB), the LAN link listener is off by default.
+
+### 47.4 Build and smoke test
+
+- `desktop/scripts/android-core.mjs fetch` and `check-apk` (pins and checks in AC1 of the plan); Gradle property
+  `teknikSmoke=true` (CI: `ORG_GRADLE_PROJECT_teknikSmoke`) sets `BuildConfig.TEKNIK_SMOKE`, which turns on the smoke
+  start and WebView debugging. The release APK never sets it.
+- `android-smoke.sh` scenario `core-ready`; `android-smoke-report.mjs` passes it only with `state: ready` and the page
+  at `http://127.0.0.1:<port>/` with `GET /api/me` 200 (`android-smoke-page.mjs`, through DevTools).

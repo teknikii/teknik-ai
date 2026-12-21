@@ -7,6 +7,7 @@
 // section 28): home, models, memory, context, connections, logs, health, settings; #extras is a part of Models and
 // #folders a part of Settings. Native calls go through NATIVE below, the only place command names appear.
 import { el, copyText } from './render.js';
+import { phoneCoreHere, androidNative, phoneWords } from './android-core.js';
 import { computerPanel, controlLinkApi } from './phone-link-ui.js';
 import { ROLE_LABEL, fmtBytes, pct, fitBadge, labelBadges, meter, hfFinder, hfLink, sheet as openSheet, budgetFrom, budgetBar, hardwareSummary } from './models-ui.js';
 
@@ -21,7 +22,8 @@ export const NATIVE = {
   engine: 'core_here_engine', // {action: start | stop | restart | restart-core}; restart-core restarts the whole runtime
 };
 const tauri = () => (window.__TAURI__ && window.__TAURI__.core) || null;
-export const native = (name, args) => tauri().invoke(NATIVE[name], args);
+// The Android app answers the same calls for Teknik Core on the phone (android-core.js, contracts section 47).
+export const native = (name, args) => (phoneCoreHere() ? androidNative(name, args) : tauri().invoke(NATIVE[name], args));
 // A page that a Teknik Core serves (also the one on 127.0.0.1 in the desktop app) can see window.__TAURI__ (the app
 // sets withGlobalTauri for the Code view), but every core_here_* call from it is refused (native.rs command_allowed).
 // Treating it as the bundled page left This computer at "Starting Teknik Core..." forever and hid Start with my
@@ -30,6 +32,7 @@ let servedByCore = false;
 export function setServedByCore(v) { servedByCore = !!v; }
 /** True in the desktop app's bundled page, where This computer can be shown. */
 export function hereAvailable() {
+  if (phoneCoreHere()) return !servedByCore; // the Android app's own page, with Teknik Core in it
   const n = window.teknikNative;
   return !!(tauri() && !servedByCore && (!n || !n.features || n.features.coreHere !== false));
 }
@@ -161,7 +164,7 @@ function offScreen(st, toast) {
       el('p', { class: 'mmuted', text: 'There is no Teknik Core download for this kind of computer. Use a Teknik Core on another computer, or a provider.' }));
   }
   return el('div', { class: 'hc-center', 'data-core-here': 'off' }, el('h2', { text: 'Run Teknik Core on this computer' }),
-    el('p', { class: 'mmuted', text: 'Teknik downloads Teknik Core (about 60 MB), then only the models you pick. Your chats, Crew and tools are kept on this computer.' }),
+    el('p', { class: 'mmuted', text: phoneCoreHere() ? 'Teknik Core is already in the app. Turn it on, then pick models: only those download. Your chats, Crew and tools are kept on this phone.' : 'Teknik downloads Teknik Core (about 60 MB), then only the models you pick. Your chats, Crew and tools are kept on this computer.' }),
     el('button', { type: 'button', class: 'btn btn-primary', text: 'Turn on', onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; try { await native('enable'); } catch (e) { toast(String(e), 'error'); b.disabled = false; } } }));
 }
 
@@ -204,6 +207,7 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
   };
   const copy = async (text) => { try { await copyText(text); say('Copied'); } catch { say('Could not copy', true); } };
   const show = (node) => { if (!closed) root.replaceChildren(node); };
+  const unWords = phoneWords(root); // on an Android phone these pages say "this phone" (android-core.js)
   const card = (...kids) => el('div', { class: 'hc-card' }, ...kids);
   const h2 = (text, extra) => el('div', { class: 'hc-h2' }, el('h3', { text }), extra || null);
   const toggleRow = (title, sub, checked, onChange, attrs = {}) => {
@@ -660,7 +664,7 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
   // conversations, then the first-run sheet makes a new Core.
   function dangerCard() {
     return el('div', { class: 'hc-card hc-danger', 'data-section': 'turn-off' }, el('h4', { text: 'Teknik Core on this computer' }),
-      el('p', { class: 'mmuted small', text: 'Stop it to free this computer: the AI and the models stop and it no longer starts with your computer. Start over deletes the models it downloaded and sets it up again with models that fit.' }),
+      el('p', { class: 'mmuted small', text: phoneCoreHere() ? 'Stop it to free this phone: the AI and the models stop, and so does the notification. Start over deletes the models it downloaded and sets it up again with models that fit.' : 'Stop it to free this computer: the AI and the models stop and it no longer starts with your computer. Start over deletes the models it downloaded and sets it up again with models that fit.' }),
       el('div', { class: 'mrow' },
         el('button', { type: 'button', class: 'btn', 'data-action': 'core.stop', text: 'Stop Teknik Core here', onclick: act(() => native('disable')) }),
         el('button', { type: 'button', class: 'btn btn-danger', 'data-action': 'core.start-over', text: 'Start over', onclick: () => startOverSheet() }),
@@ -763,6 +767,6 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
   return {
     go,
     get section() { return page; },
-    close() { closed = true; if (es) es.close(); clearInterval(timer); if (addOpen) addOpen.close(); },
+    close() { closed = true; unWords(); if (es) es.close(); clearInterval(timer); if (addOpen) addOpen.close(); },
   };
 }

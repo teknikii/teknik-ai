@@ -4,11 +4,13 @@
 //   node android-smoke-report.mjs <out dir> --assert               fails unless every scenario drew the app
 //   node android-smoke-report.mjs <out dir> --check                the same, quiet (exit code only)
 // A scenario passes when the app process runs, its WebView shows page content (text in the accessibility tree) and
-// the screen below the status bar is not mostly pure black.
+// the screen below the status bar is not mostly pure black. core-ready (Teknik Core on the phone) also needs the
+// runtime's "state: ready" and the page on Teknik Core's own address, signed in (android-smoke-page.mjs).
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const SCENARIOS = ['dark-cold', 'light-live', 'unfolded-live', 'folded-live', 'light-cold', 'unfolded-cold'];
+export const SCENARIOS = ['dark-cold', 'light-live', 'unfolded-live', 'folded-live', 'light-cold', 'unfolded-cold', 'core-ready'];
+export const CORE_SCENARIO = 'core-ready';
 const MIN_TEXT = 3; // a page with content shows at least this many text nodes inside the WebView
 const MAX_BLACK = 0.5;
 
@@ -48,7 +50,23 @@ export function judge(dir) {
   if (!ui.webview) problems.push('no WebView in the view tree');
   else if (ui.texts.length < MIN_TEXT) problems.push(`the WebView shows ${ui.texts.length} text nodes (want ${MIN_TEXT}+)`);
   if (!(black < MAX_BLACK)) problems.push(`${Math.round(black * 100)}% of the screen below the status bar is pure black`);
+  if (dir.endsWith(CORE_SCENARIO)) problems.push(...coreProblems(dir));
   return { ok: problems.length === 0, problems, shot: s, ui, pid };
+}
+
+// Teknik Core on the phone: the runtime said ready, and the page is Teknik Core's own, signed in.
+export function coreProblems(dir) {
+  const problems = [];
+  const st = read(join(dir, 'core-state.txt')).trim();
+  if (!/^state: ready\b/.test(st)) problems.push(`Teknik Core did not get ready (${st || 'no state saved'})`);
+  let page = null; try { page = JSON.parse(read(join(dir, 'page.json')) || 'null'); } catch { page = null; }
+  if (!page) problems.push('the page could not be read through DevTools');
+  else if (!page.ok) {
+    if (page.error) problems.push(`page: ${page.error}`);
+    else if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(page.url || '')) problems.push(`the page is ${page.url || 'unknown'}, not Teknik Core on this phone`);
+    else problems.push(`Teknik Core's page is not signed in (/api/me answered ${page.me})`);
+  }
+  return problems;
 }
 
 function viewsOf(top) {
@@ -89,6 +107,12 @@ if (outDir && which === '--check') {
   note(r.ok ? 'notice' : 'error', `smoke ${which}: ${r.ok ? 'draws' : 'BROKEN'}`,
     `${r.problems.join('; ') || 'ok'}\npid ${r.pid}; screen ${s.size}; black ${s.black} (below status bar ${s.black_below_status}); app dark bg ${s.app_dark_bg}; app light bg ${s.app_light_bg}; ${s.distinct_colours} colours; top ${s.top}${s.error ? '; ' + s.error : ''}; display ${s.display}; screens: ${s.screens}\nuiautomator: ${read(join(dir, 'ui-dump.txt')).trim().slice(0, 300)}\nWebView: ${r.ui.webview}; texts (${r.ui.texts.length}): ${r.ui.texts.slice(0, 15).join(' | ')}`);
   note('notice', `smoke ${which}: views`, viewsOf(read(join(dir, 'top.txt'))));
+  if (which === CORE_SCENARIO) {
+    note('notice', 'smoke core-ready: Teknik Core', [read(join(dir, 'core-state.txt')).trim(), `page: ${read(join(dir, 'page.json')).trim()}`,
+      `processes:\n${read(join(dir, 'core-processes.txt')).trim()}`, `service:\n${read(join(dir, 'service.txt')).trim()}`].join('\n'));
+    const core = read(join(dir, 'core-log.txt')).split('\n').filter(Boolean).slice(-60).join('\n');
+    if (core) note(r.ok ? 'notice' : 'warning', 'smoke core-ready: Teknik Core log', core.slice(-3500));
+  }
   const exit = read(join(dir, 'exit.txt')).trim();
   if (!r.ok && exit) note('warning', `smoke ${which}: how the app last ended`, exit.slice(0, 3000));
   const anr = read(join(dir, 'anr.txt')).trim();

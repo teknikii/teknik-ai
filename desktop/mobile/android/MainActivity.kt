@@ -85,6 +85,7 @@ class MainActivity : TauriActivity() {
       WindowInsetsCompat.CONSUMED
     }
     if (savedInstanceState == null) { readShare(intent); readOpen(intent); readLink(intent) }
+    CoreBridge.onIntent(this, intent) // Teknik Core on the phone (CoreBridge.kt): the smoke test's start only
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -92,6 +93,7 @@ class MainActivity : TauriActivity() {
     readShare(intent)
     readOpen(intent)
     readLink(intent)
+    CoreBridge.onIntent(this, intent) // Teknik Core on the phone (CoreBridge.kt)
   }
 
   override fun onResume() {
@@ -133,6 +135,7 @@ class MainActivity : TauriActivity() {
     webView.settings.setSupportZoom(false)
     webView.settings.builtInZoomControls = false
     webView.settings.displayZoomControls = false
+    CoreBridge.install(this, webView) // Teknik Core on the phone: its own channel, app page only (CoreBridge.kt)
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
     WebViewCompat.addWebMessageListener(webView, "teknikAndroid", setOf("*")) { _, message, _, isMainFrame, reply ->
       if (isMainFrame) {

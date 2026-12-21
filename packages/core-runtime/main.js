@@ -541,7 +541,8 @@ async function main() {
   const controlPort = await control.listen(Number(arg('control-port', 0)));
   await app.init();
   const ready = { event: 'ready', control: `http://127.0.0.1:${controlPort}`, token: control.token, data: app.data };
-  emit(ready);
+  // With a ready file (Android) stdout goes to the system log, so the token stays in the file only.
+  emit(READY_FILE ? { event: 'ready', control: ready.control, data: app.data } : ready);
   writeReady(READY_FILE, { ...ready, core: app.coreUrl || null });
   app.on('changed', () => { try { writeReady(READY_FILE, { ...ready, core: app.coreUrl || null }); } catch { /* next change */ } });
   app.pushStatus();

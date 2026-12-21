@@ -13,11 +13,17 @@ import { native, hereAvailable, hereStatus, waitForRuntime, controlApi, stepName
 import { connectCore, saveChoice, savedChoice, currentChoice, loadConnect } from './connect.js';
 import { nativeOs, comboLabel } from './native-os.js';
 import { phonePanel } from './phone-link-ui.js';
+import { phoneCoreHere, phoneCoreBlocked } from './android-core.js';
 
 const STEPS = ['Where your AI runs', 'Models', 'Your folders', 'Shortcuts'];
 // The Teknik app on a phone (Android, iPhone): linking to your computer comes first, with no address to type
 // (contracts section 46). Typing an address stays under Advanced.
 const onPhone = () => { const n = window.teknikNative; return !!(n && (n.platform === 'android' || n.platform === 'ios')); };
+// Teknik Core on the phone itself (Android; docs/plans/android-core.md): the same steps as on a computer, in a
+// phone's words, without lending (a phone is never another Core's GPU), the models folder or start with the phone.
+const phoneHere = () => onPhone() && phoneCoreHere();
+/** The here-flow's words on a phone: "this computer" becomes "this phone". */
+const dv = (t) => (phoneHere() ? String(t).replace(/\bthis computer\b/g, 'this phone').replace(/\bThis computer\b/g, 'This phone').replace(/\byour computer\b/g, 'your phone').replace(/\bYour computer\b/g, 'Your phone') : t);
 const SUGGESTED_QUICK = 'CommandOrControl+Shift+Space';
 // Where the desktop app comes from (the project's own releases page; nothing hosted by us is needed to run it).
 export const DOWNLOAD_URL = 'https://github.com/teknikii/teknik-ai/releases/latest';
@@ -79,15 +85,17 @@ export function createSetup(ctx) {
   function choices() {
     const list = [];
     const host = (u) => { try { return new URL(u).host; } catch { return u; } };
-    const here = { id: 'here', title: 'On this computer', blurb: ctx.bundled() ? 'Teknik Core runs here and downloads the models you pick. About 60 MB, then the models. Your conversations, Crew and tools are kept on this computer.' : 'Needs the Teknik desktop app for Windows, macOS or Linux.',
-      disabled: !s.canHere, why: ctx.bundled() ? 'Teknik Core runs on Windows, macOS or Linux. On this device, use a Teknik Core on another computer or a provider.' : 'Teknik Core runs in the Teknik desktop app on Windows, macOS or Linux. Get the app, or pick another way.' };
+    const here = phoneHere()
+      ? { id: 'here', title: 'On this phone', blurb: 'Teknik Core runs on this phone: your conversations, Crew, tools and the AI itself. Only the models you pick are downloaded. Phones run smaller models than computers, and answers come slower.' }
+      : { id: 'here', title: onPhone() ? 'On this phone' : 'On this computer', blurb: ctx.bundled() && !onPhone() ? 'Teknik Core runs here and downloads the models you pick. About 60 MB, then the models. Your conversations, Crew and tools are kept on this computer.' : onPhone() ? 'Teknik Core running on the phone itself.' : 'Needs the Teknik desktop app for Windows, macOS or Linux.',
+        disabled: !s.canHere, why: phoneCoreBlocked() || (ctx.bundled() ? 'Teknik Core runs on Windows, macOS or Linux. On this device, use a Teknik Core on another computer or a provider.' : 'Teknik Core runs in the Teknik desktop app on Windows, macOS or Linux. Get the app, or pick another way.') };
     // Where it cannot run (a browser, a phone) it cannot be picked: shown last, as unavailable (a browser gets the
     // download link).
     if (s.canHere) list.push(here);
     if (ctx.coreAvailable()) list.push({ id: 'signin', title: 'Sign in to the Teknik Core on this site', blurb: 'Use its models, tools and your synced conversations.' });
     if (onPhone()) list.push({ id: 'link', title: 'Link to your computer', blurb: 'Scan the code your computer shows. Nothing to type, at home or away.' });
     else list.push({ id: 'core', title: 'On another computer that runs Teknik Core', blurb: s.signedCore ? `Now: ${host(s.signedCore)}. Your own, or one someone gave you access to. You need its address.` : 'Your own, or one someone gave you access to. You need its address.' });
-    list.push({ id: 'provider', title: 'With a provider or model server you already use', blurb: `OpenAI, Anthropic, OpenRouter, Gemini, or Ollama and LM Studio on your network. Your key stays ${ctx.bundled() ? 'on this computer' : 'in this browser'}.` });
+    list.push({ id: 'provider', title: 'With a provider or model server you already use', blurb: `OpenAI, Anthropic, OpenRouter, Gemini, or Ollama and LM Studio on your network. Your key stays ${ctx.bundled() ? (onPhone() ? 'on this phone' : 'on this computer') : 'in this browser'}.` });
     if (!s.canHere) list.push({ ...here, unavailable: true });
     return list;
   }
@@ -102,18 +110,25 @@ export function createSetup(ctx) {
           el('span', { class: 'rb', 'aria-hidden': 'true' }), el('span', { class: 'setup-choice-t' }, el('strong', {}, c.title, isNow ? el('span', { class: 'now', text: 'Current' }) : null),
             el('span', { class: 'blurb', id: `blurb-${c.id}`, text: c.blurb }))));
       if (on) card.append(choiceBody(c));
-      else if (c.unavailable) card.append(el('p', { class: 'setup-why', id: 'here-no' }, `${c.why} `, ctx.bundled() ? null : el('a', { href: DOWNLOAD_URL, target: '_blank', rel: 'noopener', id: 'here-download', text: 'Download Teknik' })));
+      else if (c.unavailable) card.append(el('p', { class: 'setup-why', id: 'here-no' }, `${c.why} `,
+        phoneCoreBlocked() ? el('a', { href: '#', id: 'here-link', text: 'Link to your computer', onclick: (e) => { e.preventDefault(); s.choice = 'link'; s.msg = null; render(); } })
+          : ctx.bundled() ? null : el('a', { href: DOWNLOAD_URL, target: '_blank', rel: 'noopener', id: 'here-download', text: 'Download Teknik' })));
       return card;
     });
     return [el('h2', { text: s.mode === 'change' ? 'Where should your AI run from now on?' : 'Where should your AI run?' }),
       el('p', { class: 'setup-lead', text: 'Pick one to start. You can add the others later and use several at once.' }),
       el('div', { class: 'setup-choices', role: 'radiogroup', 'aria-label': 'Where your AI runs' }, cards),
       s.mode === 'change' && s.current ? el('p', { class: 'setup-keep', id: 'keep' }, el('a', { href: '#', id: 'keep-link', text: 'Keep what I have', onclick: (e) => { e.preventDefault(); keep(); } })) : null,
-      s.mode === 'change' && s.current === 'here' && s.choice && s.choice !== 'here' ? el('p', { class: 'setup-note', id: 'here-still' }, 'Teknik Core on this computer keeps running. ',
+      s.mode === 'change' && s.current === 'here' && s.choice && s.choice !== 'here' ? el('p', { class: 'setup-note', id: 'here-still' }, dv('Teknik Core on this computer keeps running. '),
         el('a', { href: '#', id: 'open-computer', text: 'Turn it off in Computers and models', onclick: (e) => { e.preventDefault(); close(); ctx.openComputers('/models/this/settings'); } })) : null];
   }
   function choiceBody(c) {
     if (c.disabled) return el('p', { class: 'setup-why', id: 'here-no', text: c.why });
+    if (c.id === 'here' && phoneHere()) {
+      s.sub = 'local';
+      return el('div', { class: 'setup-sub', id: 'here-ok' },
+        el('p', { class: 'setup-small', text: 'Teknik Core runs while you use it and shows a notification with Stop. Nothing downloads until you finish, and only the models you pick.' }));
+    }
     if (c.id === 'here') {
       // Signed in to a Teknik Core: lending this GPU to it is the likely reason, so it comes first and names it.
       const host = s.signedCore ? (() => { try { return new URL(s.signedCore).host; } catch { return s.signedCore; } })() : null;
@@ -201,7 +216,7 @@ export function createSetup(ctx) {
     const b = budget(); const staying = b ? b.stay : 0;
     const fitOf = (o) => (mem() ? fitLeft(mem(), o, staying) : o.fits);
     const fitText = (o) => { const f = fitOf(o); return f === 'over' ? 'Too big with your other picks' : o.fitLabel || ''; };
-    const label = (o) => `${o.name} (${o.kind === 'installed' && !o.external ? 'installed' : o.found || o.external ? 'on this computer, no download' : fmtBytes(o.size)}), ${fitText(o)}`;
+    const label = (o) => `${o.name} (${o.kind === 'installed' && !o.external ? 'installed' : o.found || o.external ? dv('on this computer, no download') : fmtBytes(o.size)}), ${fitText(o)}`;
     const main = sel.roles.main && sel.roles.main.kind !== 'none' ? sel.roles.main : null;
     const src = Object.fromEntries((plan.sources || []).map((x) => [x.id, x.title]));
     const pick = el('select', { class: 'input', 'aria-label': `${ROLE_LABEL[r]} model`, onchange: (ev) => {
@@ -213,7 +228,7 @@ export function createSetup(ctx) {
       render();
     } },
     r !== 'main' && main ? el('option', { value: 'shared', selected: !!(cur && cur.shared === 'main'), text: `Same as Main: ${main.name} (shared, no extra download)` }) : null,
-    found.length ? el('optgroup', { label: src.found || 'Found on this computer' }, found.map((o) => el('option', { value: optKey(o), 'data-fit': fitOf(o) || '', selected: !!(cur && !cur.shared && optKey(cur) === optKey(o)), text: label(o) }))) : null,
+    found.length ? el('optgroup', { label: dv(src.found || 'Found on this computer') }, found.map((o) => el('option', { value: optKey(o), 'data-fit': fitOf(o) || '', selected: !!(cur && !cur.shared && optKey(cur) === optKey(o)), text: label(o) }))) : null,
     el('optgroup', { label: src.recommended || 'Recommended for you' }, rec.map((o) => el('option', { value: optKey(o), 'data-fit': fitOf(o) || '', selected: !!(cur && !cur.shared && optKey(cur) === optKey(o)), text: label(o) }))),
     cur && cur.kind === 'hf' ? el('option', { value: optKey(cur), selected: true, text: `${cur.name}  (${fmtBytes(cur.size)})` }) : null,
     el('option', { value: 'search', text: `${src.search || 'Search Hugging Face'}...` }),
@@ -222,7 +237,7 @@ export function createSetup(ctx) {
     const what = { main: 'Conversations and Hands-on', coder: 'Projects with code and the terminal agent', fast: 'Quick ask, titles and summaries' }[r];
     const badge = cur && cur.shared ? el('span', { class: 'mbadge ok', 'data-shared': 'main', text: 'Shared with Main' }) : cur && cur.fitLabel ? fitBadge(cur.fits || '', cur.fits === 'no' && fitOf(cur) === 'over' ? 'Too big with your other picks' : cur.fitLabel) : null;
     const confirmRow = needsOk(r) ? el('div', { class: `setup-confirm${cur.fits === 'no' ? ' no' : ''}`, 'data-confirm': r, role: 'alert' },
-      el('span', { text: cur.fits === 'no' ? `${cur.name} is too big for this computer. It can freeze it.` : `${cur.name} is a tight fit. Your computer may slow down while it runs.` }),
+      el('span', { text: dv(cur.fits === 'no' ? `${cur.name} is too big for this computer. It can freeze it.` : `${cur.name} is a tight fit. Your computer may slow down while it runs.`) }),
       r !== 'main' && main ? el('button', { type: 'button', class: 'btn btn-sm', text: 'Share the Main model', onclick: () => { setRole(r, { ...main, shared: 'main' }); render(); } }) : null,
       el('button', { type: 'button', class: 'btn btn-sm', 'data-action': 'confirm-big', text: 'Use it anyway', onclick: () => { s.ok[r] = true; render(); } })) : null;
     return el('div', { class: 'srow setup-role', 'data-role': r }, el('div', { class: 'srow-t' }, el('b', { text: ROLE_LABEL[r] }), el('small', { text: what })),
@@ -259,16 +274,16 @@ export function createSetup(ctx) {
         } }))];
     }
     if (s.waitView) return [el('h2', { text: 'Getting Teknik Core ready' }), s.waitView];
-    if (!s.api) { if (!s.busy) { s.busy = true; setTimeout(() => { s.busy = false; startHere(); }, 0); } return [el('h2', { text: 'Getting Teknik Core ready' }), el('p', { class: 'setup-lead', text: 'Starting Teknik Core on this computer...' })]; }
+    if (!s.api) { if (!s.busy) { s.busy = true; setTimeout(() => { s.busy = false; startHere(); }, 0); } return [el('h2', { text: 'Getting Teknik Core ready' }), el('p', { class: 'setup-lead', text: dv('Starting Teknik Core on this computer...') })]; }
     if (s.sub === 'attach' && !(s.state && s.state.mode)) return [attachForm()];
-    if (!s.plan) { loadPlan().then(render).catch((e) => ctx.toast(e.message, 'error')); return [el('h2', { text: 'Checking this computer' }), el('p', { class: 'setup-lead', text: 'Looking for models already on this computer...' })]; }
+    if (!s.plan) { loadPlan().then(render).catch((e) => ctx.toast(e.message, 'error')); return [el('h2', { text: dv('Checking this computer') }), el('p', { class: 'setup-lead', text: dv('Looking for models already on this computer...') })]; }
     const t = total(); const over = s.plan.freeDisk != null && t > s.plan.freeDisk;
     const m = mem();
     const none = !s.sel.roles.main || s.sel.roles.main.kind === 'none';
-    return [el('h2', { text: 'Choose your models' }), el('p', { class: 'setup-lead', text: 'One small model that fits easily is picked for you and shared by every role. Models already on this computer are used where they are, never downloaded again.' }),
+    return [el('h2', { text: 'Choose your models' }), el('p', { class: 'setup-lead', text: dv('One small model that fits easily is picked for you and shared by every role. Models already on this computer are used where they are, never downloaded again.') }),
       hardwareSummary(m),
       m ? budgetBar(m, budget(), { onShare: (r) => { setRole(r, { ...s.sel.roles.main, shared: 'main' }); render(); }, onSmaller: (r) => smallerFor(r) }) : null,
-      none && s.plan.picks && !s.plan.picks.main ? el('p', { class: 'setup-note', 'data-none-fits': '1', text: 'No recommended model fits this computer with room to spare. Pick one anyway below, or go back and use a provider or another computer.' }) : null,
+      none && s.plan.picks && !s.plan.picks.main ? el('p', { class: 'setup-note', 'data-none-fits': '1', text: dv('No recommended model fits this computer with room to spare. Pick one anyway below, or go back and use a provider or another computer.') }) : null,
       el('section', { 'data-step': 'roles', class: 'sgroup' }, ['main', 'coder', 'fast'].map(roleField)),
       s.searchFor ? el('div', { class: 'setup-search' }, el('div', { class: 'mrow' }, el('b', { text: `Pick a model for ${ROLE_LABEL[s.searchFor]}` }), el('button', { type: 'button', class: 'btn btn-sm', text: 'Cancel', onclick: () => { s.searchFor = null; render(); } })),
         (() => {
@@ -291,6 +306,13 @@ export function createSetup(ctx) {
         el('div', { class: 'sgroup' }, el('div', { class: 'srow' }, el('div', { class: 'srow-t' }, el('b', { text: 'Nothing to set now' }), el('small', { text: 'Add folders when you open your first project.' }))))];
     }
     const sel = s.sel;
+    if (phoneHere()) {
+      // A phone keeps models in Teknik's own storage (removed with the app): only the name is asked.
+      const name = el('input', { class: 'input', value: sel.name || '', 'aria-label': 'Name for this phone', oninput: (ev) => { sel.name = ev.target.value; } });
+      return [el('h2', { text: 'Name and storage' }), el('p', { class: 'setup-lead', text: 'Models are kept in Teknik\'s own storage on this phone and are removed with the app.' }),
+        el('section', { 'data-step': 'folder', class: 'sgroup' },
+          el('label', { 'data-step': 'name', class: 'srow' }, el('span', { class: 'srow-t' }, el('b', { text: 'Name' }), el('small', { text: 'How this phone shows in Teknik.' })), el('span', { class: 'srow-c wide' }, name)))];
+    }
     const folder = el('input', { class: 'input', value: sel.modelsDir || '', 'aria-label': 'Models folder', oninput: (ev) => { sel.modelsDir = ev.target.value.trim(); } });
     const name = el('input', { class: 'input', value: sel.name || '', 'aria-label': 'Name for this computer', oninput: (ev) => { sel.name = ev.target.value; } });
     return [el('h2', { text: 'Your folders' }), el('p', { class: 'setup-lead', text: 'Where models are kept, and what this computer is called in Teknik. Projects and Hands-on stay inside your workspace and the folders you add later.' }),
@@ -310,19 +332,20 @@ export function createSetup(ctx) {
       const box = el('input', { type: 'checkbox', checked: !!(s.quick || os.quickAsk), disabled: !!os.quickAsk, onchange: (e) => { s.quick = e.target.checked; } });
       rows.push(el('label', { class: 'srow' }, el('span', { class: 'srow-t' }, el('b', { text: `Quick ask on ${comboLabel(os.quickAsk || SUGGESTED_QUICK)}` }), el('small', { text: 'A small window from anywhere, answered by the same AI. Teknik asks before taking the keys. Off unless you tick it.' })), el('span', { class: 'switch' }, box, el('span'))));
     }
-    if (s.choice === 'here' && s.api) {
+    if (s.choice === 'here' && s.api && !phoneHere()) {
       if (s.autostart === undefined) s.autostart = false;
       rows.push(el('label', { class: 'srow' }, el('span', { class: 'srow-t' }, el('b', { text: 'Start with my computer' }), el('small', { text: 'So your AI is always ready. Off unless you tick it.' })),
         el('span', { class: 'switch' }, el('input', { type: 'checkbox', 'data-autostart': '1', checked: false, onchange: (e) => { s.autostart = e.target.checked; } }), el('span'))));
     }
-    rows.push(el('div', { class: 'srow' }, el('div', { class: 'srow-t' }, el('b', { text: 'Search everything' }), el('small', { text: 'Conversations, projects, files and every command.' })), el('kbd', { class: 'skbd', text: /Mac/.test(navigator.platform) ? 'Cmd+K' : 'Ctrl+K' })));
-    rows.push(el('div', { class: 'srow' }, el('div', { class: 'srow-t' }, el('b', { text: 'New conversation' }), el('small', { text: 'All shortcuts are in Settings, Shortcuts.' })), el('kbd', { class: 'skbd', text: /Mac/.test(navigator.platform) ? 'Cmd+N' : 'Ctrl+N' })));
+    if (!phoneHere()) rows.push(el('div', { class: 'srow' }, el('div', { class: 'srow-t' }, el('b', { text: 'Search everything' }), el('small', { text: 'Conversations, projects, files and every command.' })), el('kbd', { class: 'skbd', text: /Mac/.test(navigator.platform) ? 'Cmd+K' : 'Ctrl+K' })));
+    if (!phoneHere()) rows.push(el('div', { class: 'srow' }, el('div', { class: 'srow-t' }, el('b', { text: 'New conversation' }), el('small', { text: 'All shortcuts are in Settings, Shortcuts.' })), el('kbd', { class: 'skbd', text: /Mac/.test(navigator.platform) ? 'Cmd+N' : 'Ctrl+N' })));
     if (s.choice === 'here' && s.plan) {
       const line = (k, v) => el('div', { class: 'srow' }, el('div', { class: 'srow-t' }, el('b', { text: k })), el('div', { class: 'srow-c', text: v }));
-      const roleText = (o) => (!o || o.kind === 'none' ? 'none' : `${o.name} (${o.kind === 'installed' && !o.external ? 'installed' : o.found || o.external ? 'on this computer, no download' : fmtBytes(o.size || 0)})`);
+      const roleText = (o) => (!o || o.kind === 'none' ? 'none' : `${o.name} (${o.kind === 'installed' && !o.external ? 'installed' : o.found || o.external ? dv('on this computer, no download') : fmtBytes(o.size || 0)})`);
       rows.push(el('section', { 'data-step': 'review', class: 'sgroup setup-review' }, line('Main', roleText(s.sel.roles.main)), line('Coder', roleText(s.sel.roles.coder)), line('Quick', roleText(s.sel.roles.fast)),
-        line('Folder', s.sel.modelsDir), line('Name', s.sel.name || '-'), line('Download', fmtBytes(total()))));
+        phoneHere() ? null : line('Folder', s.sel.modelsDir), line('Name', s.sel.name || '-'), line('Download', fmtBytes(total()))));
     }
+    if (phoneHere()) return [el('h2', { text: 'Ready to set up' }), el('p', { class: 'setup-lead', text: 'Only these models download. Use Wi-Fi if your data plan is small.' }), el('div', { class: 'sgroup' }, ...rows)];
     return [el('h2', { text: 'Shortcuts' }), el('p', { class: 'setup-lead', text: 'Two keys worth knowing. Nothing here is on unless you tick it.' }), el('div', { class: 'sgroup' }, ...rows)];
   }
 
@@ -346,7 +369,7 @@ export function createSetup(ctx) {
     const ex = (s.plan && s.plan.extras) || {}; const inst = ex.installed || {}; const sizes = ex.sizes || {};
     const av = ex.available || { voice: { ok: true }, images: { ok: true }, tts: { ok: true } };
     const sel = s.addOns || (s.addOns = { voice: false, speech: false, images: false, imageModel: s.sel.imageModel || 'zimage' });
-    const size = (b, have) => (have ? 'on this computer, no download' : fmtBytes(b || 0));
+    const size = (b, have) => (have ? dv('on this computer, no download') : fmtBytes(b || 0));
     const ttsOk = !av.tts || av.tts.ok;
     const redraw = () => { const old = root && root.querySelector('.setup-addons .mbudget'); const m = mem(); if (old && m) old.replaceWith(budgetBar(m, budget())); };
     const box2 = (k, text, ok) => el('label', { class: 'hc-check' }, el('input', { type: 'checkbox', 'data-addon': k, checked: sel[k], disabled: !ok, onchange: (ev) => { sel[k] = ev.target.checked; redraw(); } }), text);

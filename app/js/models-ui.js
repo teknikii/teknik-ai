@@ -164,7 +164,7 @@ export function sheet(title, body, { onClose, wide = false } = {}) {
 // `loaded` bytes): Main, Coder, Quick and the image maker load ONE AT A TIME (llama-swap swaps them), so the budget
 // holds the largest; speech to text and spoken replies stay loaded beside it, so they add. A model picked for two roles
 // counts once. A gap is always kept free for the operating system and open apps (memory.reserve), never usable.
-const OS_NAME = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
+const OS_NAME = { darwin: 'macOS', win32: 'Windows', linux: 'Linux', android: 'Android' };
 export const osName = (os) => OS_NAME[os] || 'the system';
 const keyOf = (p) => p.id || `${p.repo}:${p.quant || ''}`;
 /** picks: {main, coder, fast: option objects (with loaded) or {kind:'none'}, voice, speech, images: 'zimage'|'chroma'|null} */
@@ -208,8 +208,9 @@ export function hardwareSummary(mem) {
   const sys = osName(mem.os);
   const line = mem.kind === 'gpu'
     ? `${mem.chip || 'GPU'}: ${fmtBytes(mem.vram)} GPU memory, ${fmtBytes(mem.usable)} for models (${fmtBytes(mem.reserve)} kept free). ${fmtBytes(mem.ram)} memory.`
-    : `${mem.chip || (mem.kind === 'unified' ? 'This computer' : 'No GPU, models run on the CPU')}: ${fmtBytes(mem.total)} memory${mem.kind === 'unified' ? ', shared by the CPU and GPU' : ''}. ${fmtBytes(mem.usable)} for the AI, ${fmtBytes(mem.reserve)} kept free for ${sys} and your apps.`;
-  return el('div', { class: 'mhw', 'data-hw': mem.kind },
+    : mem.phone ? `This phone: ${fmtBytes(mem.total)} memory, shared by everything it runs. ${fmtBytes(mem.usable)} for the AI, ${fmtBytes(mem.reserve)} kept free for ${sys} and your apps. Models run on the CPU.`
+      : `${mem.chip || (mem.kind === 'unified' ? 'This computer' : 'No GPU, models run on the CPU')}: ${fmtBytes(mem.total)} memory${mem.kind === 'unified' ? ', shared by the CPU and GPU' : ''}. ${fmtBytes(mem.usable)} for the AI, ${fmtBytes(mem.reserve)} kept free for ${sys} and your apps.`;
+  return el('div', { class: 'mhw', 'data-hw': mem.phone ? 'phone' : mem.kind },
     el('span', { class: 'mhw-line', text: line }),
     mem.freeDisk != null ? el('span', { class: 'mhw-disk', text: `${fmtBytes(mem.freeDisk)} free disk` }) : null);
 }

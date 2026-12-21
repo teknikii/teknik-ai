@@ -24,6 +24,7 @@ import { setupMobile, ready as mobileReady, shareParts } from './js/mobile.js'; 
 import { createComputers } from './js/computers.js'; // RD2: Computers and models
 import { createSetup } from './js/setup-sheet.js'; // RD2: first run as a sheet in this window
 import { hereAvailable, setServedByCore } from './js/here.js';
+import { initPhoneCore, smokeCore, phoneCoreHere, phoneComputer, androidNative } from './js/android-core.js'; // Teknik Core on an Android phone
 import { countModels, modelsText, providerModels } from './js/model-count.js';
 import { computerLabel } from './js/this-computer.js';
 import { permissionPicker, planBar, HINTS as PERMISSION_HINTS } from './js/permission-picker.js'; // permission modes (docs/plans/permission-modes.md)
@@ -599,6 +600,7 @@ function codeRecentMenu(e, n, i) {
 
 // "This computer": Teknik Core on this computer (desktop app only), shown in this window.
 function nativeComputer() {
+  const phone = phoneComputer(); if (phone) return phone; // Android: a Teknik Core page goes back to the app's own page
   const n = window.teknikNative;
   return n && n.apiVersion >= 2 && n.features && n.features.coreHere === true && typeof n.openComputer === 'function' ? n : null;
 }
@@ -1500,6 +1502,7 @@ async function launch({ again = false } = {}) {
   const linkedId = linkTransport.idOfChoice(last);
   if (linkedId) { await enterLinked(linkedId); takePendingLink(); return; }
   if (first || again) {
+    if (last === 'here' && phoneCoreHere()) { enterLocal({ quiet: true }); androidNative('openTeknik').catch(() => openComputers('/models/this')); return; }
     if (last === 'here') { enterLocal({ quiet: true }); nativeGo('core-here?open=1'); return; }
     if (last && last !== 'local') {
       ui.boot.hidden = false;
@@ -1517,6 +1520,7 @@ async function boot() {
   const det = await detect();
   state.coreAvailable = det.core;
   setServedByCore(det.core); // a Teknik Core's own page never runs This computer itself (here.js)
+  initPhoneCore({ smoke: () => smokeCore().catch((e) => console.error('teknik-core smoke:', e && e.message)) });
   if (isBundled(det.core)) { saveMode('local'); await launch(); takePendingLink(); return; }
   // A browser page with no Core behind it can be a linked phone too (the relay is https).
   if (!det.core && linkTransport.idOfChoice(savedChoice())) { await enterLinked(linkTransport.idOfChoice(savedChoice())); return; }

@@ -32,7 +32,7 @@ test('Android start: no stdin, the ready file, programs from --bin, POST /quit r
     cwd: ROOT, env: { ...process.env, TEKNIK_CORE_DATA: data, TEKNIK_ENV_FILE: path.join(tmp, 'missing.env') }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   started.push(child);
-  child.stdout.resume(); child.stderr.resume();
+  let out = ''; child.stdout.on('data', (c) => { out += c; }); child.stderr.resume();
   const exited = new Promise((r) => child.on('exit', (code) => r(code)));
   const info = await waitFor(() => { try { const j = JSON.parse(fs.readFileSync(ready, 'utf8')); return j.control ? j : null; } catch { return null; } });
   assert.match(info.control, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -43,6 +43,9 @@ test('Android start: no stdin, the ready file, programs from --bin, POST /quit r
   // stdin is closed from the start (no shell): the runtime keeps running.
   await new Promise((r) => setTimeout(r, 800));
   assert.equal(child.exitCode, null, 'still running with no stdin');
+  const said = out.split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } }).find((j) => j.event === 'ready');
+  assert.equal(said && said.control, info.control, 'the ready event is still printed');
+  assert.ok(!out.includes(info.token), 'stdout (the system log on a phone) never carries the token');
   const h = { 'x-teknik-control': info.token };
   const health = await (await fetch(`${info.control}/health`, { headers: h })).json();
   const runtime = health.checks.find((c) => c.id === 'runtime');
