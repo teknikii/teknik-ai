@@ -55,6 +55,11 @@
     return l ? '&link=' + encodeURIComponent(l) : '';
   }
   var os = readOs(INIT && INIT.os);
+  // RD1: the window frame the app gave the main window: 'custom' (Windows, Linux: the page draws the title bar and
+  // its controls), 'overlay' (macOS: traffic lights over the page), 'native' (a system title bar), or null.
+  function readFrame(f) { return f === 'custom' || f === 'overlay' || f === 'native' ? f : null; }
+  var frame = readFrame(INIT && INIT.frame);
+  var WINDOW = ['minimize', 'maximize', 'close', 'drag', 'menu', 'fullscreen', 'zoomIn', 'zoomOut', 'zoomReset'];
   // Items the app hands to the page (a clicked notification, a file to attach, a Quick ask question), by number.
   var pending = [];
 
@@ -92,6 +97,17 @@
       get recentFolders() { return recentFolders; },
       // The Teknik Core (origin only) the Code view is signed in to, or null.
       get codeCore() { return codeCore; },
+      // RD1: how the window is framed (see readFrame); pages without their own title bar get a system one back.
+      get frame() { return frame; },
+      // RD1: window actions for the page's own title bar and menu button. Navigation only, like everything here.
+      // 'menu' opens the app menu at (x, y) in page pixels (Windows and Linux).
+      window: function (action, x, y) {
+        if (WINDOW.indexOf(action) < 0 || !frame) return;
+        var q = 'do=' + action;
+        if (action === 'menu') q += '&x=' + Math.max(0, Math.min(100000, Math.round(Number(x) || 0))) + '&y=' + Math.max(0, Math.min(100000, Math.round(Number(y) || 0)));
+        // Moving the window must start while the button is still down: no queue.
+        if (action === 'drag' || action === 'menu') go('__native/window?' + q); else send('__native/window?' + q);
+      },
       // Go back to the start page to pick another Teknik Core (works on phones, where there is no menu).
       changeServer: function () { go('connect.html?change=1'); },
       // Code view: the folder picker opens (starting in `folder` when given). Nothing opens without the user choosing.
@@ -160,10 +176,72 @@
       recentFolders = readRecent(data.recentFolders);
       if ('os' in data) os = readOs(data.os);
       codeCore = readCore(data.codeCore);
+      if ('frame' in data) frame = readFrame(data.frame);
       try { window.dispatchEvent(new Event('teknik-native-change')); } catch (e) { /* old engine */ }
     },
     enumerable: false,
   });
+
+  // RD1: the OS look (src-tauri/src/os_theme.rs), pushed to the app's own bundled pages only. Written to <html> as
+  // data-os-theme (light|dark), data-accent="system" with --os-accent and --os-on-accent, --os-font (Linux),
+  // data-vibrancy (mica|sidebar), data-reduce-motion and data-contrast. tokens.css reads them; the page hears
+  // `teknik-native-theme`.
+  var HEX = /^#[0-9a-fA-F]{6}$/;
+  Object.defineProperty(window, '__teknikNativeTheme', {
+    value: function (t) {
+      if (!t || typeof t !== 'object' || typeof document === 'undefined' || !document.documentElement) return;
+      var r = document.documentElement;
+      var set = function (k, v) { if (v) r.setAttribute(k, v); else r.removeAttribute(k); };
+      set('data-os-theme', t.dark === true ? 'dark' : t.dark === false ? 'light' : null);
+      var accent = typeof t.accent === 'string' && HEX.test(t.accent) ? t.accent : null;
+      set('data-accent', accent ? 'system' : null);
+      if (accent) { r.style.setProperty('--os-accent', accent); r.style.setProperty('--os-on-accent', HEX.test(t.onAccent || '') ? t.onAccent : '#ffffff'); }
+      else { r.style.removeProperty('--os-accent'); r.style.removeProperty('--os-on-accent'); }
+      var font = typeof t.font === 'string' && /^[\w .-]{1,64}$/.test(t.font) ? t.font : null;
+      if (font) r.style.setProperty('--os-font', '"' + font + '"'); else r.style.removeProperty('--os-font');
+      set('data-vibrancy', t.vibrancy === 'mica' || t.vibrancy === 'sidebar' ? t.vibrancy : null);
+      set('data-reduce-motion', t.reduceMotion === true ? '' : null);
+      set('data-contrast', t.highContrast === true ? 'more' : null);
+      try { window.dispatchEvent(new Event('teknik-native-theme')); } catch (e) { /* old engine */ }
+    },
+    enumerable: false,
+  });
+
+  // RD1: the app menu (and anything else in Rust) asks the page to run a command from its registry
+  // (app/js/commands.js). A page that does not handle it gets these few by navigation.
+  var FALLBACK = {
+    'conversation.new': function () { window.teknikNative.openChat('new'); },
+    'project.openFolder': function () { window.teknikNative.openCode(); },
+    'view.computers': function () { window.teknikNative.openComputer('home'); },
+    'app.thisComputer': function () { window.teknikNative.openComputer('home'); },
+    'server.change': function () { window.teknikNative.changeServer(); },
+    'settings.open': function () { window.teknikNative.openChat(); },
+  };
+  Object.defineProperty(window, '__teknikNativeCommand', {
+    value: function (id) {
+      if (typeof id !== 'string' || !/^[a-zA-Z][\w.-]{0,63}$/.test(id)) return;
+      var handled = false;
+      try {
+        var ev = new CustomEvent('teknik-command', { detail: { id: id }, cancelable: true });
+        handled = !window.dispatchEvent(ev);
+      } catch (e) { /* old engine */ }
+      if (!handled && FALLBACK[id]) FALLBACK[id]();
+    },
+    enumerable: false,
+  });
+
+  // RD1: a page without its own title bar (an older Teknik Core's app, a page of another site) gets the system one
+  // back while it shows; a page with one ([data-teknik-titlebar]) gets the app's frame again.
+  function checkFrame() {
+    if (!frame || typeof document === 'undefined' || !document.querySelector) return;
+    var own = !!document.querySelector('[data-teknik-titlebar]');
+    if (!own && frame !== 'native') send('__native/window?do=frame&native=1');
+    else if (own && frame === 'native') send('__native/window?do=frame&native=0');
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    var later = function () { if (typeof setTimeout === 'function') setTimeout(checkFrame, 400); };
+    if (document.readyState === 'complete') later(); else window.addEventListener('load', later);
+  }
 
   // The app hands items to the page here (see takePending). The page is told with `teknik-native-pending`.
   Object.defineProperty(window, '__teknikNativeDeliver', {

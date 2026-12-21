@@ -42,7 +42,7 @@ export function approvalText(a) {
  * Waiting approvals (contract section 26): the count goes on the app icon, and new ones become notifications
  * while the window is in the background. The first answer only learns what is already waiting.
  */
-export function createApprovalWatch({ get, every = 15000, setTimer = setTimeout, clearTimer = clearTimeout }) {
+export function createApprovalWatch({ get, every = 15000, setTimer = setTimeout, clearTimer = clearTimeout, onList = null }) {
   const seen = new Set();
   let first = true;
   let timer = null;
@@ -51,10 +51,12 @@ export function createApprovalWatch({ get, every = 15000, setTimer = setTimeout,
 
   async function poll() {
     const n = nativeOs();
-    if (!n) return;
+    if (!n && !onList) return;
     let r;
     try { r = await get('/api/approvals'); } catch { return; }
     const list = (r && Array.isArray(r.data)) ? r.data : [];
+    if (onList) onList(list); // the sidebar's "Waiting for you" (RD1)
+    if (!n) return;
     if (list.length !== lastCount) { lastCount = list.length; n.setBadge(list.length); }
     const fresh = list.filter((a) => a && a.id && !seen.has(a.id));
     fresh.forEach((a) => seen.add(a.id));

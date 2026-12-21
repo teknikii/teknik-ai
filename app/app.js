@@ -14,6 +14,9 @@ import { createLinkPage } from './js/link.js';
 import { createLive } from './js/live.js'; // WP-R5a: live sessions page + sidebar list
 import { createComputerFiles, pathOf as computerPath } from './js/computer-files.js'; // WP-R4: a computer's folders
 import * as nos from './js/native-os.js'; // WP-U2b: desktop notifications, badge, Quick ask, Open in Teknik
+import * as commands from './js/commands.js'; // RD1: one command registry (palette, app menu, shortcuts, right-click)
+import { createPalette } from './js/palette.js';
+import { setupShell, setTheme, themeChoice, native as nativeDesktop } from './js/shell.js';
 
 const $ = (sel) => document.querySelector(sel);
 let projectsUI = null; // set once the projects module is wired (below)
@@ -44,14 +47,17 @@ const state = {
 
 const ui = {
   boot: $('#boot'), login: $('#login'), shell: $('#shell'), setup: $('#setup'), hint: $('#composer-hint'),
-  convList: $('#conv-list'), search: $('#search'), thread: $('#thread'), scroll: $('#thread-scroll'),
+  convList: $('#conv-list'), thread: $('#thread'), scroll: $('#thread-scroll'),
   input: $('#input'), send: $('#send-btn'), composer: $('#composer'), attachments: $('#attachments'),
   fileInput: $('#file-input'), attach: $('#attach-btn'), mic: $('#mic-btn'), rec: $('#rec-indicator'), recTime: $('#rec-time'),
-  modelSelect: $('#model-select'), modeButtons: [...document.querySelectorAll('.mode-switch [data-mode]')],
+  modelSelect: $('#model-select'), modeButtons: [...document.querySelectorAll('#place-menu [data-mode]')],
   title: $('#topbar-title'), banner: $('#cowork-banner'), bannerText: $('#cowork-text'), bannerPick: $('#cowork-computer'),
-  pill: $('#status-pill'), jump: $('#jump-bottom'), drop: $('#drop-overlay'), scrim: $('#scrim'),
+  pill: $('#status-pill'), pillSub: $('#status-sub'), jump: $('#jump-bottom'), drop: $('#drop-overlay'), scrim: $('#scrim'),
   projectList: $('#project-list'),
+  place: $('#place'), placeChip: $('#place-chip'), placeMenu: $('#place-menu'), placeLabel: $('#place-label'),
+  working: $('#working-chip'), workingText: $('#working-text'), waiting: $('#waiting-nav'), waitingCount: $('#waiting-count'),
 };
+const shell = setupShell();
 
 /* ---------- toasts ---------- */
 function toast(message, kind = '') {
@@ -159,12 +165,24 @@ function renderStatus() {
   }
   else { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'No computer online'; ui.pill.title = nativeComputer() ? 'Click to run models on this computer, or add a provider in Settings' : 'Start Teknik Core on your computer, or add a provider in Settings'; }
   }
+  ui.pillSub.textContent = statusSub(s);
   const f = s.features || {};
   ui.mic.hidden = !f.voice_in || !Recorder.supported();
   document.body.classList.toggle('no-tts', !f.voice_out);
   document.querySelectorAll('.speak-btn').forEach((b) => { b.hidden = !f.voice_out; });
   renderModelSelect();
   renderBanner();
+}
+
+// The second line of the "where your AI runs" strip at the foot of the sidebar.
+function statusSub(s) {
+  if (backendKind() === 'local') return (s.providers || []).length ? 'Your own AI, from this browser' : 'Set one up in Settings';
+  if (s.offlineCore) return 'Check the address in Settings';
+  const nodes = s.nodes || [];
+  const ready = (s.models || []).filter((m) => m.available && !m.deprecated).length;
+  if (nodes.length > 1) return `and ${nodes.length - 1} more, ${ready} ${ready === 1 ? 'model' : 'models'}`;
+  if (nodes.length || ready) return `${ready} ${ready === 1 ? 'model' : 'models'} ready`;
+  return nativeComputer() ? 'Run models here or add a provider' : 'Add a provider in Settings';
 }
 
 function currentModel() { return (state.conv && state.conv.model) || state.draftModel || (state.settings && state.settings.default_model) || (state.status && state.status.default_model) || 'main'; }
@@ -200,10 +218,14 @@ function renderModelSelect() {
   ui.modelSelect.value = want;
 }
 // "No computer online" in the desktop app: the pill opens This computer at its models.
-ui.pill.addEventListener('click', () => {
+// The "where your AI runs" strip: This computer in the desktop app (Computers and models comes in RD2), else Settings.
+ui.pill.addEventListener('click', () => commands.run('view.computers'));
+function openComputers() {
   const pc = nativeComputer();
-  if (pc && ui.pill.dataset.state === 'offline' && backendKind() !== 'local' && !(state.status && state.status.offlineCore)) pc.openComputer('models');
-});
+  const offline = ui.pill.dataset.state === 'offline' && backendKind() !== 'local' && !(state.status && state.status.offlineCore);
+  if (pc) { setDrawer(false); pc.openComputer(offline ? 'models' : 'home'); return; }
+  settings.open(backendKind() === 'local' ? 'providers' : 'engines');
+}
 const HELP_RUN_HERE = '__teknik_run_here'; const HELP_PROVIDER = '__teknik_add_provider';
 // The menu's help entries are actions, not models: run them and put the menu back.
 function modelHelp(value) {
@@ -245,9 +267,42 @@ function renderComputerPick(target) {
   sel.value = chosenComputer() || '';
 }
 
+// The composer's place chip: just talk, or Hands-on on a computer (replaces the old Chat / Hands-on switch).
+function renderPlace(mode) {
+  const local = backendKind() === 'local';
+  ui.place.hidden = local;
+  const target = mode === 'cowork' ? handsOnTarget() : null;
+  ui.placeLabel.textContent = mode === 'cowork' ? (target && target.name ? target.name : 'Hands-on') : 'Just talk';
+  ui.placeChip.classList.toggle('on', mode === 'cowork');
+  ui.placeChip.title = mode === 'cowork' ? 'Hands-on mode: the AI works on a computer and asks before it changes anything' : 'Where the AI works';
+  ui.placeChip.querySelector('.place-ico').innerHTML = mode === 'cowork' ? ICONS.hand : ICONS.chat;
+  renderWorking();
+}
+// While a Hands-on conversation is working on a computer: the title bar chip and the accent frame.
+function renderWorking() {
+  const on = !!state.streaming && currentMode() === 'cowork' && backendKind() !== 'local';
+  const t = on ? handsOnTarget() : null;
+  ui.working.hidden = !on;
+  if (on) ui.workingText.textContent = t && t.name ? `Working on ${t.name}` : 'Working on your computer';
+  document.body.classList.toggle('handson-working', on);
+}
+function setPlaceMenu(open) {
+  ui.placeMenu.hidden = !open;
+  ui.placeChip.setAttribute('aria-expanded', String(open));
+  if (open) (ui.placeMenu.querySelector('[aria-checked="true"]') || ui.modeButtons[0]).focus();
+}
+ui.placeChip.addEventListener('click', (e) => { e.stopPropagation(); setPlaceMenu(ui.placeMenu.hidden); });
+document.addEventListener('mousedown', (e) => { if (!ui.placeMenu.hidden && !ui.place.contains(e.target)) setPlaceMenu(false); });
+ui.placeMenu.addEventListener('keydown', (e) => {
+  const i = ui.modeButtons.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); ui.modeButtons[(i + (e.key === 'ArrowDown' ? 1 : ui.modeButtons.length - 1)) % ui.modeButtons.length].focus(); }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setPlaceMenu(false); ui.placeChip.focus(); }
+});
+
 function renderBanner() {
   const mode = currentMode();
   ui.modeButtons.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === mode)));
+  renderPlace(mode);
   const show = mode === 'cowork';
   ui.banner.hidden = !show;
   if (!show) return;
@@ -300,16 +355,16 @@ ui.modelSelect.addEventListener('change', async () => {
   renderModelSelect();
 });
 
-ui.modeButtons.forEach((b) => b.addEventListener('click', async () => {
-  const mode = b.dataset.mode;
+ui.modeButtons.forEach((b) => b.addEventListener('click', () => { setPlaceMenu(false); setMode(b.dataset.mode); }));
+async function setMode(mode) {
   if (mode === currentMode()) return;
   if (state.conv) {
     try { state.conv = { ...state.conv, ...(await api.patch(`/api/conversations/${state.conv.id}`, { mode })) }; }
     catch (e) { toast(e.message, 'error'); return; }
   } else state.draftMode = mode;
   renderBanner();
-  toast(mode === 'cowork' ? 'Hands-on mode: Teknik can use your computer, with your approval' : 'Chat mode');
-}));
+  toast(mode === 'cowork' ? 'Hands-on mode: Teknik can use your computer, with your approval' : 'Just talk: no computer');
+}
 
 /* ---------- conversation list ---------- */
 async function loadConversations() {
@@ -319,17 +374,6 @@ async function loadConversations() {
     state.conversations = r.data || [];
   } catch (e) { if (e.status !== 401) toast(e.message, 'error'); }
   renderConversations();
-}
-
-function groupLabel(d) {
-  const now = new Date(); const day = 86400000;
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const t = new Date(d).getTime();
-  if (t >= start) return 'Today';
-  if (t >= start - day) return 'Yesterday';
-  if (t >= start - 7 * day) return 'Previous 7 days';
-  if (t >= start - 30 * day) return 'Previous 30 days';
-  return 'Older';
 }
 
 const SOURCE_LABEL = { cli: 'Terminal', editor: 'Code', chrome: 'Chrome', schedule: 'Scheduled' };
@@ -383,49 +427,51 @@ function nativeComputer() {
   return n && n.apiVersion >= 2 && n.features && n.features.coreHere === true && typeof n.openComputer === 'function' ? n : null;
 }
 
+// Folders opened in the Code view (desktop app): a heading with "Open a folder" and the recent ones. This computer
+// moved to the "where your AI runs" strip at the foot of the sidebar (RD1).
 function renderCodeNav() {
   const nav = $('#code-nav');
   const n = nativeCode();
-  const pc = nativeComputer();
-  if (!n && !pc) { nav.hidden = true; nav.replaceChildren(); return; }
-  const items = [];
-  if (n) {
-    items.push(el('button', { type: 'button', class: 'code-nav-link', title: 'Open a folder in Code', onclick: () => { setDrawer(false); openCodeFolder(n); } },
-      el('span', { class: 'code-nav-icon', html: ICONS.terminal }), el('span', { text: 'Code' })));
-    (n.recentFolders || []).slice(0, 5).forEach((r, i) => {
-      items.push(el('button', { type: 'button', class: 'code-recent', title: `Open ${r.name} in Code`, onclick: () => { setDrawer(false); openCodeRecent(n, i, false); }, oncontextmenu: (e) => codeRecentMenu(e, n, i) },
-        el('span', { class: 'code-recent-icon', html: ICONS.folder }), el('span', { class: 'code-recent-name', text: r.name })));
-    });
-  }
-  if (pc) {
-    items.push(el('button', { type: 'button', class: 'code-nav-link computer-nav-link', title: 'Teknik Core on this computer', onclick: () => { setDrawer(false); pc.openComputer(); } },
-      el('span', { class: 'code-nav-icon', html: ICONS.folder }), el('span', { text: 'This computer' })));
-  }
+  if (!n) { nav.hidden = true; nav.replaceChildren(); return; }
+  const items = [el('div', { class: 'sh' }, el('span', { text: 'Folders' }),
+    el('button', { type: 'button', class: 'ib code-nav-link', title: `Open a folder (${commands.keyLabel('mod+o')})`, 'aria-label': 'Open a folder', html: ICONS.plus, onclick: () => { setDrawer(false); openCodeFolder(n); } }))];
+  (n.recentFolders || []).slice(0, 5).forEach((r, i) => {
+    items.push(el('button', { type: 'button', class: 'nv code-recent', title: `Open ${r.name} in Code (right-click for a new window)`, onclick: () => { setDrawer(false); openCodeRecent(n, i, false); }, oncontextmenu: (e) => codeRecentMenu(e, n, i) },
+      el('span', { class: 'code-recent-icon', html: ICONS.folder }), el('span', { class: 'code-recent-name t', text: r.name }), el('span', { class: 'ct', text: 'Code' })));
+  });
+  if (items.length === 1) items.push(el('button', { type: 'button', class: 'nv nv-muted', onclick: () => openCodeFolder(n) }, el('span', { html: ICONS.folder }), el('span', { class: 't', text: 'Open a folder to work on it' })));
   nav.replaceChildren(...items);
   nav.hidden = false;
 }
 // The app refreshes the recent folders when the window gets focus (a Code window may have opened meanwhile).
 window.addEventListener('teknik-native-change', () => { renderCodeNav(); renderConversations(); if (state.conv) setChatTitle(state.conv.title, state.conv.project_id); });
 
+// What kind of work a conversation is, for its icon: Code, terminal, Hands-on or a plain conversation.
+function convIcon(c) {
+  if (c.source === 'editor') return ICONS.code;
+  if (c.source === 'cli') return ICONS.terminal;
+  if (c.mode === 'cowork') return ICONS.hand;
+  return ICONS.chat;
+}
 function renderConversations() {
   ui.convList.replaceChildren();
   const visible = state.search ? state.conversations : state.conversations.filter((c) => !c.project_id);
   if (projectsUI) projectsUI.render();
   if (!visible.length) {
-    ui.convList.append(el('div', { class: 'conv-empty', text: state.search ? 'No chats match that search.' : 'Your chats will show up here.' }));
+    ui.convList.append(el('div', { class: 'conv-empty', text: state.search ? 'No conversations match that search.' : 'Your conversations show up here.' }));
     return;
   }
-  let last = null;
   for (const c of visible) {
-    const g = groupLabel(c.updated_at || c.created_at);
-    if (g !== last) { ui.convList.append(el('div', { class: 'conv-group', text: g })); last = g; }
-    const a = el('a', { href: `/c/${c.id}`, title: c.title || 'New chat' }, c.title || 'New chat');
+    const a = el('a', { href: `/c/${c.id}`, title: c.title || 'New conversation' }, el('span', { class: 'kind', html: convIcon(c) }), el('span', { class: 't', text: c.title || 'New conversation' }));
     if (SOURCE_LABEL[c.source]) a.append(el('span', { class: `src src-${c.source}`, text: SOURCE_LABEL[c.source] }));
     if (state.search && c.project_id && projectsUI && projectsUI.byId(c.project_id)) a.append(el('span', { class: 'src', text: projectsUI.byId(c.project_id).name }));
     a.addEventListener('click', (e) => { e.preventDefault(); openConversation(c.id); });
-    const menuBtn = el('button', { type: 'button', class: 'icon-btn conv-menu-btn', 'aria-label': `Options for ${c.title || 'chat'}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', html: ICONS.dots });
+    const menuBtn = el('button', { type: 'button', class: 'icon-btn conv-menu-btn', 'aria-label': `Options for ${c.title || 'conversation'}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', html: ICONS.dots });
     menuBtn.addEventListener('click', (e) => { e.stopPropagation(); openConvMenu(c, menuBtn); });
     const item = el('div', { class: 'conv-item' + (state.conv && state.conv.id === c.id ? ' active' : ''), 'data-id': c.id }, a, menuBtn);
+    if (state.conv && state.conv.id === c.id) a.setAttribute('aria-current', 'page');
+    // Right-click: the same menu as the dots button.
+    item.addEventListener('contextmenu', (e) => { e.preventDefault(); openConvMenu(c, menuBtn, { x: e.clientX, y: e.clientY }); });
     ui.convList.append(item);
   }
 }
@@ -435,16 +481,16 @@ function closeMenu() { if (openMenu) { openMenu.btn.setAttribute('aria-expanded'
 document.addEventListener('click', closeMenu);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
 
-function openConvMenu(c, btn) {
+function openConvMenu(c, btn, at = null) {
   closeMenu();
-  const node = el('div', { class: 'menu', role: 'menu' },
+  const node = el('div', { class: 'menu pop', role: 'menu' },
     nativeCode() && convFolder(c) ? el('button', { role: 'menuitem', type: 'button', html: `${ICONS.terminal}<span>Open in Code</span>`, onclick: () => { closeMenu(); openInCode(c); } }) : null,
     el('button', { role: 'menuitem', type: 'button', html: `${ICONS.edit}<span>Rename</span>`, onclick: () => { closeMenu(); startRename(c); } }),
     el('button', { role: 'menuitem', type: 'button', class: 'danger', html: `${ICONS.trash}<span>Delete</span>`, onclick: () => { closeMenu(); deleteConversation(c); } }));
   document.body.append(node);
-  const r = btn.getBoundingClientRect();
+  const r = at ? { right: at.x + 0, bottom: at.y, top: at.y } : btn.getBoundingClientRect();
   const w = node.offsetWidth; const h = node.offsetHeight;
-  node.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - w - 8))}px`;
+  node.style.left = `${Math.max(8, Math.min(at ? at.x : r.right - w, innerWidth - w - 8))}px`;
   node.style.top = `${r.bottom + h + 8 > innerHeight ? r.top - h - 4 : r.bottom + 4}px`;
   btn.setAttribute('aria-expanded', 'true');
   openMenu = { node, btn };
@@ -483,11 +529,6 @@ async function deleteConversation(c) {
   } catch (e) { toast(e.message, 'error'); }
 }
 
-let searchTimer = null;
-ui.search.addEventListener('input', () => {
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { state.search = ui.search.value.trim(); loadConversations(); }, 250);
-});
 
 /* ---------- drawer ---------- */
 function setDrawer(open) {
@@ -499,11 +540,17 @@ $('#close-drawer').addEventListener('click', () => setDrawer(false));
 ui.scrim.addEventListener('click', () => setDrawer(false));
 
 /* ---------- thread ---------- */
-function setTitle(t) { ui.title.textContent = t || 'New chat'; document.title = t ? `${t} - Teknik` : 'Teknik'; }
+// The title bar: "Project / Conversation", the last part strong.
+function setTitle(t) {
+  const text = t || 'New conversation';
+  const cut = text.lastIndexOf(' / ');
+  ui.title.replaceChildren(...(cut > 0 ? [el('span', { class: 'crumb', text: text.slice(0, cut + 3) })] : []), el('span', { class: 't', text: cut > 0 ? text.slice(cut + 3) : text }));
+  document.title = t ? `${t} - Teknik` : 'Teknik';
+}
 function projectName(id) { const p = id && projectsUI ? projectsUI.byId(id) : null; return p ? p.name : null; }
 function setChatTitle(title, projectId) {
   const pn = projectName(projectId);
-  setTitle(pn ? `${pn} / ${title || 'New chat'}` : title);
+  setTitle(pn ? `${pn} / ${title || 'New conversation'}` : title);
   // Chats that started in the terminal or the Code view carry a small badge in the header, and "Open in Code" in
   // the desktop app when they know their folder. Elsewhere the folder name shows in the badge's tooltip.
   const c = state.conv;
@@ -592,7 +639,6 @@ function newChat({ push = true, project = null } = {}) {
   setDrawer(false);
   if (!coarse) ui.input.focus();
 }
-$('#new-chat').addEventListener('click', () => newChat());
 document.querySelector('[data-nav="home"]').addEventListener('click', (e) => { e.preventDefault(); newChat(); });
 window.addEventListener('popstate', () => routeFromLocation(false));
 
@@ -789,6 +835,7 @@ async function refreshAfterSend(id) {
 }
 
 function setStreamingUI(on) {
+  renderWorking();
   ui.send.classList.toggle('stop', on);
   ui.send.setAttribute('aria-label', on ? 'Stop' : 'Send');
   updateSend();
@@ -866,7 +913,6 @@ const settings = new Settings({
   onUseCore: () => { saveMode(null); showLogin(); },
   coreAvailable: () => state.coreAvailable,
 });
-$('#open-settings').addEventListener('click', () => { setDrawer(false); settings.open('general'); });
 
 /* ---------- projects + plugin prompts ---------- */
 projectsUI = createProjects({
@@ -919,7 +965,7 @@ attachPrompts({ input: ui.input, composer: ui.composer, onChange: () => { autosi
 /* ---------- desktop app: native OS features (WP-U2b, docs/contracts.md section 37) ---------- */
 let quickAsking = null;
 let nativeReady = false;
-const approvalWatch = nos.createApprovalWatch({ get: (p) => api.get(p) });
+const approvalWatch = nos.createApprovalWatch({ get: (p) => api.get(p), onList: (list) => renderWaiting(list) });
 function nativeOpen(target) {
   const t = String(target || '');
   const local = backendKind() === 'local';
@@ -948,6 +994,119 @@ function nativeQuick(p) {
 function takeNative() { if (nativeReady) nos.drainPending({ open: (p) => nativeOpen(p.target), attach: nativeAttach, quick: nativeQuick }); }
 window.addEventListener('teknik-native-pending', takeNative);
 
+
+/* ---------- commands: one registry for the palette, the app menu, shortcuts and right-click menus (RD1) ---------- */
+let waitingList = [];
+function renderWaiting(list) {
+  waitingList = Array.isArray(list) ? list : [];
+  ui.waitingCount.hidden = !waitingList.length;
+  ui.waitingCount.textContent = String(waitingList.length);
+  ui.waiting.classList.toggle('has', waitingList.length > 0);
+}
+function openWaiting() {
+  const r = ui.waiting.getBoundingClientRect();
+  const items = waitingList.length
+    ? waitingList.slice(0, 12).map((a) => ({ label: nos.approvalText(a), icon: a.kind === 'live' ? ICONS.live : a.kind === 'crew_task' ? ICONS.inbox : ICONS.hand, run: () => nativeOpen(nos.approvalTarget(a)) }))
+    : [{ label: 'Nothing is waiting for you', icon: ICONS.check, run: () => {} }];
+  commands.showMenu(items, { x: r.left, y: r.bottom + 4 }, { label: 'Waiting for you' });
+  approvalWatch.poll();
+}
+const inCore = () => backendKind() !== 'local';
+const currentProjectId = () => (state.conv && state.conv.project_id) || (state.draftProject && state.draftProject.id) || state.projectPage || null;
+const pendingApproval = (which) => {
+  if (document.querySelector('dialog[open]') || palette.isOpen()) return null;
+  const all = [...ui.thread.querySelectorAll(`.tool-approve [data-approve="${which}"]:not(:disabled)`)];
+  return all[all.length - 1] || null;
+};
+function lastAnswer() {
+  const all = [...ui.thread.querySelectorAll('.msg-assistant')];
+  const m = all[all.length - 1];
+  const body = m && (m.querySelector('.md, .content, .text') || m);
+  return body ? body.innerText.trim() : '';
+}
+async function exportConversation() {
+  if (!state.conv) return;
+  try {
+    const c = await api.get(`/api/conversations/${state.conv.id}`);
+    const text = (m) => (typeof m.content === 'string' ? m.content : (Array.isArray(m.content) ? m.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n') : ''));
+    const md = [`# ${c.title || 'Conversation'}`, '', ...(c.messages || []).filter((m) => m.role === 'user' || m.role === 'assistant').map((m) => `## ${m.role === 'user' ? 'You' : 'Teknik'}\n\n${text(m)}\n`)].join('\n');
+    const a = el('a', { href: URL.createObjectURL(new Blob([md], { type: 'text/markdown' })), download: `${(c.title || 'conversation').replace(/[^\w .-]+/g, '').trim() || 'conversation'}.md` });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  } catch (e) { toast(e.message, 'error'); }
+}
+const winAction = (action) => { const n = nativeDesktop(); if (n && typeof n.window === 'function') n.window(action); };
+const hasWindow = () => { const n = nativeDesktop(); return !!(n && typeof n.window === 'function'); };
+
+commands.registerAll([
+  { id: 'conversation.new', title: 'New conversation', keys: 'mod+n', icon: ICONS.edit, run: () => newChat() },
+  { id: 'conversation.newInProject', title: 'New conversation in this project', keys: 'mod+shift+n', icon: ICONS.plus, when: () => !!(currentProjectId() && projectsUI && projectsUI.byId(currentProjectId())), run: () => newChat({ project: projectsUI.byId(currentProjectId()) }) },
+  { id: 'palette.open', title: 'Search everything', keys: 'mod+k', icon: ICONS.search, palette: false, inFields: true, run: () => palette.open() },
+  { id: 'go.conversation', title: 'Go to a conversation', icon: ICONS.chat, aliases: 'find search', run: () => palette.open({ filter: 'conversations' }) },
+  { id: 'edit.find', title: 'Find in conversations', keys: 'mod+shift+f', icon: ICONS.search, palette: false, run: () => palette.open({ filter: 'conversations' }) },
+  { id: 'project.openFolder', title: 'Open a folder', hint: 'Work on it in Code', keys: 'mod+o', icon: ICONS.folder, when: () => !!nativeCode(), run: () => openCodeFolder(nativeCode()) },
+  { id: 'project.new', title: 'New project', icon: ICONS.folder, when: () => !!projectsUI, run: () => { setDrawer(true); projectsUI.startCreate(); } },
+  { id: 'conversation.stop', title: 'Stop', hint: 'Stop the answer or the work in progress', keys: 'mod+period', icon: ICONS.stopAudio, when: () => !!state.streaming, run: () => stopStreaming() },
+  { id: 'conversation.handsOn', title: 'Hands-on mode on or off', menuTitle: 'Work on a computer', hint: 'The AI works on a computer and asks first', keys: 'mod+shift+h', icon: ICONS.hand, when: inCore, run: () => setMode(currentMode() === 'cowork' ? 'chat' : 'cowork') },
+  { id: 'conversation.model', title: 'Change the model', keys: 'mod+shift+m', icon: ICONS.sparkle, run: () => { ui.modelSelect.focus(); try { ui.modelSelect.showPicker(); } catch { /* older engine: focused */ } } },
+  { id: 'conversation.allow', title: 'Allow', keys: 'enter', palette: false, when: () => !!pendingApproval('allow'), run: () => pendingApproval('allow').click() },
+  { id: 'conversation.deny', title: 'Deny', keys: 'escape', palette: false, when: () => !!pendingApproval('deny'), run: () => pendingApproval('deny').click() },
+  { id: 'conversation.copyLast', title: 'Copy the last answer', keys: 'mod+shift+c', icon: ICONS.copy, when: () => !!lastAnswer(), run: async () => { try { await navigator.clipboard.writeText(lastAnswer()); toast('Copied'); } catch { toast('Could not copy', 'error'); } } },
+  { id: 'conversation.export', title: 'Export this conversation', hint: 'As a Markdown file', icon: ICONS.file, when: () => !!state.conv, run: exportConversation },
+  { id: 'conversation.rename', title: 'Rename this conversation', icon: ICONS.edit, when: () => !!(state.conv && ui.convList.querySelector(`.conv-item[data-id="${state.conv.id}"]`)), run: () => startRename(state.conv) },
+  { id: 'conversation.delete', title: 'Delete this conversation', icon: ICONS.trash, when: () => !!state.conv, run: () => deleteConversation(state.conv) },
+  { id: 'view.sidebar', title: 'Show or hide the sidebar', keys: 'mod+b', icon: ICONS.sidebar, run: () => shell.toggleSidebar() },
+  { id: 'waiting.open', title: 'Waiting for you', hint: 'Approvals and finished work', icon: ICONS.inbox, when: inCore, run: openWaiting },
+  { id: 'view.computers', title: 'Computers and models', hint: 'Where your AI runs', icon: ICONS.pc, run: openComputers },
+  { id: 'app.thisComputer', title: 'This computer', hint: 'Teknik Core on this computer', icon: ICONS.pc, when: () => !!nativeComputer(), run: () => nativeComputer().openComputer('home') },
+  { id: 'go.images', title: 'Images', icon: ICONS.image, when: () => inCore() && !!studioUI, run: () => studioUI.open('/images') },
+  { id: 'go.crew', title: 'Crew', icon: ICONS.inbox, when: () => inCore() && !!crewUI, run: () => crewUI.open('/crew') },
+  { id: 'settings.open', title: 'Settings', keys: 'mod+comma', icon: ICONS.gear, run: () => { setDrawer(false); settings.open('general'); } },
+  { id: 'server.change', title: 'Change server', hint: 'Use another Teknik Core', icon: ICONS.server, when: () => { const n = window.teknikNative; return !!(n && n.apiVersion >= 2 && typeof n.changeServer === 'function'); }, run: () => window.teknikNative.changeServer() },
+  { id: 'theme.system', title: 'Look: match the system', icon: ICONS.sparkle, when: () => themeChoice() !== 'system', run: () => setTheme('system') },
+  { id: 'theme.light', title: 'Look: light', icon: ICONS.sparkle, when: () => themeChoice() !== 'light', run: () => setTheme('light') },
+  { id: 'theme.dark', title: 'Look: dark', icon: ICONS.sparkle, when: () => themeChoice() !== 'dark', run: () => setTheme('dark') },
+  { id: 'view.zoomIn', title: 'Zoom in', keys: 'mod+=', altKeys: ['mod+shift+='], icon: ICONS.plus, when: hasWindow, run: () => winAction('zoomIn') },
+  { id: 'view.zoomOut', title: 'Zoom out', keys: 'mod+-', when: hasWindow, run: () => winAction('zoomOut') },
+  { id: 'view.zoomReset', title: 'Actual size', keys: 'mod+0', when: hasWindow, run: () => winAction('zoomReset') },
+  { id: 'view.fullscreen', title: 'Full screen', keys: 'f11', when: hasWindow, run: () => winAction('fullscreen') },
+  { id: 'go.back', title: 'Back', keys: 'alt+left', palette: false, run: () => history.back() },
+  { id: 'go.forward', title: 'Forward', keys: 'alt+right', palette: false, run: () => history.forward() },
+  { id: 'help.shortcuts', title: 'Keyboard shortcuts', icon: ICONS.kbd, run: () => palette.open({ filter: 'commands' }) },
+]);
+
+const palette = createPalette({
+  conversations: () => state.conversations,
+  projects: () => {
+    const out = (projectsUI ? projectsUI.list : []).map((p) => ({ name: p.name, kind: 'Project', detail: p.chat_count ? `${p.chat_count} ${p.chat_count === 1 ? 'conversation' : 'conversations'}` : '', open: () => projectsUI.open(p.id) }));
+    const n = nativeCode();
+    if (n) (n.recentFolders || []).forEach((r, i) => out.push({ name: r.name, kind: 'Code', detail: 'Folder', open: () => openCodeRecent(n, i, false) }));
+    return out;
+  },
+  searchServer: async (q) => ((await api.get(`/api/conversations?limit=20&q=${encodeURIComponent(q)}`)).data || []),
+  openConversation: (id) => openConversation(id),
+  describe: (c) => [projectName(c.project_id), SOURCE_LABEL[c.source]].filter(Boolean).join(', '),
+});
+commands.bindKeys();
+commands.labelKeys();
+// Buttons that name a command run it (sidebar, title bar).
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-command]');
+  if (b && !b.disabled) { e.preventDefault(); commands.run(b.dataset.command, undefined, { source: 'click' }); }
+});
+// The title bar's "More": this conversation's commands.
+$('#conv-more').addEventListener('click', (e) => {
+  e.stopPropagation();
+  commands.showMenu([{ command: 'conversation.rename' }, { command: 'conversation.export' }, { command: 'conversation.copyLast' }, '-',
+    { command: 'conversation.model' }, { command: 'conversation.handsOn' }, '-', { command: 'conversation.delete', danger: true }, '-', { command: 'palette.open' }, { command: 'settings.open' }],
+  $('#conv-more'), { label: 'Conversation' });
+});
+// Right-click in the conversation (outside text you selected, links and fields): its commands.
+ui.scroll.addEventListener('contextmenu', (e) => {
+  if (String(window.getSelection && window.getSelection()) || e.target.closest('a, input, textarea, select, pre, code')) return;
+  commands.contextMenu(e, [{ command: 'conversation.copyLast' }, { command: 'conversation.export' }, '-', { command: 'conversation.new' }, { command: 'conversation.newInProject' }, { command: 'conversation.handsOn' }, '-', { command: 'palette.open' }]);
+});
+
 /* ---------- boot ---------- */
 async function startApp() {
   ui.boot.hidden = true; ui.login.hidden = true; ui.setup.hidden = true; ui.shell.hidden = false;
@@ -956,6 +1115,7 @@ async function startApp() {
   linkUI.setEnabled(backendKind() !== 'local');
   liveUI.setEnabled(backendKind() !== 'local'); liveUI.load(); // WP-R5a
   filesUI.setEnabled(backendKind() !== 'local'); // WP-R4
+  ui.waiting.hidden = backendKind() === 'local'; renderWaiting([]);
   renderCodeNav();
   routeFromLocation(false);
   nativeReady = true; takeNative(); // WP-U2b: a clicked notification, a file to attach, a Quick ask question
