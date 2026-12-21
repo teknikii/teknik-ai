@@ -262,7 +262,7 @@ export function createSetup(ctx) {
   // ---------- step 3: folders ----------
   function stepFolders() {
     if (s.choice === 'provider') {
-      return [el('h2', { text: 'Your folders' }), el('p', { class: 'setup-lead', text: 'Projects are folders you open: Ctrl+O, or Projects in the sidebar. The AI only works in a folder you open, and asks before it changes anything.' }),
+      return [el('h2', { text: 'Your folders' }), el('p', { class: 'setup-lead', text: 'Projects are folders you open: Ctrl+O, or Projects in the sidebar. The AI only works in a folder you open. The mode in the message box says when it asks you first.' }),
         el('div', { class: 'sgroup' }, el('div', { class: 'srow' }, el('div', { class: 'srow-t' }, el('b', { text: 'Nothing to set now' }), el('small', { text: 'Add folders when you open your first project.' }))))];
     }
     const sel = s.sel;

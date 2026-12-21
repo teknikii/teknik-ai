@@ -456,7 +456,7 @@ export class AgentPanel {
     const atBottom = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 40;
     if (!st.items.length && !this.list.querySelector('.agent-hint')) {
       this.list.replaceChildren(el('div', { class: 'agent-hint' },
-        el('p', { text: 'The agent works in this folder: it reads and edits files, creates new ones and runs commands, and asks before each command.' }),
+        el('p', { text: 'The agent works in this folder: it reads and edits files, creates new ones and runs commands. The mode below says when it asks you first.' }),
         el('p', { text: 'Try: "add a test for the login page and run it".' })));
     } else if (st.items.length) this.list.querySelector('.agent-hint')?.remove();
     for (const it of st.items) {
