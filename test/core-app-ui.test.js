@@ -256,6 +256,7 @@ test('in Teknik: titled This computer, opens at the asked section (#extras is pa
   await p.waitForFunction(() => { const r = document.getElementById('extras').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; });
   await p.evaluate(() => { location.hash = '/models/this/nonsense'; });
   await p.getByText(/Your AI is (running|stopped)/).waitFor();
+  await shot(p, 'this-computer');
   assert.deepEqual(errors, []);
 });
 
