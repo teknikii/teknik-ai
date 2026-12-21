@@ -3,7 +3,7 @@
 import * as core from './backend-core.js';
 import * as local from './backend-local.js';
 
-export { ApiError, setUnauthorizedHandler, detect } from './backend-core.js';
+export { ApiError, setUnauthorizedHandler, detect, coreFetch, setTransport, linked } from './backend-core.js';
 
 const MODE_KEY = 'teknik.mode';
 let active = core.backend;

@@ -10,7 +10,7 @@
 //   - A "key check" (a known string encrypted with the key) is stored on the server, so a wrong passphrase is
 //     caught before anything is decrypted or overwritten.
 //   - Lose the passphrase and the data cannot be read by anyone, including Teknik.
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 export const MIN_ITERATIONS = 600000;
 const KEY_CHECK_TEXT = 'teknik-cloud-key-check-v1';
 const ITEM_V = 1;
@@ -225,11 +225,16 @@ export async function unlock(client, account, passphrase, { extractable = false,
 const slot = (c, id) => `${c}/${id}`;
 const tsOf = (v) => { const t = typeof v === 'number' ? v : Date.parse(v || ''); return Number.isFinite(t) ? t : 0; };
 
+// Collections other programs write into the same account; sync() never touches them unless the adapter lists them.
+export const RESERVED = ['computers'];
 export async function sync({ client, key, adapter, state, now = () => Date.now(), maxBatch = 100 }) {
   state = state && typeof state === 'object' ? state : {};
   state.cursor = state.cursor || 0;
   state.items = state.items || {};
   const stats = { pulled: 0, pushed: 0, deleted_here: 0, deleted_there: 0, conflicts: 0 };
+  // Collections this sync owns. Others in the account (the `computers` directory that Teknik Core writes for phone
+  // linking, contracts section 46) are left alone: never applied, never deleted.
+  const owns = Array.isArray(adapter.collections) ? (c) => adapter.collections.includes(c) : (c) => !RESERVED.includes(c);
 
   const localList = await adapter.list();
   const local = new Map();
@@ -250,6 +255,7 @@ export async function sync({ client, key, adapter, state, now = () => Date.now()
     }
   }
   async function merge(remote) {
+    if (!owns(remote.collection)) return;
     const k = slot(remote.collection, remote.id);
     const payload = await decryptItem(key, remote.collection, remote.id, remote.ciphertext);
     const st = state.items[k];
@@ -284,7 +290,7 @@ export async function sync({ client, key, adapter, state, now = () => Date.now()
       out.push({ k, collection: l.collection, id: l.id, base_rev: st ? st.rev : 0, payload: { data: l.data, updated_at: l.updated_at != null ? new Date(tsOf(l.updated_at) || now()).toISOString() : new Date(now()).toISOString() }, hash: l.hash });
     }
     for (const [k, st] of Object.entries(state.items)) {
-      if (local.has(k) || st.deleted) continue;
+      if (local.has(k) || st.deleted || !owns(k.slice(0, k.indexOf('/')))) continue;
       const i = k.indexOf('/');
       out.push({ k, collection: k.slice(0, i), id: k.slice(i + 1), base_rev: st.rev, payload: { deleted: true, updated_at: new Date(now()).toISOString() }, hash: null, deleted: true });
     }

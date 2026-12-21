@@ -33,6 +33,8 @@ require('./api/live').register(router);
 require('./api/computers').register(router);
 require('./api/computer-files').register(router); // WP-R4: a computer's folders (contracts section 34)
 require('./browser-endpoint').register(router); // Phase 18 B2: the extension as a browser endpoint
+require('./api/phone-link').register(router); // Phase 19: phones linked by a scan (contracts section 46)
+const phoneLink = require('./phone-link');
 const staticApp = require('./static');
 const schedules = require('./schedules');
 
@@ -50,6 +52,8 @@ async function handle(req, res) {
   const url = new URL(req.url, 'http://core');
   cors(req, res);
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+  // The phone link mailbox on Core's own address (only frames encrypted for this computer; contracts 46.3).
+  if (url.pathname.startsWith('/v1/relay/') && phoneLink.handleDirect(req, res, url)) return;
   const hit = router.match(req.method, url.pathname);
   if (!hit) {
     if ((req.method === 'GET' || req.method === 'HEAD') && !/^\/(api|v1|node|install)(\/|$)/.test(url.pathname)) return staticApp.serve(req, res, url.pathname);
@@ -91,12 +95,15 @@ async function main() {
   await schedules.start();
   await require('./cloud-backup').start();
   require('./connectors/watchers').start();
-  server.listen(config.port, config.host, () => console.log(`[core] Teknik Core listening on ${config.host}:${config.port}`));
+  server.listen(config.port, config.host, () => {
+    console.log(`[core] Teknik Core listening on ${config.host}:${config.port}`);
+    phoneLink.start(server).catch((e) => console.warn('[core] phone link not started:', e.message));
+  });
   if (!config.publicUrlConfigured) {
     console.warn('[core] TEKNIK_PUBLIC_URL is not set: links in installers, pairing, sign-in with Google/Microsoft and passkeys use the address each request came in on.'
       + ' Set TEKNIK_PUBLIC_URL in .env (for example https://core.example.com) if people reach this Core through a proxy that does not send X-Forwarded-Proto.');
   }
-  const stop = () => { console.log('[core] shutting down'); schedules.stop(); require('./cloud-backup').stop(); require('./connectors/watchers').stop(); require('./mcp/manager').closeAll().catch(() => {}); nodes.closeAll(); server.close(() => db.pool.end().then(() => process.exit(0))); setTimeout(() => process.exit(0), 5000).unref(); };
+  const stop = () => { console.log('[core] shutting down'); phoneLink.stop(); schedules.stop(); require('./cloud-backup').stop(); require('./connectors/watchers').stop(); require('./mcp/manager').closeAll().catch(() => {}); nodes.closeAll(); server.close(() => db.pool.end().then(() => process.exit(0))); setTimeout(() => process.exit(0), 5000).unref(); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 }

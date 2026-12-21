@@ -1,0 +1,8 @@
+{
+  "name": "@teknik/phone-link",
+  "version": "1.0.0",
+  "description": "Link a phone to a computer with no address typing: P-256 ECDH, HKDF, AES-256-GCM sessions over a mailbox relay. No dependencies; browsers and Node 18+.",
+  "type": "module",
+  "main": "index.js",
+  "license": "MIT"
+}

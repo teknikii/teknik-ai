@@ -96,6 +96,9 @@ class App extends EventEmitter {
       TEKNIK_ENV_FILE: path.join(this.data, 'core.env'), TEKNIK_HOST: host, TEKNIK_PORT: String(s.core.port),
       TEKNIK_PUBLIC_URL: s.core.lan && lanIp ? `http://${lanIp.address}:${s.core.port}` : `http://127.0.0.1:${s.core.port}`,
       TEKNIK_DESKTOP_SECRET: this.desktopSecret || (this.desktopSecret = crypto.randomBytes(32).toString('base64url')),
+      // Phone link (contracts section 46): this computer's name in the QR code, and its own network listener so a
+      // phone on the same Wi-Fi reaches it without a relay. Set TEKNIK_LINK_LAN=0 before starting to keep it off.
+      TEKNIK_COMPUTER_NAME: this.computerName(), TEKNIK_LINK_LAN: process.env.TEKNIK_LINK_LAN || '1',
     });
     const C = (m) => require(path.join(this.res, 'core', m));
     const config = C('config.js');
@@ -112,6 +115,7 @@ class App extends EventEmitter {
     try { C('connectors/watchers.js').start(); } catch (e) { this.log(`watchers: ${e.message}`); }
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
     this.core = { server, db, auth, C };
+    try { await C('phone-link.js').start(server); } catch (e) { this.log(`phone link: ${e.message}`); }
     this.coreUrl = `http://127.0.0.1:${s.core.port}`;
     this.log(`Teknik Core running at ${this.coreUrl}${s.core.lan ? ` (and ${process.env.TEKNIK_PUBLIC_URL} on your network)` : ''}`);
     // This computer is the Core's node: reuse a saved token, or make one.
@@ -129,6 +133,7 @@ class App extends EventEmitter {
     if (!this.core) return;
     const { server, db, C } = this.core; this.core = null;
     try { C('schedules.js').stop(); } catch { /* ok */ }
+    try { C('phone-link.js').stop(); } catch { /* ok */ }
     try { C('cloud-backup.js').stop(); } catch { /* ok */ }
     try { C('connectors/watchers.js').stop(); } catch { /* ok */ }
     try { C('nodes.js').closeAll(); } catch { /* ok */ }
