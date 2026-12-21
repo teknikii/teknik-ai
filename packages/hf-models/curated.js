@@ -17,6 +17,8 @@ const CATALOG = [
     files: [{ repo: 'unsloth/Qwen3-8B-GGUF', file: 'Qwen3-8B-Q4_K_M.gguf', size: 5.03 * GB }] },
   { id: 'qwen3-4b', name: 'Qwen3 4B', blurb: 'Small and quick; runs on most laptops.', layers: 36, ctx: 16384, roles: ['fast'],
     files: [{ repo: 'unsloth/Qwen3-4B-Instruct-2507-GGUF', file: 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf', size: 2.5 * GB }] },
+  { id: 'qwen3-1.7b', name: 'Qwen3 1.7B', blurb: 'Small enough for most phones; better answers than 0.6B.', layers: 28, ctx: 16384, roles: ['fast'],
+    files: [{ repo: 'ggml-org/Qwen3-1.7B-GGUF', file: 'Qwen3-1.7B-Q4_K_M.gguf', size: 1.28 * GB }] },
   { id: 'qwen3-0.6b', name: 'Qwen3 0.6B', blurb: 'Tiny test model. Runs anywhere, answers are basic.', layers: 28, ctx: 8192, roles: ['fast'],
     files: [{ repo: 'ggml-org/Qwen3-0.6B-GGUF', file: 'Qwen3-0.6B-Q4_0.gguf', size: 0.43 * GB }] },
 ];

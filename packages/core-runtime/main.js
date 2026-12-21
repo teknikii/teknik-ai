@@ -2,6 +2,13 @@
 'use strict';
 // Teknik Core desktop runtime. Started by the Tauri shell as a Node sidecar (or by hand for development):
 //   node packages/core-runtime/main.js --data <user data dir> [--resources <folder with core/ app/ node/ ...>]
+// On Android (desktop/mobile/android/CoreService.kt, docs/contracts.md section 47) it runs inside the app's :core
+// process with:
+//   --bin <folder>          the model server programs come with the app (lib*.so in the native library folder):
+//                           used from there, never downloaded
+//   --ready-file <file>     the ready event ({control, token, data, core}) is also written to this file (there is no
+//                           shell reading stdout); removed again on shutdown
+//   --no-stdin              no shell on stdin: its end does not mean "quit" (POST /quit on the control API does)
 // It runs:
 //   - the engine (llama.cpp + llama-swap) and the local AI endpoint
 //   - in "local" mode: Teknik Core itself (embedded PGlite database), with this computer's model runtime linked to it
@@ -18,6 +25,9 @@ const { EventEmitter } = require('events');
 function arg(name, def) { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : def; }
 const RES = path.resolve(arg('resources', path.join(__dirname, '..', '..')));
 const DATA = path.resolve(arg('data', process.env.TEKNIK_CORE_DATA || path.join(os.homedir(), '.teknik-core')));
+const BIN = arg('bin', null) ? path.resolve(arg('bin')) : undefined;
+const READY_FILE = arg('ready-file', null) ? path.resolve(arg('ready-file')) : null;
+const NO_STDIN = process.argv.includes('--no-stdin');
 
 const hardware = require('./engine/hardware');
 const catalog = require('./engine/catalog');
@@ -45,7 +55,7 @@ class App extends EventEmitter {
     this.hw = opts.hw || hardware.detect();
     this.stats = { lastTps: null, lastPromptTps: null, tokensOut: 0, requests: 0, lastAt: null };
     this.engine = new Engine({ dataDir: this.data, hw: this.hw, settings: () => this.settings.get(), saveSettings: (p) => this.settings.patch(p),
-      swapPort: opts.swapPort || this.settings.get().swapPort, binDir: opts.binDir, releases: opts.releases });
+      swapPort: opts.swapPort || this.settings.get().swapPort, binDir: opts.binDir !== undefined ? opts.binDir : BIN, releases: opts.releases });
     this.proxy = createProxy({ engine: this.engine, settings: () => this.settings.get(), stats: this.stats });
     this.workspace = opts.workspace || path.join(os.homedir(), 'TeknikWork');
     // GPU numbers that need a slow probe (Windows, macOS) are refreshed in the background.
@@ -65,7 +75,9 @@ class App extends EventEmitter {
   // (1 to 80 letters, numbers, . _ @ -). Never "<host> (this computer)": the app shows "this computer" itself.
   computerName(name) {
     const { safeComputerName } = require(path.join(this.res, 'core', 'computer-name.js'));
-    return safeComputerName(name !== undefined ? name : this.settings.get().attach.name || os.hostname(), safeComputerName(os.hostname()));
+    // TEKNIK_DEVICE_NAME: the phone's model name from Android (its hostname is only "localhost").
+    const host = process.env.TEKNIK_DEVICE_NAME || os.hostname();
+    return safeComputerName(name !== undefined ? name : this.settings.get().attach.name || host, safeComputerName(host));
   }
 
   async init() {
@@ -98,7 +110,8 @@ class App extends EventEmitter {
       TEKNIK_DESKTOP_SECRET: this.desktopSecret || (this.desktopSecret = crypto.randomBytes(32).toString('base64url')),
       // Phone link (contracts section 46): this computer's name in the QR code, and its own network listener so a
       // phone on the same Wi-Fi reaches it without a relay. Set TEKNIK_LINK_LAN=0 before starting to keep it off.
-      TEKNIK_COMPUTER_NAME: this.computerName(), TEKNIK_LINK_LAN: process.env.TEKNIK_LINK_LAN || '1',
+      // A phone keeps it off: other devices link to a computer, not to a phone (they may still turn it on).
+      TEKNIK_COMPUTER_NAME: this.computerName(), TEKNIK_LINK_LAN: process.env.TEKNIK_LINK_LAN || (this.hw.phone ? '0' : '1'),
     });
     const C = (m) => require(path.join(this.res, 'core', m));
     const config = C('config.js');
@@ -205,7 +218,7 @@ class App extends EventEmitter {
     const picks = setup.initialPicks({ hw, st });
     const ops = require('../../packages/core-ops');
     return { steps: ops.SETUP_STEPS, sources: ops.ROLE_SOURCES, roles, picks, extras: this.engine.extrasState(), folders: this.engine.folders(), modelsDir: this.engine.modelsDir,
-      name: this.settings.get().attach.name || os.hostname(), freeDisk: st.freeBytes(), memory: this.memorySummary(hw) };
+      name: this.settings.get().attach.name || process.env.TEKNIK_DEVICE_NAME || os.hostname(), freeDisk: st.freeBytes(), memory: this.memorySummary(hw) };
   }
   // The hardware the fit rule needs: unified memory (Apple Silicon), GPU memory, memory, and what apps leave free now.
   fitHw() {
@@ -221,7 +234,7 @@ class App extends EventEmitter {
   memorySummary(hw = this.fitHw()) {
     const fit = require('../../packages/hf-models/fit');
     const m = fit.memoryOf(hw);
-    return { kind: m.kind, os: this.hw.platform, chip: (this.hw.gpu && this.hw.gpu.name) || null, total: m.total, ram: m.ram, vram: m.vram, reserve: m.reserve, ramReserve: m.ramReserve || null, reserveSetting: this.settings.get().memoryReserve || null, usable: m.usable, comfortable: m.comfortable, spill: m.spill,
+    return { kind: m.kind, phone: !!m.phone, os: this.hw.platform, chip: (this.hw.gpu && this.hw.gpu.name) || null, total: m.total, ram: m.ram, vram: m.vram, reserve: m.reserve, ramReserve: m.ramReserve || null, reserveSetting: this.settings.get().memoryReserve || null, usable: m.usable, comfortable: m.comfortable, spill: m.spill,
       available: m.available, freeDisk: hw.freeDisk, overhead: fit.OVERHEAD, extras: fit.EXTRA_MEMORY, loading: 'one-at-a-time', keepLoadedSetting: false };
   }
   // b: {roles:{main:{kind:'installed'|'curated'|'hf'|'none', id?, repo?, quant?}}, voice?, speech?, images?, imageModel?, modelsDir, name}
@@ -512,16 +525,38 @@ class App extends EventEmitter {
 
 function pick(o, keys) { const out = {}; for (const k of keys) if (o && k in o) out[k] = o[k]; return out; }
 
+// The ready event as a file (Android: the app reads it, contracts section 47). Written whole, then renamed, so a reader
+// never sees half of it; readable only by this app.
+function writeReady(file, info) {
+  if (!file) return;
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ ...info, pid: process.pid, at: new Date().toISOString() }), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
 async function main() {
+  if (READY_FILE) fs.rmSync(READY_FILE, { force: true });
   const app = new App();
   const control = createControl(app);
   const controlPort = await control.listen(Number(arg('control-port', 0)));
   await app.init();
-  emit({ event: 'ready', control: `http://127.0.0.1:${controlPort}`, token: control.token, data: app.data });
+  const ready = { event: 'ready', control: `http://127.0.0.1:${controlPort}`, token: control.token, data: app.data };
+  emit(ready);
+  writeReady(READY_FILE, { ...ready, core: app.coreUrl || null });
+  app.on('changed', () => { try { writeReady(READY_FILE, { ...ready, core: app.coreUrl || null }); } catch { /* next change */ } });
   app.pushStatus();
+  let quitting = false;
+  const quit = async () => {
+    if (quitting) return; quitting = true;
+    if (READY_FILE) fs.rmSync(READY_FILE, { force: true });
+    await app.shutdown().catch(() => {});
+    process.exit(0);
+  };
+  control.onQuit = quit; // POST /quit (Android's Stop; the desktop shell uses stdin)
   // Commands from the tray (one JSON object per line on stdin).
   let buf = '';
-  process.stdin.on('data', async (c) => {
+  const stdin = NO_STDIN ? null : process.stdin;
+  if (stdin) stdin.on('data', async (c) => {
     buf += c; let i;
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i); buf = buf.slice(i + 1);
@@ -529,14 +564,13 @@ async function main() {
       try {
         if (m.cmd === 'start' || m.cmd === 'stop' || m.cmd === 'restart') await app.engine[m.cmd]();
         else if (m.cmd === 'open') emit({ event: 'open', url: await app.openUrl() });
-        else if (m.cmd === 'quit') { await app.shutdown(); process.exit(0); }
+        else if (m.cmd === 'quit') await quit();
       } catch (e) { app.log(`${m.cmd}: ${e.message}`); app.pushStatus(); }
     }
   });
-  process.stdin.on('end', async () => { await app.shutdown(); process.exit(0); }); // the shell went away
-  const stop = async () => { await app.shutdown(); process.exit(0); };
-  process.on('SIGTERM', stop); process.on('SIGINT', stop);
+  if (stdin) stdin.on('end', quit); // the shell went away
+  process.on('SIGTERM', quit); process.on('SIGINT', quit);
 }
 
 if (require.main === module) main().catch((e) => { emit({ event: 'fatal', message: e.message }); console.error(e); process.exit(1); });
-module.exports = { App };
+module.exports = { App, writeReady };

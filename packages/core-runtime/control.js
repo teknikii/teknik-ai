@@ -57,6 +57,8 @@ function createControl(app) {
     ['POST', /^\/engine\/(start|stop|restart)$/, async (m) => { await app.engine[m[1]](); return app.snapshot(); }],
     ['GET', /^\/logs$/, async () => ({ data: app.engine.logs })],
     ['POST', /^\/settings$/, async (m, b) => app.updateSettings(b)],
+    // Stop Teknik Core (Android's Stop button: the runtime has no shell on stdin there). Answers first, then quits.
+    ['POST', /^\/quit$/, async () => { if (typeof ctl.onQuit !== 'function') throw Object.assign(new Error('quit is not offered here'), { status: 404 }); setTimeout(() => ctl.onQuit(), 50); return { quitting: true }; }],
     ['POST', /^\/setup\/local$/, async () => app.setupLocal()],
     ['POST', /^\/setup\/attach$/, async (m, b) => app.setupAttach(b)],
     ['POST', /^\/attach\/disconnect$/, async () => app.disconnect()],
@@ -128,7 +130,8 @@ function createControl(app) {
     }
     send(res, 404, { error: 'not found' });
   });
-  return { server, token, routes, async listen(port = 0) { await new Promise((r) => server.listen(port, '127.0.0.1', r)); return server.address().port; } };
+  const ctl = { server, token, routes, onQuit: null, async listen(port = 0) { await new Promise((r) => server.listen(port, '127.0.0.1', r)); return server.address().port; } };
+  return ctl;
 }
 
 module.exports = { createControl };

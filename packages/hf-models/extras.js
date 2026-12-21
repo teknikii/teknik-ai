@@ -102,7 +102,7 @@ const TTS_PLATFORMS = ['win32-x64', 'win32-arm64', 'darwin-x64', 'darwin-arm64',
 // opts: {systemWhisper: path of a whisper-server already installed (e.g. Homebrew), or null}
 // -> {whisper:{ok, source:'release'|'system'|null, reason}, images:{ok, reason}, tts:{ok, reason}, voice:{ok, reason}}
 function availability(platform = process.platform, arch = process.arch, backend = 'vulkan', opts = {}) {
-  const os = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[platform] || platform;
+  const os = { win32: 'Windows', darwin: 'macOS', linux: 'Linux', android: 'Android' }[platform] || platform;
   const cpu = arch === 'arm64' ? 'ARM' : 'x64';
   const whisper = whisperAssetRe(platform, arch)
     ? { ok: true, source: 'release', reason: null }
