@@ -163,6 +163,7 @@ function sectionList(commands, state = {}) {
     { label: 'Instructions', argv: ['settings', 'instructions'] },
     { label: 'Edit the instructions', argv: ['settings', 'instructions', '--edit'] },
     { label: 'Permissions', argv: ['settings', 'permissions'], core: true },
+    { label: 'Mode for new chats and projects', hint: 'ask, edits, auto, plan or bypass', argv: ['settings', 'permissions', 'mode'], ask: [q('Which mode?', { placeholder: 'ask, edits, auto, plan or bypass' })], core: true },
     { label: 'AI providers', argv: ['providers'], core: true },
     { label: 'API keys and device links', argv: ['keys'], core: true },
     { label: 'Security', argv: ['security'], core: true },
