@@ -1,6 +1,6 @@
 {
   "name": "teknik-desktop",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "Teknik native apps (Windows, macOS, Linux, Android) built with Tauri 2",
   "license": "MIT",

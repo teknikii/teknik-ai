@@ -9,7 +9,7 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 // 'editor' and 'core-app' are the farewell builds of the old apps (one-app plan 4.8): drop them here when they are
-// deleted in v0.10.0. '.github/workflows' holds the release notes people read.
+// deleted in v0.11.0. '.github/workflows' holds the release notes people read.
 const DIRS = ['core', 'app', 'extension', 'core-app', 'desktop', 'editor', 'node', 'packages', 'cloud', 'computer', 'install', 'store', 'migrations', '.github/workflows'];
 // Folders of the one app that must be scanned (each lies inside one of DIRS; docs/plans/one-app.md 4.9).
 const MUST_COVER = ['desktop/code', 'desktop/computer', 'desktop/redirect', 'packages/cli', 'packages/core-runtime', 'packages/connect',

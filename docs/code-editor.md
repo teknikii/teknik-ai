@@ -10,7 +10,7 @@ app. Open a folder with File > Open folder... (Ctrl/Cmd+Shift+O), from Code in t
 | `editor/src-tauri/src/lib.rs` commands | `desktop/src-tauri/src/code/{fs,search,git,pty,lsp,credentials}.rs`, same names and arguments, only in `code-*` windows (`capabilities/code.json`) |
 | Own AI settings in localStorage | Own-AI mode shares the chat app's provider settings and history; Core mode signs in by device link, key in `<config>/credentials.json` |
 | Own update check, `latest-code.json` | Teknik's one updater (`latest.json`) |
-| `TeknikCode-*` downloads | One last farewell version (built by `.github/workflows/editor.yml` on the v0.8.0 tag) that hands its settings to Teknik; `editor/` and that workflow are deleted in v0.10.0 |
+| `TeknikCode-*` downloads | One last farewell version (built by `.github/workflows/editor.yml` on the v0.8.0 tag) that hands its settings to Teknik; `editor/` and that workflow are deleted in v0.11.0 |
 
 Code conversations are saved in Teknik history with `source: "editor"` and the folder in `meta.folder` (contracts
 section 27), shown with a Code badge. Not yet tried on a real desktop since the merge: the PTY and language servers

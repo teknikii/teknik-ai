@@ -301,7 +301,7 @@ It then writes `imported.json` so it never repeats.
 - Teknik's first run sees the hand-off and offers choice 3 pre-filled as "Keep using the Teknik Core on this computer". The new app **adopts the old data folder where it is** (stores `core.dataDir` in its settings, no copying of the PGlite database or models), downloads the pack, starts it on the same port and data, re-enables autostart only if it was on, and opens chat signed in.
 - If the old tray app is still running (its single-instance lock is separate), Teknik detects the runtime on the hand-off port and asks the user to quit it first.
 
-Release order: farewell editor + farewell Core app + merged Teknik in the same tag (v0.8.0). Then `editor/` and `core-app/` are deleted in v0.10.0.
+Release order: farewell editor + farewell Core app + merged Teknik in the same tag (v0.8.0). Then `editor/` and `core-app/` are deleted in v0.11.0.
 
 ### 4.9 CI, site and docs
 
@@ -311,7 +311,7 @@ Release order: farewell editor + farewell Core app + merged Teknik in the same t
 - The release job adds them.
 - Android is unchanged.
 - Paths trigger adds `desktop/code/**`, `packages/core-runtime/**`.
-- `editor.yml` and `core-app.yml`: for v0.8.0 only, build the farewell versions. Deleted in v0.10.0. `updater-manifest.mjs` keeps its app-name argument for that release.
+- `editor.yml` and `core-app.yml`: for v0.8.0 only, build the farewell versions. Deleted in v0.11.0. `updater-manifest.mjs` keeps its app-name argument for that release.
 - `site/src/releases.js`:
 - Remove `EDITOR_PLATFORMS` and `CORE_PLATFORMS` from the page in v0.8.0.
 - Keep their file names, `latest-code.json`, `latest-core.json`, `TeknikCode-SHA256SUMS` and `TeknikCore-SHA256SUMS` in `KNOWN_FILES` for two releases so old links still redirect.
@@ -540,7 +540,7 @@ Each runs in its own git worktree and branch. File lists are what the package ma
 - Files: `packages/opencode-plugin/tui/` (source + built `tui.js` committed, esbuild with `@opentui/*` and `@opencode/plugin` external), `package.json` `exports['./tui']`.
 - Done: Teknik status in the sidebar slot and an approvals panel, on 2.6.4 and the nightly latest.
 
-**Cleanup release (v0.10.0)**: delete `editor/`, `core-app/`, `editor.yml`, `core-app.yml`. Drop the old names from site KNOWN_FILES after two releases.
+**Cleanup release (v0.11.0)**: delete `editor/`, `core-app/`, `editor.yml`, `core-app.yml`. Drop the old names from site KNOWN_FILES after two releases.
 
 ### Dependency order
 
@@ -549,7 +549,7 @@ WP-0
  -> D1, D2, D5, T1, T5, D6a            (wave 1, parallel)
  -> D3(D2) D4(D1,D5) D6b(D6a) D6c(D6a) T2a/b/c(T1) T4(T1,T5) T6(T1,T5) T7(T1) I1(T1)   (wave 2)
  -> T3(T2*) D7(D2,D6c) D8(D1,D2,D6a) X1(D5,D6c) X2(D6a) T8(T5)   (wave 3)
- -> v0.8.0 tag (merged app + farewell builds) -> v0.10.0 cleanup
+ -> v0.8.0 tag (merged app + farewell builds) -> v0.11.0 cleanup
 ```
 
 Shared files and who owns them: `core/server.js` (D5, T2a: append one line each), `apps.yml` (D6a adds the pack job, D8 the rest), `desktop/src-tauri/src/lib.rs` (D2 owns. D3 and D6b add separate modules and a one-line hook each, rebased in order D2 -> D3 -> D6b), `docs/contracts.md` (WP-0 writes, later packages only fix their own section).

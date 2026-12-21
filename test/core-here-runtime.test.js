@@ -133,5 +133,5 @@ test('lib.rs keeps a minimal hook: register, commands, setup', () => {
   assert.match(lib, /core_here::setup\(app\.handle\(\)\);/);
   assert.equal((lib.match(/core_here::/g) || []).length, 11, 'register, nine commands, setup');
   const cargo = fs.readFileSync(path.join(ROOT, 'desktop/src-tauri/Cargo.toml'), 'utf8');
-  assert.match(cargo, /^tauri = \{ version = "[^"]+", features = \["tray-icon"\] \}/m);
+  assert.match(cargo, /^tauri = \{ version = "[^"]+", features = \[[^\]]*"tray-icon"[^\]]*\] \}/m);
 });
