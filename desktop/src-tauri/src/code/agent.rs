@@ -60,10 +60,32 @@ pub fn npm_platform(os: &str, arch: &str, avx2: bool, musl: bool) -> Option<Stri
 
 /// The first `x.y.z` in `opencode --version` output.
 pub fn parse_version(text: &str) -> Option<String> {
-    for word in text.split(|c: char| c.is_whitespace() || c == 'v' || c == 'V') {
-        let parts: Vec<&str> = word.split('.').collect();
-        if parts.len() >= 3 && parts[..3].iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) {
-            return Some(word.trim_end_matches(|c: char| !c.is_ascii_alphanumeric()).to_string());
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_digit() && (i == 0 || !b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'v' || b[i - 1] == b'V') {
+            // x.y.z: digits and two dots
+            let mut j = i;
+            let mut dots = 0;
+            while j < b.len() && (b[j].is_ascii_digit() || (b[j] == b'.' && dots < 2 && j + 1 < b.len() && b[j + 1].is_ascii_digit())) {
+                if b[j] == b'.' {
+                    dots += 1;
+                }
+                j += 1;
+            }
+            if dots == 2 {
+                // an optional pre-release or build suffix
+                if j < b.len() && b[j] == b'-' {
+                    j += 1;
+                    while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'.' || b[j] == b'-') {
+                        j += 1;
+                    }
+                }
+                return Some(text[i..j].trim_end_matches(|c: char| c == '.' || c == '-').to_string());
+            }
+            i = j.max(i + 1);
+        } else {
+            i += 1;
         }
     }
     None
@@ -607,6 +629,7 @@ mod tests {
         assert_eq!(parse_version("opencode v2.6.4\n").as_deref(), Some("2.6.4"));
         assert_eq!(parse_version("2.7.0-beta.1").as_deref(), Some("2.7.0-beta.1"));
         assert_eq!(parse_version("no version here"), None);
+        assert_eq!(parse_version("v1.2 then 3.4.5").as_deref(), Some("3.4.5"));
     }
 
     #[test]
