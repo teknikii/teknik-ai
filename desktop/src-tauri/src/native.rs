@@ -21,6 +21,12 @@
 //! - `__native/chat` goes back to the last chat page the window showed (a Teknik Core or the bundled own-AI app).
 //! - The Code view uses the same AI as the chat: Rust adds `ai=own` or `ai=core&core=<origin of that chat page>` to
 //!   its address, and `link=<device code>` when the chat page has just approved a Code sign-in for it.
+//!
+//! RD1 (contracts section 39): the page draws its own title bar. `__native/window?do=...` minimizes, maximizes,
+//! closes, moves the window (`drag`, done at once while the button is still down), opens the app menu at a point
+//! (`menu`, Windows and Linux), zooms, and gives a page without its own title bar the system one back (`frame`).
+//! These are harmless window actions, so any page in the main window may ask, a remote Teknik Core page included:
+//! it is the same window and the same person. The OS look (os_theme.rs) goes to bundled pages only.
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -64,6 +70,28 @@ pub struct Init {
     /// its own Core when this is another one.
     #[serde(rename = "codeCore")]
     pub code_core: Option<String>,
+    /// RD1: `custom` (the page draws the title bar), `overlay` (macOS traffic lights over the page) or `native`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<&'static str>,
+}
+
+/// A window action from the page's own title bar (`__native/window?do=...`).
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum WindowAction {
+    Minimize,
+    /// Maximize, or restore when maximized.
+    Maximize,
+    Close,
+    /// Move the window with the pointer (the button is down).
+    Drag,
+    /// The app menu at this point in the page (Windows and Linux; macOS has the menu bar).
+    Menu(f64, f64),
+    Fullscreen,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    /// `true`: give the window the system title bar (the page has none of its own); `false`: the app's frame.
+    Frame(bool),
 }
 
 /// What a `__native/*` address asks for. Anything else is `None` (and is still cancelled when it is `__native`).
@@ -82,12 +110,14 @@ pub enum Action {
     CoreHere(tauri::Url),
     /// `os/...`: notifications, badge, Quick ask, desktop settings (os::parse reads it, WP-U2b).
     Os(tauri::Url),
+    /// `window?do=...`: the page's own title bar (RD1).
+    Window(WindowAction),
     /// A `__native` address that means nothing: cancel and do nothing.
     Nothing,
 }
 
 /// The bundled origin: `tauri://localhost` (Linux, macOS) or `http(s)://tauri.localhost` (Windows, Android).
-fn is_local(url: &tauri::Url) -> bool {
+pub fn is_local(url: &tauri::Url) -> bool {
     match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
         "http" | "https" => url.host_str() == Some("tauri.localhost"),
@@ -124,7 +154,30 @@ pub fn parse(url: &tauri::Url) -> Option<Action> {
             new: query("new").as_deref() == Some("1"),
         },
         r if r.starts_with("os/") => Action::Os(url.clone()),
+        "window" => window_action(query("do").as_deref(), query("x"), query("y"), query("native")).map_or(Action::Nothing, Action::Window),
         _ => Action::Nothing,
+    })
+}
+
+/// `window?do=<action>[&x=&y=][&native=0|1]`; anything else is nothing.
+fn window_action(what: Option<&str>, x: Option<String>, y: Option<String>, native: Option<String>) -> Option<WindowAction> {
+    let coord = |v: Option<String>| v.and_then(|s| s.parse::<f64>().ok()).filter(|n| n.is_finite()).map_or(0.0, |n| n.clamp(0.0, 100_000.0));
+    Some(match what? {
+        "minimize" => WindowAction::Minimize,
+        "maximize" => WindowAction::Maximize,
+        "close" => WindowAction::Close,
+        "drag" => WindowAction::Drag,
+        "menu" => WindowAction::Menu(coord(x), coord(y)),
+        "fullscreen" => WindowAction::Fullscreen,
+        "zoomIn" => WindowAction::ZoomIn,
+        "zoomOut" => WindowAction::ZoomOut,
+        "zoomReset" => WindowAction::ZoomReset,
+        "frame" => match native.as_deref() {
+            Some("1") => WindowAction::Frame(true),
+            Some("0") => WindowAction::Frame(false),
+            _ => return None,
+        },
+        _ => return None,
     })
 }
 
@@ -357,6 +410,10 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> Init {
         #[cfg(not(desktop))]
         os: None,
         code_core: code_core(app),
+        #[cfg(desktop)]
+        frame: crate::frame::current(app),
+        #[cfg(not(desktop))]
+        frame: None,
     }
 }
 
@@ -393,6 +450,14 @@ pub fn main_window<'a, R: Runtime, M: Manager<R>>(
                 }
                 ok
             }
+            // Moving the window must start now, while the mouse button is still down.
+            #[cfg(desktop)]
+            Some(Action::Window(WindowAction::Drag)) => {
+                if let Some(w) = handle.get_webview_window("main") {
+                    let _ = w.start_dragging();
+                }
+                false
+            }
             Some(action) => {
                 if let (Some(l), Some(nav)) = (code_link(url), handle.try_state::<MainNav>()) {
                     *nav.link.lock().unwrap() = Some(l);
@@ -417,6 +482,8 @@ pub fn main_window<'a, R: Runtime, M: Manager<R>>(
                 }
                 sync(&w);
                 #[cfg(desktop)]
+                crate::os_theme::push(w.app_handle(), false); // the OS look, bundled pages only (RD1)
+                #[cfg(desktop)]
                 crate::migrate::on_page_load(&w); // old Teknik Code settings, once (WP-D7)
                 #[cfg(desktop)]
                 crate::os::on_page_load(&w); // a clicked notification, a file to attach, a Quick ask (WP-U2b)
@@ -427,10 +494,15 @@ pub fn main_window<'a, R: Runtime, M: Manager<R>>(
 /// After the main window is built: refresh the data whenever it gets focus (a Code window may have opened).
 pub fn attach<R: Runtime>(w: &WebviewWindow<R>) {
     let win = w.clone();
-    w.on_window_event(move |e| {
-        if let tauri::WindowEvent::Focused(true) = e {
+    w.on_window_event(move |e| match e {
+        tauri::WindowEvent::Focused(true) => {
             sync(&win);
+            #[cfg(desktop)]
+            crate::os_theme::push(win.app_handle(), false);
         }
+        #[cfg(desktop)]
+        tauri::WindowEvent::ThemeChanged(_) => crate::os_theme::push(win.app_handle(), true),
+        _ => {}
     });
 }
 
@@ -472,6 +544,8 @@ fn run<R: Runtime>(app: &AppHandle<R>, action: Action) {
                 crate::os::on_native(app, &url);
             }
         }
+        #[cfg(desktop)]
+        Action::Window(a) => crate::frame::window_action(app, a),
         _ => {}
     }
 }
@@ -555,6 +629,7 @@ mod tests {
             recent_folders: names(vec![("/a/<b>".to_string(), "t".to_string())]),
             os: None,
             code_core: Some("https://core.example.com".into()),
+            frame: Some("custom"),
         };
         let s = shim_with(&init);
         assert!(!s.contains(PLACEHOLDER));
@@ -563,6 +638,28 @@ mod tests {
         assert!(s.contains(r#""recentFolders":[{"name":"\u003cb>","opened_at":"t"}]"#));
         assert!(!s.contains("/a/"), "no full path in the page");
         assert!(s.contains(r#""codeCore":"https://core.example.com""#));
+        assert!(s.contains(r#""frame":"custom""#));
+    }
+
+    #[test]
+    fn window_actions_from_the_title_bar() {
+        for base in ["tauri://localhost/", "http://tauri.localhost/"] {
+            let w = |q: &str| p(&format!("{base}__native/window?{q}"));
+            assert_eq!(w("do=minimize"), Some(Action::Window(WindowAction::Minimize)));
+            assert_eq!(w("do=maximize"), Some(Action::Window(WindowAction::Maximize)));
+            assert_eq!(w("do=close"), Some(Action::Window(WindowAction::Close)));
+            assert_eq!(w("do=drag"), Some(Action::Window(WindowAction::Drag)));
+            assert_eq!(w("do=menu&x=12&y=40.5"), Some(Action::Window(WindowAction::Menu(12.0, 40.5))));
+            assert_eq!(w("do=menu&x=-5&y=1e9"), Some(Action::Window(WindowAction::Menu(0.0, 100_000.0))), "kept on the window");
+            assert_eq!(w("do=menu&x=NaN&y=x"), Some(Action::Window(WindowAction::Menu(0.0, 0.0))));
+            assert_eq!(w("do=zoomIn"), Some(Action::Window(WindowAction::ZoomIn)));
+            assert_eq!(w("do=frame&native=1"), Some(Action::Window(WindowAction::Frame(true))));
+            assert_eq!(w("do=frame&native=0"), Some(Action::Window(WindowAction::Frame(false))));
+            assert_eq!(w("do=frame"), Some(Action::Nothing));
+            assert_eq!(w("do=eval"), Some(Action::Nothing));
+            assert_eq!(w(""), Some(Action::Nothing));
+        }
+        assert_eq!(p("https://core.example.com/__native/window?do=close"), None, "only the bundled origin");
     }
 
     fn u(s: &str) -> tauri::Url {

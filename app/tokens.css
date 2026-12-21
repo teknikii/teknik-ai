@@ -125,6 +125,8 @@
 @media (prefers-contrast: more) {
   :root { --ink-2: var(--ink); --ink-3: var(--ink-2); --line: var(--ink-3); --line-soft: var(--line); }
 }
+/* The OS asks for more contrast (os_theme.rs: macOS Increase contrast, GNOME High contrast, Windows contrast themes). */
+:root[data-contrast="more"] { --ink-2: var(--ink); --ink-3: var(--ink-2); --line: var(--ink-3); --line-soft: var(--line); --side-bg: var(--side-solid); }
 /* Nothing moves on its own except the working spinner and the caret. */
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }

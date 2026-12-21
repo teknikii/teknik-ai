@@ -17,8 +17,12 @@ mod core_here; // Teknik Core on this computer: pack, runtime, tray, autostart (
 #[cfg(desktop)]
 mod code;
 #[cfg(desktop)]
+mod frame; // the main window's own title bar, backdrop and app menu (RD1)
+#[cfg(desktop)]
 mod migrate; // one-time import from the old Teknik Code and Teknik Core apps (WP-D7)
 mod native; // window.teknikNative v2 and the main window's __native/* navigation handler (WP-D3)
+#[cfg(desktop)]
+mod os_theme; // the OS accent, light or dark, font, text size, reduced motion for the app's pages (RD1)
 #[cfg(desktop)]
 mod os; // native OS features: notifications, Quick ask shortcut, Open in Teknik, badge, jump list (WP-U2b)
 #[cfg(desktop)]
@@ -30,17 +34,94 @@ mod updates;
 
 #[cfg(desktop)]
 use tauri::{
-    menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
+    menu::{CheckMenuItem, CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
     Manager,
 };
 
-/// Origin of the bundled files (Windows and Android use http://tauri.localhost by default).
+/// The app menu (RD1). Item ids are the page's command ids (app/js/commands.js), so the menu runs the same code as
+/// the palette and the keyboard; `check-updates`, `auto-updates` and `recent:<n>` are Rust's own. On macOS it is
+/// the menu bar; on Windows and Linux it opens from the page's menu button (frame.rs), and the page handles the
+/// shortcuts itself. Change server lives in Settings and the palette, not here.
 #[cfg(desktop)]
-const LOCAL_BASE: &str = if cfg!(windows) {
-    "http://tauri.localhost/"
-} else {
-    "tauri://localhost/"
-};
+fn app_menu(app: &tauri::App, auto_updates: &CheckMenuItem<tauri::Wry>) -> tauri::Result<frame::AppMenu> {
+    let mac = cfg!(target_os = "macos");
+    let item = |id: &str, text: &str, keys: Option<&str>| {
+        let b = MenuItemBuilder::with_id(id, text);
+        let b = match keys {
+            Some(k) => b.accelerator(k),
+            None => b,
+        };
+        b.build(app)
+    };
+    let updates = MenuItemBuilder::with_id("check-updates", "Check for updates...").build(app)?;
+    let settings = item("settings.open", "Settings...", Some("CmdOrCtrl+,"))?;
+    let mut teknik = SubmenuBuilder::new(app, "Teknik").about(None).separator().item(&settings).item(&updates).item(auto_updates);
+    if mac {
+        teknik = teknik.separator().services().separator().hide().hide_others().show_all();
+    }
+    let teknik = teknik.separator().quit().build()?;
+
+    let recent = SubmenuBuilder::new(app, "Open recent").build()?;
+    let file = SubmenuBuilder::new(app, "File")
+        .item(&item("conversation.new", "New conversation", Some("CmdOrCtrl+N"))?)
+        .item(&item("conversation.newInProject", "New conversation in this project", Some("CmdOrCtrl+Shift+N"))?)
+        .separator()
+        .item(&item("project.openFolder", "Open folder...", Some("CmdOrCtrl+O"))?)
+        .item(&recent)
+        .separator()
+        .close_window()
+        .build()?;
+    let edit = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .separator()
+        .item(&item("edit.find", "Find in conversations...", Some("CmdOrCtrl+Shift+F"))?)
+        .build()?;
+    let mut view = SubmenuBuilder::new(app, "View")
+        .item(&item("view.sidebar", "Show or hide the sidebar", Some("CmdOrCtrl+B"))?)
+        .item(&item("palette.open", "Search everything", Some("CmdOrCtrl+K"))?)
+        .item(&item("waiting.open", "Waiting for you", None)?)
+        .item(&item("view.computers", "Computers and models", None)?)
+        .separator()
+        .item(&item("view.zoomIn", "Zoom in", Some("CmdOrCtrl+="))?)
+        .item(&item("view.zoomOut", "Zoom out", Some("CmdOrCtrl+-"))?)
+        .item(&item("view.zoomReset", "Actual size", Some("CmdOrCtrl+0"))?)
+        .separator();
+    view = if mac { view.fullscreen() } else { view.item(&item("view.fullscreen", "Full screen", Some("F11"))?) };
+    let view = view.build()?;
+    // Allow and Deny have no menu shortcut: Enter and Esc belong to the page (it knows when an approval waits).
+    let conversation = SubmenuBuilder::new(app, "Conversation")
+        .item(&item("conversation.stop", "Stop", Some("CmdOrCtrl+."))?)
+        .item(&item("conversation.handsOn", "Work on a computer", Some("CmdOrCtrl+Shift+H"))?)
+        .item(&item("conversation.model", "Change the model", Some("CmdOrCtrl+Shift+M"))?)
+        .separator()
+        .item(&item("conversation.allow", "Allow", None)?)
+        .item(&item("conversation.deny", "Deny", None)?)
+        .separator()
+        .item(&item("conversation.copyLast", "Copy the last answer", Some("CmdOrCtrl+Shift+C"))?)
+        .item(&item("conversation.export", "Export as Markdown...", None)?)
+        .build()?;
+    let go = SubmenuBuilder::new(app, "Go")
+        .item(&item("go.back", "Back", Some(if mac { "Cmd+[" } else { "Alt+Left" }))?)
+        .item(&item("go.forward", "Forward", Some(if mac { "Cmd+]" } else { "Alt+Right" }))?)
+        .separator()
+        .item(&item("go.conversation", "Go to a conversation...", None)?)
+        .build()?;
+    let mut window = SubmenuBuilder::new(app, "Window").minimize().maximize();
+    if mac {
+        window = window.separator().bring_all_to_front();
+    }
+    let window = window.build()?;
+    let help = SubmenuBuilder::new(app, "Help").item(&item("help.shortcuts", "Keyboard shortcuts", Some("CmdOrCtrl+/"))?).build()?;
+    let menu: Menu<tauri::Wry> =
+        MenuBuilder::new(app).items(&[&teknik, &file, &edit, &view, &conversation, &go, &window, &help]).build()?;
+    Ok(frame::AppMenu { menu, recent })
+}
 
 /// The invoke gate: every app command is checked against the page that calls it (native::command_allowed) before
 /// it runs. A refused call gets an error and runs nothing.
@@ -164,46 +245,35 @@ pub fn run() {
             migrate::run(app.handle()); // before any window: recent folders, sign-in, Core folder (once)
             // The shim (with the real version, features and recent folder names) and the __native/* handler:
             // pages ask for native actions by navigating, never by IPC (contracts section 28).
-            let main = native::main_window(app.handle(), WebviewWindowBuilder::new(app, "main", WebviewUrl::App("connect.html".into())))
+            // RD1: before main_window, which puts the frame in the shim's data.
+            #[cfg(desktop)]
+            {
+                app.manage(os_theme::ThemeState::default());
+                app.manage(frame::FrameState::default());
+            }
+            let builder = native::main_window(app.handle(), WebviewWindowBuilder::new(app, "main", WebviewUrl::App("connect.html".into())))
                 .title("Teknik")
                 .inner_size(1200.0, 800.0)
-                .min_inner_size(380.0, 600.0)
-                .build()?;
+                .min_inner_size(380.0, 600.0);
+            // RD1: the page draws the title bar (frame.rs).
+            #[cfg(desktop)]
+            let builder = frame::configure(builder);
+            let main = builder.build()?;
+            #[cfg(desktop)]
+            frame::backdrop(&main);
             native::attach(&main);
 
             #[cfg(desktop)]
             {
-                let change = MenuItemBuilder::with_id("change-server", "Change server...").build(app)?;
-                let updates = MenuItemBuilder::with_id("check-updates", "Check for updates...").build(app)?;
                 let auto_updates = CheckMenuItemBuilder::with_id("auto-updates", "Check for updates automatically")
                     .checked(prefs::auto_check(app.handle()))
                     .build(app)?;
-                let open_folder = MenuItemBuilder::with_id("open-folder", "Open folder...")
-                    .accelerator("CmdOrCtrl+Shift+O")
-                    .build(app)?;
-                let reload = MenuItemBuilder::with_id("reload", "Reload")
-                    .accelerator("CmdOrCtrl+R")
-                    .build(app)?;
-                let teknik = SubmenuBuilder::new(app, "Teknik")
-                    .item(&change)
-                    .item(&reload)
-                    .item(&updates)
-                    .item(&auto_updates)
-                    .separator()
-                    .quit()
-                    .build()?;
-                let file = SubmenuBuilder::new(app, "File").item(&open_folder).build()?;
-                let edit = SubmenuBuilder::new(app, "Edit")
-                    .undo()
-                    .redo()
-                    .separator()
-                    .cut()
-                    .copy()
-                    .paste()
-                    .select_all()
-                    .build()?;
-                let menu = MenuBuilder::new(app).items(&[&teknik, &file, &edit]).build()?;
-                app.set_menu(menu)?;
+                let menu = app_menu(app, &auto_updates)?;
+                // The menu bar on macOS only: on Windows and Linux the page's menu button opens it (frame.rs).
+                #[cfg(target_os = "macos")]
+                app.set_menu(menu.menu.clone())?;
+                app.manage(menu);
+                frame::refresh_recent(app.handle());
                 app.manage(updates::AutoUpdatesItem(auto_updates.clone()));
 
                 // First launch with `--code <dir>`: open that folder too (the user typed it, so no picker).
@@ -232,27 +302,20 @@ pub fn run() {
                         let _ = prefs::set_auto_check(app, on);
                         return;
                     }
-                    if event.id().as_ref() == "open-folder" {
-                        code::pick_and_open(app, None);
-                        return;
-                    }
                     if event.id().as_ref() == "check-updates" {
                         let handle = app.clone();
                         tauri::async_runtime::spawn(async move { updates::check(&handle, true).await });
                         return;
                     }
-                    let Some(w) = app.get_webview_window("main") else { return };
-                    match event.id().as_ref() {
-                        "change-server" => {
-                            if let Ok(url) = format!("{LOCAL_BASE}connect.html?change=1").parse::<tauri::Url>() {
-                                let _ = w.navigate(url);
-                            }
+                    // File > Open recent: Rust's own list, by index (the page never sees the paths).
+                    if let Some(i) = event.id().as_ref().strip_prefix("recent:") {
+                        if let Some(r) = i.parse::<usize>().ok().and_then(|i| code::recent(app).into_iter().nth(i)) {
+                            code::open_window(app, std::path::Path::new(&r.path));
                         }
-                        "reload" => {
-                            let _ = w.eval("location.reload()");
-                        }
-                        _ => {}
+                        return;
                     }
+                    // Everything else is a page command (conversation.new, view.sidebar, ...).
+                    frame::menu_command(app, event.id().as_ref());
                 });
                 core_here::setup(app.handle());
                 os::setup(app.handle());

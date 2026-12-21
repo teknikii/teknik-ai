@@ -4,6 +4,13 @@
 (function () {
   'use strict';
 
+  // tokens.css: the OS font and sizes (this window has no teknikNative to say which OS it is on).
+  if (typeof document !== 'undefined' && typeof navigator !== 'undefined') {
+    var ua = String(navigator.userAgent || '');
+    var os = /Windows/.test(ua) ? 'windows' : /Mac OS X|Macintosh/.test(ua) ? 'macos' : /Linux|X11/.test(ua) ? 'linux' : '';
+    if (os) document.documentElement.setAttribute('data-os', os);
+  }
+
   // How long to wait for the main window's chat to take the question before saying why nothing happens.
   var TAKE_TIMEOUT = 6000;
 

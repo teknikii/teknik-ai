@@ -32,9 +32,19 @@ const $ = (id) => document.getElementById(id);
 
 function applyTheme() {
   const t = settings.editor.theme;
-  if (t === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t;
+  const html = document.documentElement;
+  // 'system': the OS reading from the app (data-os-theme, shell/frame.js keeps it current) or the media query.
+  if (t === 'system') {
+    html.removeAttribute('data-theme-own');
+    const os = html.getAttribute('data-os-theme');
+    if (os === 'light' || os === 'dark') html.dataset.theme = os; else html.removeAttribute('data-theme');
+  } else {
+    html.setAttribute('data-theme-own', '');
+    html.dataset.theme = t;
+  }
   if (terminal) terminal.applyTheme();
 }
+window.addEventListener('teknik-native-theme', () => { if (settings.editor.theme === 'system') applyTheme(); });
 
 const lsp = new LspManager({ adapter, root: () => root, settings: () => settings, onStatus: (s) => { $('st-lsp').textContent = s.message; $('st-lsp').dataset.state = s.state; } });
 const editor = new EditorManager({ host: $('editor-host'), adapter, lsp, onChange: (e) => onEditorChange(e) });

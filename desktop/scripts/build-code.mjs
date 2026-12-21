@@ -23,6 +23,9 @@ export async function buildCode({ esbuild, outDir = join(desktop, 'dist', 'code'
   });
   copyFileSync(join(CODE_SRC, 'index.html'), join(outDir, 'index.html'));
   copyFileSync(join(CODE_SRC, 'styles.css'), join(outDir, 'styles.css'));
+  // The one Teknik look (app/tokens.css and its bundled font), next to the page so the Code view works on its own too.
+  copyFileSync(join(desktop, '..', 'app', 'tokens.css'), join(outDir, 'tokens.css'));
+  cpSync(join(desktop, '..', 'app', 'fonts'), join(outDir, 'fonts'), { recursive: true });
   copyFileSync(join(nodeModules, '@xterm', 'xterm', 'css', 'xterm.css'), join(outDir, 'xterm.css'));
   cpSync(join(CODE_SRC, 'assets'), join(outDir, 'assets'), { recursive: true });
   return outDir;
