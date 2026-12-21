@@ -1,4 +1,12 @@
 // Backend for a Teknik Core: same-origin HTTP with the session cookie; every non-GET carries the CSRF header.
+// A linked phone (contracts section 46) swaps the transport: the same requests go through the encrypted phone link
+// (app/js/link-transport.js) instead of window.fetch, and everything above it works unchanged.
+let transport = null; // null: window.fetch, same origin
+/** Route every Core request through fn(path, init) (a Response, like fetch), or back to window.fetch with null. */
+export function setTransport(fn) { transport = typeof fn === 'function' ? fn : null; }
+/** fetch() for Core paths, through the phone link when this app is linked. Use it for raw requests (streams, files). */
+export function coreFetch(path, init) { return transport ? transport(path, init) : fetch(path, init); }
+export const linked = () => !!transport;
 export class ApiError extends Error {
   constructor(message, status, type) { super(message); this.status = status; this.type = type; }
 }
@@ -20,7 +28,7 @@ export async function request(method, path, body, opts = {}) {
     headers['content-type'] = 'application/json';
     payload = JSON.stringify(body);
   }
-  const res = await fetch(path, { method, headers, body: payload, credentials: 'same-origin', signal: opts.signal });
+  const res = await coreFetch(path, { method, headers, body: payload, credentials: 'same-origin', signal: opts.signal });
   if (res.status === 401 && !opts.allow401) { onUnauthorized(); throw await parseError(res); }
   if (!res.ok) throw await parseError(res);
   if (opts.raw) return res;
@@ -35,7 +43,7 @@ export function uploadFile(file) {
 
 // POST a message and stream SSE events back. onEvent(name, data) per event.
 export async function streamMessage(convId, body, { signal, onEvent }) {
-  const res = await fetch(`/api/conversations/${convId}/messages`, {
+  const res = await coreFetch(`/api/conversations/${convId}/messages`, {
     method: 'POST', credentials: 'same-origin', signal,
     headers: { 'content-type': 'application/json', 'x-teknik-app': '1', accept: 'text/event-stream' },
     body: JSON.stringify({ ...body, stream: true }),

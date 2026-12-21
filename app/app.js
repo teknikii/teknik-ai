@@ -3,7 +3,7 @@ import { api, streamMessage, setUnauthorizedHandler, setBackend, backendKind, sa
 import * as localCfg from './js/local/config.js';
 import { el, ICONS, TurnView, renderUserMessage, renderStored } from './js/render.js';
 import { Recorder, toWav16k } from './js/voice.js';
-import { Settings } from './js/settings.js';
+import { Settings, openPhoneLinkSheet } from './js/settings.js';
 import { createProjects } from './js/projects.js';
 import { attachPrompts } from './js/prompts.js';
 import { secondStepForm } from './js/security.js';
@@ -28,7 +28,9 @@ import { countModels, modelsText, providerModels } from './js/model-count.js';
 import { computerLabel } from './js/this-computer.js';
 import { permissionPicker, planBar, HINTS as PERMISSION_HINTS } from './js/permission-picker.js'; // permission modes (docs/plans/permission-modes.md)
 import { MODE_INFO as PERMISSION_INFO } from './js/permissions.js';
-import { isBundled, savedChoice, currentChoice, nativeGo, connectCore } from './js/connect.js';
+import { isBundled, savedChoice, currentChoice, nativeGo, connectCore, saveChoice } from './js/connect.js';
+import * as linkTransport from './js/link-transport.js'; // Phase 19: this phone linked to a computer (contracts 46)
+import { setTransport } from './js/api.js';
 
 const $ = (sel) => document.querySelector(sel);
 let projectsUI = null; // set once the projects module is wired (below)
@@ -93,6 +95,40 @@ function showLogin() {
   ui.boot.hidden = true; ui.shell.hidden = true; ui.login.hidden = false; setupUI.close();
   setTimeout(() => $('#login-password').focus(), 50);
 }
+
+/* ---------- a phone linked to a computer (contracts section 46) ---------- */
+// Every Core request goes through the encrypted phone link; the UI is the same as when signed in to a Core.
+async function enterLinked(id, { conn = null } = {}) {
+  const rec = linkTransport.record(id);
+  if (!rec) { saveChoice(null); setBackend('local'); document.body.classList.add('local-mode'); showSetup('first'); return; }
+  stopStreaming();
+  linkTransport.use(rec);
+  if (conn) linkTransport.adopt(conn);
+  setTransport(linkTransport.linkFetch);
+  setBackend('core'); document.body.classList.remove('local-mode'); document.body.classList.add('linked-mode');
+  ui.boot.hidden = false;
+  try { await linkTransport.ensure(); } catch (e) {
+    ui.boot.hidden = true;
+    setTransport(null); setBackend('local'); document.body.classList.add('local-mode');
+    const why = e && e.code === 'unlinked' ? `${rec.name} unlinked this phone. Link it again.` : `Could not reach ${rec.name}. Check that it is on and Teknik is open on it, then try again.`;
+    showSetup('change', { error: why, linkError: true });
+    return;
+  }
+  ui.boot.hidden = true; ui.login.hidden = true;
+  await startApp();
+}
+function onPhoneLinked(record, conn) {
+  saveChoice(linkTransport.choiceFor(record.device_id));
+  toast(`Linked to ${record.name}`);
+  enterLinked(record.device_id, { conn });
+}
+// A teknik://link?... link opened from the camera app (Android hands it over): link with it, no typing.
+function takePendingLink() {
+  const t = window.teknikPendingLink; if (!t) return;
+  window.teknikPendingLink = null;
+  setupUI.open(currentChoice() ? 'change' : 'first', { link: t });
+}
+window.addEventListener('teknik-phone-link', takePendingLink);
 
 /* ---------- local mode: your own AI ---------- */
 function enterLocal({ quiet = false } = {}) {
@@ -1197,6 +1233,7 @@ const setupUI = createSetup({
   // Closed without finishing (WP-U5): the app stays usable with "No AI set up"; the strip and Settings reopen it.
   onClosed: () => { refreshStatus(); },
   openComputers: (p) => openComputers(p),
+  onLinked: (record, conn) => onPhoneLinked(record, conn), // a phone linked to a computer (contracts 46)
 });
 // The first-run sheet again, from Settings or the strip: a first run when nothing is set up, else "change".
 function openSetupAgain() { const c = currentChoice(); setupUI.open(c ? 'change' : 'first'); }
@@ -1371,6 +1408,7 @@ commands.registerAll([
   { id: 'waiting.open', title: 'Waiting for you', hint: 'Approvals and finished work', icon: ICONS.inbox, when: inCore, run: openWaiting },
   { id: 'view.computers', title: 'Computers and models', hint: 'Where your AI runs', icon: ICONS.pc, run: openComputers },
   { id: 'app.thisComputer', title: 'This computer', hint: 'Teknik Core on this computer', icon: ICONS.pc, when: () => hereAvailable() || !!nativeComputer(), run: () => openThisComputer('home') },
+  { id: 'phone.link', title: 'Use Teknik on your phone', hint: 'Show a code to scan with your phone', aliases: 'phone link qr scan mobile android iphone pair', icon: ICONS.pc, when: () => backendKind() !== 'local' && !linkTransport.idOfChoice(savedChoice()), run: () => openPhoneLinkSheet(toast) },
   { id: 'models.add', title: 'Add a model', hint: 'Download one from Hugging Face', aliases: 'download model hugging face', icon: ICONS.plus, when: () => hereAvailable() || !!(backendKind() !== 'local' && state.status && (state.status.nodes || []).length), run: () => openComputers(manageModelsPath()) },
   { id: 'computers.add', title: 'Add a computer or provider', aliases: 'connect core provider pair', icon: ICONS.plus, run: () => { openComputers('/models'); computersUI.openAdd(); } },
   { id: 'go.images', title: 'Images', icon: ICONS.image, when: () => inCore() && !!studioUI, run: () => studioUI.open('/images') },
@@ -1459,6 +1497,8 @@ async function launch({ again = false } = {}) {
   if (/^#\/(setup|models|settings)(\/|$)/.test(hash) && !again) { try { sessionStorage.setItem(LAUNCHED, '1'); } catch { /* ignore */ } enterLocal({ quiet: true }); return; }
   let first = false; try { first = !sessionStorage.getItem(LAUNCHED); sessionStorage.setItem(LAUNCHED, '1'); } catch { first = true; }
   const last = savedChoice();
+  const linkedId = linkTransport.idOfChoice(last);
+  if (linkedId) { await enterLinked(linkedId); takePendingLink(); return; }
   if (first || again) {
     if (last === 'here') { enterLocal({ quiet: true }); nativeGo('core-here?open=1'); return; }
     if (last && last !== 'local') {
@@ -1477,7 +1517,9 @@ async function boot() {
   const det = await detect();
   state.coreAvailable = det.core;
   setServedByCore(det.core); // a Teknik Core's own page never runs This computer itself (here.js)
-  if (isBundled(det.core)) { saveMode('local'); await launch(); return; }
+  if (isBundled(det.core)) { saveMode('local'); await launch(); takePendingLink(); return; }
+  // A browser page with no Core behind it can be a linked phone too (the relay is https).
+  if (!det.core && linkTransport.idOfChoice(savedChoice())) { await enterLinked(linkTransport.idOfChoice(savedChoice())); return; }
   // A Teknik Core serves this page: its sign-in is the default, unless this browser chose its own AI.
   // /link (approving a device) always needs the Core sign-in, even in a browser that chose its own AI.
   if (det.core && (savedMode() !== 'local' || /^\/link(\/|$)/.test(location.pathname))) {

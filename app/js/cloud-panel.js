@@ -2,7 +2,7 @@
 // from equal choices with nothing selected for them:
 //   a Teknik Cloud server (the project's free one, their own, or anyone's), a WebDAV folder, or a file on this device.
 // Everything is end-to-end encrypted with a passphrase that never leaves the device (or the Core).
-import { api, localData } from './api.js';
+import { api, localData, coreFetch } from './api.js';
 import { el } from './render.js';
 import { PUBLIC_CLOUD_SERVERS } from './cloud-servers.js';
 
@@ -338,14 +338,14 @@ export async function backupsPanel(s) {
       modes: true,
       extra: el('label', { class: 'toggle' }, secretsBox, ' Include provider API keys (only in an encrypted file)'),
       download: async ({ passphrase }) => {
-        const r = await fetch('/api/cloud/export', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-teknik-app': '1' },
+        const r = await coreFetch('/api/cloud/export', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-teknik-app': '1' },
           body: JSON.stringify({ passphrase, include_secrets: !!passphrase && secretsBox.checked }) });
         if (!r.ok) { const j = await r.json().catch(() => null); throw new Error((j && j.error && j.error.message) || `Download failed (HTTP ${r.status}).`); }
         const name = r.headers.get('x-teknik-backup-name') || 'teknik-core-backup';
         return { blob: await r.blob(), name };
       },
       restore: async (bytes, { passphrase, mode }) => {
-        const r = await fetch(`/api/cloud/import?mode=${mode}&confirm=1`, { method: 'POST', credentials: 'same-origin',
+        const r = await coreFetch(`/api/cloud/import?mode=${mode}&confirm=1`, { method: 'POST', credentials: 'same-origin',
           headers: { 'content-type': 'application/octet-stream', 'x-teknik-app': '1', ...(passphrase ? { 'x-teknik-backup-passphrase': encodeURIComponent(passphrase) } : {}) }, body: bytes });
         const j = await r.json().catch(() => null);
         if (!r.ok) throw new Error((j && j.error && j.error.message) || `Restore failed (HTTP ${r.status}).`);

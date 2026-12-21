@@ -414,4 +414,4 @@ async function start() {
 }
 function stop() { clearInterval(timer); timer = null; }
 
-module.exports = { exportData, restoreData, exportFile, readFile, restoreFile, pack, unpack, link, unlink, patchLink, getLink, linkView, backupNow, listBackups, restoreBackup, deleteBackup, tick, start, stop };
+module.exports = { targetFor, exportData, restoreData, exportFile, readFile, restoreFile, pack, unpack, link, unlink, patchLink, getLink, linkView, backupNow, listBackups, restoreBackup, deleteBackup, tick, start, stop };

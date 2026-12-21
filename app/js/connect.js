@@ -8,7 +8,7 @@ export const KEY = 'teknik.coreUrl';
 export function savedChoice() { try { return localStorage.getItem(KEY); } catch { return null; } }
 export function saveChoice(v) { try { if (v == null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, v); } catch { /* storage off */ } }
 /** 'chat' (own AI), 'here', 'core' or null for what is saved. */
-export function currentChoice() { const v = savedChoice(); return v === 'local' ? 'chat' : v === 'here' ? 'here' : v ? 'core' : null; }
+export function currentChoice() { const v = savedChoice(); return v === 'local' ? 'chat' : v === 'here' ? 'here' : v && v.startsWith('link:') ? 'link' : v ? 'core' : null; }
 
 /** The desktop app's bundled page (not a Teknik Core's web app, not a browser): first run and This computer live here. */
 export function isBundled(coreServesThis) {

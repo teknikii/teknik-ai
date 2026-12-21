@@ -66,6 +66,27 @@ test('info is public and tells the limits', async () => {
   assert.equal((await raw(cloud.url, 'GET', '/v1/account')).status, 401);
 });
 
+test('the phone link relay: on by default, needs no account, serves the /link page; CLOUD_RELAY=off turns it off', async () => {
+  const info = await raw(cloud.url, 'GET', '/v1/relay');
+  assert.equal(info.status, 200);
+  assert.equal(info.json.relay, true);
+  const token = crypto.randomBytes(32).toString('base64url');
+  const id = crypto.createHash('sha256').update(token).digest('base64url').slice(0, 32);
+  // Nobody listening: the phone is told the computer is offline; a wrong token cannot listen.
+  assert.equal((await raw(cloud.url, 'POST', `/v1/relay/${id}/up`, { body: { ch: 'c'.repeat(24), m: 'x' } })).status, 503);
+  const wrong = await fetch(`${cloud.url}/v1/relay/${id}/listen`, { headers: { authorization: 'Bearer nope' } });
+  assert.equal(wrong.status, 401); await wrong.body?.cancel();
+  const page = await fetch(`${cloud.url}/link`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-security-policy') || '', /default-src/);
+  assert.match(await page.text(), /Open in Teknik/);
+  const off = await startCloud({ relay: false }, { reset: false });
+  try {
+    assert.equal((await raw(off.url, 'GET', '/v1/relay')).status, 404);
+    assert.equal((await fetch(`${off.url}/link`)).status, 404);
+  } finally { await off.stop(); }
+});
+
 test('sign-up needs a valid, unused proof of work', async () => {
   const none = await raw(cloud.url, 'POST', '/v1/signup', { body: { username: uname(), password: 'a long password 1' } });
   assert.equal(none.status, 400); assert.equal(none.json.error.type, 'pow_required');

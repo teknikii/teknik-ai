@@ -50,6 +50,7 @@ In the app (Settings > Sync and backup) and in Core (Settings > Backups), choose
 | `CLOUD_PUBLIC_URL` | (from each request) | this server's outside address, shown on its page |
 | `CLOUD_HOME_URL` | (none) | send visitors of `GET /` here instead of the built-in page |
 | `CLOUD_SOURCE_URL` | the GitHub repo | the source-code link on the built-in page |
+| `CLOUD_RELAY` | `on` | the phone link relay at `/v1/relay` and its `/link` page; `off` turns both off |
 
 ## Admin
 
@@ -72,3 +73,13 @@ Username, a scrypt hash of the login password, the key-derivation salt, a "key c
 client, so a wrong passphrase is caught), device names and last-seen times of signed-in devices, and for each item: its
 collection name, id, size, revision and change time. Item ids are chosen by the clients (random ids, or a hash for
 memories). No email, no IP addresses are stored (they are only held in memory for rate limits).
+
+## Phone link relay
+
+The server also passes messages between a phone and the computer it is linked to, for when they are not on the same
+Wi-Fi (contracts section 46.3, `packages/phone-link/relay.cjs`). It needs no account and keeps nothing: each
+computer listens on an id made from a token only it holds, and every message is encrypted end to end by the phone and
+the computer. The relay sees ids, sizes, timing and addresses (held in memory for limits), never the content.
+Limits per id: 1 MB per message, 4 MB queued, 64 MB a minute; 1200 messages a minute per address. The streams stay
+open for a long time, so a proxy in front needs buffering off and a long read timeout (the nginx file in
+`deploy/` already has both); the relay sends a heartbeat every 20 seconds.

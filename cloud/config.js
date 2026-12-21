@@ -48,6 +48,8 @@ function fromEnv(env = process.env) {
       loginFail: [10, 15 * 60e3],
       request: [num(env.CLOUD_LIMIT_REQUESTS_PER_MIN, 600), 60e3],
     },
+    // The phone link relay (end-to-end encrypted mailboxes, no storage). On unless CLOUD_RELAY=off.
+    relay: !/^(off|0|false|no)$/i.test(String(env.CLOUD_RELAY || 'on')),
     secret: env.CLOUD_SECRET || null, // signs proof-of-work challenges; random per start when unset
   };
 }

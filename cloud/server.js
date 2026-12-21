@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const cfgLib = require('./config');
+const phoneRelay = require('../packages/phone-link/relay.cjs');
 
 const VERSION = '1.0.0';
 
@@ -134,6 +135,8 @@ function createApp(cfg, pool) {
     const now = Date.now(); for (const [c, exp] of usedChallenges) if (exp < now) usedChallenges.delete(c);
   }, 10 * 60e3);
   sweepTimer.unref();
+  // The phone link relay (contracts section 46.3): no database, no accounts, ciphertext only. CLOUD_RELAY=off turns it off.
+  const relay = cfg.relay ? phoneRelay.createRelay({ ipOf: clientIp }) : null;
 
   const q = (text, params) => pool.query(text, params);
   async function tx(fn) {
@@ -483,6 +486,9 @@ function createApp(cfg, pool) {
     res.setHeader('access-control-max-age', '600');
     res.setHeader('x-content-type-options', 'nosniff');
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    // The relay has its own per-address and per-id limits (it carries chat streams, so many small requests).
+    if (relay && url.pathname.startsWith('/v1/relay') && relay.handle(req, res, url)) return;
+    if (relay && req.method === 'GET' && url.pathname === '/link') return phoneRelay.serveLinkPage(req, res);
     req.ip = clientIp(req);
     if (limiter.over(`rq:${req.ip}`, cfg.limits.request)) throw fail(429, 'Too many requests. Slow down.', 'rate_limited');
     let hit = null; let params = {};
@@ -516,7 +522,7 @@ function createApp(cfg, pool) {
   });
   server.headersTimeout = 60000;
   server.requestTimeout = 15 * 60e3;
-  server.on('close', () => clearInterval(sweepTimer));
+  server.on('close', () => { clearInterval(sweepTimer); if (relay) relay.close(); });
   return server;
 }
 

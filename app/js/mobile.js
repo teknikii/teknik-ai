@@ -217,6 +217,11 @@ function onNative(data) {
   for (const k of ['notify', 'notifyPermission']) {
     if (typeof m[k] === 'string') { window.teknikAndroidNotify = m[k]; window.dispatchEvent(new CustomEvent('teknik-android-notify', { detail: m[k] })); }
   }
+  // Phone link: a teknik://link?... link opened from the camera app (contracts section 46).
+  if (typeof m.link === 'string' && /^teknik:\/\/link\b/i.test(m.link)) {
+    window.teknikPendingLink = m.link;
+    window.dispatchEvent(new CustomEvent('teknik-phone-link', { detail: m.link }));
+  }
   // A tapped notification: open its path in the app, without reloading the page.
   if (typeof m.open === 'string' && m.open.startsWith('/') && !m.open.startsWith('//')) {
     if (location.pathname + location.search !== m.open) history.pushState({}, '', m.open);

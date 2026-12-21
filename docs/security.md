@@ -299,6 +299,35 @@ for Core, the app, the Code view and the terminal: `decide()` in `packages/permi
   ask is refused at once. In Auto and Bypass the steps those modes allow now run unattended; Ask and Plan behave as
   before.
 
+## 5f. Phone link (phase 19)
+
+A phone reaches a computer with no address: it scans a code the computer shows, or signs in to the same Teknik Cloud
+account and the owner taps Allow. Plan and threat model: [plans/phone-link.md](plans/phone-link.md); wire format:
+contracts section 46.
+
+- **The code** holds a 128-bit secret that works once, for 10 minutes, only while the sheet is open, plus the
+  computer's public key. A claim opens only with that secret and the computer's private key, so a photo of an old
+  code, the relay or a stranger on the Wi-Fi cannot link a phone. After 60 failed first frames in a minute the
+  computer stops answering them for that minute.
+- **Signed in** phones are held until the owner taps Allow on the computer, after checking that both screens show
+  the same six digits (a hash of both public keys and the phone's one-time key, so a phone in the middle changes it).
+  Making codes, allowing, unlinking and choosing a relay need the password sign-in; API keys get 403.
+- **End to end.** Every message is AES-256-GCM with keys from both ephemeral and both static P-256 pairs; replays and
+  reordered frames are refused. The relay only sees ids, channel ids, sizes, timing and addresses (in memory, for
+  limits). Tests check that the relay never sees the request paths, bodies or the password.
+- **What a phone can do.** The computer replays the phone's requests on Core at 127.0.0.1 with an API key it made
+  for that phone ("Phone: <name>", full access, kept encrypted on the computer). The phone never holds that key or
+  the password. `/api/auth/desktop` and `/v1/relay` are blocked through the link, and only a short list of headers
+  passes. Unlink revokes the key and ends the phone's open sessions at once.
+- **The network listener** (desktop app only, port 47325 on all addresses) serves the mailbox API and nothing else,
+  so nothing readable crosses the Wi-Fi. Windows asks once whether to allow it through the firewall.
+- **The relay** is in the Teknik Cloud server, stateless, with no accounts: a computer listens on an id made from a
+  token only it holds. Limits: 1 MB a message, 4 MB queued and 64 MB a minute per id, 1200 messages a minute per
+  address, idle channels closed after 2 minutes. None is preselected; the owner picks one or keeps it to the same
+  Wi-Fi. `CLOUD_RELAY=off` turns it off on a server.
+- **Not covered:** a phone that is already compromised (its stored key pair links it until it is unlinked) and
+  traffic analysis on the relay. The phone keeps its private key in the app's storage, not in the OS keystore yet.
+
 ## 6. Monitoring
 
 `ops/teknik-health.sh` checks teknik-ai, teknik-site, Core and site HTTP, the SearXNG container, Postgres, TLS expiry

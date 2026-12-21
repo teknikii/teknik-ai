@@ -14,6 +14,9 @@ package __PACKAGE__
 //   the page sends {"notify": {kind, title, body, url}} and the activity shows it only when it is not in front.
 //   Tapping one opens Teknik at `url` (a path in the app). Android 13 and later ask first, only when the person turns
 //   notifications on in Settings ({"notifyPermission": true}).
+// - Phone link (contracts section 46): a teknik://link?... link (the code the computer shows, opened from the
+//   camera app or another app) is handed to the page as {link: "<the link>"}, so it links with no typing.
+// - The camera: Teknik's own scanner asks for it only when the person taps Scan the code (WebView permission).
 // Pages talk to it through one message channel, `teknikAndroid` (androidx.webkit WebMessageListener), in the top
 // frame only. A page posts "hello" when it loads (it gets the fold state, whether something was shared, whether it
 // may notify and a tapped notification's path) and "share" when its composer is ready (it gets the shared items,
@@ -63,6 +66,7 @@ class MainActivity : TauriActivity() {
   private var tracker: WindowInfoTrackerCallbackAdapter? = null
   private var inFront = false
   private var openPath: String? = null // a tapped notification's path, until the page takes it
+  private var openLink: String? = null // a teknik://link?... link, until the page takes it
   private val onLayout = Consumer<WindowLayoutInfo> { info ->
     layout = info
     send(JSONObject().put("fold", foldJson()))
@@ -80,13 +84,14 @@ class MainActivity : TauriActivity() {
       v.post { send(JSONObject().put("fold", foldJson())) } // the page moved inside the window
       WindowInsetsCompat.CONSUMED
     }
-    if (savedInstanceState == null) { readShare(intent); readOpen(intent) }
+    if (savedInstanceState == null) { readShare(intent); readOpen(intent); readLink(intent) }
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     readShare(intent)
     readOpen(intent)
+    readLink(intent)
   }
 
   override fun onResume() {
@@ -137,7 +142,8 @@ class MainActivity : TauriActivity() {
           data == "hello" -> {
             val hello = JSONObject().put("fold", foldJson()).put("share", shared != null).put("notify", notifyState())
             openPath?.let { hello.put("open", it) }
-            if (send(hello)) openPath = null
+            openLink?.let { hello.put("link", it) }
+            if (send(hello)) { openPath = null; openLink = null }
           }
           data == "share" -> shared?.let { s ->
             shared = null
@@ -229,6 +235,17 @@ class MainActivity : TauriActivity() {
     if (!path.startsWith("/") || path.startsWith("//")) return
     openPath = path
     if (send(JSONObject().put("open", path))) openPath = null
+  }
+
+  private fun readLink(intent: Intent?) {
+    if (intent == null || intent.action != Intent.ACTION_VIEW) return
+    val d = intent.data ?: return
+    if (d.scheme != "teknik" || d.host != "link") return
+    val text = d.toString()
+    if (text.length > 4096) return
+    intent.data = null
+    openLink = text
+    if (send(JSONObject().put("link", text))) openLink = null
   }
 
   companion object {

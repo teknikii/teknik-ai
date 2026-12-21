@@ -21,7 +21,8 @@ export const WINDOW_LIBS = ['androidx.window:window:1.4.0', 'androidx.window:win
 export function manifest(xml) {
   // POST_NOTIFICATIONS: Android 13 and later ask before an app may notify; Teknik asks only when the person turns
   // notifications on in Settings (MainActivity.kt).
-  for (const p of ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.POST_NOTIFICATIONS']) {
+  // CAMERA: Teknik's own code scanner (phone link, contracts section 46); asked for only when the person taps Scan.
+  for (const p of ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.POST_NOTIFICATIONS', 'android.permission.CAMERA']) {
     if (!xml.includes(p)) xml = xml.replace(/<application/, `<uses-permission android:name="${p}" />\n    <application`);
   }
   const act = xml.match(/<activity\b[^>]*android:name="\.MainActivity"[^>]*>/) || xml.match(/<activity\b[^>]*>/);
@@ -46,6 +47,21 @@ export function manifest(xml) {
     const start = xml.indexOf(tag);
     const close = xml.indexOf('</activity>', start);
     xml = xml.slice(0, close) + share.trimStart() + '\n        ' + xml.slice(close);
+  }
+  // A camera is not required to install Teknik (the phone link also works by signing in or pasting a link).
+  if (!xml.includes('android.hardware.camera"')) xml = xml.replace(/<application/, '<uses-feature android:name="android.hardware.camera" android:required="false" />\n    <application');
+  // teknik://link?... (the code a computer shows, opened from the camera app) opens Teknik.
+  if (!xml.includes('android:scheme="teknik"')) {
+    const view = `
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="teknik" android:host="link" />
+            </intent-filter>`;
+    const start = xml.indexOf(tag);
+    const close = xml.indexOf('</activity>', start);
+    xml = xml.slice(0, close) + view.trimStart() + '\n        ' + xml.slice(close);
   }
   // No EmojiCompat start-up: it binds the app to Google Play Services' font provider, and when that process dies
   // Android ends every app that holds it (seen on the emulator as "DEPENDENCY DIED ... FontsProvider"). The WebView

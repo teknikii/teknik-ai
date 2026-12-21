@@ -2,7 +2,7 @@
 // /share in OpenCode) shows up here. The page #/live/<id> streams the transcript, answers permission requests inline
 // (through the approvals inbox, kind live), sends messages and interrupts (full sharing only) and stops sharing.
 // The sidebar shows a "Live" list while GET /api/live is not empty (polled every 10 s). Core mode only.
-import { api } from './api.js';
+import { api, coreFetch } from './api.js';
 import { el, ICONS, TurnView, renderUserMessage } from './render.js';
 import { approvalCard } from './approval-card.js';
 
@@ -235,7 +235,7 @@ export function createLive(ctx) {
       let tries = 0;
       while (!closed && !(s && s.state === 'ended')) {
         try {
-          const res = await fetch(`/api/live/${encodeURIComponent(id)}/stream`, {
+          const res = await coreFetch(`/api/live/${encodeURIComponent(id)}/stream`, {
             credentials: 'same-origin', signal: ac.signal,
             headers: { accept: 'text/event-stream', ...(lastSeq ? { 'last-event-id': String(lastSeq) } : {}) },
           });
