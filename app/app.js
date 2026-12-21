@@ -31,6 +31,7 @@ import { MODE_INFO as PERMISSION_INFO } from './js/permissions.js';
 import { isBundled, savedChoice, currentChoice, nativeGo, connectCore, saveChoice } from './js/connect.js';
 import * as linkTransport from './js/link-transport.js'; // Phase 19: this phone linked to a computer (contracts 46)
 import { setTransport } from './js/api.js';
+import { startLinkMedia, stopLinkMedia } from './js/link-media.js'; // pictures and downloads through the link (contracts 46.6)
 
 const $ = (sel) => document.querySelector(sel);
 let projectsUI = null; // set once the projects module is wired (below)
@@ -105,11 +106,12 @@ async function enterLinked(id, { conn = null } = {}) {
   linkTransport.use(rec);
   if (conn) linkTransport.adopt(conn);
   setTransport(linkTransport.linkFetch);
+  startLinkMedia((p) => linkTransport.linkFetch(p));
   setBackend('core'); document.body.classList.remove('local-mode'); document.body.classList.add('linked-mode');
   ui.boot.hidden = false;
   try { await linkTransport.ensure(); } catch (e) {
     ui.boot.hidden = true;
-    setTransport(null); setBackend('local'); document.body.classList.add('local-mode');
+    setTransport(null); stopLinkMedia(); setBackend('local'); document.body.classList.add('local-mode');
     const why = e && e.code === 'unlinked' ? `${rec.name} unlinked this phone. Link it again.` : `Could not reach ${rec.name}. Check that it is on and Teknik is open on it, then try again.`;
     showSetup('change', { error: why, linkError: true });
     return;

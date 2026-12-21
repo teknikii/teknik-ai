@@ -124,6 +124,32 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
     assert.equal(rows[0].title, 'Made on the phone');
     const st = await phone.evaluate(async () => { const m = await import('/js/api.js'); const s = await m.api.status(); return { ok: !!s, linked: m.linked() }; });
     assert.deepEqual(st, { ok: true, linked: true });
+    // Pictures from the computer (uploads, generated images, screenshots) load through the link as blob: URLs,
+    // and the blob is let go when the picture leaves the page.
+    const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8Dwn4GBgYGJgYGBAQAk/wP9U0mJ7AAAAABJRU5ErkJggg==';
+    const pic = await phone.evaluate(async (b64) => {
+      const m = await import('/js/api.js'); const media = await import('/js/link-media.js'); media._setKeepMs(200);
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const f = await m.api.uploadFile(new File([bytes], 'dot.png', { type: 'image/png' }));
+      const img = document.createElement('img'); img.id = 'pl-test-pic'; img.src = f.url || `/api/files/${f.id}`;
+      document.querySelector('#thread').append(img);
+      for (let i = 0; i < 100 && !(img.complete && img.naturalWidth); i++) await new Promise((r) => setTimeout(r, 50));
+      const out = { url: f.url, src: img.getAttribute('src'), w: img.naturalWidth, held: media._held() };
+      img.remove();
+      await new Promise((r) => setTimeout(r, 600));
+      out.after = media._held();
+      out.revoked = await fetch(out.src).then(() => false, () => true);
+      return out;
+    }, PNG);
+    assert.match(pic.url, /^\/api\/files\//);
+    assert.match(pic.src, /^blob:/, 'shown from a blob, not asked of the app origin');
+    assert.equal(pic.w, 2);
+    assert.equal(pic.held, 1); assert.equal(pic.after, 0); assert.equal(pic.revoked, true, 'the blob URL is revoked');
+    // A link to a file on the computer downloads through the link too.
+    const dl = phone.waitForEvent('download');
+    await phone.evaluate((u) => { const a = document.createElement('a'); a.href = u; a.download = 'dot.png'; a.id = 'pl-test-dl'; a.textContent = 'dot'; document.querySelector('#thread').append(a); }, pic.url);
+    await phone.click('#pl-test-dl');
+    assert.equal((await dl).suggestedFilename(), 'dot.png');
     // Its Settings say which computer it uses.
     await phone.evaluate(() => { history.pushState({}, '', '/settings/computers'); dispatchEvent(new PopStateEvent('popstate')); });
     await phone.waitForSelector('[data-section-id="phone"]:has-text("Linked to studio")');
