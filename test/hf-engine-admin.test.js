@@ -47,7 +47,9 @@ test.before(async () => {
   execFileSync(process.execPath, [path.join(__dirname, '..', 'node', 'teknik-engine.js'), 'models', 'rescan'], { env });
   engine = spawn(process.execPath, [path.join(__dirname, '..', 'node', 'teknik-engine.js'), 'run'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   engine.stderr.on('data', (d) => { if (process.env.DEBUG) process.stderr.write(d); });
-  for (let i = 0; i < 100; i++) { const r = await api('GET', '/api/engines'); if (r.json && r.json.data && r.json.data.length) break; await sleep(100); }
+  // Core lists the Engine as soon as its connection opens; its capabilities come with the hello right after (the
+  // Engine checks its tools first). Wait for the hello, not just the connection.
+  for (let i = 0; i < 150; i++) { const r = await api('GET', '/api/engines'); const e = r.json && r.json.data && r.json.data[0]; if (e && e.version) break; await sleep(100); }
 });
 
 test.after(async () => { if (engine) engine.kill(); core.closeAllConnections?.(); core.close(); backend.close(); fakeHub.close(); await db.pool.end(); fs.rmSync(tmp, { recursive: true, force: true }); });

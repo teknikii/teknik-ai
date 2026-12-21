@@ -112,6 +112,8 @@ class App extends EventEmitter {
       // phone on the same Wi-Fi reaches it without a relay. Set TEKNIK_LINK_LAN=0 before starting to keep it off.
       // A phone keeps it off: other devices link to a computer, not to a phone (they may still turn it on).
       TEKNIK_COMPUTER_NAME: this.computerName(), TEKNIK_LINK_LAN: process.env.TEKNIK_LINK_LAN || (this.hw.phone ? '0' : '1'),
+      // A phone serves other devices only after its owner turns it on, on the phone (setLinkOthers; contracts 47.5).
+      ...(this.hw.phone ? { TEKNIK_LINK_SERVE: s.linkOthers === true ? '1' : '0' } : {}),
     });
     const C = (m) => require(path.join(this.res, 'core', m));
     const config = C('config.js');
@@ -519,6 +521,15 @@ class App extends EventEmitter {
     if (!this.core) throw Object.assign(new Error('Turn on Teknik Core on this computer first: the phone links to it.'), { status: 409 });
     const uid = (await this.core.auth.ensureUser(process.env.TEKNIK_OWNER || 'owner')).id;
     return { mod: this.core.C('phone-link.js'), uid };
+  }
+  /** A phone: let other devices use this phone's AI (the phone link), off by default. The control API only. */
+  async setLinkOthers(on) {
+    if (!this.hw.phone) throw Object.assign(new Error('only on a phone: a computer always serves the devices linked to it'), { status: 400 });
+    this.settings.patch({ linkOthers: on === true });
+    let link = { serving: on === true, network: { on: false, port: null } };
+    if (this.core) link = await this.core.C('phone-link.js').setServing(on === true);
+    this.emit('changed');
+    return { linkOthers: on === true, ...link };
   }
   coreSettings() {
     const s = this.settings.get(); const mask = (v) => (v ? `${String(v).slice(0, 6)}...${String(v).slice(-4)}` : null);

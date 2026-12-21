@@ -506,12 +506,29 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
   window.addEventListener('focus', onFocus);
 
   // ---------- connections ----------
-  let conn = null; let remote = null;
+  let conn = null; let remote = null; let serve = null;
+  // A phone (contracts 47.5): other devices use its AI only after the owner turns this on, here on the phone.
+  function phoneServeCard() {
+    if (!serve) { api('GET', '/phone-link').then((r) => { serve = r; render(); }).catch((e) => { serve = { error: e.message }; render(); }); }
+    const on = !!(serve && serve.serving);
+    const box = el('input', { type: 'checkbox', 'data-action': 'phone.serve', checked: on, disabled: !serve || !!serve.error, onchange: act(async () => {
+      const r = await api('PUT', '/phone-link/serving', { on: !on });
+      serve = { ...(serve || {}), serving: r.serving, network: r.network };
+    }, on ? 'Other devices can no longer use this phone' : 'Other devices can link to this phone now') });
+    return [h2('Other devices'), card(
+      el('p', { class: 'mmuted', text: 'A laptop or another phone can use the AI on this phone, the same way a phone uses a computer: scan a code once, at home or away.' }),
+      el('label', { class: 'hc-check' }, box, 'Let other devices use this phone\'s AI'),
+      el('p', { class: 'mmuted small', 'data-serve-note': '1', text: 'Off unless you turn it on. While it is on and someone uses it, this phone does the work: the battery drains faster and the phone can get warm. Turning it off, or stopping Teknik Core, ends every link at once.' }),
+      on ? el('div', { class: 'mrow' }, el('button', { type: 'button', class: 'btn btn-primary', id: 'here-phone-link', 'data-action': 'phone.link', text: 'Link a device', onclick: () => openPhoneSheet() })) : null,
+      serve && serve.error ? el('p', { class: 'mmuted small', text: serve.error }) : null)];
+  }
   function pageConnections() {
     const s = state; const ep = s.endpoint; const out = [el('div', { hidden: true, 'data-action': 'connection.status' })];
     if (conn) out.push(el('p', { class: 'mmuted small', text: conn.core ? `${conn.mode === 'attach' ? 'Joined' : 'Your Core'}: ${conn.core} (${conn.connected ? 'connected' : 'not connected'})` : 'Not linked to a Core' }));
     else api('GET', '/connection').then((c) => { conn = c; render(); }).catch(() => {});
-    if (s.mode === 'local') {
+    if (s.mode === 'local' && phoneCoreHere()) {
+      out.push(...phoneServeCard());
+    } else if (s.mode === 'local') {
       // Phone link (contracts section 46): one scan, no address, at home and away. The browser card below stays for
       // a plain browser on the same network.
       out.push(h2('Your phone'), card(el('p', { class: 'mmuted', text: 'Show a code here and scan it with the Teknik app on your phone. It reaches this computer at home and away, with nothing to type.' }),
@@ -540,7 +557,8 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
   }
   function openPhoneSheet() {
     const p = computerPanel(controlLinkApi((m, path, b) => api(m, path, b)), { toast: (t, kind) => say(t, kind === 'error') });
-    openSheet('Use Teknik on your phone', p.node, { wide: true, onClose: () => p.stop() });
+    const unPhone = phoneWords(p.node);
+    openSheet(phoneCoreHere() ? 'Use this phone\'s AI on another device' : 'Use Teknik on your phone', p.node, { wide: true, onClose: () => { unPhone(); p.stop(); } });
   }
   // Away from home: the user's own address (VPN, tunnel or reverse proxy), Tailscale when it is here, or a server Core.
   function remoteCard() {
@@ -774,7 +792,7 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
   }
   async function go(p, anchor = null) {
     page = SECTIONS.includes(p) ? p : 'home'; scrollTo = anchor;
-    if (page === 'memory') mem = null; if (page === 'context') ctxInfo = null; if (page === 'health') health = null; if (page === 'connections') { conn = null; remote = null; }
+    if (page === 'memory') mem = null; if (page === 'context') ctxInfo = null; if (page === 'health') health = null; if (page === 'connections') { conn = null; remote = null; serve = null; }
     if (page === 'logs' && api) { try { logs = (await api('GET', '/logs')).data; } catch { /* the live log still comes */ } }
     onSection(anchor === 'shared-folders' ? 'folders' : page);
     if (root.querySelector('.hc-body')) root.querySelector('.hc-body').scrollTop = 0;

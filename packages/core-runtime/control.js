@@ -77,6 +77,8 @@ function createControl(app) {
     ['GET', /^\/remote$/, async () => app.remoteAccess()],
     // Phone link (contracts section 46): This computer shows the code; Teknik Core on this computer does the rest.
     ['GET', /^\/phone-link$/, async () => { const p = await app.phoneLink(); return p.mod.status(p.uid); }],
+    // A phone's switch, "Let other devices use this phone's AI" (contracts 47.5): here only, never on Core's own API.
+    ['PUT', /^\/phone-link\/serving$/, async (m, b) => { if (typeof (b && b.on) !== 'boolean') throw Object.assign(new Error('on must be true or false'), { status: 400 }); return app.setLinkOthers(b.on); }],
     ['POST', /^\/phone-link\/offers$/, async () => { const p = await app.phoneLink(); return p.mod.createOffer(p.uid); }],
     ['GET', /^\/phone-link\/offers\/([\w-]+)$/, async (m) => { const p = await app.phoneLink(); return p.mod.offerStatus(p.uid, m[1]) || { status: 'expired' }; }],
     ['PUT', /^\/phone-link\/relay$/, async (m, b) => { const p = await app.phoneLink(); return { relay: await p.mod.setRelay(b.url || null) }; }],

@@ -4,6 +4,8 @@
 // script (/connect-form.js: copied into the desktop bundle by copy-app.mjs, served by Core from packages/connect).
 // No address is ever filled in for the user, and nothing here points at a hosted service.
 
+import { privateHost } from './phone-link.js';
+
 export const KEY = 'teknik.coreUrl';
 export function savedChoice() { try { return localStorage.getItem(KEY); } catch { return null; } }
 export function saveChoice(v) { try { if (v == null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, v); } catch { /* storage off */ } }
@@ -44,6 +46,7 @@ function fallback() {
       if (!/^[a-z]+:\/\//i.test(v)) v = `https://${v}`;
       let u; try { u = new URL(v); } catch { return { error: 'That is not a valid address.' }; }
       if (u.protocol !== 'https:' && u.protocol !== 'http:') return { error: 'Use an https:// address.' };
+      if (u.protocol === 'http:' && !privateHost(u.hostname)) return { error: 'Use https, unless the Teknik Core is on your own network.' };
       return { url: u.origin };
     },
     async checkCore(url) { const r = await fetch(`${url}/health`).catch(() => null); const j = r && await r.json().catch(() => null); if (!j || j.service !== 'teknik-core') { const e = new Error('not_core'); e.code = j ? 'not_core' : 'unreachable'; throw e; } return j; },
