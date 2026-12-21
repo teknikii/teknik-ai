@@ -73,6 +73,13 @@ function createControl(app) {
     ['POST', /^\/history-policy$/, async (m, b) => (await app.coreApi()).setHistory({ ...(b.recent !== undefined ? { recent: Number(b.recent) } : {}), ...(b.summarize !== undefined ? { summarize: !!b.summarize } : {}) })],
     ['GET', /^\/connection$/, async () => app.connection()],
     ['GET', /^\/remote$/, async () => app.remoteAccess()],
+    // Phone link (contracts section 46): This computer shows the code; Teknik Core on this computer does the rest.
+    ['GET', /^\/phone-link$/, async () => { const p = await app.phoneLink(); return p.mod.status(p.uid); }],
+    ['POST', /^\/phone-link\/offers$/, async () => { const p = await app.phoneLink(); return p.mod.createOffer(p.uid); }],
+    ['GET', /^\/phone-link\/offers\/([\w-]+)$/, async (m) => { const p = await app.phoneLink(); return p.mod.offerStatus(p.uid, m[1]) || { status: 'expired' }; }],
+    ['PUT', /^\/phone-link\/relay$/, async (m, b) => { const p = await app.phoneLink(); return { relay: await p.mod.setRelay(b.url || null) }; }],
+    ['POST', /^\/phone-link\/asks\/([\w-]+)\/(allow|deny)$/, async (m) => { const p = await app.phoneLink(); return p.mod.decideAsk(p.uid, m[1], m[2] === 'allow'); }],
+    ['DELETE', /^\/phone-link\/devices\/([\w-]+)$/, async (m) => { const p = await app.phoneLink(); if (!(await p.mod.unlink(p.uid, m[1]))) throw Object.assign(new Error('no such phone'), { status: 404 }); return { unlinked: true }; }],
     ['GET', /^\/health$/, async () => app.health()],
     ['GET', /^\/core-settings$/, async () => app.coreSettings()],
     ['POST', /^\/core-settings$/, async (m, b) => app.setCoreSettings(b)],
@@ -102,7 +109,7 @@ function createControl(app) {
   const server = http.createServer(async (req, res) => {
     res.setHeader('access-control-allow-origin', '*');
     res.setHeader('access-control-allow-headers', 'x-teknik-control, content-type');
-    res.setHeader('access-control-allow-methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
     const url = new URL(req.url, 'http://x');
     const given = req.headers['x-teknik-control'] || url.searchParams.get('token') || '';

@@ -12,8 +12,12 @@ import { ROLE_LABEL, fmtBytes, fitBadge, meter, hfFinder, budgetFrom, budgetBar,
 import { native, hereAvailable, hereStatus, waitForRuntime, controlApi, stepName } from './here.js';
 import { connectCore, saveChoice, savedChoice, currentChoice, loadConnect } from './connect.js';
 import { nativeOs, comboLabel } from './native-os.js';
+import { phonePanel } from './phone-link-ui.js';
 
 const STEPS = ['Where your AI runs', 'Models', 'Your folders', 'Shortcuts'];
+// The Teknik app on a phone (Android, iPhone): linking to your computer comes first, with no address to type
+// (contracts section 46). Typing an address stays under Advanced.
+const onPhone = () => { const n = window.teknikNative; return !!(n && (n.platform === 'android' || n.platform === 'ios')); };
 const SUGGESTED_QUICK = 'CommandOrControl+Shift+Space';
 // Where the desktop app comes from (the project's own releases page; nothing hosted by us is needed to run it).
 export const DOWNLOAD_URL = 'https://github.com/teknikii/teknik-ai/releases/latest';
@@ -51,17 +55,18 @@ export function createSetup(ctx) {
   }
 
   /** mode: 'first' | 'change' | 'here' (straight to Teknik Core on this computer) | 'lend' (its GPU for a Core). */
-  function open(mode = 'first', { error = null, address = '' } = {}) {
+  function open(mode = 'first', { error = null, address = '', link = null } = {}) {
     const current = currentChoice(); const last = savedChoice();
     const canHere = !!(ctx.bundled() && hereAvailable());
     const signedCore = current === 'core' ? last : null;
     s = { mode, step: 0, choice: null, sub: null, canHere, current, signedCore, msg: error, address: address || (current === 'core' ? last : ''), plan: null, sel: null, C: null, api: null, done: false, ok: {} };
     // Where Teknik Core cannot run (a browser, a phone): the sign-in to the Core serving this page comes first when there is
     // one, else the provider. The desktop app keeps every choice equal (nothing preselected).
-    if (!canHere && mode === 'first') s.choice = ctx.coreAvailable() ? 'signin' : 'provider';
+    if (!canHere && mode === 'first') s.choice = ctx.coreAvailable() ? 'signin' : onPhone() ? 'link' : 'provider';
+    if (link) { s.choice = 'link'; s.linkText = link; }
     if (mode === 'here' && canHere) { s.choice = 'here'; s.sub = 'local'; s.step = 1; }
     if (mode === 'lend' && canHere) { s.choice = 'here'; s.sub = 'attach'; s.step = 1; }
-    if (error) s.choice = 'core';
+    if (error && onPhone()) { s.choice = 'link'; s.linkMsg = error; s.msg = null; } else if (error) s.choice = 'core';
     if (!root) {
       root = el('div', { class: 'setup-back', id: 'setup-sheet' });
       document.body.append(root); document.body.classList.add('setup-open');
@@ -80,7 +85,8 @@ export function createSetup(ctx) {
     // download link).
     if (s.canHere) list.push(here);
     if (ctx.coreAvailable()) list.push({ id: 'signin', title: 'Sign in to the Teknik Core on this site', blurb: 'Use its models, tools and your synced conversations.' });
-    list.push({ id: 'core', title: 'On another computer that runs Teknik Core', blurb: s.signedCore ? `Now: ${host(s.signedCore)}. Your own, or one someone gave you access to. You need its address.` : 'Your own, or one someone gave you access to. You need its address.' });
+    if (onPhone()) list.push({ id: 'link', title: 'Link to your computer', blurb: 'Scan the code your computer shows. Nothing to type, at home or away.' });
+    else list.push({ id: 'core', title: 'On another computer that runs Teknik Core', blurb: s.signedCore ? `Now: ${host(s.signedCore)}. Your own, or one someone gave you access to. You need its address.` : 'Your own, or one someone gave you access to. You need its address.' });
     list.push({ id: 'provider', title: 'With a provider or model server you already use', blurb: `OpenAI, Anthropic, OpenRouter, Gemini, or Ollama and LM Studio on your network. Your key stays ${ctx.bundled() ? 'on this computer' : 'in this browser'}.` });
     if (!s.canHere) list.push({ ...here, unavailable: true });
     return list;
@@ -89,7 +95,7 @@ export function createSetup(ctx) {
     const list = choices();
     const cards = list.map((c) => {
       const on = s.choice === c.id;
-      const isNow = s.mode === 'change' && ((c.id === 'here' && s.current === 'here') || (c.id === 'core' && s.current === 'core') || (c.id === 'provider' && s.current === 'chat'));
+      const isNow = s.mode === 'change' && ((c.id === 'here' && s.current === 'here') || (c.id === 'core' && s.current === 'core') || (c.id === 'link' && (s.current === 'link' || s.current === 'core')) || (c.id === 'provider' && s.current === 'chat'));
       const card = el('div', { class: `setup-choice${on ? ' on' : ''}${c.disabled ? ' off' : ''}`, 'data-choice': c.id },
         el('button', { type: 'button', role: 'radio', class: 'setup-radio', id: `choice-${c.id}`, 'aria-checked': String(on), 'aria-pressed': String(on), 'aria-describedby': `blurb-${c.id}`, 'aria-disabled': c.unavailable ? 'true' : null,
           onclick: () => { if (c.unavailable) return; s.choice = c.id; s.msg = null; render(); } },
@@ -119,13 +125,32 @@ export function createSetup(ctx) {
         el('input', { type: 'radio', name: 'here-sub', id: `here-${id}`, checked: s.sub === id, onchange: () => { s.sub = id; } }), el('span', {}, el('b', { text: t }), el('small', { text: d })))),
         el('p', { class: 'setup-small', text: 'Nothing downloads until you finish. Only the models you pick are downloaded; voice, spoken replies and pictures only if you tick them later.' }));
     }
-    if (c.id === 'core') {
+    if (c.id === 'link') {
+      if (!s.linkPanel) {
+        s.linkPanel = phonePanel({ toast: ctx.toast, initial: s.linkText || null, message: s.linkMsg || null,
+          onLinked: (record, conn) => { close(); if (ctx.onLinked) ctx.onLinked(record, conn); },
+          advanced: () => addressBox(true) });
+      }
+      return el('div', { class: 'setup-sub' }, s.linkPanel);
+    }
+    if (c.id === 'core') return addressBox(false);
+    return el('span');
+  }
+  // The address field: the 'core' choice on a computer; under Advanced (with its own Connect) on a phone.
+  function addressBox(withButton) {
+    {
       const url = el('input', { class: 'input', id: 'setup-url', type: 'url', inputmode: 'url', autocomplete: 'url', placeholder: 'https://core.example.com or http://192.168.1.20:3000', 'aria-label': 'Teknik Core address', value: s.address || '', oninput: (e) => { s.address = e.target.value; } });
-      setTimeout(() => { if (url.isConnected && !url.value) url.focus(); }, 30);
-      url.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); next(); } });
+      if (!withButton) setTimeout(() => { if (url.isConnected && !url.value) url.focus(); }, 30);
+      url.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (withButton) connectAddress(); else next(); } });
+      if (withButton) return el('div', {}, el('div', { class: 'pl-row' }, url, el('button', { type: 'button', class: 'btn', id: 'setup-url-go', text: 'Connect', onclick: () => connectAddress() })),
+        el('p', { class: `setup-msg${s.msg && s.msgBad !== false ? ' bad' : ''}`, id: 'setup-msg', role: 'status', text: s.msg || '' }));
       return el('div', { class: 'setup-sub' }, url, el('p', { class: `setup-msg${s.msg && s.msgBad !== false ? ' bad' : ''}`, id: 'setup-msg', role: 'status', text: s.msg || '' }));
     }
-    return el('span');
+  }
+  async function connectAddress() {
+    s.msgBad = true;
+    const ok = await connectCore(s.address, (t, bad) => { s.msg = t; s.msgBad = !!bad; const m = root && root.querySelector('#setup-msg'); if (m) { m.textContent = t; m.classList.toggle('bad', !!bad); } });
+    if (!ok) render();
   }
 
   // ---------- step 2: models ----------
@@ -351,12 +376,8 @@ export function createSetup(ctx) {
     if (s.step === 0) {
       if (!s.choice) return;
       if (s.choice === 'signin') { close(); ctx.onUseCore(); return; }
-      if (s.choice === 'core') {
-        s.msgBad = true;
-        const ok = await connectCore(s.address, (t, bad) => { s.msg = t; s.msgBad = !!bad; const m = root && root.querySelector('#setup-msg'); if (m) { m.textContent = t; m.classList.toggle('bad', !!bad); } });
-        if (!ok) render();
-        return;
-      }
+      if (s.choice === 'core') { await connectAddress(); return; }
+      if (s.choice === 'link') return; // the panel links by itself
       if (s.choice === 'here') {
         if (!s.canHere) return;
         // Lending the GPU to a Teknik Core keeps the conversations on that Core: its address stays the one this app opens.
@@ -411,7 +432,7 @@ export function createSetup(ctx) {
       const done = s.state && s.state.models && s.state.models.installed.length > 0 && !Object.values(s.progress || {}).some((p) => p && !p.finished && !p.error && p.total) && !(s.state.setup && s.state.setup.running);
       main = done ? el('button', { type: 'button', class: 'btn btn-primary', text: 'Start my AI', onclick: startAi })
         : el('button', { type: 'button', class: 'btn', text: 'Keep going in the background', onclick: () => { if (s.es) s.es.close(); close(); ctx.openComputers('/models/this'); } });
-    } else if (!(s.step === 1 && s.choice === 'provider')) {
+    } else if (!(s.step === 1 && s.choice === 'provider') && !(s.step === 0 && s.choice === 'link')) {
       const label = s.step === 3 ? (s.choice === 'here' ? 'Download and set up' : 'Finish') : s.step === 0 && s.choice === 'core' ? 'Connect' : 'Continue';
       const can = s.step === 0 ? !!s.choice && !(s.choice === 'here' && !s.canHere) : s.step === 1 ? !(s.choice === 'here' && (!s.plan || blocked())) : true;
       main = el('button', { type: 'button', class: 'btn btn-primary', id: 'setup-next', text: label, disabled: !can, onclick: next });

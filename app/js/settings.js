@@ -4,7 +4,11 @@
 // and the section that took that tab in (TAB_TO_GROUP). Computers and providers live in Computers and models
 // (computers.js); This computer too (here.js).
 import { setTheme, themeChoice, lookChoice, setLook } from './shell.js';
-import { api, backendKind, localData } from './api.js';
+import { api, backendKind, localData, linked as linkedPhone } from './api.js';
+import { computerPanel, coreLinkApi } from './phone-link-ui.js';
+import * as linkTransport from './link-transport.js';
+import { sheet } from './models-ui.js';
+import { saveChoice, savedChoice } from './connect.js';
 import { el, ICONS, copyText } from './render.js';
 import * as localCfg from './local/config.js';
 import { toolsPanel } from './tools-panel.js';
@@ -61,7 +65,7 @@ export const GROUPS = [
   { id: 'ai', title: 'AI and models', icon: SVG('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>'), lead: 'One setup for everything: conversations, projects, Hands-on, the terminal agent and Quick ask.',
     sections: ['providers', 'defaults', 'memory'], words: 'providers models default model instructions history memory remember key openai anthropic ollama' },
   { id: 'computers', title: 'Computers', icon: ICONS.pc, lead: 'The computers that run your models, and which one Hands-on uses.',
-    sections: ['engines', 'handson'], words: 'computers this computer gpu hands-on default computer share models core' },
+    sections: ['engines', 'phone', 'handson'], words: 'computers this computer gpu hands-on default computer share models core phone link qr scan relay' },
   { id: 'permissions', title: 'Permissions', icon: SVG('<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/>'), lead: 'What runs without asking.',
     sections: ['permissions'], words: 'permissions approve auto-approve ask run commands write files' },
   { id: 'tools', title: 'Tools and connections', icon: SVG('<path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5"/>'), lead: 'Tools the AI can use, your email and calendar, and work Teknik does on a schedule.',
@@ -705,6 +709,30 @@ Settings.prototype.panel_engines = function panelEngines() {
     srow(this.local ? 'Your providers, and This computer in the desktop app' : nodes.length ? `${nodes.map((x) => x.name).join(', ')} online` : 'No computer online',
       'Models, GPU, folders, Teknik Core on or off, logs, health and tuning for each computer, and your providers.',
       el('button', { type: 'button', class: 'btn btn-primary btn-sm', 'data-action': 'open-computers', text: 'Open Computers and models', onclick: () => this.openComputers('/models') }))));
+};
+// Phone link (contracts section 46): on a Core, link a phone with a code; on a linked phone, which computer it uses.
+/** The sheet with the code: "Use Teknik on your phone". */
+export function openPhoneLinkSheet(toast) {
+  const p = computerPanel(coreLinkApi(api), { toast });
+  sheet('Use Teknik on your phone', p.node, { wide: true, onClose: () => p.stop() });
+}
+Settings.prototype.panel_phone = function panelPhone() {
+  const id = linkTransport.idOfChoice(savedChoice());
+  if (linkedPhone() && id) {
+    const rec = linkTransport.record(id) || { name: 'your computer' };
+    const st = linkTransport.linkState();
+    const how = st.state === 'connected' ? (st.via === 'relay' ? 'Connected through the relay' : 'Connected on this Wi-Fi') : st.state === 'connecting' ? 'Connecting' : 'Not connected right now';
+    return el('div', { class: 'panel', 'data-section-id': 'phone' }, el('h3', { text: 'This phone' }), el('div', { class: 'sgroup' },
+      srow(`Linked to ${rec.name}`, `${how}. Chats, approvals, folders and models all come from that computer.`,
+        el('button', { type: 'button', class: 'btn btn-sm', 'data-action': 'phone.unlink', text: 'Unlink this phone', onclick: () => {
+          if (!confirm(`Unlink this phone from ${rec.name}? To use it again, scan a new code.`)) return;
+          linkTransport.forget(id); saveChoice(null); location.reload();
+        } }))));
+  }
+  if (this.local) return null;
+  return el('div', { class: 'panel', 'data-section-id': 'phone' }, el('h3', { text: 'Your phone' }), el('div', { class: 'sgroup' },
+    srow('Use Teknik on your phone', 'Show a code here and scan it with the Teknik app on your phone. It reaches this computer at home and away, with nothing to type.',
+      el('button', { type: 'button', class: 'btn btn-primary btn-sm', 'data-action': 'phone.link', id: 'open-phone-link', text: 'Link a phone', onclick: () => openPhoneLinkSheet(this.toast) }))));
 };
 Settings.prototype.panel_handson = async function panelHandsOn() {
   const s = await this.loadSettings();

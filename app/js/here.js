@@ -7,6 +7,7 @@
 // section 28): home, models, memory, context, connections, logs, health, settings; #extras is a part of Models and
 // #folders a part of Settings. Native calls go through NATIVE below, the only place command names appear.
 import { el, copyText } from './render.js';
+import { computerPanel, controlLinkApi } from './phone-link-ui.js';
 import { ROLE_LABEL, fmtBytes, pct, fitBadge, labelBadges, meter, hfFinder, hfLink, sheet as openSheet, budgetFrom, budgetBar, hardwareSummary } from './models-ui.js';
 
 export const NATIVE = {
@@ -458,8 +459,12 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
     if (conn) out.push(el('p', { class: 'mmuted small', text: conn.core ? `${conn.mode === 'attach' ? 'Joined' : 'Your Core'}: ${conn.core} (${conn.connected ? 'connected' : 'not connected'})` : 'Not linked to a Core' }));
     else api('GET', '/connection').then((c) => { conn = c; render(); }).catch(() => {});
     if (s.mode === 'local') {
+      // Phone link (contracts section 46): one scan, no address, at home and away. The browser card below stays for
+      // a plain browser on the same network.
+      out.push(h2('Your phone'), card(el('p', { class: 'mmuted', text: 'Show a code here and scan it with the Teknik app on your phone. It reaches this computer at home and away, with nothing to type.' }),
+        el('div', { class: 'mrow' }, el('button', { type: 'button', class: 'btn btn-primary', id: 'here-phone-link', 'data-action': 'phone.link', text: 'Link a phone', onclick: () => openPhoneSheet() }))));
       const pw = el('input', { class: 'input', type: 'password', autocomplete: 'new-password', placeholder: 'At least 10 characters', 'aria-label': 'Password for other devices' });
-      out.push(h2('Your phone and other devices'), card(el('p', { class: 'mmuted', text: 'Let devices on your home network use this Core. Then open the address below on your phone and add it to your home screen.' }),
+      out.push(h2('A browser on your network'), card(el('p', { class: 'mmuted', text: 'Let a web browser on another device of your home network open this Core with a password. The Teknik app on a phone does not need this.' }),
         el('label', { class: 'hc-check' }, el('input', { type: 'checkbox', checked: s.core.lan, onchange: act(() => api('POST', '/settings', { core: { lan: !s.core.lan } }), 'Saved. Restart Teknik Core to apply') }), 'Allow devices on my network'),
         s.core.lanUrl ? el('div', { class: 'code', text: s.core.lanUrl }) : null,
         el('label', { class: 'field' }, el('span', { text: 'Password for signing in from other devices' }), pw),
@@ -480,6 +485,10 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
         el('button', { type: 'button', class: 'btn btn-sm', text: 'New key', onclick: act(() => api('POST', '/settings', { endpoint: { newKey: true } }), 'New key made') })))));
     return out;
   }
+  function openPhoneSheet() {
+    const p = computerPanel(controlLinkApi((m, path, b) => api(m, path, b)), { toast: (t, kind) => say(t, kind === 'error') });
+    openSheet('Use Teknik on your phone', p.node, { wide: true, onClose: () => p.stop() });
+  }
   // Away from home: the user's own address (VPN, tunnel or reverse proxy), Tailscale when it is here, or a server Core.
   function remoteCard() {
     if (!remote) { api('GET', '/remote').then((r) => { remote = r; render(); }).catch((e) => { remote = { error: e.message, steps: [], tailscale: {} }; render(); }); return el('div', { 'data-action': 'remote.status' }, h2('Away from home'), card(el('p', { class: 'mmuted', text: 'Checking...' }))); }
@@ -487,7 +496,7 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
     const own = el('input', { class: 'input', type: 'url', placeholder: 'https://core.example.com', value: remote.publicUrl || '', 'aria-label': 'Your address from outside' });
     return el('div', { 'data-action': 'remote.status' }, h2('Away from home'), card(
       remote.error ? el('p', { class: 'merror', text: remote.error }) : null,
-      el('p', { class: 'mmuted', text: 'To use Teknik on your phone away from home, reach this computer in any of these ways. Pick the one you already use.' }),
+      el('p', { class: 'mmuted', text: 'The Teknik app on a phone needs none of this: link it above. For a browser or other apps away from home, reach this computer in any of these ways. Pick the one you already use.' }),
       remote.options && remote.mode !== 'attach' ? el('ul', { class: 'small' }, remote.options.map((o) => el('li', {}, el('strong', { text: `${o.title}: ` }), o.detail))) : null,
       el('div', { class: 'mrow small' }, el('span', { class: `mbadge ${ts.running ? 'ok' : 'warn'}`, text: ts.running ? 'Tailscale connected' : ts.installed ? 'Tailscale not connected' : 'Tailscale not found' }),
         ts.dnsName || ts.ip ? el('span', { class: 'mmuted', text: ts.dnsName || ts.ip }) : null),

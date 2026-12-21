@@ -477,6 +477,12 @@ class App extends EventEmitter {
     const p = remote.plan(ts, { port: s.core.port, lan: !!s.core.lan, publicUrl: s.core.publicUrl });
     return { mode: s.mode || null, ...p, lanUrl: s.core.lan && lanIp ? `http://${lanIp.address}:${s.core.port}` : null };
   }
+  // Phone link from This computer: Teknik Core on this computer, as its owner (contracts section 46).
+  async phoneLink() {
+    if (!this.core) throw Object.assign(new Error('Turn on Teknik Core on this computer first: the phone links to it.'), { status: 409 });
+    const uid = (await this.core.auth.ensureUser(process.env.TEKNIK_OWNER || 'owner')).id;
+    return { mod: this.core.C('phone-link.js'), uid };
+  }
   coreSettings() {
     const s = this.settings.get(); const mask = (v) => (v ? `${String(v).slice(0, 6)}...${String(v).slice(-4)}` : null);
     return { name: s.attach.name, core: this.connection().core, publicUrl: s.core.publicUrl || null, modelsDir: this.engine.modelsDir, modelFolders: s.modelFolders || [], hfToken: mask(s.hfToken), coreApiKey: mask(s.attach.apiKey) };
