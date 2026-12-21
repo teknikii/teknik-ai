@@ -1,4 +1,4 @@
-# Builds Teknik (Tauri 2) for Linux, Windows, macOS and Android, plus the Teknik Core pack for every desktop target.
+# Builds Teknik (Tauri 2) for Linux, Windows, macOS, Android and iOS (an unsigned IPA for sideloading), plus the Teknik Core pack for every desktop target.
 # Teknik is one app: chat, the Code view (desktop/code) and, when its owner chooses, Teknik Core on this computer
 # (the pack, downloaded on demand; docs/contracts.md section 29).
 # Runs when started by hand (Actions tab > "Teknik apps" > Run workflow), on a v* tag, and as a build-only check
@@ -8,7 +8,7 @@
 # app looks for it (desktop/src-tauri/src/core_here/runtime.rs: the update feed's folder + core-pack.json).
 # The farewell builds of the old Teknik Code and Teknik Core apps (editor.yml, core-app.yml) add their files to
 # the same release.
-name: Teknik (desktop and Android apps)
+name: Teknik (desktop and phone apps)
 
 on:
   workflow_dispatch:
@@ -17,12 +17,12 @@ on:
         description: 'Which apps to build'
         type: choice
         default: all
-        options: [all, android, windows, macos, linux]
+        options: [all, android, ios, windows, macos, linux]
   push:
     tags: ['v*']
     # Build-only check (no release) when the native side changes on main, so a compile error shows before a tag.
     branches: [main, 'wp/**']
-    paths: ['desktop/src-tauri/**', 'desktop/package.json', 'desktop/code/**', 'desktop/redirect/**', 'desktop/quick/**', 'desktop/shim/**', 'desktop/scripts/**', '.github/workflows/apps.yml', 'packages/core-runtime/**']
+    paths: ['desktop/src-tauri/**', 'desktop/mobile/**', 'desktop/package.json', 'desktop/code/**', 'desktop/redirect/**', 'desktop/quick/**', 'desktop/shim/**', 'desktop/scripts/**', '.github/workflows/apps.yml', 'packages/core-runtime/**']
 
 permissions:
   contents: read
@@ -208,26 +208,68 @@ jobs:
           path: desktop/out/*.apk
           if-no-files-found: error
 
-  # iOS needs an Apple Developer account ($99/yr) for signing; see desktop/IOS.md.
-  # ios:
-  #   name: iOS (TestFlight)
-  #   runs-on: macos-latest
-  #   defaults: { run: { working-directory: desktop } }
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #     - uses: actions/setup-node@v4
-  #       with: { node-version: 20 }
-  #     - uses: dtolnay/rust-toolchain@stable
-  #       with: { targets: 'aarch64-apple-ios,aarch64-apple-ios-sim' }
-  #     - run: npm install --no-audit --no-fund
-  #     - run: npm run icons
-  #     - run: npx tauri ios init --ci
-  #     - run: npm run prepare-app && npx tauri ios build --export-method app-store-connect
-  #       env:
-  #         APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-  #         APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-  #         APPLE_API_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
-  #         APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+  # iOS: an unsigned IPA for sideloading, made without an Apple Developer account (desktop/IOS.md). Nothing is signed
+  # here: a sideloading tool (AltStore, SideStore, Sideloadly and the like) signs it on the person's own computer with
+  # their own Apple ID when they install it. `tauri ios build --no-sign` archives the app without code signing and
+  # zips Payload/Teknik.app into the .ipa. The job checks that layout and writes it as a notice (readable without
+  # signing in), so a broken package never reaches a release.
+  ios:
+    name: iOS (unsigned IPA for sideloading)
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'ios'
+    runs-on: macos-latest
+    defaults: { run: { working-directory: desktop } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: 'aarch64-apple-ios' }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: desktop/src-tauri -> target }
+      - name: XcodeGen (tauri ios init writes the Xcode project with it)
+        run: command -v xcodegen || brew install xcodegen
+      - run: npm install --no-audit --no-fund
+      - run: npm run icons
+      - run: npm run ios:init
+      - name: Build without code signing
+        run: |
+          set -o pipefail
+          CARGO_TERM_COLOR=never npm run ios:unsigned 2>&1 | tee ../ios-build.log || {
+            grep -E -A6 '(^error(\[E[0-9]+\])?:|error: |\*\* ARCHIVE FAILED|\*\* BUILD FAILED)' ../ios-build.log | head -150 | awk '{ printf "%s%%0A", $0 }' | sed 's/^/::error title=ios build::/'; echo; exit 1; }
+      - name: Check the IPA (Payload/Teknik.app, not signed) and name it
+        run: |
+          set -euo pipefail
+          IPA="$(find src-tauri/gen/apple/build -name '*.ipa' | head -1)"
+          [ -n "$IPA" ] || { echo "::error title=ios package::no .ipa under src-tauri/gen/apple/build"; find src-tauri/gen/apple/build -maxdepth 4 | head -50; exit 1; }
+          mkdir -p out
+          OUT="out/Teknik-${GITHUB_REF_NAME//\//-}-ios-unsigned.ipa"
+          cp "$IPA" "$OUT"
+          LIST="$(unzip -l "$OUT")"
+          echo "$LIST" | head -40
+          echo "$LIST" | grep -qE ' Payload/Teknik\.app/Info\.plist$' || { echo "::error title=ios package::Payload/Teknik.app/Info.plist missing"; exit 1; }
+          rm -rf "$RUNNER_TEMP/ipa" && mkdir -p "$RUNNER_TEMP/ipa" && unzip -q "$OUT" -d "$RUNNER_TEMP/ipa"
+          APP="$RUNNER_TEMP/ipa/Payload/Teknik.app"
+          EXE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          BID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")"
+          MIN="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist")"
+          MIC="$(/usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$APP/Info.plist" || echo missing)"
+          test -x "$APP/$EXE"
+          lipo -info "$APP/$EXE" | grep -q arm64
+          [ "$BID" = "sh.teknik.app" ] || { echo "::error title=ios package::bundle id is $BID"; exit 1; }
+          [ "$MIC" != missing ] || { echo "::error title=ios package::NSMicrophoneUsageDescription missing (src-tauri/Info.ios.plist)"; exit 1; }
+          if codesign -dv "$APP" 2>&1 | grep -q 'Authority='; then echo "::error title=ios package::the app is signed with a certificate; expected none"; exit 1; fi
+          SIZE="$(stat -f%z "$OUT")"
+          N="$(echo "$LIST" | grep -c ' Payload/' || true)"
+          TOP="$(echo "$LIST" | awk '{print $4}' | grep '^Payload/' | cut -d/ -f1-2 | sort -u | tr '\n' ' ')"
+          IN_APP="$(echo "$LIST" | awk '{print $4}' | grep '^Payload/Teknik\.app/.' | sed 's#^Payload/Teknik\.app/##' | cut -d/ -f1 | sort -u | tr '\n' ' ')"
+          EXE_SIZE="$(stat -f%z "$APP/$EXE")"
+          echo "::notice title=iOS IPA::$(basename "$OUT"), $SIZE bytes, $N entries under $TOP; $BID $VER, executable $EXE (arm64, $EXE_SIZE bytes), iOS $MIN or later, not signed; Teknik.app holds: $IN_APP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teknik-ios
+          path: desktop/out/*.ipa
+          if-no-files-found: error
 
   # Core pack: the Teknik Core runtime the app downloads only when its owner picks "Run Teknik Core on this
   # computer" (docs/contracts.md section 29). One Linux job builds every target: the bundle is pure JavaScript and
@@ -304,7 +346,7 @@ jobs:
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos, android, core-pack]
+    needs: [linux, windows, macos, android, ios, core-pack]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -334,6 +376,7 @@ jobs:
           pick '*.AppImage' Teknik-linux-x86_64.AppImage
           pick '*.deb'      Teknik-linux-amd64.deb
           pick '*.apk'      Teknik-android-arm64.apk
+          pick '*-ios-unsigned.ipa' Teknik-ios-unsigned.ipa
           # updater files (desktop auto-update; Android has no updater)
           pick '*.msi.sig'        Teknik-windows-x64.msi.sig
           pick '*setup.exe.sig'   Teknik-windows-x64-setup.exe.sig
@@ -385,5 +428,7 @@ jobs:
             - TeknikCode-* and TeknikCore-*: the last versions of the old Teknik Code and Teknik Core apps. They offer to move you to Teknik with your settings.
             - Desktop apps update themselves: they check latest.json and ask before installing.
             - iPhone and iPad: open your own Teknik Core's address (or the web app) in Safari, Share, Add to Home Screen.
+              Or sideload Teknik-ios-unsigned.ipa with a sideloading tool and your own free Apple ID (for example AltStore,
+              SideStore or Sideloadly); the tool signs it for your device, and a free Apple ID needs a refresh every 7 days.
 
             Verify downloads with SHA256SUMS.

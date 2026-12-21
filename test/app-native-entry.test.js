@@ -79,6 +79,15 @@ test('shim v2 without app data: every feature off, actions still only navigate',
     'tauri://localhost/connect.html?change=1',
   ]);
   assert.equal(runShim(SHIM, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)').native.platform, 'windows');
+  // WP-M1: phones. An iPhone says "like Mac OS X" but is iOS (tauri://localhost); Android uses http://tauri.localhost.
+  assert.equal(runShim(SHIM, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148').native.platform, 'ios');
+  assert.equal(runShim(SHIM, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)').native.platform, 'macos');
+  const droid = runShim(SHIM, 'Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro Fold) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0 Mobile Safari/537.36');
+  assert.equal(droid.native.platform, 'android');
+  droid.native.changeServer();
+  assert.deepEqual(droid.nav, ['http://tauri.localhost/connect.html?change=1']);
+  const iph = runShim(SHIM, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'); iph.native.changeServer();
+  assert.deepEqual(iph.nav, ['tauri://localhost/connect.html?change=1']);
   const w = runShim(SHIM, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'); w.native.openCode();
   assert.deepEqual(w.nav, ['http://tauri.localhost/__native/code']);
 });

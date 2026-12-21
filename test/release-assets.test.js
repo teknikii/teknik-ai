@@ -85,9 +85,9 @@ test('the names the release publishes are the ones the app and the pack script u
 
 test('apps.yml: a tag builds every OS and the pack, and the release publishes the pack beside latest.json', () => {
   const yml = read('.github/workflows/apps.yml');
-  for (const j of ['linux', 'windows', 'macos', 'android', 'core-pack', 'release']) job(yml, j);
+  for (const j of ['linux', 'windows', 'macos', 'android', 'ios', 'core-pack', 'release']) job(yml, j);
   const rel = job(yml, 'release');
-  assert.match(rel, /needs: \[linux, windows, macos, android, core-pack\]/);
+  assert.match(rel, /needs: \[linux, windows, macos, android, ios, core-pack\]/);
   assert.match(rel, /if: startsWith\(github\.ref, 'refs\/tags\/v'\)/);
   assert.match(rel, /-name 'TeknikCorePack-\*\.tar\.gz' -o -name 'core-pack\.json' -o -name 'core-pack\.json\.sig'/);
   assert.match(rel, /updater-manifest\.mjs out "\$TAG" --core-pack > out\/latest\.json/);
@@ -123,4 +123,35 @@ test('the site redirects every file the release publishes, old app names include
     for (const s of ['-windows-x64-setup.exe', '-windows-x64.msi', '-macos-universal.dmg', '-linux-x86_64.AppImage', '-linux-amd64.deb', '-SHA256SUMS']) assert.ok(KNOWN_FILES.has(p + s), p + s);
   }
   assert.ok(KNOWN_FILES.has('latest-code.json') && KNOWN_FILES.has('latest-core.json'));
+});
+
+test('apps.yml: iOS builds an unsigned IPA (Payload/Teknik.app) without an Apple account, and a tag publishes it', () => {
+  const yml = read('.github/workflows/apps.yml');
+  const ios = job(yml, 'ios');
+  assert.match(ios, /runs-on: macos-latest/);
+  assert.match(ios, /targets: 'aarch64-apple-ios'/);
+  assert.match(ios, /npm run ios:init/);
+  assert.match(ios, /npm run ios:unsigned/);
+  assert.doesNotMatch(ios, /secrets\.|APPLE_|DEVELOPMENT_TEAM/, 'no Apple account, no secrets');
+  assert.match(ios, /Payload\/Teknik\\\.app\/Info\\\.plist/, 'the package layout is checked');
+  assert.match(ios, /CFBundleIdentifier/); assert.match(ios, /NSMicrophoneUsageDescription/); assert.match(ios, /lipo -info .* arm64/);
+  assert.match(ios, /Authority=/, 'refuses a build that is signed with a certificate');
+  assert.match(ios, /::notice title=iOS IPA::/, 'the size and layout are readable without signing in');
+  assert.match(ios, /OUT="out\/Teknik-\$\{GITHUB_REF_NAME\/\/\\\/\/-\}-ios-unsigned\.ipa"/);
+  assert.match(ios, /name: teknik-ios\n\s+path: desktop\/out\/\*\.ipa/);
+  const pkg = JSON.parse(read('desktop/package.json'));
+  assert.match(pkg.scripts['ios:unsigned'], /tauri ios build --target aarch64 --no-sign --ci/);
+  assert.match(pkg.scripts['ios:init'], /tauri ios init --ci/);
+  assert.match(read('desktop/src-tauri/Info.ios.plist'), /<key>NSMicrophoneUsageDescription<\/key>/);
+  // The commented-out paid TestFlight job is gone; a tag puts the IPA in the release under a stable name.
+  assert.doesNotMatch(yml, /# ios:|TestFlight|app-store-connect/);
+  const rel = job(yml, 'release');
+  assert.match(rel, /pick '\*-ios-unsigned\.ipa' Teknik-ios-unsigned\.ipa/);
+  assert.match(rel, /sideload Teknik-ios-unsigned\.ipa/);
+  assert.match(rel, /every 7 days/);
+  const { KNOWN_FILES, IOS } = require('../site/src/releases');
+  assert.equal(IOS.file, 'Teknik-ios-unsigned.ipa');
+  assert.ok(KNOWN_FILES.has('Teknik-ios-unsigned.ipa'));
+  // Pushes that touch the phone code build it too (the artifact is how a branch checks the IPA).
+  assert.match(yml, /paths: \[[^\]]*'desktop\/mobile\/\*\*'/);
 });

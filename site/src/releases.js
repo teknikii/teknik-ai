@@ -19,6 +19,10 @@ const PLATFORMS = [
     note: 'Open the APK and allow installing apps from that source when Android asks. Updates install over the old version.' },
 ];
 
+// iPhone and iPad (WP-M1): the web app is the default; the unsigned IPA (the ios job in apps.yml) is for people who
+// sideload it with their own Apple ID. Shown as its own card with both options, not as a plain download.
+const IOS = { os: 'ios', label: 'iPhone and iPad', file: 'Teknik-ios-unsigned.ipa' };
+
 // Teknik is one app now: the Code view and "Run Teknik Core on this computer" are inside it.
 // The Core pack (written by the core-pack job in .github/workflows/apps.yml): Teknik downloads it itself, next to
 // latest.json, only when its owner turns on Teknik Core on this computer (docs/contracts.md section 29).
@@ -45,6 +49,7 @@ const RETIRED_FILES = RETIRED_APPS.flatMap((a) => [...a.platforms.flatMap((p) =>
 // Every file name /dl/<name> will redirect for (anything else is 404, so /dl cannot be used as an open redirect).
 const KNOWN_FILES = new Set([
   ...PLATFORMS.flatMap((p) => [p.file, p.alt && p.alt.file]),
+  IOS.file,
   'SHA256SUMS', 'latest.json', 'teknik-chrome.zip', 'teknik-firefox.zip',
   ...CORE_PACK_FILES,
   ...RETIRED_FILES,
@@ -97,4 +102,4 @@ function fmtSize(n) {
   return `${Math.max(1, Math.round(n / 1024))} KB`;
 }
 
-module.exports = { latest, PLATFORMS, CORE_PACK_TARGETS, CORE_PACK_FILES, RETIRED_APPS, KNOWN_FILES, latestUrl, fmtSize, REPO, _reset: () => { cache = { at: 0, value: null }; } };
+module.exports = { latest, PLATFORMS, IOS, CORE_PACK_TARGETS, CORE_PACK_FILES, RETIRED_APPS, KNOWN_FILES, latestUrl, fmtSize, REPO, _reset: () => { cache = { at: 0, value: null }; } };

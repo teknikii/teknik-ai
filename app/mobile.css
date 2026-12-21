@@ -1,0 +1,66 @@
+/* Phones, tablets and foldables (WP-M1, js/mobile.js). Layout by window size, never by device:
+   compact (under 600 px) is one pane with the sidebar as a drawer (styles.css), medium and expanded keep the sidebar
+   beside the conversation. <html data-phone="android|ios"> is the Teknik app on a phone (touch sizes);
+   <html data-fold="book|tabletop"> with --fold-start, --fold-end and --fold-gap is a foldable's hinge. */
+
+/* Touch: bigger rows and controls in the phone apps and on any touch screen in a compact window. */
+:root[data-phone] { --row: 40px; --control: 38px; --fs-md: 15px; }
+@media (pointer: coarse) and (max-width: 599.98px) { :root { --row: 40px; --control: 38px; } }
+/* iOS zooms into a field whose text is smaller than 16 px. */
+:root[data-phone] textarea, :root[data-phone] input:not([type=checkbox]):not([type=radio]), :root[data-phone] select { font-size: max(16px, 1em); }
+:root[data-phone] .model-picker select { font-size: 15px; }
+:root[data-phone] * { -webkit-tap-highlight-color: transparent; }
+/* No keyboard hints where there is usually no keyboard. */
+:root[data-phone] kbd, :root[data-phone] .composer-hint kbd { display: none; }
+@media (pointer: coarse) and (hover: none) { kbd[data-keys] { display: none; } }
+
+/* Medium windows (600 to 839 px: an unfolded foldable, a small tablet, half a tablet in split screen): the sidebar
+   stays, a little narrower, and the drawer buttons go. */
+@media (min-width: 600px) and (max-width: 839.98px) {
+  :root { --side-w: 232px; }
+  .composer-wrap { padding-left: var(--sp-5); padding-right: var(--sp-5); }
+  .thread { padding-left: var(--sp-5); padding-right: var(--sp-5); }
+  .composer-hint { display: none; }
+}
+
+/* Medium and expanded on a phone or tablet (an iPad, an unfolded phone): the title bars clear the status bar. On
+   Android the app already keeps the page clear of the system bars, so the inset is 0 there and on the desktop. */
+@media (min-width: 600px) {
+  .topbar, .side-top { padding-top: env(safe-area-inset-top); height: calc(var(--titlebar) + env(safe-area-inset-top)); }
+}
+
+/* Compact windows: the drawer, the title bar and the composer clear the system bars and a camera cutout. */
+@media (max-width: 599.98px) {
+  /* The drawer and its scrim above the title bar (which has its own stacking for menus). */
+  .sidebar { z-index: 40; }
+  .scrim { z-index: 35; }
+  .sidebar { padding-left: env(safe-area-inset-left); padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom)); }
+  .side-top { height: 52px; }
+  .topbar { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(6px, env(safe-area-inset-right)); }
+  .composer-wrap { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  .composer textarea { min-height: 44px; }
+  .send-btn { width: 40px; height: 40px; }
+  .conv-item > a, .nv, .proj-item { min-height: var(--row); }
+  /* Sheets fill the width and sit above the keyboard and the gesture bar. */
+  .op-sheet, .msheet { width: 100%; max-width: none; border-radius: var(--r-sheet) var(--r-sheet) 0 0; }
+  .op-scrim, .msheet-back { align-items: flex-end; place-items: end stretch; padding: 0; }
+  .op-foot, .msheet-foot { padding-bottom: calc(var(--sp-4) + env(safe-area-inset-bottom)); }
+  .pal { width: calc(100% - 16px); top: calc(8px + env(safe-area-inset-top)); }
+}
+
+/* A foldable held like a book: the hinge runs top to bottom. The sidebar fills the left part, the conversation the
+   right part, and the hinge gets nothing. Even when the sidebar was hidden, it shows here: the left part is its place. */
+:root[data-fold="book"] .shell,
+:root[data-fold="book"] body.side-hidden .shell { grid-template-columns: var(--fold-start) minmax(0, 1fr); column-gap: var(--fold-gap); transition: none; }
+:root[data-fold="book"] .sidebar,
+:root[data-fold="book"] body.side-hidden .sidebar { position: static; transform: none; visibility: visible; width: auto; box-shadow: none; }
+:root[data-fold="book"] .only-phone, :root[data-fold="book"] #show-sidebar, :root[data-fold="book"] #toggle-sidebar, :root[data-fold="book"] .scrim { display: none !important; }
+:root[data-fold="book"] body { background: var(--side-bg); }
+:root[data-fold="book"] .composer, :root[data-fold="book"] .thread { max-width: none; }
+
+/* A foldable half open on a table: the hinge runs across. The conversation above it, the composer below it. */
+:root[data-fold="tabletop"] .body { display: flex; flex-direction: column; min-height: 0; }
+:root[data-fold="tabletop"] .thread-scroll { flex: 0 0 var(--fold-above); height: var(--fold-above); }
+:root[data-fold="tabletop"] .composer-wrap { flex: 1 1 auto; margin-top: var(--fold-gap); padding-top: var(--sp-4); overflow: auto; }
+:root[data-fold="tabletop"] .composer-hint { display: block; }
+:root[data-fold="tabletop"] .jump-bottom { display: none; }

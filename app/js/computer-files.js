@@ -7,6 +7,7 @@
 import { api } from './api.js';
 import { request } from './backend-core.js';
 import { el, ICONS } from './render.js';
+import { isCompact } from './mobile.js'; // WP-M1: read first on a phone
 
 const NAME = /^[\w.@-]{1,80}$/;
 const enc = encodeURIComponent;
@@ -245,8 +246,14 @@ export function createComputerFiles(ctx) {
           else note.replaceChildren(problem(e));
         }
       }
+      // WP-M1: on a phone a file opens for reading (no keyboard popping up while scrolling); Edit makes it editable.
+      let edit = null;
+      if (!f.readonly && !f.create && isCompact()) {
+        area.readOnly = true;
+        edit = el('button', { type: 'button', class: 'btn btn-sm', text: 'Edit', onclick: () => { area.readOnly = false; edit.replaceWith(save); area.focus(); } });
+      }
       const bar = el('div', { class: 'pc-file-bar' }, el('span', { class: 'pc-file-name', text: f.path, title: f.path }),
-        el('div', { class: 'pc-actions' }, ...(f.readonly ? [el('span', { class: 'pc-ro', text: 'Read-only' })] : [save]), close));
+        el('div', { class: 'pc-actions' }, ...(f.readonly ? [el('span', { class: 'pc-ro', text: 'Read-only' })] : [edit || save]), close));
       body.replaceChildren(bar, note, area);
     }
 
