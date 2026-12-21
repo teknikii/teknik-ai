@@ -105,7 +105,7 @@ test('a session: a minted 24 h key, the live session it shares, the first messag
   const t0 = Date.now();
   const r = await start({ root: 'workspace', path: 'site', prompt: 'make the header blue' });
   assert.equal(r.status, 201, r.text);
-  assert.deepEqual(Object.keys(r.json).sort(), ['computer', 'folder', 'id', 'live_id']);
+  assert.deepEqual(Object.keys(r.json).sort(), ['computer', 'folder', 'id', 'live_id', 'path', 'root']);
   assert.equal(r.json.computer, 'vps'); assert.equal(r.json.folder, 'Workspace/site');
   // The key: for the owner, chat + conversations + tools, ends in 24 hours.
   const [k] = await sessionKeys();
@@ -126,6 +126,7 @@ test('a session: a minted 24 h key, the live session it shares, the first messag
   await waitFor(async () => ((await call('GET', `/api/live/${r.json.live_id}`)).json.events || []).some((e) => e.type === 'user_message' && e.from === 'app' && e.text === 'make the header blue'));
   const list = await call('GET', '/api/computers/vps/sessions');
   assert.deepEqual(list.json.data.map((x) => [x.id, x.live_id, x.folder]), [[r.json.id, r.json.live_id, 'Workspace/site']]);
+  assert.deepEqual(list.json.data.map((x) => [x.root, x.path]), [['workspace', 'site']]); // section 42: Code in the browser finds its project's sessions
   assert.deepEqual(st(await call('GET', '/api/computers/vps/sessions', undefined, bobKey)), [403, 'forbidden']);
   assert.deepEqual(st(await call('DELETE', `/api/computers/vps/sessions/${r.json.id}`, undefined, bobKey)), [403, 'forbidden']);
   // Stop it.

@@ -1,5 +1,5 @@
 {
-  "$comment": "Every user-facing feature from docs/plans/one-app.md section 2 and docs/plans/remote.md section 2 (refs R*). lives: where it is after the merge. terminal.status: has (works today), gains (the plan adds it), n/a (reason given). terminal.command: the planned `teknik` subcommand. app: the app tabs (Settings data-tab), pages (route prefixes) and modes (chat mode switch) that show it. Checked by test/parity-surfaces.test.js.",
+  "$comment": "Every user-facing feature from docs/plans/one-app.md section 2 and docs/plans/remote.md section 2 (refs R*). lives: where it is after the merge. terminal.status: has (works today), gains (the plan adds it), n/a (reason given). terminal.command: the planned `teknik` subcommand. app: the app tabs (Settings data-tab), pages (route prefixes) and modes (chat mode switch) that show it. Checked by test/parity-surfaces.test.js. web (WP-W1): for features that live in the app, the Code view or This computer, where the browser version has it (has, where), or why only the desktop app can (desktop-only, reason). Checked by test/parity-web.test.js.",
   "version": 1,
   "enums": {
     "lives": [
@@ -14,6 +14,10 @@
       "has",
       "gains",
       "n/a"
+    ],
+    "web": [
+      "has",
+      "desktop-only"
     ]
   },
   "features": [
@@ -27,6 +31,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik setup"
+      },
+      "web": {
+        "status": "has",
+        "where": "/ : sign in to the Teknik Core that serves the page, or use your own AI in this browser"
       }
     },
     {
@@ -40,6 +48,10 @@
         "status": "has",
         "command": "teknik login",
         "note": "Device link: the user approves in the app, so 2FA happens there. Passkeys need a browser (WebAuthn) and are covered by the device link."
+      },
+      "web": {
+        "status": "has",
+        "where": "/ : the sign-in page"
       }
     },
     {
@@ -57,6 +69,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik chats"
+      },
+      "web": {
+        "status": "has",
+        "where": "/c/<id> and the sidebar"
       }
     },
     {
@@ -76,6 +92,10 @@
         "command": "teknik chat",
         "today": "teknik-code (inside OpenCode)",
         "note": "Gains a chat REPL and `teknik ask` one-shot with --model."
+      },
+      "web": {
+        "status": "has",
+        "where": "/"
       }
     },
     {
@@ -93,6 +113,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik chat --hands-on"
+      },
+      "web": {
+        "status": "has",
+        "where": "/ : the Chat and Hands-on switch"
       }
     },
     {
@@ -106,6 +130,10 @@
         "status": "has",
         "command": "teknik chat",
         "today": "teknik-code (inside OpenCode)"
+      },
+      "web": {
+        "status": "has",
+        "where": "/"
       }
     },
     {
@@ -120,6 +148,10 @@
         "status": "has",
         "command": "teknik approvals",
         "note": "Inline prompt in `teknik chat`; inbox uses GET /api/approvals."
+      },
+      "web": {
+        "status": "has",
+        "where": "/ in the thread, /waiting, and the one approval card in /code/"
       },
       "app": {
         "pages": [
@@ -138,6 +170,10 @@
         "status": "has",
         "command": "teknik ask -f",
         "note": "Also stdin pipes."
+      },
+      "web": {
+        "status": "has",
+        "where": "/ : attach, paste or drop files on the page"
       }
     },
     {
@@ -150,6 +186,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik listen"
+      },
+      "web": {
+        "status": "has",
+        "where": "/ : the browser microphone"
       }
     },
     {
@@ -163,6 +203,10 @@
         "status": "has",
         "command": "teknik say",
         "note": "`teknik chat --speak` is not built yet."
+      },
+      "web": {
+        "status": "has",
+        "where": "/"
       }
     },
     {
@@ -176,6 +220,10 @@
         "status": "has",
         "command": "teknik chat",
         "note": "`/prompt <name>` in the REPL; OpenCode slash commands through the plugin."
+      },
+      "web": {
+        "status": "has",
+        "where": "/"
       }
     },
     {
@@ -194,6 +242,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik projects"
+      },
+      "web": {
+        "status": "has",
+        "where": "/p/<id>; folder projects open at /code/"
       }
     },
     {
@@ -214,6 +266,10 @@
         "status": "has",
         "command": "teknik crew",
         "note": "Faces shown as initials."
+      },
+      "web": {
+        "status": "has",
+        "where": "/crew"
       }
     },
     {
@@ -231,6 +287,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik crew tasks"
+      },
+      "web": {
+        "status": "has",
+        "where": "/crew/tasks"
       }
     },
     {
@@ -243,6 +303,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik crew brief"
+      },
+      "web": {
+        "status": "has",
+        "where": "/crew"
       }
     },
     {
@@ -260,6 +324,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik images"
+      },
+      "web": {
+        "status": "has",
+        "where": "/images"
       }
     },
     {
@@ -286,6 +354,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik settings"
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings"
       }
     },
     {
@@ -303,6 +375,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik providers"
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/ai"
       }
     },
     {
@@ -321,6 +397,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik settings permissions"
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/permissions"
       }
     },
     {
@@ -344,6 +424,10 @@
         "command": "teknik computers",
         "today": "teknik-core (this computer only)",
         "note": "Gains any computer joined to the Core."
+      },
+      "web": {
+        "status": "has",
+        "where": "/models and /settings/computers"
       }
     },
     {
@@ -361,6 +445,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik tools"
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/tools"
       }
     },
     {
@@ -379,6 +467,10 @@
         "status": "has",
         "command": "teknik connectors",
         "note": "OAuth prints the URL to open. Web push is a browser feature; `teknik connectors push` manages it. `teknik watch` with OS notifications is not built yet."
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/tools"
       }
     },
     {
@@ -398,6 +490,10 @@
         "command": "teknik memory",
         "today": "teknik_remember/recall in teknik-code, Memory in teknik-core ui",
         "note": "Partly today."
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/ai"
       }
     },
     {
@@ -415,6 +511,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik schedules"
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/tools"
       }
     },
     {
@@ -435,6 +535,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik keys"
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/keys and /link"
       }
     },
     {
@@ -453,6 +557,10 @@
         "status": "has",
         "command": "teknik security",
         "note": "Turning 2FA on prints the QR code as text; passkeys stay in the app."
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/account"
       }
     },
     {
@@ -471,6 +579,10 @@
         "status": "has",
         "command": "teknik activity",
         "note": "Also `teknik activity storage` and `teknik activity cleanup`."
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/keys"
       }
     },
     {
@@ -489,6 +601,10 @@
         "status": "has",
         "command": "teknik export",
         "note": "And `teknik import`."
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/data (own AI in this browser)"
       }
     },
     {
@@ -507,6 +623,10 @@
         "status": "has",
         "command": "teknik sync",
         "note": "And `teknik backup` (packages/cloud-client in Node)."
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/data (own AI in this browser)"
       }
     },
     {
@@ -524,6 +644,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik backup"
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/data"
       }
     },
     {
@@ -541,6 +665,10 @@
       "terminal": {
         "status": "n/a",
         "reason": "It is the installer itself; the terminal already has the command it installs."
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/keys"
       }
     },
     {
@@ -559,6 +687,10 @@
         "status": "has",
         "command": "teknik whoami",
         "note": "Changing the password stays in the app; `teknik password` is not built yet."
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/account"
       }
     },
     {
@@ -579,6 +711,10 @@
       "terminal": {
         "status": "n/a",
         "reason": "Desktop app features; the terminal hands folders and chats to the app with teknik code --desktop and teknik open."
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/notifications and /settings/shortcuts: opt-in browser notifications, the app icon badge, the installed app's shortcuts; the global Quick ask hotkey and Open in Teknik need the desktop app"
       }
     },
     {
@@ -594,6 +730,10 @@
         "status": "has",
         "command": "teknik setup",
         "note": "chat, ask, chats, memory, projects, sync, export and import work with only a provider key; the rest say they need a Teknik Core."
+      },
+      "web": {
+        "status": "has",
+        "where": "/ : own AI in this browser"
       }
     },
     {
@@ -606,6 +746,10 @@
       "terminal": {
         "status": "n/a",
         "reason": "Browser features with no terminal equivalent."
+      },
+      "web": {
+        "status": "has",
+        "where": "/manifest.webmanifest: install, shortcuts (New conversation, Quick ask, Open a project), notifications, badge, web push"
       }
     },
     {
@@ -618,6 +762,10 @@
       "terminal": {
         "status": "n/a",
         "reason": "A label in the app UI for conversations that came from the terminal."
+      },
+      "web": {
+        "status": "has",
+        "where": "/"
       }
     },
     {
@@ -630,6 +778,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik status"
+      },
+      "web": {
+        "status": "has",
+        "where": "/"
       }
     },
     {
@@ -642,6 +794,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik setup"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "A page in the browser comes from one Teknik Core, so there is no server to choose; the browser signs in to it instead."
       }
     },
     {
@@ -655,6 +811,10 @@
         "status": "has",
         "command": "teknik use",
         "note": "And `teknik login --core <url>`; several profiles."
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "A page in the browser belongs to the Teknik Core at its address; open another Core's address to use it."
       }
     },
     {
@@ -667,6 +827,10 @@
       "terminal": {
         "status": "n/a",
         "reason": "Window menu items; a terminal has no window menu."
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "The browser has its own reload and Edit menu."
       }
     },
     {
@@ -682,6 +846,10 @@
         "status": "has",
         "command": "teknik update",
         "note": "`teknik update --check`; feed override as in the app."
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "A browser page is always the version the Teknik Core serves; Settings, General says which."
       }
     },
     {
@@ -696,6 +864,10 @@
         "status": "has",
         "command": "teknik open",
         "note": "`teknik open <id>` opens a chat in the desktop app. `teknik code --desktop <dir>` arrives with `teknik code`."
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Windows of a browser are the browser's; each tab is its own page."
       }
     },
     {
@@ -708,6 +880,10 @@
       "terminal": {
         "status": "n/a",
         "reason": "A phone app build target, not a feature."
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "The Android app itself; the browser version needs no build."
       }
     },
     {
@@ -720,6 +896,10 @@
       "terminal": {
         "status": "n/a",
         "reason": "A bridge for pages inside the desktop app."
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "The desktop app's bridge to Rust; the browser version reaches everything through the Teknik Core API instead."
       }
     },
     {
@@ -734,6 +914,10 @@
         "command": "teknik code",
         "today": "teknik-code in the folder",
         "note": "Gains `teknik code --recent`."
+      },
+      "web": {
+        "status": "has",
+        "where": "/code/ : a folder on a linked computer, or a folder on this computer in Chromium browsers (File System Access)"
       }
     },
     {
@@ -747,6 +931,10 @@
         "status": "has",
         "command": "teknik code",
         "today": "OpenCode tools and your shell"
+      },
+      "web": {
+        "status": "has",
+        "where": "/code/"
       }
     },
     {
@@ -760,6 +948,10 @@
         "status": "n/a",
         "reason": "A graphical editor. `teknik code --desktop` opens the Code view and $EDITOR covers editing.",
         "instead": "teknik code --desktop"
+      },
+      "web": {
+        "status": "has",
+        "where": "/code/"
       }
     },
     {
@@ -773,6 +965,10 @@
         "status": "has",
         "command": "teknik code",
         "today": "OpenCode grep tools, rg"
+      },
+      "web": {
+        "status": "has",
+        "where": "/code/"
       }
     },
     {
@@ -786,6 +982,10 @@
         "status": "has",
         "command": "teknik code",
         "today": "OpenCode palette"
+      },
+      "web": {
+        "status": "has",
+        "where": "/code/ : Ctrl+K, Ctrl+P and the shortcuts list"
       }
     },
     {
@@ -800,6 +1000,10 @@
         "command": "teknik code",
         "today": "OpenCode's own LSP integration",
         "note": "Interactive hover is n/a."
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Language servers are programs on the computer, and a browser cannot start them."
       }
     },
     {
@@ -813,6 +1017,10 @@
         "status": "has",
         "command": "teknik code",
         "today": "it is the terminal"
+      },
+      "web": {
+        "status": "has",
+        "where": "/code/ : on a linked computer, a line-by-line terminal (each line runs there); full-screen programs need the desktop app or teknik code"
       }
     },
     {
@@ -827,6 +1035,10 @@
         "command": "teknik commit",
         "today": "git and OpenCode",
         "note": "Gains an AI-written commit message from the staged diff, confirmed before committing."
+      },
+      "web": {
+        "status": "has",
+        "where": "/code/ on a linked computer: status, diff, stage, commit, branches"
       }
     },
     {
@@ -842,6 +1054,10 @@
         "command": "teknik code",
         "today": "OpenCode",
         "note": "Same engine in both: the Code view runs opencode serve for the folder. Code conversations are saved in Teknik history (source editor)."
+      },
+      "web": {
+        "status": "has",
+        "where": "/code/ : the coding agent on a linked computer (a coding session), or the simple assistant"
       }
     },
     {
@@ -855,6 +1071,10 @@
         "status": "has",
         "command": "teknik code --review",
         "today": "OpenCode permission prompts"
+      },
+      "web": {
+        "status": "has",
+        "where": "/code/ : the simple assistant's changes are reviewed one by one"
       }
     },
     {
@@ -870,6 +1090,10 @@
         "command": "teknik code",
         "today": "teknik-code with a Core",
         "note": "Gains own provider without a Core."
+      },
+      "web": {
+        "status": "has",
+        "where": "/code/ : the signed-in Teknik Core"
       }
     },
     {
@@ -882,6 +1106,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik settings code"
+      },
+      "web": {
+        "status": "has",
+        "where": "/code/ : the gear (editor and AI); language servers need the desktop app"
       }
     },
     {
@@ -895,6 +1123,10 @@
         "status": "has",
         "command": "teknik update",
         "note": "Replaced by the one app updater."
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "A browser page is always the version the Teknik Core serves."
       }
     },
     {
@@ -908,6 +1140,10 @@
         "status": "has",
         "command": "teknik core status",
         "today": "teknik-core start|stop|restart|status"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Teknik Core on the computer itself: it runs on that computer and is set up there (its window or teknik-core). The browser manages linked computers at /models."
       }
     },
     {
@@ -921,6 +1157,10 @@
         "status": "has",
         "command": "teknik core autostart",
         "today": "teknik-core autostart"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Teknik Core on the computer itself: it runs on that computer and is set up there (its window or teknik-core). The browser manages linked computers at /models."
       }
     },
     {
@@ -934,6 +1174,10 @@
         "status": "has",
         "command": "teknik core models setup",
         "today": "teknik-core models setup"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Teknik Core on the computer itself: it runs on that computer and is set up there (its window or teknik-core). The browser manages linked computers at /models."
       }
     },
     {
@@ -947,6 +1191,10 @@
         "status": "has",
         "command": "teknik core serve",
         "today": "teknik-core serve"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Teknik Core on the computer itself: it runs on that computer and is set up there (its window or teknik-core). The browser manages linked computers at /models."
       }
     },
     {
@@ -960,6 +1208,10 @@
         "status": "has",
         "command": "teknik core pair",
         "today": "teknik-core pair"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Teknik Core on the computer itself: it runs on that computer and is set up there (its window or teknik-core). The browser manages linked computers at /models."
       }
     },
     {
@@ -973,6 +1225,10 @@
         "status": "has",
         "command": "teknik core models",
         "today": "teknik-core models"
+      },
+      "web": {
+        "status": "has",
+        "where": "/models : models on your linked computers"
       }
     },
     {
@@ -986,6 +1242,10 @@
         "status": "has",
         "command": "teknik core",
         "today": "teknik-core dashboard Context"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Teknik Core on the computer itself: it runs on that computer and is set up there (its window or teknik-core). The browser manages linked computers at /models."
       }
     },
     {
@@ -999,6 +1259,10 @@
         "status": "has",
         "command": "teknik core logs",
         "today": "teknik-core logs, doctor, dashboard"
+      },
+      "web": {
+        "status": "has",
+        "where": "/models : health and logs of your linked computers"
       }
     },
     {
@@ -1012,6 +1276,10 @@
         "status": "has",
         "command": "teknik core status",
         "today": "teknik-core status, dashboard"
+      },
+      "web": {
+        "status": "has",
+        "where": "/models"
       }
     },
     {
@@ -1025,6 +1293,10 @@
         "status": "has",
         "command": "teknik core components",
         "today": "teknik-core components"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Teknik Core on the computer itself: it runs on that computer and is set up there (its window or teknik-core). The browser manages linked computers at /models."
       }
     },
     {
@@ -1039,6 +1311,10 @@
         "command": "teknik status",
         "today": "teknik-core serves models to its Core",
         "note": "Gains the endpoint in `teknik status`."
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Teknik Core on the computer itself: it runs on that computer and is set up there (its window or teknik-core). The browser manages linked computers at /models."
       }
     },
     {
@@ -1052,6 +1328,10 @@
         "status": "has",
         "command": "teknik core settings",
         "today": "teknik-core settings, remote.status"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Teknik Core on the computer itself: it runs on that computer and is set up there (its window or teknik-core). The browser manages linked computers at /models."
       }
     },
     {
@@ -1065,6 +1345,10 @@
         "status": "has",
         "command": "teknik core components",
         "today": "teknik-core components"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Teknik Core on the computer itself: it runs on that computer and is set up there (its window or teknik-core). The browser manages linked computers at /models."
       }
     },
     {
@@ -1078,6 +1362,10 @@
         "status": "has",
         "command": "teknik core update",
         "today": "teknik-core update"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Teknik Core on the computer itself: it runs on that computer and is set up there (its window or teknik-core). The browser manages linked computers at /models."
       }
     },
     {
@@ -1134,6 +1422,10 @@
         "command": "teknik code",
         "today": "teknik-code",
         "note": "Gains a persistent retry queue and local-mode mirror."
+      },
+      "web": {
+        "status": "has",
+        "where": "/ : mirrored sessions are conversations, with their tool cards"
       }
     },
     {
@@ -1251,6 +1543,10 @@
         "status": "has",
         "command": "teknik",
         "today": "teknik-core (no arguments)"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "The terminal dashboard runs on that computer; the browser has /models."
       }
     },
     {
@@ -1265,6 +1561,10 @@
         "status": "has",
         "command": "teknik core models setup",
         "today": "teknik-core models setup"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Part of the installer on that computer."
       }
     },
     {
@@ -1279,6 +1579,10 @@
         "status": "has",
         "command": "teknik core",
         "today": "teknik-core <cmd>"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Commands on that computer; the browser shows status and logs at /models."
       }
     },
     {
@@ -1293,6 +1597,10 @@
         "status": "has",
         "command": "teknik core",
         "today": "teknik-core ops"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Commands on that computer."
       }
     },
     {
@@ -1346,6 +1654,10 @@
         "status": "has",
         "command": "teknik chat --computer",
         "note": "Also /computer in the chat REPL. The mode itself is chat.hands-on."
+      },
+      "web": {
+        "status": "has",
+        "where": "/"
       }
     },
     {
@@ -1359,6 +1671,10 @@
         "status": "has",
         "command": "teknik chat",
         "note": "Tool lines print [on <computer>]."
+      },
+      "web": {
+        "status": "has",
+        "where": "/"
       }
     },
     {
@@ -1371,6 +1687,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik computers default"
+      },
+      "web": {
+        "status": "has",
+        "where": "/settings/computers"
       }
     },
     {
@@ -1407,6 +1727,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik code --ssh <target>"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "A browser cannot open SSH connections. Link that computer to Teknik Core instead (teknik-core link) and open its folders at /code/."
       }
     },
     {
@@ -1420,6 +1744,10 @@
         "status": "n/a",
         "reason": "The terminal's list is ~/.ssh/config and shell history.",
         "instead": "teknik code --ssh <target>"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "A browser cannot open SSH connections; recent linked-computer projects are in the Projects list instead."
       }
     },
     {
@@ -1445,6 +1773,10 @@
         "status": "has",
         "command": "teknik computers files <pc> [path]"
       },
+      "web": {
+        "status": "has",
+        "where": "/computers/<name>, and as a project at /code/"
+      },
       "app": {
         "pages": [
           "computers"
@@ -1461,6 +1793,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik computers run <pc> -- <cmd>"
+      },
+      "web": {
+        "status": "has",
+        "where": "/computers/<name>, and the terminal at /code/"
       }
     },
     {
@@ -1473,6 +1809,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik core settings folders"
+      },
+      "web": {
+        "status": "desktop-only",
+        "reason": "Only that computer decides which folders it shares, so nobody can widen it from a browser."
       }
     },
     {
@@ -1497,6 +1837,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik live"
+      },
+      "web": {
+        "status": "has",
+        "where": "/live/<id>, and coding sessions in /code/"
       },
       "app": {
         "pages": [
@@ -1527,6 +1871,10 @@
       "terminal": {
         "status": "has",
         "command": "teknik computers session <pc> <folder>"
+      },
+      "web": {
+        "status": "has",
+        "where": "/computers/<name> and the agent panel at /code/"
       },
       "app": {
         "pages": [

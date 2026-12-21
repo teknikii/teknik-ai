@@ -180,7 +180,8 @@ nodes.onSession((node, ev) => {
   if (ev.t === 'session_orphan' && !s) nodes.sessionStop(node, ev.id);
 });
 
-function sessionView(s) { return { id: s.id, live_id: s.live_id, folder: s.folder, started_at: new Date(s.started_at).toISOString() }; }
+// root and path (section 42) let Code in the browser find the sessions of the project it has open.
+function sessionView(s) { return { id: s.id, live_id: s.live_id, folder: s.folder, root: s.root, path: s.path, started_at: new Date(s.started_at).toISOString() }; }
 function ownerOk(req, res) {
   if (req.user && req.user.userName === OWNER()) return true;
   error(res, 403, 'only the owner can use computers', 'forbidden');
@@ -240,7 +241,7 @@ async function startSession(req, res, p) {
   sessions.set(id, s);
   startWatch();
   audit.event(req, 'computer.session.start', node.name, { computer: node.name, root, path: rel, id, live_id: s.live_id, prompt_length: prompt.length });
-  json(res, 201, { id, live_id: s.live_id, computer: node.name, folder });
+  json(res, 201, { id, live_id: s.live_id, computer: node.name, folder, root, path: rel });
 }
 
 async function listSessions(req, res, p) {

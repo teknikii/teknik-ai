@@ -41,7 +41,9 @@ export class AgentPanel {
     this.mode = lsGet(LS.mode) === 'ask' ? 'ask' : 'build';
     this.state = null; this.sessions = []; this.nodes = new Map(); this.done = new Set(); this.polls = new Map();
     this.events = null; this.simple = null;
-    this.runner = new AgentRunner({ agent: adapter.agent, getRoot, getSetup: () => aiSetup(getSettings()), onChange: () => this.renderStatus() });
+    // WP-W1: in a browser the agent runs on a linked computer (agent/live-client.js) and brings its own runner.
+    this.runner = adapter.agent && typeof adapter.agent.runner === 'function' ? adapter.agent.runner({ getRoot, onChange: () => this.renderStatus() })
+      : new AgentRunner({ agent: adapter.agent, getRoot, getSetup: () => aiSetup(getSettings()), onChange: () => this.renderStatus() });
     this.history = new CodeHistory({ target: () => this.historyTarget(), folder: () => this.getRoot(), remote: () => null,
       onError: (e) => toast(`This conversation could not be saved to your Teknik history: ${e.message || e}`, 'bad') });
 
@@ -64,6 +66,8 @@ export class AgentPanel {
       this.statusBox, this.list,
       el('div', { class: 'ai-composer' }, this.quoteBox, el('div', { class: 'ai-row' }, this.input, this.sendBtn), el('div', { class: 'ai-composer-bar' }, el('div', { class: 'segs small' }, this.buildBtn, this.askBtn))));
     host.append(this.root);
+    // A session on a computer always uses the build agent: no Build and Ask switch there.
+    if (adapter.agent && adapter.agent.modes === false) { this.buildBtn.parentElement.hidden = true; this.mode = 'build'; }
     this.setMode(this.mode);
     this.refresh();
   }
@@ -171,10 +175,15 @@ export class AgentPanel {
   async open(id) {
     if (!this.client) return;
     try {
-      const st = fromMessages(id, await this.client.messages(id));
-      for (const p of await this.client.permissions(id).catch(() => [])) applyEvent(st, { type: 'permission.asked', data: p });
       const meta = this.sessions.find((s) => s.id === id);
-      st.title = meta && meta.title; st.busy = !!(meta && meta.time && meta.time.busy && (!meta.time.idle || meta.time.busy > meta.time.idle));
+      let st;
+      if (this.client.state) st = await this.client.state(id); // a live session on a computer: its events so far
+      else {
+        st = fromMessages(id, await this.client.messages(id));
+        for (const p of await this.client.permissions(id).catch(() => [])) applyEvent(st, { type: 'permission.asked', data: p });
+        st.busy = !!(meta && meta.time && meta.time.busy && (!meta.time.idle || meta.time.busy > meta.time.idle));
+      }
+      st.title = meta && meta.title;
       for (const it of st.items) if (it.kind === 'tool') this.done.add(it.id);
       this.show(st);
       lsSet(LS.session(this.getRoot()), id);
@@ -250,6 +259,7 @@ export class AgentPanel {
       await client.prompt(this.state.sessionID, text);
     } catch (e) {
       this.state.busy = false;
+      if (e && e.cancelled) { this.render(); return; } // the person said no to starting a session
       this.state.items.push({ kind: 'error', id: `send${Date.now()}`, text: `Could not send: ${e.message || e}` });
       this.render();
     }
@@ -274,6 +284,7 @@ export class AgentPanel {
   /* ---------- history (Teknik's chat list) ---------- */
 
   historyTarget() {
+    if (this.adapter.agent && this.adapter.agent.mirrors) return null; // saved by the Teknik plugin where the agent runs
     const ai = this.getSettings().ai;
     if (ai.mode === 'core') {
       const key = coreSession.keyFor(ai.coreUrl);

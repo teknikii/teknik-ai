@@ -313,16 +313,19 @@ test('app: Settings > Desktop, the approvals badge, files and Quick ask question
   }
   const until = async (fn, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 100)); } return false; };
 
-  // A browser: no desktop parts in Settings (RD2: General's Startup, Shortcuts' Quick ask), no badge.
+  // A browser: no desktop controls in Settings (RD2: General's Startup, Shortcuts' Quick ask), no badge. WP-W1: the
+  // sections say what the browser has instead (install, the app icon's shortcuts) and what needs the desktop app.
   {
     const { page, nav, ctx } = await open(null);
     await page.click('#open-settings');
     await page.waitForSelector('#settings-panels[data-group="general"] [data-section="updates"]');
     await new Promise((r) => setTimeout(r, 300));
-    assert.equal(await page.locator('[data-section="desktop"]').count(), 0);
+    assert.equal(await page.locator('[data-section="desktop"] input').count(), 0, 'no desktop switches');
+    assert.match(await page.textContent('[data-section="desktop"]'), /Need the Teknik desktop app\./);
     await page.click('#settings-nav .sn-item[data-group="shortcuts"]');
     await page.waitForSelector('[data-section="keys-list"] .sgroup');
-    assert.equal(await page.locator('[data-section="quickask"]').count(), 0);
+    assert.equal(await page.locator('[data-section="quickask"] input, [data-section="quickask"] button').count(), 0, 'no hotkey to set');
+    assert.match(await page.textContent('[data-section="quickask"]'), /Needs the Teknik desktop app/);
     await new Promise((r) => setTimeout(r, 500));
     assert.deepEqual(nav, []);
     await ctx.close();
