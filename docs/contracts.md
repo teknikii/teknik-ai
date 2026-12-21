@@ -2298,3 +2298,67 @@ One decision for every surface: `packages/permissions` `decide(mode, {tool, args
 - **Browser and computer tools.** `browser_<verb>` and `computer_<verb>` names are classified by verb (read,
   navigate, act, submit; look, act). `ctx.sensitive` (`password|card|payment`) and `ctx.submits` come from the side
   that knows the page. Sensitive steps ask in every mode, Bypass included, and are refused in Plan.
+
+## 46. Phone link: a phone reaches a computer with no address (2026-12-21, phase 19, docs/plans/phone-link.md)
+
+### 46.1 Core API (session sign-in only for anything that adds or changes a link)
+
+| Method and path | What |
+|---|---|
+| `GET /api/phone-link` | `{name, fingerprint, direct:[url], network, relay:{url,id,connected,error}\|null, devices:[{id,name,platform,via,created_at,last_seen_at,last_via,online}], asks:[{id,name,platform,code,expires_at}], cloud}` |
+| `POST /api/phone-link/offers` | a one-time code: `{id, link, qr, expires_at, direct, relay}`. `link` is `teknik://link?...`; `qr` is the `https://<relay>/link#...` form when a relay is set. 128-bit secret, single use, 10 minutes, at most 3 live per user. Audit `phone.offer` |
+| `GET /api/phone-link/offers/:id` | `{id, status: waiting\|linked\|expired, device, expires_at}` |
+| `DELETE /api/phone-link/offers/:id` | cancel |
+| `POST /api/phone-link/asks/:id/allow`, `/deny` | answer a signed-in phone (both screens show the same six digits) |
+| `DELETE /api/phone-link/devices/:id` | unlink: revokes the phone's API key, ends its sessions with `{t:'error', code:'unlinked'}`. Audit `phone.unlink` |
+| `PUT /api/phone-link/relay` `{url\|null}` | the relay for away from home; the address must answer `GET <url>/v1/relay` with `relay:true` (else 400 `not_a_relay`). `null` = same Wi-Fi only. Audit `phone.relay` |
+
+An API key gets 403 `session_required` on the POST, PUT and DELETE routes. A new phone is audited as `phone.link`.
+The desktop runtime's control API mirrors these as `/phone-link`, `/phone-link/offers`, `/phone-link/offers/:id`,
+`/phone-link/relay`, `/phone-link/asks/:id/(allow|deny)`, `/phone-link/devices/:id` (This computer page).
+
+Migration `022_phone_link.sql`: `phone_link_identity` (the computer's P-256 key pair, private half and relay token
+encrypted with `TEKNIK_SECRET_KEY`, relay URL) and `phone_links` (one row per phone: its public key, `via`
+`scan|sign-in`, the encrypted API key made for it, last seen, revoked).
+
+### 46.2 Protocol (`packages/phone-link`, copied to `app/js/phone-link.js` by `bin/sync-providers.sh`)
+
+P-256 ECDH, HKDF-SHA256, AES-256-GCM (WebCrypto). Link: `teknik://link?v=1&n=<name>&k=<computer pub>&s=<secret>&d=<host:port,...>&r=<relay url>&i=<relay id>`;
+the `https://<relay>/link#<same query>` form is a landing page with "Open in Teknik" (the part after `#` never reaches
+the server). First frames: `claim` (QR, key from ECDH and the secret), `ask` (signed in, held until Allow), `hello`
+(a linked phone; the device id is encrypted). The computer answers `welcome` with its own ephemeral key; session keys
+come from both ephemeral and both static pairs, one key per direction, counter nonces, replays refused. Errors:
+`{t:'error', code: used|expired|denied|unlinked|...}`.
+
+Inside a session (`{t:'f', n, x}` frames): `req {id, method, path, headers}`, `body {id, data}` (base64url, 192 KB
+chunks), `end`, `abort`, `ping`; answers `res {id, status, headers}`, `data`, `end`, `fail`, `pong`. The gateway
+allows `/api/*` and `/v1/*` except `/api/auth/desktop` and `/v1/relay`, passes a short list of headers, and replays
+the request on Core at 127.0.0.1 with the phone's own API key (`x-teknik-phone-link: 1`). The phone never holds that
+key or the password.
+
+### 46.3 Mailbox transport (relay and the computer's own listener)
+
+- `POST /v1/relay/<id>/up {ch, m}`: phone to computer. 503 `offline` when the computer is not listening.
+- `GET /v1/relay/<id>/down?ch=<ch>`: computer to phone, `text/event-stream`, `data: <m>`.
+- `GET /v1/relay/<id>/listen`, `POST /v1/relay/<id>/send {msgs:[{ch,m}]}`: the computer only, `Authorization: Bearer
+  <token>`, where `id = base64url(SHA-256(token))[0..32]`.
+- `GET /v1/relay`: `{relay:true, version}`. `m` is always ciphertext; nothing is stored.
+
+Where it runs: the Teknik Cloud server (`cloud/server.js`, `CLOUD_RELAY`, default on, also serves `GET /link`), and
+Core itself for its own id: the main server and, with `TEKNIK_LINK_LAN=1` (set by the desktop runtime), a listener on
+`TEKNIK_LINK_HOST:TEKNIK_LINK_PORT` (default `0.0.0.0:47325`) that serves only this API. `TEKNIK_COMPUTER_NAME` names
+the computer. The phone tries the addresses in the link first and the relay last, on every connection.
+
+### 46.4 Sign in instead, and the phone app
+
+- Core publishes `computers/<fingerprint>` (encrypted, `{name, pub, direct, relay, updated_at}`) to the Teknik Cloud
+  account it backs up to. `packages/cloud-client` 1.1.0 `RESERVED = ['computers']`: `sync()` leaves reserved
+  collections alone unless the adapter lists them.
+- The phone keeps `teknik.phoneLink.v1` `{computers:{<device_id>: record}}` (its key pair, the computer's public key,
+  addresses, relay) and `teknik.coreUrl = 'link:<device_id>'`. `app/js/api.js` `setTransport(fn)` sends every Core
+  request through the link; `linked()` says whether it does.
+- First run on a phone (`teknikNative.platform` `android`/`ios`): the choice `link` ("Link to your computer") replaces
+  "type an address", which moves under Advanced.
+- Android: `teknik://link?...` opens the app (intent filter); `MainActivity` hands it to the page as `{link}`
+  (`window.teknikPendingLink`, event `teknik-phone-link`). Camera permission is requested by the WebView when Scan is
+  tapped.

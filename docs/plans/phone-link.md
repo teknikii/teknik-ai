@@ -67,7 +67,8 @@ SHA-256 is the id (no accounts, no state: a relay restart loses nothing). `m` is
 
 ## 4. Where the relay lives, and why
 
-In the Teknik Cloud server (`cloud/relay.js`, mounted by `cloud/server.js`), not Core:
+In the Teknik Cloud server (`packages/phone-link/relay.cjs`, mounted by `cloud/server.js` at `/v1/relay`; turn it
+off with `CLOUD_RELAY=off`), not Core:
 - It must be reachable from mobile data, so it runs on a public host. A desktop Core is behind home NAT; the Cloud
   server is already the small public, self-hostable, end-to-end encrypted service in this repo, with deploy files
   and `docker compose --profile cloud`.
@@ -87,7 +88,7 @@ offered first.
 | Replay of a claim or hello | Claims are single use. A replayed hello gets a fresh F; without E's private half no session key |
 | Man in the middle on Wi-Fi or relay | Needs C's private key (claim, hello) or S; the phone learns C.pub from the QR or the encrypted Cloud item |
 | Sign-in flow abused to add a phone | The owner must tap Allow on the computer, after comparing the six-digit code |
-| Network listener on 0.0.0.0 | Serves only the mailbox API, nothing in plain text; per-address limits on failed opens |
+| Network listener on 0.0.0.0 | Serves only the mailbox API, nothing in plain text; past 60 failed first frames a minute it stops answering |
 | Lost phone | Unlink on the computer revokes its key at once (open streams close) |
 | Junk to fill the relay | Message, mailbox and per-id byte limits; per-address request limits; channels expire |
 

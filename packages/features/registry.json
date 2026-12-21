@@ -1324,6 +1324,11 @@
       "lives": [
         "computer"
       ],
+      "app": {
+        "tabs": [
+          "phone"
+        ]
+      },
       "terminal": {
         "status": "has",
         "command": "teknik core settings",
