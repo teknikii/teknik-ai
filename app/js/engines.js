@@ -255,7 +255,7 @@ export function engineDetail(root, name, { toast = () => {}, tab = 'overview', o
       }
       out.push(el('h4', { text: 'Computer use', style: 'margin-top: 12px' }));
       out.push(el('p', { class: 'eng-warn', text: 'Computer use lets the AI see the whole screen and use the mouse and keyboard in any app on this computer, with your sign-ins. Turn it on only while you can watch. It needs a model that reads images.' }));
-      if (!u.on) out.push(el('p', { class: 'eng-muted eng-cu-off', text: `Off. Only someone at ${name} can turn it on, there: teknik-core settings set computer-use on` }));
+      if (!u.on) out.push(el('p', { class: 'eng-muted eng-cu-off', text: `Off. Only someone at ${name} can turn it on: in the Teknik app on that computer, open This computer and switch on Desktop control. Without the app: teknik-core settings set computer-use on` }));
       else {
         out.push(el('p', { class: 'eng-muted eng-cu-on', text: u.problem ? `On, but it cannot work here yet: ${u.problem}` : `On${u.active ? ', and in use right now' : ''}. While it works, ${name} shows that Teknik is in control. ${u.hotkey || 'The stop key'}, pushing the mouse into the top-left corner of the screen, or Stop in the chat ends it.` }));
         out.push(el('div', { class: 'eng-row' }, el('button', { class: 'btn eng-cu-turn-off', onclick: () => act({ action: 'computer_use_off' }, 'Computer use is off', `Turn computer use off on ${name}? Turning it on again needs someone at that computer.`) }, 'Turn computer use off')));

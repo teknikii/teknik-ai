@@ -115,7 +115,7 @@ test('browsing in a Hands-on chat: reasons on the approval card, passwords maske
   const hands = page.locator('.eng-hands');
   assert.match(await hands.textContent(), /not installed yet \(Chromium headless shell 149\.0\.7827\.55, 120 MB\)/);
   assert.match(await hands.locator('.eng-warn').textContent(), /see the whole screen and use the mouse and keyboard in any app/);
-  assert.match(await hands.locator('.eng-cu-off').textContent(), /Only someone at my-computer can turn it on, there: teknik-core settings set computer-use on/);
+  assert.match(await hands.locator('.eng-cu-off').textContent(), /Only someone at my-computer can turn it on: in the Teknik app on that computer, open This computer and switch on Desktop control/);
   assert.equal(await hands.locator('.eng-cu-turn-off').count(), 0);
   let dialog = '';
   page.once('dialog', (d) => { dialog = d.message(); d.accept(); });

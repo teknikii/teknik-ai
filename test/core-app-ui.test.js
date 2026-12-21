@@ -418,3 +418,69 @@ test('in Teknik: when Teknik Core is off the page offers Turn on; the first-run 
     assert.deepEqual(errors, []);
   }
 });
+
+// Desktop control (contracts section 44): the switch on This computer, what it shows on each system. The runtime's
+// /computer-use answers are played by a fake here (the real setup has its own tests in computer-use-setup.test.js).
+test('in Teknik: Desktop control turns on here; installing, cancelled with the command, Install, Ready; macOS panes and focus; Wayland', { skip }, async () => {
+  const { p, errors } = await page({ bundle: true, path: '/computer/index.html' });
+  const posts = []; let getState = { on: false, platform: 'linux', state: 'off', message: null }; const gets = [];
+  const fake = async (route) => {
+    const req = route.request();
+    if (req.method() === 'POST') {
+      const b = JSON.parse(req.postData() || '{}'); posts.push(b);
+      if (b.on === true) getState = { on: true, platform: 'linux', state: 'installing', message: 'Installing xdotool, ImageMagick and xinput. Linux may ask for your password.' };
+      if (b.action === 'install') getState = { on: true, platform: 'linux', state: 'ready', hotkey: 'Ctrl+Alt+Shift+Esc', message: null };
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(getState) });
+    }
+    gets.push(req.url());
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(getState) });
+  };
+  await p.route(/\/computer-use(\?.*)?$/, fake);
+  let card = p.locator('[data-section="desktop-control"]');
+  await card.getByText('Let the AI use this computer').waitFor({ timeout: 20000 });
+  assert.equal(await card.locator('[data-cu="switch"]').isChecked(), false);
+  await card.scrollIntoViewIfNeeded(); await shot(p, 'desktop-control-off');
+  await card.locator('.switch').click();
+  await card.getByText('Installing xdotool, ImageMagick and xinput. Linux may ask for your password.').waitFor();
+  assert.deepEqual(posts[0], { on: true });
+  assert.equal(await card.locator('[data-cu="badge"]').innerText(), 'Installing');
+  await shot(p, 'desktop-control-installing');
+  // The password prompt was cancelled: the poll picks it up and shows the exact command.
+  getState = { on: true, platform: 'linux', state: 'needs_permission', action: 'install', command: 'sudo apt-get install -y xdotool imagemagick xinput', message: 'The install was cancelled. Press Install to try again, or run this in a terminal to install xdotool, ImageMagick and xinput yourself:' };
+  await card.locator('[data-cu="command"]').waitFor({ timeout: 5000 });
+  assert.equal(await card.locator('[data-cu="command"]').innerText(), 'sudo apt-get install -y xdotool imagemagick xinput');
+  assert.equal(await card.locator('[data-cu="badge"]').innerText(), 'Needs you');
+  await shot(p, 'desktop-control-cancelled');
+  // The page wraps its text (the "this computer" badge's nowrap once reached the whole pane through .cm-here).
+  assert.equal(await card.evaluate((c) => c.scrollWidth <= c.clientWidth + 1), true, 'nothing runs out of the card');
+  if (SHOTS) await card.screenshot({ path: path.join(SHOTS, 'desktop-control-card.png') });
+  await card.locator('[data-cu="install"]').click();
+  await card.getByText(/To stop it at any time, press Ctrl\+Alt\+Shift\+Esc/).waitFor();
+  assert.deepEqual(posts[1], { action: 'install' });
+  assert.equal(await card.locator('[data-cu="badge"]').innerText(), 'Ready');
+  await shot(p, 'desktop-control-ready');
+  // macOS: one button per missing pane, and coming back to the window checks again.
+  getState = { on: true, platform: 'darwin', state: 'needs_permission', action: 'open_settings', panes: [{ id: 'accessibility', label: 'Accessibility', url: 'x' }, { id: 'screen', label: 'Screen Recording', url: 'y' }], message: 'In System Settings, switch on Teknik under Accessibility and Screen Recording. If it still shows as off afterwards, quit and reopen Teknik.' };
+  const mac = await page({ bundle: true, path: '/computer/index.html' });
+  await mac.p.route(/\/computer-use(\?.*)?$/, fake);
+  card = mac.p.locator('[data-section="desktop-control"]');
+  await card.getByRole('button', { name: 'Open Accessibility settings' }).waitFor({ timeout: 20000 });
+  await card.scrollIntoViewIfNeeded();
+  await card.getByRole('button', { name: 'Open Screen Recording settings' }).click();
+  await waitFor(() => posts.some((b) => b.action === 'pane' && b.pane === 'screen'));
+  const n = gets.filter((u) => u.includes('recheck=1')).length;
+  await mac.p.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await waitFor(() => gets.filter((u) => u.includes('recheck=1')).length > n);
+  await shot(mac.p, 'desktop-control-macos');
+  // Wayland: why, and how to pick Xorg.
+  getState = { on: true, platform: 'linux', state: 'unsupported', reason: 'wayland', message: 'Desktop control needs an X11 session (Xorg). This computer is signed in with Wayland.' };
+  await card.getByRole('button', { name: 'Check again' }).click();
+  await card.getByText(/needs an X11 session \(Xorg\)/).waitFor();
+  assert.equal(await card.locator('[data-cu="badge"]').innerText(), 'Not available here');
+  await shot(mac.p, 'desktop-control-wayland');
+  // Off again from here.
+  await card.locator('.switch').click();
+  await waitFor(() => posts.some((b) => b.on === false));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(mac.errors, []);
+});
