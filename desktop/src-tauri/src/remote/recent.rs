@@ -26,9 +26,32 @@ pub fn parse(text: &str) -> Vec<RecentRemote> {
     if v.get("version").and_then(Value::as_u64) != Some(1) {
         return Vec::new();
     }
-    let mut list: Vec<RecentRemote> = v.get("data").cloned().and_then(|d| serde_json::from_value(d).ok()).unwrap_or_default();
-    list.truncate(MAX_RECENT);
-    list
+    let list: Vec<RecentRemote> = v.get("data").cloned().and_then(|d| serde_json::from_value(d).ok()).unwrap_or_default();
+    // Files written before 0.10.4 can hold one folder twice (`~` and `~/`, `host` and `ssh://host:22`): keep the newest.
+    let mut out: Vec<RecentRemote> = Vec::new();
+    for r in list {
+        if !out.iter().any(|o| same(&o.target, &o.path, &r.target, &r.path)) {
+            out.push(r);
+        }
+    }
+    out.truncate(MAX_RECENT);
+    out
+}
+
+/// The same folder on the same computer: the target written with or without `ssh://` or the default port 22, the
+/// host in any case, the path with or without a trailing separator. Another user or port is another entry.
+pub fn same(a_target: &str, a_path: &str, b_target: &str, b_path: &str) -> bool {
+    target_key(a_target) == target_key(b_target) && crate::code::same_folder(a_path, b_path)
+}
+
+fn target_key(t: &str) -> String {
+    let t = t.strip_prefix("ssh://").unwrap_or(t);
+    let t = t.strip_suffix(":22").unwrap_or(t);
+    // Host names are not case sensitive; user names are.
+    match t.rsplit_once('@') {
+        Some((user, host)) => format!("{}@{}", user, host.to_ascii_lowercase()),
+        None => t.to_ascii_lowercase(),
+    }
 }
 
 pub fn to_text(list: &[RecentRemote]) -> String {
@@ -36,7 +59,7 @@ pub fn to_text(list: &[RecentRemote]) -> String {
 }
 
 pub fn push(mut list: Vec<RecentRemote>, target: &str, path: &str, now: String) -> Vec<RecentRemote> {
-    list.retain(|r| !(r.target == target && r.path == path));
+    list.retain(|r| !same(&r.target, &r.path, target, path));
     list.insert(0, RecentRemote { target: target.into(), path: path.into(), opened_at: now });
     list.truncate(MAX_RECENT);
     list
@@ -75,6 +98,29 @@ mod tests {
         // The same path on another host is another entry.
         l = push(l, "other", "/srv/7", "x".into());
         assert_eq!(l.iter().filter(|r| r.path == "/srv/7").count(), 2);
+    }
+
+    #[test]
+    fn one_folder_once() {
+        // The Projects list showed "~ 138.2.231.201, ssh" twice: the same folder written two ways.
+        let mut l = push(Vec::new(), "me@203.0.113.7", "~", "t1".into());
+        l = push(l, "me@203.0.113.7", "~/", "t2".into());
+        l = push(l, "ssh://me@203.0.113.7:22", "~", "t3".into());
+        l = push(l, "me@203.0.113.7", "~", "t4".into());
+        assert_eq!(l.len(), 1);
+        // Host names in any case are one host; user names are case sensitive.
+        assert!(same("me@VPS.example.net", "~", "me@vps.example.net", "~/"));
+        assert!(!same("Me@vps.example.net", "~", "me@vps.example.net", "~"));
+        assert_eq!(l[0].opened_at, "t4");
+        // Another user or another port is another place.
+        l = push(l, "other@203.0.113.7", "~", "t5".into());
+        l = push(l, "me@203.0.113.7:2222", "~", "t6".into());
+        assert_eq!(l.len(), 3);
+        // A file that already holds both forms is read as one entry, the newest.
+        let text = r#"{"version":1,"data":[{"target":"me@vps","path":"~/","opened_at":"b"},{"target":"me@vps","path":"~","opened_at":"a"}]}"#;
+        let got = parse(text);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].opened_at, "b");
     }
 
     #[test]
