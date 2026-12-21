@@ -251,7 +251,7 @@ function targetProblem(target, name) {
   }
   if (!target.node) return `your computer ${target.name} is offline, so ${name} did not run. Hands-on never uses another computer instead.`;
   if (!target.node.capabilities.tools.includes(name)) {
-    if (COMPUTER_TOOLS.includes(name)) return `Computer use is off on ${target.name}. Only someone at that computer can turn it on: teknik-core settings set computer-use on (see Settings > Computers).`;
+    if (COMPUTER_TOOLS.includes(name)) return `Computer use is off on ${target.name}. Only someone at that computer can turn it on: in the Teknik app there, This computer, Desktop control (or teknik-core settings set computer-use on).`;
     if (BROWSER_TOOLS.includes(name)) return `The browser is turned off on ${target.name} (teknik-core settings set browser on), or its Teknik Core is too old for it.`;
     return `${name} is turned off on your computer ${target.name}.`;
   }

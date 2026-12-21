@@ -453,8 +453,57 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
     return [budgetCard(), modelsHead(), modelTable(),
       el('div', { class: 'hc-split' },
         el('div', {}, h2('Folders the AI can work in'), el('p', { class: 'mmuted small', text: 'Projects and Hands-on on this computer stay inside these. The AI asks before it changes anything unless you allowed it.' }), sharedFoldersCard(true)),
-        el('div', {}, h2('On this computer'), el('p', { class: 'mmuted small', text: 'How Teknik Core behaves here.' }), behave))];
+        el('div', {}, h2('On this computer'), el('p', { class: 'mmuted small', text: 'How Teknik Core behaves here.' }), behave,
+          h2('Desktop control'), desktopControlCard()))];
   }
+
+  // ---------- desktop control (contracts section 44) ----------
+  // The one place it is turned on: this page talks to the runtime on this computer (control API /computer-use).
+  // Linux installs the tools it needs (Linux asks for the password), macOS opens the permission panes, Windows needs
+  // nothing. Teknik Core and other devices can only turn it off.
+  let cu = null; let cuBusy = false; let cuPoll = null;
+  const CU_BADGE = { ready: ['ok', 'Ready'], installing: ['', 'Installing'], checking: ['', 'Checking'], needs_permission: ['warn', 'Needs you'], unsupported: ['bad', 'Not available here'] };
+  function cuLoad(recheck) {
+    return api('GET', `/computer-use${recheck ? '?recheck=1' : ''}`).then((x) => { cu = x; }).catch((e) => { cu = { error: e.message }; }).then(() => { cuSchedule(); render(); });
+  }
+  // While it installs or checks, look again every 1.5 s.
+  function cuSchedule() {
+    clearTimeout(cuPoll);
+    if (!closed && cu && ['installing', 'checking'].includes(cu.state)) cuPoll = setTimeout(() => cuLoad(false), 1500);
+  }
+  const cuPost = (body, okMsg) => async () => {
+    cuBusy = true; render();
+    try { cu = await api('POST', '/computer-use', body); if (okMsg && cu.state === 'ready') say(okMsg); } catch (e) { say(e.message, true); } finally { cuBusy = false; cuSchedule(); render(); }
+  };
+  function desktopControlCard() {
+    if (!cu) { cuLoad(false); return el('div', { class: 'hc-rows hc-cu', 'data-section': 'desktop-control' }, el('p', { class: 'mmuted small hc-cu-body', text: 'Checking...' })); }
+    const box = el('div', { class: 'hc-rows hc-cu', 'data-section': 'desktop-control', 'data-cu-state': cu.error ? 'error' : cu.state });
+    if (cu.error) { box.append(el('p', { class: 'mmuted small hc-cu-body', text: `Start Teknik Core first, then turn this on. (${cu.error})` })); return box; }
+    box.append(toggleRow('Let the AI use this computer', 'In Hands-on chats it can see the screen and use the mouse and keyboard in any app. Turn it on only while you can watch.', cu.on,
+      (on) => cuPost({ on }, on ? 'Desktop control is on' : null)(), { 'data-cu': 'switch', disabled: cuBusy || cu.state === 'installing' }));
+    if (!cu.on) return box;
+    const [tone, label] = CU_BADGE[cu.state] || ['', cu.state];
+    const body = el('div', { class: 'hc-cu-body' }, el('div', { class: 'mrow' }, el('span', { class: `mbadge ${tone}`, 'data-cu': 'badge', text: label }),
+      cu.state === 'installing' ? el('span', { class: 'hc-cu-spin', 'aria-hidden': 'true' }) : null));
+    const text = cu.state === 'ready'
+      ? `To stop it at any time, press ${cu.hotkey || 'the stop key'}, push the mouse into the top-left corner of the screen, or press Stop in the chat.`
+      : cu.message;
+    if (text) body.append(el('p', { class: 'small hc-cu-msg', 'data-cu': 'message', text }));
+    if (cu.command) {
+      body.append(el('div', { class: 'hc-cu-cmd' }, el('code', { class: 'code', 'data-cu': 'command', text: cu.command }),
+        el('button', { type: 'button', class: 'btn btn-sm', text: 'Copy', onclick: () => copy(cu.command) })));
+    }
+    const row = el('div', { class: 'mrow' });
+    if (cu.state === 'needs_permission' && cu.action === 'install') row.append(el('button', { type: 'button', class: 'btn btn-primary btn-sm', 'data-cu': 'install', disabled: cuBusy, text: 'Install', onclick: cuPost({ action: 'install' }, 'Desktop control is ready') }));
+    if (cu.state === 'needs_permission' && cu.panes) for (const p of cu.panes) row.append(el('button', { type: 'button', class: 'btn btn-sm', 'data-cu': `pane-${p.id}`, text: `Open ${p.label} settings`, onclick: cuPost({ action: 'pane', pane: p.id }) }));
+    if (cu.state === 'needs_permission') row.append(el('button', { type: 'button', class: 'btn btn-sm', 'data-cu': 'check', disabled: cuBusy, text: 'Check again', onclick: async () => { await cuLoad(true); if (cu.state === 'ready') say('Desktop control is ready'); } }));
+    if (row.childNodes.length) body.append(row);
+    box.append(body);
+    return box;
+  }
+  // macOS: back from System Settings, look at the permissions again.
+  const onFocus = () => { if (cu && cu.on && cu.state === 'needs_permission' && api) cuLoad(true); };
+  window.addEventListener('focus', onFocus);
 
   // ---------- connections ----------
   let conn = null; let remote = null;
@@ -750,7 +799,7 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
       logs.push(JSON.parse(e.data)); if (logs.length > 2000) logs.shift();
       if (page === 'logs') { const box = root.querySelector('#logbox'); if (box) { const l = logs[logs.length - 1]; box.append(el('div', {}, el('span', { class: 'src', text: `${l.t.slice(11, 19)} ${l.src} ` }), l.line)); box.scrollTop = box.scrollHeight; } }
     });
-    es.addEventListener('models', refresh); es.addEventListener('changed', refresh);
+    es.addEventListener('models', refresh); es.addEventListener('changed', () => { if (cu) cuLoad(false); refresh(); });
   }
 
   (async () => {
@@ -767,6 +816,6 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
   return {
     go,
     get section() { return page; },
-    close() { closed = true; unWords(); if (es) es.close(); clearInterval(timer); if (addOpen) addOpen.close(); },
+    close() { closed = true; unWords(); if (es) es.close(); clearInterval(timer); clearTimeout(cuPoll); window.removeEventListener('focus', onFocus); if (addOpen) addOpen.close(); },
   };
 }

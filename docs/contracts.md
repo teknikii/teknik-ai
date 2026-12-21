@@ -2264,7 +2264,26 @@ retries without them.
 Typed text is never stored.
 
 **Engine settings** (`teknik-core settings set <name> on|off`, engine.json): `browser` (on by default), `browser-window`
-(show the window, off by default), `computer-use` (off by default; only at the computer). Environment:
+(show the window, off by default), `computer-use` (off by default; only at the computer). The desktop app's engine has
+no engine.json: these live in the app's settings.json (`browserWindow`, `computerUse`), and `computer_use_off` from
+Core lands there too (`startNode` `opts.onSwitch`).
+
+**Turning computer use on at the computer** (2026-12-21, `node/engine/computer-use-setup.js`). Only on the object
+`startNode` returns (`node.computerUse`), never through a frame. The desktop runtime's control API (127.0.0.1,
+per-run token, the This computer page only):
+- `GET /computer-use[?recheck=1]` -> `{on, platform, state, message, reason?, action?, command?, missing?, panes?,
+  hotkey?}`. `state`: `off`, `installing`, `checking` (macOS asking), `ready`, `needs_permission` (`action: 'install'`
+  with `command` to copy, `action: 'open_settings'` with `panes: [{id, label, url}]`, or `action: 'check'`),
+  `unsupported` (`reason: 'wayland' | 'no_desktop'` or the engine's problem). `recheck=1` asks macOS again.
+- `POST /computer-use` `{on: true|false}`, `{action: 'install'}` or `{action: 'pane', pane: 'accessibility'|'screen'}`.
+  409 when the engine is not running.
+- Linux install: `pkexec <path of the manager> <fixed args> <packages>`: `apt-get install -y xdotool imagemagick
+  xinput`, `dnf install -y xdotool ImageMagick xinput`, `pacman -S --needed --noconfirm xdotool imagemagick
+  xorg-xinput`, `zypper --non-interactive install xdotool ImageMagick xinput` (only the missing ones). pkexec exit 126
+  or 127 is "cancelled". Nothing is installed on Wayland or without a desktop.
+- macOS: `AXIsProcessTrustedWithOptions` (prompt) and `CGRequestScreenCaptureAccess` so Teknik is listed, then
+  `/usr/bin/open` with the fixed pane URL.
+- `teknik-core settings set computer-use on` on Linux runs the same install in the terminal. Environment:
 `TEKNIK_BROWSER_PATH` (a browser to use), `TEKNIK_PLAYWRIGHT_CORE` (a playwright-core to use), `TEKNIK_BROWSER_ARGS`
 (extra Chromium flags).
 

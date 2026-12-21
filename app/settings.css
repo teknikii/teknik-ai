@@ -131,7 +131,7 @@ button.srow { width: 100%; text-align: left; font: inherit; color: inherit; back
 .cm-t { display: flex; align-items: center; gap: 6px; font-weight: var(--w-medium); line-height: 1.3; }
 .cm-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cm-badge { font-size: 11px; padding: 0 6px; border-radius: var(--r-round); background: var(--surface-3); color: var(--ink-2); font-weight: var(--w-medium); }
-.cm-t > .cm-here { flex: none; font-size: var(--fs-xs); font-weight: var(--w-regular, 400); color: var(--ink-3); white-space: nowrap; }
+.cm-t > .cm-here, span.cm-here { flex: none; font-size: var(--fs-xs); font-weight: var(--w-regular, 400); color: var(--ink-3); white-space: nowrap; }
 .cm-sub { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--ink-2); }
 .cm-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); flex: none; }
 .cm-dot.on { background: var(--ok); } .cm-dot.bad { background: var(--danger); } .cm-dot.busy { background: var(--warn); }
@@ -204,6 +204,16 @@ button.srow { width: 100%; text-align: left; font: inherit; color: inherit; back
 .hc-trow:first-child { border-top: 0; }
 .hc-trow-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .hc-trow-t small { color: var(--ink-2); font-size: var(--fs-sm); }
+/* Desktop control on This computer: the switch row, then what it needs (neutral; teal only on the switch). */
+.hc-split > div > .hc-h2 + .hc-cu, .hc-split > div > .hc-rows + .hc-h2 { margin-top: var(--sp-4); }
+.hc-cu-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--line-soft); }
+.hc-cu > .hc-cu-body:first-child { border-top: 0; }
+.hc-cu-msg { margin: 0; color: var(--ink-2); max-width: 62ch; }
+.hc-cu-cmd { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--code-bg); }
+.hc-cu-cmd code { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.hc-cu-spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--ink-2); border-radius: 50%; animation: hc-cu-spin 0.9s linear infinite; }
+@keyframes hc-cu-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .hc-cu-spin { animation: none; } }
 .hc-check { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; }
 .hc-check input { margin-top: 3px; accent-color: var(--accent); }
 .hc-indent { padding-left: 26px; }

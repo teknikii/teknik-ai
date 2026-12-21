@@ -67,13 +67,16 @@ function xKeys(keys) {
   return [...k.mods.map((m) => X_MODS[m]), key].join('+');
 }
 function linuxBackend(env) {
-  const xdotool = which('xdotool', env);
-  const importBin = which('import', env); const scrot = which('scrot', env);
+  // Looked up again on every status check, so tools installed while Teknik runs count at once.
+  let xdotool = null; let importBin = null; let scrot = null;
+  const look = () => { xdotool = which('xdotool', env); importBin = which('import', env); scrot = which('scrot', env); };
+  look();
   const problem = () => {
     if (env.XDG_SESSION_TYPE === 'wayland' || (env.WAYLAND_DISPLAY && !env.DISPLAY)) return 'This computer runs a Wayland desktop. Wayland does not let normal apps move the mouse or type into other apps, and screenshots go through a prompt every time, so computer use cannot work here. Log in with an X11 session ("GNOME on Xorg" or similar) to use it, or use the browser tools instead.';
     if (!env.DISPLAY) return 'No desktop is running for this user (DISPLAY is not set), so there is no screen to control.';
-    if (!xdotool) return 'Computer use on Linux needs xdotool (sudo apt install xdotool).';
-    if (!importBin && !scrot) return 'Computer use on Linux needs ImageMagick or scrot for screenshots (sudo apt install imagemagick).';
+    look();
+    if (!xdotool) return 'Computer use on Linux needs xdotool. Turn desktop control on in the Teknik app on this computer (This computer) and it installs it.';
+    if (!importBin && !scrot) return 'Computer use on Linux needs ImageMagick or scrot for screenshots. Turn desktop control on in the Teknik app on this computer (This computer) and it installs it.';
     return null;
   };
   const x = (...a) => run(xdotool, a, { env });
@@ -148,8 +151,8 @@ function macBackend(env) {
   const jxa = (body) => run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `ObjC.import('CoreGraphics'); ObjC.import('AppKit'); ObjC.import('ApplicationServices');\n${body}`], { env, timeout: 20000 });
   const post = (type, x, y, button = 0) => `$.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, ${type}, $.CGPointMake(${x}, ${y}), ${button}));`;
   let perms = null; let permsAt = 0;
-  async function checkPerms() {
-    if (perms && Date.now() - permsAt < 15000) return perms;
+  async function checkPerms(force = false) {
+    if (!force && perms && Date.now() - permsAt < 15000) return perms;
     try {
       const out = await jxa('JSON.stringify({ax: $.AXIsProcessTrusted(), screen: typeof $.CGPreflightScreenCaptureAccess === "function" ? $.CGPreflightScreenCaptureAccess() : true})');
       perms = JSON.parse(out.trim()); permsAt = Date.now();
@@ -164,9 +167,9 @@ function macBackend(env) {
       const need = [];
       if (!perms.ax) need.push('Accessibility (System Settings > Privacy & Security > Accessibility, x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility)');
       if (!perms.screen) need.push('Screen Recording (System Settings > Privacy & Security > Screen Recording, x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture)');
-      return need.length ? `macOS needs permission for the app that runs Teknik Core: ${need.join('; ')}. Turn it on, then restart Teknik Core.` : null;
+      return need.length ? `macOS needs permission for the app that runs Teknik Core: ${need.join('; ')}. Switch on Teknik there (Teknik on this computer opens the panes when you turn desktop control on).` : null;
     },
-    checkPerms,
+    checkPerms, permsNow: () => perms,
     async screenSize() { const out = await jxa('var f = $.NSScreen.mainScreen.frame; JSON.stringify({width: f.size.width, height: f.size.height})'); return JSON.parse(out.trim()); },
     async screenshot(maxW) {
       const f = path.join(os.tmpdir(), `teknik-shot-${process.pid}-${Date.now()}.jpg`);
@@ -437,7 +440,7 @@ function createComputerUse(opts = {}) {
   /** Never rejects: {ok:false, error, code?}. */
   async function runTool(name, args, { signal } = {}) {
     const s = status();
-    if (!s.on) return { ok: false, code: 'off', error: 'Computer use is off on this computer. Only someone at this computer can turn it on: teknik-core settings set computer-use on' };
+    if (!s.on) return { ok: false, code: 'off', error: 'Computer use is off on this computer. Only someone at this computer can turn it on: in the Teknik app there, This computer, Desktop control (or teknik-core settings set computer-use on in a terminal).' };
     if (s.problem) return { ok: false, code: 'unavailable', error: s.problem };
     if (Date.now() - stoppedAt < 5000) return { ok: false, code: 'stopped', error: 'Computer use was just stopped at this computer. Ask the owner before you go on.' };
     // The screen corner: the owner pushed the mouse into the top-left corner (and the AI did not put it there).
@@ -464,7 +467,10 @@ function createComputerUse(opts = {}) {
   function close() { clearTimeout(idleTimer); setActive(false); if (unwatch) { unwatch(); unwatch = null; } }
   // The permission check on macOS runs in the background; status() has the answer from then on.
   if (be.checkPerms && isOn()) be.checkPerms().then(onChange).catch(() => {});
-  return { run: runTool, status, stop, close, TOOLS };
+  // Setup (computer-use-setup.js): look again now (macOS permissions after System Settings), and what macOS said.
+  async function recheck() { if (be.checkPerms) await be.checkPerms(true).catch(() => {}); onChange(); return status(); }
+  const macPerms = () => (be.permsNow ? be.permsNow() : null);
+  return { run: runTool, status, stop, close, recheck, macPerms, TOOLS };
 }
 
 module.exports = { createComputerUse, parseKeys, xKeys, winVk, isStopCombo, linuxBackend, TOOLS, HOTKEY, WIN_HELPER };

@@ -162,8 +162,32 @@ class App extends EventEmitter {
     // local: the Core this computer links to runs here too (the app may label it "this computer"). installed: the model
     // files in this app's store, the one count of "models" everywhere (the model server's ids also hold the roles).
     this.node = startNode({ core: core.replace(/\/$/, ''), token, backend: `http://127.0.0.1:${this.internalPort}`, name: this.computerName(), local: s.mode !== 'attach',
-      workspace: this.workspace, tools: true, sandbox: 'auto', mcp: true }, { onStatus: () => this.pushStatus(), admin: this.adminOps(), folders: () => this.settings.get().sharedFolders || [],
-      installed: () => this.engine.store.list(), loaded: () => this.engine.refreshRunning() });
+      workspace: this.workspace, tools: true, sandbox: 'auto', mcp: true, browser: s.browser !== false, browserWindow: s.browserWindow === true, computerUse: s.computerUse === true },
+    { onStatus: () => this.pushStatus(), admin: this.adminOps(), folders: () => this.settings.get().sharedFolders || [],
+      installed: () => this.engine.store.list(), loaded: () => this.engine.refreshRunning(),
+      // The browser and desktop control switches live in settings.json (this engine has no engine.json); Core turning
+      // desktop control off lands here too.
+      onSwitch: (k, v) => { if (['browserWindow', 'computerUse'].includes(k)) { this.settings.patch({ [k]: v === true }); this.emit('changed'); } } });
+  }
+
+  // ---------- desktop control (contracts section 44) ----------
+  // Turned on only here: the This computer page through the control API (127.0.0.1, per-run token). Teknik Core can
+  // turn it off (browser_admin computer_use_off) but has no way to call these.
+  computerUseApi() {
+    const cu = this.node && this.node.computerUse;
+    if (!cu) throw Object.assign(new Error('Teknik Core is not running on this computer yet'), { status: 409 });
+    return cu;
+  }
+  async computerUse(op, b = {}) {
+    const cu = this.computerUseApi();
+    switch (op) {
+      case 'status': return b.recheck ? cu.recheck() : cu.status();
+      case 'on': return cu.turnOn();
+      case 'off': return cu.turnOff();
+      case 'install': return cu.install();
+      case 'pane': return cu.openPane(String(b.pane || ''));
+      default: throw Object.assign(new Error('unknown action'), { status: 400 });
+    }
   }
 
   // ---------- shared folders (contracts section 34) ----------

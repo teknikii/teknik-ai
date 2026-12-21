@@ -62,7 +62,7 @@ async function setDefault(req, res) {
 //   POST /api/computers/:name/browser {action, confirm} install | clear | show_window {on} | computer_use_off
 // install downloads the pinned browser (owner rule: installers ask, so confirm: true is required); clear deletes the
 // AI browser's cookies and history; computer_use_off turns desktop control off (turning it on is only possible at the
-// computer itself: teknik-core settings set computer-use on).
+// computer itself: This computer in the desktop app, or teknik-core settings set computer-use on).
 const BROWSER_ACTIONS = ['install', 'clear', 'show_window', 'computer_use_off'];
 async function browserStatus(req, res, { name }) {
   if (!ownerOnly(req, res)) return;

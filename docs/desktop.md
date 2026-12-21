@@ -72,6 +72,22 @@ whole home folder are refused. Only this window can add or remove folders: nothi
 sessions started from the app have no switch here yet, so they stay off on this computer; a computer with the
 headless install turns them on with `teknik-core settings set sessions on`.
 
+**Desktop control.** This computer > Overview > Desktop control has one switch: "Let the AI use this computer".
+It is the only place it can be turned on; Settings > Computers, the phone and other devices can only turn it off.
+What happens when you switch it on:
+
+- **Linux (X11):** if xdotool, ImageMagick or xinput is missing, Teknik installs them with your package manager
+  (apt-get, dnf, pacman or zypper). Linux asks for your password in its own window. While it installs, the card says
+  Installing. If you cancel the password window, or the computer has no such window (pkexec), the card shows the exact
+  command to run in a terminal, with Copy and Install buttons. On a Wayland session the card says desktop control
+  needs an X11 session (Xorg) and how to pick one on the login screen; nothing is installed then.
+- **macOS:** Teknik cannot switch on Accessibility and Screen Recording itself. It opens the System Settings pane and
+  the card says what to switch on, with a button per missing pane. Coming back to Teknik checks again.
+- **Windows:** nothing to install; it is ready at once.
+
+The card shows Ready, Installing, Needs you (with the button to fix it) or Not available here (with the reason).
+Without the desktop app, `teknik-core settings set computer-use on` does the same in a terminal.
+
 ## The terminal
 
 The `teknik` command covers the same features in a terminal, and `teknik code` runs the coding agent in a project

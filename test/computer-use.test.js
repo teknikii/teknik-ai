@@ -71,6 +71,16 @@ test('Wayland and missing tools are explained', () => {
   assert.match(be({ DISPLAY: ':0' }), /needs xdotool/);
 });
 
+test('Linux: tools installed while Teknik runs count at once (no restart)', () => {
+  const dir = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'cu-path-'));
+  try {
+    const be = cu.linuxBackend({ PATH: dir, DISPLAY: ':0' });
+    assert.match(be.problem(), /needs xdotool/);
+    for (const b of ['xdotool', 'import']) { fs.writeFileSync(require('path').join(dir, b), '#!/bin/sh\n'); fs.chmodSync(require('path').join(dir, b), 0o755); }
+    assert.equal(be.problem(), null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('screenshots scale coordinates to the real screen; the AI cannot press the stop key', async () => {
   const be = fakeBackend();
   const logs = [];
