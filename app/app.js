@@ -278,6 +278,24 @@ function handsOnTarget() {
 }
 
 // The "Hands-on on [computer]" picker: the default, then every computer (offline ones say so).
+// Which browser the browser_* tools use in this chat (conversations.meta.browser, Phase 18): the AI's own browser on
+// the Hands-on computer, or the owner's browser through the Teknik extension.
+function renderBrowserPick() {
+  const sel = document.getElementById('cowork-browser');
+  if (!sel) return;
+  const meta = (state.conv && state.conv.meta) || {};
+  sel.parentElement.hidden = backendKind() === 'local';
+  sel.value = (state.conv ? meta.browser : state.draftBrowser) || 'computer';
+}
+document.getElementById('cowork-browser')?.addEventListener('change', async (e) => {
+  const v = e.target.value;
+  if (state.conv) {
+    try { state.conv = { ...state.conv, ...(await api.patch(`/api/conversations/${state.conv.id}`, { meta: { browser: v } })) }; toast(v === 'your-browser' ? 'The AI uses your browser in this chat, through the Teknik extension' : 'The AI uses its own browser on the computer'); }
+    catch (err) { toast(err.message, 'error'); }
+  } else state.draftBrowser = v;
+  renderBrowserPick();
+});
+
 function renderComputerPick(target) {
   const { list, def } = handsOnComputers();
   const sel = ui.bannerPick;
@@ -305,7 +323,9 @@ function renderWorking() {
   const on = !!state.streaming && currentMode() === 'cowork' && backendKind() !== 'local';
   const t = on ? handsOnTarget() : null;
   ui.working.hidden = !on;
-  if (on) ui.workingText.textContent = t && t.name ? `Working on ${t.name}` : 'Working on your computer';
+  // Computer use (Phase 18): the AI moves the mouse and types on that computer, so say so plainly.
+  const ctl = on && state.streaming && state.streaming.controlling;
+  if (on) ui.workingText.textContent = t && t.name ? `${ctl ? 'Controlling' : 'Working on'} ${t.name}` : (ctl ? 'Controlling your computer' : 'Working on your computer');
   document.body.classList.toggle('handson-working', on);
 }
 function setPlaceMenu(open) {
@@ -332,6 +352,7 @@ function renderBanner() {
   const node = target.pc;
   const ws = node && node.workspace;
   renderComputerPick(target);
+  renderBrowserPick();
   ui.banner.dataset.target = target.reason;
   ui.banner.classList.toggle('offline', !node);
   ui.bannerText.replaceChildren();
@@ -752,7 +773,7 @@ function newChat({ push = true, project = null } = {}) {
   if (studioUI) studioUI.leave();
   if (linkUI) linkUI.leave();
   stopStreaming();
-  state.conv = null; state.draftModel = null; state.draftMode = 'chat'; state.draftComputer = null;
+  state.conv = null; state.draftModel = null; state.draftMode = 'chat'; state.draftComputer = null; state.draftBrowser = null;
   state.projectPage = null; state.draftProject = project || null;
   if (push && location.pathname !== '/') history.pushState({}, '', '/');
   setChatTitle(null, project && project.id);
@@ -861,6 +882,7 @@ async function ensureConversation() {
   const body = { source: 'app', model: currentModel(), mode: currentMode() };
   if (state.draftProject) body.project_id = state.draftProject.id;
   if (state.draftComputer && body.mode === 'cowork') body.meta = { computer: state.draftComputer };
+  if (state.draftBrowser && body.mode === 'cowork') body.meta = { ...(body.meta || {}), browser: state.draftBrowser };
   const c = await api.post('/api/conversations', body);
   if (state.draftProject) {
     const pr = projectsUI.byId(state.draftProject.id);
@@ -913,7 +935,8 @@ async function sendMessage(retryContent) {
           case 'start': if (d && d.model) model = d.model; break;
           case 'reasoning': turn.addReasoning(d.text || ''); break;
           case 'delta': turn.addDelta(d.text || ''); if (qa) qa.progress(turn.fullText()); break;
-          case 'tool_call': turn.addToolCall(d); break;
+          case 'tool_call': turn.addToolCall(d); if (/^computer_/.test(d.name || '') && state.streaming) { state.streaming.controlling = true; renderWorking(); } break;
+          case 'notice': if (d && d.message) turn.note(d.message); break; // e.g. the model cannot see screenshots
           case 'approval_required': turn.requireApproval(d); if (!document.hasFocus()) notifyApproval(d, conv); break;
           case 'tool_result': turn.toolResult(d); break;
           case 'done':
@@ -956,11 +979,11 @@ function notifyApproval(d, conv) {
   // Desktop app: a system notification that opens this chat (native-os.js); the approvals poll will not repeat it.
   if (nos.nativeOs()) {
     if (conv) approvalWatch.markSeen(`conv:${conv.id}:${d.call_id}`);
-    nos.notify('approval', `Allow ${d.name}${d.computer ? ` on ${d.computer}` : ''}?`, conv ? `c/${conv.id}` : 'new');
+    nos.notify('approval', d.reason ? `Teknik wants to ${d.reason}${d.computer ? ` (on ${d.computer})` : ''}. Allow it?` : `Allow ${d.name}${d.computer ? ` on ${d.computer}` : ''}?`, conv ? `c/${conv.id}` : 'new');
     return;
   }
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  try { new Notification('Teknik needs your approval', { body: `Allow ${d.name}?`, icon: '/icons/icon-192.png' }); } catch { /* ignore */ }
+  try { new Notification('Teknik needs your approval', { body: d.reason ? `Teknik wants to ${d.reason}. Allow it?` : `Allow ${d.name}?`, icon: '/icons/icon-192.png' }); } catch { /* ignore */ }
 }
 
 async function refreshAfterSend(id) {

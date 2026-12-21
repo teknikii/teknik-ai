@@ -48,7 +48,25 @@ export const TOOL_INFO = {
   pc_read_file: { label: 'Read file', icon: 'file', arg: 'path' },
   pc_write_file: { label: 'Write file', icon: 'pen', arg: 'path', ask: 'write this file on your computer' },
   pc_list_dir: { label: 'List folder', icon: 'folder', arg: 'path' },
+  // Phase 18: the AI's browser (on a computer or in your own browser) and desktop computer use.
+  browser_open: { label: 'Open page', icon: 'globe', arg: 'url', ask: 'open this page' },
+  browser_snapshot: { label: 'Look at page', icon: 'globe' },
+  browser_click: { label: 'Click on page', icon: 'globe', arg: 'ref', ask: 'click on the page' },
+  browser_type: { label: 'Type on page', icon: 'kbd', arg: 'ref', ask: 'type on the page' },
+  browser_select: { label: 'Choose on page', icon: 'globe', arg: 'value', ask: 'choose an option on the page' },
+  browser_scroll: { label: 'Scroll page', icon: 'globe', arg: 'direction' },
+  browser_back: { label: 'Go back', icon: 'back' },
+  browser_screenshot: { label: 'Page screenshot', icon: 'image' },
+  browser_tabs: { label: 'Browser tabs', icon: 'globe', arg: 'action' },
+  computer_screenshot: { label: 'Screenshot of the screen', icon: 'pc' },
+  computer_click: { label: 'Click on the screen', icon: 'pc', ask: 'click on the screen' },
+  computer_type: { label: 'Type on the computer', icon: 'kbd', ask: 'type on the computer' },
+  computer_key: { label: 'Press keys', icon: 'kbd', arg: 'keys', ask: 'press keys on the computer' },
+  computer_scroll: { label: 'Scroll on the screen', icon: 'pc' },
+  computer_move: { label: 'Move the pointer', icon: 'pc' },
 };
+// Tools whose picture after an action is a small preview (the owner watches); *_screenshot pictures are full size.
+const PREVIEW_TOOLS = /^(browser|computer)_(?!screenshot)/;
 
 export function el(tag, attrs = {}, ...children) {
   const n = document.createElement(tag);
@@ -164,9 +182,18 @@ export function toolInfo(name, source) {
 function argSummary(name, args) {
   const info = TOOL_INFO[name];
   if (!args || typeof args !== 'object') return typeof args === 'string' ? args : '';
+  // What is typed is never shown, here or in Input (it may be a password the owner gave).
+  if (name === 'browser_type') return `${args.ref || ''}${typeof args.text === 'string' ? `, ${args.text.length} characters${args.submit ? ', then submit' : ''}` : ''}`;
+  if (name === 'computer_type') return typeof args.text === 'string' ? `${args.text.length} characters` : '';
+  if (/^computer_(click|move|scroll)$/.test(name) && args.x != null) return `at ${args.x}, ${args.y}${args.button && args.button !== 'left' ? `, ${args.button}` : ''}`;
   if (info && args[info.arg] != null) return String(args[info.arg]);
   const first = Object.values(args)[0];
   return first == null ? '' : (typeof first === 'string' ? first : JSON.stringify(first));
+}
+
+function hideTyped(name, args) {
+  if (!/^(browser|computer)_type$/.test(name) || !args || typeof args !== 'object' || typeof args.text !== 'string') return args;
+  return { ...args, text: `(${args.text.length} characters, hidden)` };
 }
 
 function prettyArgs(args) {
@@ -268,7 +295,7 @@ export class TurnView {
       el('span', { class: 'tool-status', text: STATUS_TEXT[needs_approval ? 'waiting' : 'running'] }),
       el('span', { html: ICONS.chevDown }));
     const bodyEl = el('div', { class: 'tool-body' },
-      el('div', { class: 'tool-label', text: 'Input' }), el('pre', { text: prettyArgs(parsed) }));
+      el('div', { class: 'tool-label', text: 'Input' }), el('pre', { text: prettyArgs(hideTyped(name, parsed)) }));
     head.addEventListener('click', () => { card.classList.toggle('open'); head.setAttribute('aria-expanded', card.classList.contains('open')); });
     card.append(head, bodyEl);
     this.body.append(card);
@@ -282,20 +309,26 @@ export class TurnView {
     t.head.querySelector('.tool-status').textContent = STATUS_TEXT[state] || state;
   }
 
-  requireApproval({ call_id, name, arguments: args, computer }) {
+  requireApproval({ call_id, name, arguments: args, computer, reason, decisions, site, sensitive }) {
     let t = this.tools.get(call_id);
     if (!t) t = this.addToolCall({ call_id, name, arguments: args, needs_approval: true, computer });
     this.setToolState(t, 'approval');
     const info = toolInfo(t.name, t.source);
     const on = computer || t.computer;
-    const what = argSummary(t.name, t.args);
+    let what = argSummary(t.name, t.args);
+    // Browser and computer steps say why they ask (a new site, a submit button, a password field). A password or card
+    // step shows how much will be typed, not what, and has no "Always allow here".
+    if (sensitive && t.args && typeof t.args.text === 'string') what = `${t.args.ref ? `${t.args.ref}: ` : ''}${'\u2022'.repeat(Math.min(t.args.text.length, 12))} (${t.args.text.length} characters)`;
+    else if (t.name === 'browser_open' && t.args && t.args.url) what = String(t.args.url);
+    const allowed = Array.isArray(decisions) && decisions.length ? decisions : ['once', 'always', 'refuse'];
+    const always = this.canAlways && allowed.includes('always');
     // The one approval card (js/approval-card.js): Allow once (Enter), Always allow here, Refuse (Esc). "Always"
     // needs the approvals inbox (Teknik Core), so it shows only when the app says it can (this.canAlways).
     const card = approvalCard({
-      question: `Teknik wants to ${info.ask || `use ${info.label}`}. ${on ? `Run on ${on}?` : 'Allow it?'}`,
+      question: reason ? `Teknik wants to ${reason}${on ? ` (on ${on})` : ''}. Allow it?` : `Teknik wants to ${info.ask || `use ${info.label}`}. ${on ? `Run on ${on}?` : 'Allow it?'}`,
       resources: what ? [what] : [],
-      decisions: this.canAlways ? ['once', 'always', 'refuse'] : ['once', 'refuse'],
-      alwaysTitle: on ? `Allow ${info.label} on ${on} from now on without asking` : `Allow ${info.label} from now on without asking`,
+      decisions: always ? ['once', 'always', 'refuse'] : ['once', 'refuse'],
+      alwaysTitle: site ? `Allow everything on ${site} from now on without asking (passwords and card numbers still ask)` : on ? `Allow ${info.label} on ${on} from now on without asking` : `Allow ${info.label} from now on without asking`,
       onDecide: async (decision) => {
         await this.onApproval(call_id, decision !== 'refuse', decision);
         box.remove(); t.approveBox = null;
@@ -309,7 +342,7 @@ export class TurnView {
     card.buttons.once.focus({ preventScroll: true });
   }
 
-  toolResult({ call_id, name, ok, result, file, denied }) {
+  toolResult({ call_id, name, ok, result, file, denied, preview }) {
     let t = this.tools.get(call_id);
     if (!t) t = this.addToolCall({ call_id, name, arguments: {}, needs_approval: false });
     if (t.approveBox) { t.approveBox.remove(); t.approveBox = null; }
@@ -319,7 +352,10 @@ export class TurnView {
       t.bodyEl.append(el('div', { class: 'tool-label', text: ok ? 'Result' : 'Error' }), el('pre', { text: typeof result === 'string' ? result : JSON.stringify(result, null, 2) }));
     }
     if (file && file.url && (!file.mime || file.mime.startsWith('image/'))) {
-      const img = el('img', { class: 'gen-image', src: file.url, alt: (t.args && t.args.prompt) || 'Generated image', loading: 'lazy', onclick: () => lightbox(file.url) });
+      // Browser and computer use: a small picture after each action so the owner can watch; a screenshot full size.
+      const small = preview || PREVIEW_TOOLS.test(t.name || name || '');
+      const shot = /^(browser|computer)_/.test(t.name || name || '');
+      const img = el('img', { class: small ? 'gen-image tool-shot' : 'gen-image', src: file.url, alt: shot ? (/^computer_/.test(t.name || name) ? 'Screenshot of the screen' : 'Screenshot of the page') : ((t.args && t.args.prompt) || 'Generated image'), loading: 'lazy', onclick: () => lightbox(file.url) });
       t.card.after(img);
     }
   }

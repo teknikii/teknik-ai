@@ -58,7 +58,7 @@ test('which browser and computer steps ask the owner first', () => {
   const st = (sites = []) => ({ convId: conv, settings: { browser_sites: sites } });
   // A new site asks; "Always allow here" would allow its host. An allowed site (or a subdomain of it) does not.
   let r = browser.classify('browser_open', { url: 'https://shop.test/cart' }, st());
-  assert.equal(r.needs, true); assert.equal(r.site, 'shop.test'); assert.match(r.reason, /new site: shop\.test/); assert.equal(r.sensitive, false);
+  assert.equal(r.needs, true); assert.equal(r.site, 'shop.test'); assert.match(r.reason, /new site, shop\.test/); assert.equal(r.sensitive, false);
   assert.equal(browser.classify('browser_open', { url: 'https://www.shop.test/' }, st(['shop.test'])).needs, false);
   assert.equal(browser.classify('browser_open', { url: 'https://evilshop.test/' }, st(['shop.test'])).needs, true, 'not a suffix match');
   // Once there (the owner said yes, the page loaded) the site is known in this chat.
@@ -84,7 +84,7 @@ test('which browser and computer steps ask the owner first', () => {
   assert.equal(browser.classify('browser_type', { ref: 'e1', text: 'me@example.com', submit: true }, st()).needs, true, 'submitting asks');
   // Controls that submit, send, buy, post, delete or change settings ask; others do not; an allowed site does not.
   assert.equal(browser.classify('browser_click', { ref: 'e4' }, st()).needs, true);
-  assert.match(browser.classify('browser_click', { ref: 'e4' }, st()).reason, /Click button "Place order", which may submit/);
+  assert.match(browser.classify('browser_click', { ref: 'e4' }, st()).reason, /click button "Place order", which may submit/);
   assert.equal(browser.classify('browser_click', { ref: 'e6' }, st()).needs, true);
   assert.equal(browser.classify('browser_click', { ref: 'e5' }, st()).needs, false);
   assert.equal(browser.classify('browser_click', { ref: 'e4' }, st(['shop.test'])).needs, false);
@@ -99,7 +99,7 @@ test('which browser and computer steps ask the owner first', () => {
   assert.equal(browser.classify('computer_type', { text: '5555 5555 5555 4444' }, st()).sensitive, true);
   // The browser is missing on that computer: the download asks first, once only.
   r = browser.classify('browser_snapshot', {}, { ...st(), target: { name: 'laptop', needsInstall: '120 MB' } });
-  assert.equal(r.needs, true); assert.equal(r.install, true); assert.deepEqual(r.decisions, ['once', 'refuse']); assert.match(r.reason, /not installed on laptop yet.*120 MB/);
+  assert.equal(r.needs, true); assert.equal(r.install, true); assert.deepEqual(r.decisions, ['once', 'refuse']); assert.match(r.reason, /download a browser to laptop first \(120 MB/);
   // pc_* keep their own rule.
   assert.equal(tools.approvalFor('pc_shell', { command: 'ls' }, { settings: { auto_approve: [] } }).needs, true);
   assert.equal(tools.approvalFor('pc_shell', { command: 'ls' }, { settings: { auto_approve: ['pc_shell'] } }).needs, false);
@@ -237,11 +237,11 @@ test('Core: browser steps ask with a reason, "always" allows the site, passwords
   script.push({ tool: { name: 'browser_open', args: { url: 'https://shop.test/' } } }, { text: 'Opened.' });
   let events = await stream(conv.id, 'open the shop', { onEvent: async (e) => {
     if (e.ev !== 'approval_required') return;
-    assert.match(e.data.reason, /new site: shop\.test/);
+    assert.match(e.data.reason, /new site, shop\.test/);
     assert.equal(e.data.site, 'shop.test');
     const inbox = await call('GET', '/api/approvals');
     const item = inbox.json.data.find((x) => x.call_id === e.data.call_id);
-    assert.match(item.reason, /new site: shop\.test/);
+    assert.match(item.reason, /new site, shop\.test/);
     assert.deepEqual(item.decisions, ['refuse', 'once', 'always']);
     const d = await call('POST', `/api/approvals/${encodeURIComponent(item.id)}/decide`, { decision: 'always' });
     assert.equal(d.status, 200, d.text);

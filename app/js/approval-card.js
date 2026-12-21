@@ -98,6 +98,11 @@ export function approvalPreview(args) {
   if (typeof args.command === 'string') return args.command;
   if (typeof args.cmd === 'string') return args.cmd;
   if (typeof args.path === 'string') return args.path;
+  // Browser and computer steps (Phase 18): the page, or the element and how much is typed (never what).
+  if (typeof args.url === 'string') return args.url;
+  if (typeof args.ref === 'string') return typeof args.text === 'string' ? `${args.ref}, ${args.text.length} characters` : args.ref;
+  if (typeof args.text === 'string') return `${args.text.length} characters`;
+  if (typeof args.keys === 'string') return args.keys;
   if (Array.isArray(args.resources)) return args.resources.join(', ');
   return '';
 }
@@ -106,5 +111,6 @@ export function questionFor(a) {
   const on = a.computer ? ` on ${a.computer}` : '';
   if (a.kind === 'live') return `OpenCode asks to ${a.tool || 'continue'}${on}`;
   if (a.kind === 'crew_task') return `${a.member && a.member.name ? a.member.name : 'A Crew member'} wants to use ${a.tool || 'a tool'}`;
+  if (a.reason) return `Teknik wants to ${a.reason}${on}`; // browser and computer steps say why they ask
   return `Teknik wants to use ${a.tool || 'a tool'}${on}`;
 }

@@ -136,7 +136,8 @@ function remember(convId, raw) {
 function forget(convId) { states.delete(String(convId || '')); }
 
 /**
- * Should this call ask the owner first? Returns {needs, reason, sensitive, site, decisions}.
+ * Should this call ask the owner first? Returns {needs, reason, sensitive, site, decisions}. reason reads after
+ * "Teknik wants to" (the approval card: "Teknik wants to go to a new site, shop.test").
  * - sensitive: a password or card field, or a card number typed: always asks, never "always allowed".
  * - site: the host "Always allow here" would allow from now on (owner settings browser_sites).
  * settings: the owner's settings ({browser_sites}); convId: where the last page state is kept.
@@ -151,38 +152,38 @@ function classify(name, args, { convId, settings, target } = {}) {
 
   if (COMPUTER_TOOLS.includes(name)) {
     // Computer use was turned on at the computer itself; typing a password or card number still asks.
-    if (name === 'computer_type' && looksLikeCard(a.text)) return sens('This looks like a card number.');
+    if (name === 'computer_type' && looksLikeCard(a.text)) return sens('type what looks like a card number');
     return no;
   }
   if (!BROWSER_TOOLS.includes(name)) return no;
   // The browser is not installed on that computer yet: the owner says yes to the download first.
   if (target && target.needsInstall && name !== 'browser_tabs') {
-    return yes(`The browser is not installed on ${target.name || 'this computer'} yet. Allowing downloads it first (${target.needsInstall}).`, { decisions: ['once', 'refuse'], install: true });
+    return yes(`download a browser to ${target.name || 'this computer'} first (${target.needsInstall}, checked against a pinned checksum), then use it`, { decisions: ['once', 'refuse'], install: true });
   }
   if (name === 'browser_open') {
     const host = hostOf(a.url);
     if (!host) return no; // refused by the target (only http and https)
     if (siteAllowed(host, sites) || s.approvedHosts.has(host)) return no;
-    return yes(`Go to a new site: ${host}`, { site: host });
+    return yes(`go to a new site, ${host}`, { site: host });
   }
   if (!['browser_click', 'browser_type', 'browser_select'].includes(name)) return no;
   const r = typeof a.ref === 'string' ? s.refs[a.ref] : null;
   const allowedHere = siteAllowed(s.host, sites);
   const label = r ? `${r.role || 'element'}${r.name ? ` "${String(r.name).slice(0, 80)}"` : ''}` : `element ${a.ref || '?'}`;
   if (name === 'browser_type') {
-    if ((r && (r.type === 'password' || PASSWORD_NAME.test(r.name || ''))) || PASSWORD_NAME.test(String(a.ref || ''))) return sens(`Type into a password field: ${label}`);
-    if ((r && (CARD_FIELD.test(r.autocomplete || '') || CARD_NAME.test(r.name || ''))) || looksLikeCard(a.text)) return sens(`Type card details: ${label}`);
+    if ((r && (r.type === 'password' || PASSWORD_NAME.test(r.name || ''))) || PASSWORD_NAME.test(String(a.ref || ''))) return sens(`type into a password field (${label})`);
+    if ((r && (CARD_FIELD.test(r.autocomplete || '') || CARD_NAME.test(r.name || ''))) || looksLikeCard(a.text)) return sens(`type card details (${label})`);
   }
-  if (!r) return allowedHere ? no : yes(`Use ${label}, which Teknik has not seen in a snapshot of this page yet`, { site: s.host });
+  if (!r) return allowedHere ? no : yes(`use ${label}, which it has not seen on this page yet`, { site: s.host });
   if (allowedHere) return no;
-  if (name === 'browser_type') return a.submit ? yes(`Type into ${label} and submit it`, { site: s.host }) : no;
+  if (name === 'browser_type') return a.submit ? yes(`type into ${label} and submit it`, { site: s.host }) : no;
   // A link to another site is a navigation there.
   if (r.href) {
     const h = hostOf(r.href);
-    if (h && h !== s.host && !siteAllowed(h, sites) && !s.approvedHosts.has(h)) return yes(`Follow a link to a new site: ${h}`, { site: h });
+    if (h && h !== s.host && !siteAllowed(h, sites) && !s.approvedHosts.has(h)) return yes(`follow a link to a new site, ${h}`, { site: h });
   }
   if (r.submits || RISKY.test(r.name || '') || (name === 'browser_select' && RISKY.test(r.name || ''))) {
-    return yes(`${name === 'browser_select' ? 'Choose in' : 'Click'} ${label}, which may submit, send, buy, post, delete or change settings`, { site: s.host });
+    return yes(`${name === 'browser_select' ? 'choose in' : 'click'} ${label}, which may submit, send, buy, post, delete or change settings`, { site: s.host });
   }
   return no;
 }

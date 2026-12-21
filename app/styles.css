@@ -334,6 +334,8 @@ body.handson-working .tool-approve { box-shadow: 0 0 0 4px var(--accent-soft); }
 .tool-approve p { flex: 1 1 200px; margin: 0; font-size: 13.5px; color: var(--text-2); }
 .tool-image { display: block; margin-top: 10px; max-width: 100%; max-height: 520px; border-radius: var(--r-pop); border: 1px solid var(--border); cursor: zoom-in; }
 .gen-image { max-width: min(100%, 520px); border-radius: var(--r-sheet); border: 1px solid var(--border); cursor: zoom-in; display: block; }
+/* Browser and computer use: the picture after each action, small, so the owner can watch without the chat filling up. */
+.gen-image.tool-shot { max-width: min(100%, 320px); margin: 4px 0 8px; opacity: .95; }
 
 .notice { display: flex; align-items: flex-start; gap: 10px; padding: 11px 14px; border-radius: var(--r-pop); background: var(--danger-soft); color: var(--danger); font-size: 14px; }
 .notice > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
