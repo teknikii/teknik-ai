@@ -44,9 +44,10 @@ export function splitSsh(target) {
 
 /**
  * openProjectSheet(opts) -> { close() }
- * opts.local:  { recent: [{name, where, open()}], choose() } or null (no folders on this computer here)
+ * opts.local:  { recent: [{name, where, open()}], choose(), note?, unavailable? } or null (no folders on this computer here)
  * opts.linked: { computers: [{name, detail}], browse(name), empty } or null
  * opts.ssh:    { target, folder, open({target, folder}), keySetup?(target), note } or null
+ *              A tab with `unavailable` (text) shows it and why, and offers nothing (the browser, WP-W1).
  * opts.notes:  () => void, a project without a folder (instructions and files), or null
  * opts.start:  'local' | 'linked' | 'ssh'
  */
@@ -80,6 +81,11 @@ export function openProjectSheet(opts = {}) {
     const t = tabs.find((x) => x[0] === cur);
     if (!t) { fill(body, h('p', { text: 'Nothing to open here.' })); footer('', null); return; }
     const o = t[2];
+    if (o.unavailable) {
+      fill(body, h('p', { class: 'op-empty op-unavailable', text: o.unavailable }));
+      footer('', null);
+      return;
+    }
     if (cur === 'local') {
       const list = (o.recent || []).slice(0, 8);
       fill(body, 
@@ -87,7 +93,7 @@ export function openProjectSheet(opts = {}) {
         list.length ? h('div', { class: 'op-list' }, list.map((r) => h('button', { type: 'button', class: 'op-row', onclick: () => { close(); r.open(); } },
           h('span', { class: 'op-row-name', text: r.name }), h('span', { class: 'op-row-where', text: r.where || '' })))) : h('p', { class: 'op-empty', text: 'Pick any folder on this computer. Teknik remembers it in Projects.' }),
         opts.notes ? h('button', { type: 'button', class: 'op-link', text: 'Or start a project without a folder, for notes and files', onclick: () => { close(); opts.notes(); } }) : null);
-      footer('The folder picker opens. Nothing opens until you choose.', h('button', { type: 'button', class: 'btn btn-primary primary op-go', text: 'Choose a folder', onclick: () => { close(); o.choose(); } }));
+      footer(o.note || 'The folder picker opens. Nothing opens until you choose.', h('button', { type: 'button', class: 'btn btn-primary primary op-go', text: 'Choose a folder', onclick: () => { close(); o.choose(); } }));
     } else if (cur === 'linked') {
       const list = o.computers || [];
       fill(body, list.length

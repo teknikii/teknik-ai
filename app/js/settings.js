@@ -15,6 +15,7 @@ import { cloudPanel, backupsPanel } from './cloud-panel.js';
 import { pendingLinksSection } from './link.js';
 import { nativeOs, desktopPanel, comboLabel } from './native-os.js';
 import * as commands from './commands.js';
+import * as webOs from './web-os.js'; // WP-W1: notifications and the badge in a browser
 
 // This Core's own address, as the browser sees it (install commands and API base URLs use it).
 const ORIGIN = location.origin;
@@ -536,7 +537,13 @@ export class Settings {
 // Desktop tab (desktop app only: notifications, Quick ask shortcut, Open in Teknik, badge) lives in native-os.js.
 // General: how Teknik starts and Open in Teknik (desktop only).
 Settings.prototype.panel_desktop = function panelDesktop() {
-  if (!desktopApp()) return null;
+  // WP-W1: in a browser, say what is the desktop app's alone instead of hiding it.
+  if (!desktopApp()) {
+    if (window.teknikNative) return null;
+    return el('div', { class: 'panel' }, el('h3', { text: 'Startup' }), el('div', { class: 'sgroup' },
+      srow('Install Teknik from the browser', 'Your browser\'s Install app (in its menu or address bar) gives Teknik its own window and icon.', null),
+      srow('Start when I sign in, the tray and Open in Teknik', 'Need the Teknik desktop app.', null)));
+  }
   const parts = [];
   // Start with my computer: Teknik's own login item, asked through the bundled page (core_here_*_autostart).
   const inv = window.__TAURI__ && window.__TAURI__.core;
@@ -640,15 +647,35 @@ Settings.prototype.panel_handson = async function panelHandsOn() {
 
 // Notifications and the badge (desktop); the shortcut list and Quick ask; the editor.
 Settings.prototype.panel_notify = function panelNotify() {
-  if (!nativeOs()) {
-    return el('div', { class: 'panel' }, el('h3', { text: 'Desktop notifications' }), el('div', { class: 'sgroup' },
-      srow('In the Teknik desktop app', 'Approvals waiting, long answers ready and finished downloads, with Allow and Deny on the notification.', null)),
-      this.local ? null : el('p', { class: 'hint', text: 'Phone and browser notifications are under Tools and connections.' }));
-  }
+  if (!nativeOs()) return this.webNotifyPanel();
   return desktopPanel({ toast: this.toast, parts: ['notifications', 'badge'], title: 'Desktop notifications' });
 };
+// WP-W1: in a browser, notifications from this page (opt-in, the browser asks once) and the badge on the installed
+// app's icon. Allow and Deny on a notification need the desktop app; a click opens the page that waits.
+Settings.prototype.webNotifyPanel = function webNotifyPanel() {
+  const rows = [];
+  if (webOs.canNotify()) {
+    const blocked = typeof Notification !== 'undefined' && Notification.permission === 'denied';
+    const sw = toggle(webOs.notifyOn() && !blocked, async (on, input) => {
+      const now = await webOs.setNotify(on);
+      input.checked = now;
+      if (on && !now) this.toast('The browser did not allow notifications. Allow them for this site in the browser\'s site settings.', 'error');
+    }, 'Notifications from this page');
+    sw.querySelector('input').dataset.webNotify = '1';
+    rows.push(srow('Notifications from this page', blocked ? 'The browser blocks notifications for this site. Allow them in its site settings, then turn this on.'
+      : 'Approvals waiting and long answers ready, while Teknik is open in the background. The browser asks once.', sw));
+  } else rows.push(srow('Notifications', 'This browser cannot show notifications from a page.', null));
+  rows.push(srow('Count on the app icon', webOs.canBadge() ? 'When Teknik is installed from the browser, its icon shows how many things wait for you.' : 'This browser cannot put a count on the app icon.', null));
+  rows.push(srow('In the Teknik desktop app', 'Allow and Deny right on the notification, and finished downloads.', null));
+  return el('div', { class: 'panel', 'data-section-id': 'notify' }, el('h3', { text: 'Notifications' }), el('div', { class: 'sgroup' }, ...rows),
+    this.local ? null : el('p', { class: 'hint', text: 'Notifications on your phone, even with Teknik closed, are under Tools and connections.' }));
+};
 Settings.prototype.panel_quickask = function panelQuickAsk() {
-  if (!nativeOs()) return null;
+  if (!nativeOs()) {
+    return el('div', { class: 'panel' }, el('h3', { text: 'Quick ask' }), el('div', { class: 'sgroup' },
+      srow('From the app icon', 'Install Teknik from the browser, then right-click (or long-press) its icon: New conversation, Quick ask and Open a project.', null),
+      srow('A hotkey from anywhere', 'Needs the Teknik desktop app: a browser cannot listen for keys while it is in the background.', null)));
+  }
   return desktopPanel({ toast: this.toast, parts: ['quickAsk'], title: 'Quick ask' });
 };
 Settings.prototype.panel_keys_list = function panelKeysList() {
@@ -660,9 +687,13 @@ Settings.prototype.panel_keys_list = function panelKeysList() {
 Settings.prototype.panel_editor = function panelEditor() {
   const n = window.teknikNative;
   const code = n && n.apiVersion >= 2 && n.features && n.features.code;
+  // WP-W1: in a browser signed in to a Teknik Core, the editor is Code in the browser (/code/).
+  const web = !n && !this.local;
   return el('div', { class: 'panel' }, el('h3', { text: 'Editor' }), el('div', { class: 'sgroup' },
-    srow('Font, tabs, autosave and language servers', code ? 'These are kept with the editor: open a project, then its gear.' : 'The editor is in the Teknik desktop app.',
-      code && typeof n.openCode === 'function' ? el('button', { type: 'button', class: 'btn btn-sm', text: 'Open the editor', onclick: () => n.openCode() }) : null)));
+    srow('Font, tabs, autosave and language servers', code ? 'These are kept with the editor: open a project, then its gear.'
+      : web ? 'These are kept with the editor in this browser: open a project, then its gear. Language servers need the desktop app.' : 'The editor is in the Teknik desktop app.',
+      code && typeof n.openCode === 'function' ? el('button', { type: 'button', class: 'btn btn-sm', text: 'Open the editor', onclick: () => n.openCode() })
+        : web ? el('a', { class: 'btn btn-sm', href: '/code/', text: 'Open Code' }) : null)));
 };
 
 // Data and backups: the Teknik Core this app uses, as a plain field (Change server).

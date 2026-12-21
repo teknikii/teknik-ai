@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node core/server.js",
     "migrate": "node bin/teknik.js migrate",
+    "build:web": "node desktop/scripts/build-code.mjs --web",
     "test": "for f in test/*.test.js; do node --test \"$f\" || exit 1; done"
   },
   "engines": {

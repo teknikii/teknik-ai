@@ -12,6 +12,8 @@
 //     hang   prints nothing and waits
 //     exit   prints {"live_id"} like print, then exits 7 after 300 ms
 //     share-exit  shares like share, then exits 7 after 500 ms
+//     agent  shares like share and answers each message like a coding agent (WP-W1): busy, a reply, a write tool call
+//            on notes.txt that asks permission first; once the app replies it finishes the call and says "Done."
 // Every run appends {argv, cwd, env (TEKNIK_* only), mode, signal?} as a JSON line to $FAKE_TEKNIK_LOG.
 const fs = require('fs');
 const argv = process.argv.slice(2);
@@ -41,6 +43,7 @@ else if (mode === 'print' || mode === 'exit') {
     const r = await fetch(`${core}/api/live`, { method: 'POST', headers: h, body: JSON.stringify({ kind: 'code', mode: 'full', title: 'OpenCode', folder, agent: { name: 'opencode', version: '2.6.4' } }) });
     if (r.status !== 201) { process.stderr.write(`could not share: HTTP ${r.status} ${await r.text()}\n`); process.exit(4); }
     const { id } = await r.json();
+    let turn = 0;
     const post = (events) => fetch(`${core}/api/live/${id}/events`, { method: 'POST', headers: h, body: JSON.stringify({ events }) }).catch(() => {});
     await post([{ type: 'hello', agent: 'opencode', version: '2.6.4', folder }, { type: 'status', state: 'idle' }]);
     // The host stream: commands from the app. `stop` ends this run like the real headless one.
@@ -56,12 +59,25 @@ else if (mode === 'print' || mode === 'exit') {
           let cmd = null; try { cmd = JSON.parse(data); } catch { continue; }
           log({ command: cmd });
           if (cmd.type === 'message') post([{ type: 'user_message', text: cmd.text, from: 'app' }]);
+          if (cmd.type === 'message' && mode === 'agent') {
+            turn += 1;
+            post([{ type: 'status', state: 'busy' }, { type: 'text', part_id: `t${turn}`, delta: `Working on: ${cmd.text}` }, { type: 'text_end', part_id: `t${turn}` },
+              { type: 'tool', call_id: `c${turn}`, name: 'write', input_preview: JSON.stringify({ filePath: `${folder}/notes.txt`, content: 'hello from the agent\n' }), status: 'running' },
+              { type: 'permission', request_id: `p${turn}`, action: 'edit', resources: [`${folder}/notes.txt`], metadata_preview: '{}' }]);
+          }
+          if (cmd.type === 'permission_reply' && mode === 'agent') {
+            const n = String(cmd.request_id).slice(1);
+            const ok = cmd.reply !== 'reject';
+            post([{ type: 'permission_resolved', request_id: cmd.request_id, reply: cmd.reply, by: 'app' },
+              { type: 'tool', call_id: `c${n}`, name: 'write', input_preview: '', status: ok ? 'ok' : 'error', output_preview: ok ? 'Wrote notes.txt' : 'The user refused' },
+              { type: 'text', part_id: `d${n}`, delta: ok ? 'Done.' : 'Stopped.' }, { type: 'text_end', part_id: `d${n}` }, { type: 'status', state: 'idle' }]);
+          }
           if (cmd.type === 'stop') { log({ stopped: true }); process.exit(0); }
         }
       }
       log({ host_closed: true }); process.exit(0);
     }).catch(() => { log({ host_closed: true }); process.exit(0); });
-    setInterval(() => post([{ type: 'status', state: 'idle' }]), 1000);
+    if (mode !== 'agent') setInterval(() => post([{ type: 'status', state: 'idle' }]), 1000);
     process.stdout.write(`${JSON.stringify({ live_id: id })}\n`);
     if (mode === 'share-exit') setTimeout(() => process.exit(7), 500);
     if (process.env.TEKNIK_SESSION_PROMPT) {

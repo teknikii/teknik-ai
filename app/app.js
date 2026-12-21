@@ -12,6 +12,8 @@ import { createStudio } from './js/studio.js';
 import { createLinkPage } from './js/link.js';
 import { createLive } from './js/live.js'; // WP-R5a: live sessions page + sidebar list
 import { createWaiting } from './js/waiting.js';
+import * as webProjects from './js/web-projects.js'; // WP-W1: projects opened with Code in the browser
+import * as webOs from './js/web-os.js'; // WP-W1: browser notifications (opt-in) and the app badge
 import { openProjectSheet } from './js/open-project.js'; // RD3: Open a project (this computer, a linked computer, SSH) // RD3: Waiting for you, every pending approval in one list
 import { createComputerFiles, pathOf as computerPath } from './js/computer-files.js'; // WP-R4: a computer's folders
 import * as nos from './js/native-os.js'; // WP-U2b: desktop notifications, badge, Quick ask, Open in Teknik
@@ -458,7 +460,7 @@ function renderCodeNav() {
 // The desktop app's projects (Rust keeps the full paths; the page sees names, and where they are).
 function folderProjects() {
   const n = nativeCode();
-  if (!n) return [];
+  if (!n) return webFolderProjects();
   return (n.recentFolders || []).slice(0, 8).map((r, i) => ({
     name: r.name, where: r.where === 'ssh' ? 'ssh' : 'local',
     label: r.where === 'ssh' ? `${r.host || 'server'}, ssh` : 'this computer',
@@ -467,6 +469,19 @@ function folderProjects() {
     menu: (e) => codeRecentMenu(e, n, i),
   }));
 }
+// WP-W1: in a browser, the projects opened with Code in the browser (/code/): folders on a linked computer, and
+// folders on this computer the browser was given (Chromium's File System Access). Same list, same sheet.
+function webFolderProjects() {
+  if (backendKind() === 'local') return [];
+  return webProjects.recentProjects().slice(0, 8).map((p) => ({
+    name: p.name, where: p.kind === 'browser' ? 'local' : 'computer',
+    label: p.kind === 'browser' ? 'this browser' : p.computer,
+    title: p.kind === 'browser' ? `${p.name}, a folder this browser opened` : `${p.name} on ${p.computer}`,
+    open: () => { setDrawer(false); location.assign(webProjects.projectUrl(p)); },
+  }));
+}
+const SSH_WEB_NOTE = 'Over SSH needs the desktop app: a browser cannot open SSH connections. Link that computer to Teknik Core instead (teknik-core link), and its folders open here.';
+
 // Linked computers that can share folders right now (Core: online and folders turned on).
 function linkedFolders() {
   return backendKind() !== 'local' && filesUI ? ((state.computers && state.computers.data) || []).filter((c) => c.online && c.files) : [];
@@ -477,13 +492,26 @@ function openProjectChooser(start) {
   const n = nativeCode();
   const list = linkedFolders();
   const linked = backendKind() !== 'local' && filesUI ? list : null;
+  // In a browser that cannot open folders here, start on the linked computers when there are some (WP-W1).
+  if (!n && (!start || start === 'local') && !webProjects.canPickFolders() && list.length) start = 'linked';
   openProjectSheet({
     start,
-    local: n ? { recent: folderProjects().filter((f) => f.where === 'local').map((f) => ({ name: f.name, where: f.label, open: f.open })), choose: () => openCodeFolder(n) } : null,
+    local: n ? { recent: folderProjects().filter((f) => f.where === 'local').map((f) => ({ name: f.name, where: f.label, open: f.open })), choose: () => openCodeFolder(n) } : webLocal(),
     linked: linked ? { computers: linked.map((c) => ({ name: c.name, detail: c.os || 'Browse folders' })), browse: (name) => filesUI.open(computerPath(name)) } : null,
-    ssh: n && typeof n.openProject === 'function' ? { open: ({ target, folder }) => openProjectIn(n, { remote: target, folder, ask: true }) } : null,
+    ssh: n && typeof n.openProject === 'function' ? { open: ({ target, folder }) => openProjectIn(n, { remote: target, folder, ask: true }) } : !n && backendKind() !== 'local' ? { unavailable: SSH_WEB_NOTE } : null,
     notes: projectsUI ? () => { setDrawer(true); projectsUI.startCreate(); } : null,
   });
+}
+// WP-W1: "This computer" in a browser: a folder the browser is given (Chromium), opened with Code in the browser.
+function webLocal() {
+  if (backendKind() === 'local') return null;
+  const recent = webProjects.recentProjects().filter((p) => p.kind === 'browser')
+    .map((p) => ({ name: p.name, where: 'this browser', open: () => location.assign(webProjects.projectUrl(p)) }));
+  if (!webProjects.canPickFolders()) {
+    return { recent: [], unavailable: 'This browser cannot open folders on this computer. Chrome, Edge and other Chromium browsers can. Or open a folder on a linked computer, or use the desktop app.' };
+  }
+  return { recent, note: 'The folder stays on this computer. Teknik reads and saves files through the browser; commands and the coding agent need a linked computer or the desktop app.',
+    choose: async () => { try { const p = await webProjects.chooseBrowserFolder(); if (p) location.assign(webProjects.projectUrl(p)); } catch (e) { toast(e.message, 'error'); } } };
 }
 // A conversation's folder, or one of its files, as a project in this window (desktop app). Rust opens it directly
 // only when it is one of the person's projects already; otherwise the folder picker (or the SSH sheet) asks.
@@ -757,7 +785,16 @@ function routeFromLocation(push) {
   else if (/^\/computers\/[^/]+\/?$/.test(location.pathname) && filesUI && backendKind() !== 'local' && filesUI.open(location.pathname + location.search, { push })) { /* WP-R4 */ }
   else if (/^\/settings(\/|$)/.test(location.pathname) && settings.route(location.pathname, { push: false })) { /* RD2 */ }
   else if (/^\/models(\/|$)/.test(location.pathname) && computersUI.open(location.pathname, { push: false })) { /* RD2 */ }
+  else if (location.pathname === '/' && /[?&]do=(ask|project)\b/.test(location.search)) webShortcut(new URLSearchParams(location.search).get('do'));
   else newChat({ push: false });
+}
+// WP-W1: the installed web app's icon menu (manifest shortcuts): Quick ask (/?do=ask, a new conversation with the
+// message box ready) and Open a project (/?do=project, the Open a project sheet).
+function webShortcut(what) {
+  history.replaceState(history.state, '', '/');
+  newChat({ push: false });
+  if (what === 'project') setTimeout(() => openProjectChooser(), 0);
+  else setTimeout(() => { ui.input.focus(); document.body.classList.add('quick-ask'); }, 0);
 }
 
 /* ---------- composer ---------- */
@@ -881,7 +918,7 @@ async function sendMessage(retryContent) {
             finished = true;
             if (d && d.content && !turn.fullText() && !turn.tools.size) turn.setText(d.content);
             turn.finish({ meta: (d && d.model) || model });
-            if (qa) qa.done(turn.fullText()); else nos.replyFinished(conv, startedAt);
+            if (qa) qa.done(turn.fullText()); else if (!nos.replyFinished(conv, startedAt) && !nos.nativeOs() && conv && Date.now() - startedAt >= 15000) webOs.webNotify('reply', conv.title ? `"${String(conv.title).slice(0, 80)}" has an answer.` : 'Your answer is ready.', `/c/${conv.id}`);
             break;
           case 'error':
             finished = true;
@@ -1055,6 +1092,7 @@ projectsUI = createProjects({
   folderProjects: () => folderProjects(),
   // Without the desktop app and without a linked computer sharing folders there is nothing to open: "+" makes a
   // project for notes and files, as before.
+  // In a browser, a folder on this computer is opened from Open a project (Ctrl+O, the app icon's shortcut) or /code/.
   openSheet: () => (nativeCode() || linkedFolders().length ? openProjectChooser() : projectsUI.startCreate()),
 });
 crewUI = createCrew({
@@ -1093,7 +1131,9 @@ attachPrompts({ input: ui.input, composer: ui.composer, onChange: () => { autosi
 /* ---------- desktop app: native OS features (WP-U2b, docs/contracts.md section 37) ---------- */
 let quickAsking = null;
 let nativeReady = false;
-const approvalWatch = nos.createApprovalWatch({ get: (p) => api.get(p), onList: (list) => renderWaiting(list) });
+// WP-W1: in a browser (no desktop app), the badge and opt-in notifications come from the web platform instead.
+const webWaiting = webOs.createWebWaitingWatch((a) => [a.kind === 'live' ? 'session' : 'approval', nos.approvalText(a), `/${nos.approvalTarget(a) === 'new' ? '' : nos.approvalTarget(a)}`]);
+const approvalWatch = nos.createApprovalWatch({ get: (p) => api.get(p), onList: (list) => { renderWaiting(list); if (!nos.nativeOs()) webWaiting(list); } });
 function nativeOpen(target) {
   const t = String(target || '');
   const local = backendKind() === 'local';
@@ -1229,8 +1269,7 @@ const palette = createPalette({
   conversations: () => state.conversations,
   projects: () => {
     const out = (projectsUI ? projectsUI.list : []).map((p) => ({ name: p.name, kind: 'Project', detail: p.chat_count ? `${p.chat_count} ${p.chat_count === 1 ? 'conversation' : 'conversations'}` : '', open: () => projectsUI.open(p.id) }));
-    const n = nativeCode();
-    if (n) folderProjects().forEach((f) => out.push({ name: f.name, kind: 'Project', detail: f.label, open: f.open }));
+    folderProjects().forEach((f) => out.push({ name: f.name, kind: 'Project', detail: f.label, open: f.open }));
     return out;
   },
   searchServer: async (q) => ((await api.get(`/api/conversations?limit=20&q=${encodeURIComponent(q)}`)).data || []),

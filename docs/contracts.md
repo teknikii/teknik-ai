@@ -2097,3 +2097,66 @@ Signed in to a Core, lending the GPU comes first and names that Core, and the ch
 the saved Core, or `__native/core-here?open=1` for `here`. The address checks are `packages/connect`, served as
 `/connect-form.js` by Core and copied into the desktop bundle. Sign-in (`#login`) is shown as a sheet.
 
+
+## 42. Teknik in a browser: Code, projects and the web platform (2026-12-21, WP-W1)
+
+**Code in the browser.** Teknik Core serves the Code view and the project page (section 40) at `/code/` (and
+`/code` redirects there), built from the same sources as the desktop app's (`desktop/code`) by `npm run build:web`
+(`desktop/scripts/build-code.mjs --web`, esbuild `define __CODE_TARGET__ = "web"`) into `dist/code-web`;
+`TEKNIK_CODE_WEB_DIR` points Core elsewhere. The Docker image builds it in a stage of its own. Without a build,
+`/code/` answers 503 with a page that says how to build it. The page has the app's CSP, `x-frame-options: DENY` and
+links `/manifest.webmanifest`, so it installs as the same app.
+
+Addresses:
+- `/code/?computer=<name>&root=<id>[&path=<dir>]`: a folder a linked computer shares (section 34) as a project.
+  Shown when the signed-in person owns that computer, it is online and shares that root; anything else (another
+  person's computer, an unknown one, a root it does not share, `..` or an absolute path) shows the same sentence,
+  "<name> is not one of your connected computers, or it does not share that folder.", and opens nothing. A person
+  who is not the Core's owner sees "Only the owner of this Teknik Core can open folders on its computers."
+- `/code/?local=<id>`: a folder on this computer the browser was given with the File System Access API (Chromium).
+  The handle is kept in IndexedDB `teknik-web-folders` (store `handles`), keyed by a random id; it never leaves the
+  browser. After a restart the page asks for permission again with one button.
+- Recent projects (both kinds) are `localStorage['teknik.web.projects']`: `[{kind: computer|browser, computer, root,
+  path, id, name}]`, at most 10, shared by `/code/` and the app's Projects list (`app/js/web-projects.js`).
+
+The adapters (`desktop/code/src/adapter-web.js`) give the Code view what `adapter-tauri.js` gives it, through the
+Core API with the signed-in cookie session (`x-teknik-app: 1` on writes); nothing else is reachable:
+- A linked computer's folder: files, read, write (`base_sha256`, so a file changed on the computer meanwhile is never
+  overwritten: the save says so and keeps the edit), new file, search (section 34); new folder, rename, delete and
+  git (status, diff, stage, commit, branches) run as commands with `confirm:true` (section 34 `run`). The terminal is
+  line by line: each line runs there in the project's folder, `cd` moves inside the root, type-ahead waits for the
+  line before; full-screen programs need the desktop app or `teknik code`. No language servers.
+- The coding agent on that computer is a coding session (section 36), asked for once with a sheet ("Start a coding
+  session on <name>?"), then followed as a live session (section 35) and shown with the same panel, tool cards,
+  diffs and approval card as the desktop agent (`desktop/code/src/agent/live-client.js`). Allow once, Always allow
+  here and Refuse decide `live:<live id>:<request id>` (section 26). A computer with sessions off says how to turn
+  them on there. `GET /api/computers/:name/sessions` items and the `POST` answer now also carry `root` and `path`, so
+  the page finds its own project's sessions.
+- A folder in this browser: files, search, edit and save in the page; no terminal, git or agent (a browser cannot
+  run programs, and the page says so). The simple assistant works through the Core.
+
+The Code view inside the desktop app is unchanged (`__CODE_TARGET__` unset).
+
+**The app in a browser.** The Open a project sheet offers This computer (Chromium: "Choose a folder" opens
+`/code/?local=`; other browsers say they cannot), On a linked computer (its files page, which has "Open as a project"
+linking to `/code/?computer=...`) and Over SSH (says it needs the desktop app). Settings explains instead of hiding:
+Notifications (an opt-in switch, `localStorage['teknik.web.notify'] = '1'` after the browser's own permission),
+Quick ask (the installed app's icon menu), Startup (install from the browser), Editor (Open Code).
+
+**Web platform** (`app/js/web-os.js`, no imports): notifications only after opt-in, only while the page is in the
+background, at most 6 a minute, through the service worker when there is one; a click opens the page that waits.
+The Badging API carries the Waiting for you count. Manifest shortcuts: New conversation `/`, Quick ask `/?do=ask`
+(a new conversation, message box focused), Open a project `/?do=project` (the sheet). A browser has no background
+hotkey; Ctrl+N and Ctrl+W belong to the browser in a tab and reach Teknik in the installed app's window.
+
+**Width, not device; foldables.** The app's window size classes and hinge (WP-M1, `app/js/mobile.js`: `<html
+data-size=compact|medium|expanded>`, `<html data-fold=book|tabletop>` with `--fold-start`, `--fold-end`,
+`--fold-gap`) also drive `/code/`, which calls the same `setupMobile()`; `desktop/code/fold.css` (layout only) gives
+it one pane with a drawer sidebar when compact (under 600px) and two panes from 600px (an unfolded foldable is about
+673 to 884px). With a book hinge the sidebar fills the part left of it and the page the part right of it; with a
+tabletop hinge the conversation stays above it and the editor or terminal below. Resizing moves panes and never
+rebuilds them: drafts, open files and scroll positions stay.
+
+**Parity.** `packages/features/registry.json` features that live in the app, the Code view or This computer carry
+`web: {status: has, where}` or `web: {status: desktop-only, reason}`; `test/parity-web.test.js` checks them, that
+the browser adapters cover the desktop adapter (except the desktop-only list there, with reasons), and the shortcuts.

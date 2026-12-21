@@ -11,7 +11,19 @@ COPY packages ./packages
 COPY bin ./bin
 RUN bash bin/build-extension.sh
 
-# 2) Runtime.
+# 2) Build Code in the browser (the Code view and project page, served at /code/).
+FROM node:20-bookworm-slim AS codeweb
+WORKDIR /src
+COPY desktop/package.json ./desktop/
+RUN cd desktop && npm install --no-audit --no-fund --ignore-scripts
+COPY desktop/code ./desktop/code
+COPY desktop/shell ./desktop/shell
+COPY desktop/scripts/build-code.mjs ./desktop/scripts/
+COPY app ./app
+COPY packages ./packages
+RUN node desktop/scripts/build-code.mjs --web
+
+# 3) Runtime.
 FROM node:20-bookworm-slim
 ENV NODE_ENV=production \
     TEKNIK_HOST=0.0.0.0 \
@@ -31,6 +43,7 @@ COPY node ./node
 COPY computer ./computer
 COPY install ./install
 COPY --from=extension /src/dist ./dist
+COPY --from=codeweb /src/dist/code-web ./dist/code-web
 RUN mkdir -p /data/files && chown -R node:node /data
 USER node
 EXPOSE 3420

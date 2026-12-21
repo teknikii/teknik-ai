@@ -4,7 +4,9 @@ import { createTauriAdapter } from './adapter-tauri.js';
 import { createMockAdapter } from './adapter-mock.js';
 import { createRemoteAdapter, expandHome } from './adapter-remote.js';
 import { openRemoteDialog, browseRemoteFolder, remoteProblem, keySetupDialog } from './remote-dialog.js';
-import { ProjectShell, native } from './project.js';
+import { ProjectShell, native, host } from './project.js';
+import { startWeb } from './web-start.js';
+import { webWelcome, webProjectSheet, createWaitingWatch, sidebarDrawer } from './web-ui.js';
 import { EditorManager } from './editor.js';
 import { FileTree, SearchPanel } from './tree.js';
 import { TerminalPanel } from './terminal.js';
@@ -21,13 +23,21 @@ import { loadShared } from './ai-config.js';
 // folder on another computer (contract section 33), where files, search, git, the terminal and language servers go
 // through ssh and the AI stays here.
 const params = new URLSearchParams(location.search);
-const remoteTarget = window.__TAURI__ ? params.get('remote') : null;
-const adapter = !window.__TAURI__ ? createMockAdapter()
+// WP-W1: the web build (scripts/build-code.mjs --web), served by Teknik Core at /code/. Its adapters work on a folder
+// on a linked computer (through the Core) or in this browser (File System Access API); see web-start.js.
+// eslint-disable-next-line no-undef
+const WEB = typeof __CODE_TARGET__ !== 'undefined' && __CODE_TARGET__ === 'web';
+const web = WEB ? await startWeb(params) : null;
+if (WEB) document.documentElement.dataset.web = '1';
+const remoteTarget = window.__TAURI__ && !WEB ? params.get('remote') : null;
+const adapter = WEB ? web.adapter : !window.__TAURI__ ? createMockAdapter()
   : remoteTarget ? createRemoteAdapter({ T: window.__TAURI__, target: remoteTarget, browse: browseRemoteFolder })
     : createTauriAdapter();
 // The old Teknik Code app's farewell build has one window and opens folders in place (no Code windows).
 if (isFarewell()) delete adapter.openFolderWindow;
 let settings = loadSettings();
+// In a browser the AI is the Teknik Core this page comes from, with the signed-in session (web-host.js).
+if (WEB) { settings.ai.mode = 'core'; settings.ai.coreUrl = location.origin; }
 let root = null;
 const $ = (id) => document.getElementById(id);
 
@@ -126,11 +136,11 @@ async function openFolder(path) {
   await lsp.stopAll();
   root = path;
   // The welcome list is for folders on this computer; remote folders have their own list (Rust keeps it).
-  if (adapter.kind !== 'remote') { settings.recent = [path, ...(settings.recent || []).filter((p) => p !== path)].slice(0, 8); saveSettings(settings); }
+  if (adapter.kind !== 'remote' && !WEB) { settings.recent = [path, ...(settings.recent || []).filter((p) => p !== path)].slice(0, 8); saveSettings(settings); }
   document.body.classList.add('has-folder');
-  const on = adapter.kind === 'remote' ? ` on ${adapter.host}` : '';
+  const on = adapter.kind === 'remote' ? ` on ${adapter.host}` : adapter.kind === 'computer' ? ` on ${adapter.computer}` : '';
   shell.opened(path);
-  document.title = `${baseName(path)}${on} - Teknik`;
+  document.title = `${(WEB && adapter.displayName) || baseName(path)}${on} - Teknik`;
   quickFiles = null;
   await tree.setRoot(path);
   git.refresh();
@@ -142,6 +152,7 @@ async function openFolder(path) {
 // In the desktop app each Code window shows one folder (label code-<hash of its path>), so opening another folder
 // asks Rust for that folder's own window instead of reusing this one. The browser demo opens in place.
 async function pickFolder() {
+  if (WEB) { shell.openSheet(canOpenLocal() ? 'local' : 'linked'); return; }
   try {
     if (adapter.openFolderWindow) { await adapter.openFolderWindow(root, true); return; }
     const p = await adapter.pickFolder(); if (p) await openFolder(p);
@@ -201,6 +212,10 @@ function updateStatus() {
   if (lg) $('st-large').title = lg === 'plain' ? 'Large file mode: no syntax highlighting, bracket matching, autocomplete, folding or language server for this file' : 'Large file mode: bracket matching, autocomplete, folding and the language server are off for this file';
 }
 
+// A save that fails (a file changed on a linked computer meanwhile, a folder gone) says why and keeps the edit.
+async function saveTab(path) {
+  try { await editor.save(path); } catch (e) { toast(e.message || String(e), 'bad'); }
+}
 let autosaveTimer = null;
 function onEditorChange(e) {
   if (e.type === 'tabs' || e.type === 'dirty' || e.type === 'saved' || e.type === 'saved-quiet') renderTabs();
@@ -210,13 +225,13 @@ function onEditorChange(e) {
   if (shell && (e.type === 'cursor' || e.type === 'tabs')) shell.selectionChanged();
   if (e.type === 'dirty' && settings.editor.autosave === 'delay') {
     clearTimeout(autosaveTimer);
-    autosaveTimer = setTimeout(() => { if (editor.active && !editor.inReview() && editor.isDirty({ ...editor.activeTab(), state: editor.view.state })) editor.save(); }, 1200);
+    autosaveTimer = setTimeout(() => { if (editor.active && !editor.inReview() && editor.isDirty({ ...editor.activeTab(), state: editor.view.state })) saveTab(); }, 1200);
   }
   updateStatus();
 }
 window.addEventListener('blur', () => {
   if (settings.editor.autosave !== 'focus') return;
-  for (const t of editor.tabs) { const st = t.path === editor.active ? editor.view.state : t.state; if (st.doc.toString() !== t.saved && !(t.review && !t.diff)) editor.save(t.path); }
+  for (const t of editor.tabs) { const st = t.path === editor.active ? editor.view.state : t.state; if (st.doc.toString() !== t.saved && !(t.review && !t.diff)) saveTab(t.path); }
 });
 
 // sidebar tabs
@@ -284,9 +299,9 @@ const COMMANDS = [
   { id: 'open-remote', title: 'Open a project over SSH', when: () => !!adapter.openRemote, run: () => shell.openSheet('ssh') },
   { id: 'new-conversation', title: 'New conversation', keys: 'Ctrl+N', run: () => shell.newConversation() },
   { id: 'waiting', title: 'Waiting for you', run: () => shell.openWaiting() },
-  { id: 'back', title: 'Back to all conversations', when: () => !!native(), run: () => shell.toChat() },
-  { id: 'save', title: 'Save', keys: 'Ctrl+S', when: () => !!editor.active, run: () => editor.save() },
-  { id: 'save-all', title: 'Save all', keys: 'Ctrl+Alt+S', when: () => editor.tabs.length > 0, run: async () => { for (const t of editor.tabs) { const st = t.path === editor.active ? editor.view.state : t.state; if (st.doc.toString() !== t.saved) await editor.save(t.path); } } },
+  { id: 'back', title: 'Back to all conversations', when: () => !!host(), run: () => shell.toChat() },
+  { id: 'save', title: 'Save', keys: 'Ctrl+S', when: () => !!editor.active, run: () => saveTab() },
+  { id: 'save-all', title: 'Save all', keys: 'Ctrl+Alt+S', when: () => editor.tabs.length > 0, run: async () => { for (const t of editor.tabs) { const st = t.path === editor.active ? editor.view.state : t.state; if (st.doc.toString() !== t.saved) await saveTab(t.path); } } },
   { id: 'close-tab', title: 'Close tab', keys: 'Ctrl+W', when: () => !!editor.active, run: () => editor.close(editor.active) },
   { id: 'new-file', title: 'New file', keys: 'Ctrl+Alt+N', when: () => !!root, run: () => tree.newFile() },
   { id: 'find-files', title: 'Search in files', keys: 'Ctrl+Shift+F', run: () => showSide('search') },
@@ -336,7 +351,10 @@ window.addEventListener('beforeunload', (e) => { if (!leaving && anyDirty()) { e
 shell = new ProjectShell({ adapter, editor, getRoot: () => root, getSettings: () => settings, getAi: () => ai, openFile, openTerminal,
   isDirty: anyDirty, setLeaving: () => { leaving = true; }, commands: () => COMMANDS,
   files: async () => { if (!quickFiles) quickFiles = await listProjectFiles(adapter, root); return quickFiles; },
-  showSide, keySetupDialog, pickFolder, openRecentFolder, afterUndo: () => { tree.render(); gitRefreshSoon(); renderTabs(); updateReview(); } });
+  showSide, keySetupDialog, pickFolder, openRecentFolder, afterUndo: () => { tree.render(); gitRefreshSoon(); renderTabs(); updateReview(); },
+  // WP-W1: the browser's places, and the waiting count on the app icon (with notifications when turned on).
+  openSheetWeb: WEB ? (start) => webProjectSheet({ start: start === 'local' ? 'local' : 'linked', computers: web.computers.list, reason: web.computers.reason, leave: (fn) => shell.leave(fn) }) : undefined,
+  onWaitingCount: WEB ? createWaitingWatch() : undefined });
 
 // welcome screen
 const recent = $('welcome-recent');
@@ -350,9 +368,14 @@ async function renderRemotes() {
     onclick: () => adapter.openRemote(r.target, r.path).catch((e) => toast(e.message || String(e), 'bad')) },
   icon('folder'), el('span', { text: `${baseName(r.path) || r.path} on ${r.target}` }), el('small', { text: `${r.target}:${r.path}` }))));
 }
-if (adapter.kind === 'remote') { recent.hidden = true; } else { renderRecent(); }
-renderRemotes();
-$('welcome-remote').hidden = adapter.kind === 'mock';
+if (WEB) webWelcome({ start: web });
+else if (adapter.kind === 'remote') { recent.hidden = true; } else { renderRecent(); }
+if (!WEB) renderRemotes();
+if (!WEB) $('welcome-remote').hidden = adapter.kind === 'mock';
+function canOpenLocal() { return typeof window.showDirectoryPicker === 'function' && !web.computers.list.length; }
+if (WEB) sidebarDrawer();
+// Why the agent is not here (a computer with sessions off, a folder in the browser): one line above the conversation.
+if (adapter.agentMissing) $('ai').prepend(el('div', { class: 'agent-note web-agent-note', role: 'note', text: adapter.agentMissing }));
 const startFolder = params.get('folder');
 // Opened at a file (a chat's file link, contract section 40): ?file=<path inside the folder>&line=<n>.
 const startFile = (() => {
@@ -405,7 +428,8 @@ if (adapter.kind === 'remote') {
   });
   $('st-remote').addEventListener('click', () => { if ($('st-remote').dataset.state === 'error') connectRemote(); });
   connectRemote();
-} else if (startFolder) openFolder(startFolder).then(openStartFile);
+} else if (WEB) { if (adapter.folder) openFolder(adapter.folder).then(openStartFile); }
+else if (startFolder) openFolder(startFolder).then(openStartFile);
 if (adapter.kind === 'mock') $('welcome-note').textContent = 'You are running Teknik Code in a browser, so it opens a demo project. The desktop app opens real folders.';
 renderTabs(); updateStatus();
 // The Open a project sheet on its SSH tab (the chat's "Open a project", Over SSH: __native/code?sheet=ssh).

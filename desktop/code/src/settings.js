@@ -107,6 +107,7 @@ export const aiConfigured = (ai) => (ai.mode === 'core' ? !!(validCore(ai.coreUr
 
 export function openSettings({ settings, onSave, adapter = null }) {
   const s = structuredClone(settings);
+  const web = !!(adapter && adapter.web);
   const field = (label, input, hint) => el('label', { class: 'field' }, el('span', { class: 'field-label', text: label }), input, hint ? el('span', { class: 'field-hint', text: hint }) : null);
   const modeOwn = el('button', { type: 'button', class: 'seg', 'aria-pressed': String(s.ai.mode !== 'core'), text: 'Your own AI' });
   const modeCore = el('button', { type: 'button', class: 'seg', 'aria-pressed': String(s.ai.mode === 'core'), text: 'Teknik Core' });
@@ -259,17 +260,21 @@ export function openSettings({ settings, onSave, adapter = null }) {
   const overlay = el('div', { class: 'dlg-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Settings', onmousedown: (e) => { if (e.target === overlay) close(); } },
     el('div', { class: 'dlg settings' },
       el('h3', { text: 'Settings' }),
-      el('section', {}, el('h4', { text: 'AI' }), el('div', { class: 'segs' }, modeOwn, modeCore), ownBox, coreBox),
+      // WP-W1: in a browser the AI is the Teknik Core this page comes from, with the person's sign-in.
+      web ? el('section', {}, el('h4', { text: 'AI' }), el('p', { class: 'field-hint', text: 'The AI is your Teknik Core\'s, the same as in your conversations. Providers and models are in Teknik, Settings, AI and models.' }),
+        field('Model', coreModel, 'coder, main, quick or any model your Core lists.'))
+        : el('section', {}, el('h4', { text: 'AI' }), el('div', { class: 'segs' }, modeOwn, modeCore), ownBox, coreBox),
       el('section', {}, el('h4', { text: 'Editor' }),
         el('div', { class: 'row wrap' }, field('Font size', fontSize), field('Theme', theme), field('Tab size', tabSize), field('Indent with', insertSpaces)),
         el('div', { class: 'row wrap' }, field('Font', fontFamily), field('Save automatically', autosave)),
         el('label', { class: 'check' }, wrap, 'Wrap long lines')),
-      el('section', {}, el('h4', { text: 'Language servers' }), el('label', { class: 'check' }, lsp, 'Start language servers for go to definition, rename and errors'),
+      web ? el('section', {}, el('h4', { text: 'Language servers' }), el('p', { class: 'field-hint', text: 'Language servers are programs, so they run in the Teknik desktop app, not in a browser. Here the editor has highlighting, search and the AI.' }))
+        : el('section', {}, el('h4', { text: 'Language servers' }), el('label', { class: 'check' }, lsp, 'Start language servers for go to definition, rename and errors'),
         el('p', { class: 'field-hint', text: 'Uses servers already installed on this computer (for a remote folder, on that computer): typescript-language-server, rust-analyzer, pyright-langserver, gopls, clangd.' })),
       updatesSection,
       el('div', { class: 'dlg-actions' }, el('button', { class: 'btn', text: 'Cancel', onclick: close }), save)));
   overlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
   document.body.append(overlay);
   syncMode(); syncPreset(); syncProvider(true); showCore();
-  (s.ai.mode === 'core' ? coreUrl : providerSel).focus();
+  (web ? coreModel : s.ai.mode === 'core' ? coreUrl : providerSel).focus();
 }

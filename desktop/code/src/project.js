@@ -15,6 +15,11 @@ import { openProjectSheet, splitSsh } from '../../../app/js/open-project.js';
 
 const $ = (id) => document.getElementById(id);
 export const native = () => (window.teknikNative && window.teknikNative.apiVersion >= 2 ? window.teknikNative : null);
+// WP-W1: in a browser (the Code view served by Teknik Core at /code/) the web app on the same Core stands in for the
+// desktop app: web-host.js createWebHost(), plain navigation only. host() is whichever this page has.
+let webHost = null;
+export function setWebHost(h) { webHost = h || null; }
+export const host = () => native() || webHost;
 
 // The sidebar and title bar use <span class="ps-ico" data-icon="..."> so the page needs no inline SVG.
 export function fillIcons(root = document) {
@@ -42,14 +47,14 @@ export class ProjectShell {
     $('ps-conv-new').addEventListener('click', () => this.newConversation());
     $('ps-search').addEventListener('click', () => this.searchEverything());
     $('ps-waiting').addEventListener('click', () => this.openWaiting());
-    $('ps-computer').addEventListener('click', () => this.leave(() => native().openComputer('home')));
+    $('ps-computer').addEventListener('click', () => this.leave(() => host().openComputer('home')));
     $('pane-close').append(icon('x'));
     $('pane-close').addEventListener('click', () => this.showEditor(false));
     $('chip-branch').addEventListener('click', () => { this.showEditor(true); ctx.showSide('git'); });
     $('ask-pill-btn').addEventListener('mousedown', (e) => e.preventDefault());
     $('ask-pill-btn').addEventListener('click', () => this.quoteSelection());
     for (const b of document.querySelectorAll('.term-tab')) b.addEventListener('click', () => ctx.openTerminal(b.dataset.term));
-    const n = native();
+    const n = host();
     $('ps-back').hidden = !n; $('ps-home').disabled = !n;
     $('ps-computer').hidden = !(n && n.features && n.features.coreHere);
     this.renderConversations();
@@ -59,29 +64,31 @@ export class ProjectShell {
   /* ---------- leaving the page (to the chat, This computer, another project) ---------- */
 
   async leave(go) {
-    if (!native()) return;
+    if (!host()) return;
     const ok = !this.ctx.isDirty() || await dialog({ title: 'Leave with unsaved changes?', message: 'Some files have changes that are not saved. They will be lost.', okText: 'Leave without saving', danger: true });
     if (!ok) return;
     this.ctx.setLeaving();
     go();
   }
-  toChat(id) { this.leave(() => native().openChat(id)); }
+  toChat(id) { this.leave(() => host().openChat(id)); }
 
   /* ---------- the project ---------- */
 
   // A folder was opened: name it in the sidebar and title bar, and read the Core's conversations about it.
   opened(root) {
     const a = this.ctx.adapter;
-    const host = a.kind === 'remote' ? a.host : '';
-    $('folder-name').textContent = baseName(root) || root;
+    const host = a.kind === 'remote' ? a.host : a.where && a.kind !== 'browser' ? a.where : '';
+    const name = (a.displayName && root === a.folder ? a.displayName : baseName(root)) || root;
+    $('folder-name').textContent = name;
     $('folder-name').title = a.kind === 'remote' ? `${a.remote}:${root}` : root;
-    $('ps-where').textContent = host ? host : (a.kind === 'mock' ? 'demo' : 'This computer');
-    $('ps-where').dataset.place = host ? 'ssh' : 'local';
-    $('crumb-project').textContent = baseName(root) || root;
+    $('ps-where').textContent = host ? host : (a.kind === 'mock' ? 'demo' : a.kind === 'browser' ? 'This browser' : 'This computer');
+    $('ps-where').dataset.place = a.kind === 'computer' ? 'computer' : host ? 'ssh' : 'local';
+    $('crumb-project').textContent = name;
     const chip = $('chip-folder');
     chip.hidden = false;
-    chip.replaceChildren(icon(host ? 'globe' : 'folder'), el('span', { text: `${shortPath(root)}${host ? ` on ${host}` : ''}` }));
-    chip.title = a.kind === 'remote' ? `${a.remote}:${root}` : root;
+    const shown = a.shownFolder && root === a.folder ? a.shownFolder : a.kind === 'computer' || a.kind === 'browser' ? root.replace(/^\//, '') : shortPath(root);
+    chip.replaceChildren(icon(host ? 'globe' : 'folder'), el('span', { text: `${shown}${host ? ` on ${host}` : a.kind === 'browser' ? ' in this browser' : ''}` }));
+    chip.title = a.kind === 'remote' ? `${a.remote}:${root}` : a.kind === 'computer' ? `${a.computer}, ${shown}` : root;
     document.body.classList.add('has-folder');
     this.touched = readTouched(root);
     this.loadCore();
@@ -126,7 +133,7 @@ export class ProjectShell {
 
   // A conversation from another project opens that project; any other conversation opens in the chat.
   openConversation(c) {
-    const n = native(); if (!n) return;
+    const n = host(); if (!n) return;
     const f = c.meta && c.meta.folder;
     if (f && c.source === 'editor' && n.openProject) this.leave(() => n.openProject({ folder: f, remote: c.meta.remote || undefined }));
     else this.toChat(c.id);
@@ -141,7 +148,7 @@ export class ProjectShell {
 
   // Only in Teknik's main window: elsewhere (the browser demo) there is no chat to open these in.
   async loadCore() {
-    const k = native() ? this.coreKey() : null; if (!k) { this.renderConversations(); return; }
+    const k = host() ? this.coreKey() : null; if (!k) { this.renderConversations(); return; }
     const root = this.ctx.getRoot();
     const a = this.ctx.adapter;
     const remote = a.kind === 'remote' ? a.remote : null;
@@ -304,10 +311,11 @@ export class ProjectShell {
     for (const s of list) if (s.id) items.push({ label: s.title, detail: 'Conversation here', run: () => ai.pick(s.id) });
     for (const c of this.core.project) items.push({ label: c.title || 'Untitled', detail: 'Conversation', run: () => this.toChat(c.id) });
     for (const c of this.core.other) items.push({ label: c.title || 'Untitled', detail: c.meta && c.meta.folder ? `Conversation in ${baseName(c.meta.folder)}` : 'Conversation', run: () => this.openConversation(c) });
-    const n = native();
+    const n = host();
     if (n && Array.isArray(n.recentFolders)) n.recentFolders.forEach((f, i) => {
       if (f.name === baseName(this.ctx.getRoot() || '') && !f.host === (this.ctx.adapter.kind !== 'remote')) return;
-      items.push({ label: f.name, detail: f.where === 'ssh' ? `Project on ${f.host || 'ssh'}` : 'Project', run: () => this.leave(() => n.openRecent(i)) });
+      const detail = f.where === 'ssh' ? `Project on ${f.host || 'ssh'}` : f.where === 'computer' ? `Project on ${f.host}` : f.where === 'browser' ? 'Project in this browser' : 'Project';
+      items.push({ label: f.name, detail, run: () => this.leave(() => n.openRecent(i)) });
     });
     for (const c of this.ctx.commands()) if (!c.when || c.when()) items.push({ label: c.title, detail: 'Command', keys: c.keys, run: c.run });
     let files = [];
@@ -319,7 +327,7 @@ export class ProjectShell {
   /* ---------- Waiting for you: the agent's questions here, and the Core's (other conversations, Crew, sessions) ---------- */
 
   async loadWaiting() {
-    const k = native() ? this.coreKey() : null; if (!k) { this.waitingCore = []; this.renderWaitingCount(); return; }
+    const k = host() ? this.coreKey() : null; if (!k) { this.waitingCore = []; this.renderWaitingCount(); return; }
     try {
       const r = await fetch(`${k.core}/api/approvals`, { headers: { authorization: `Bearer ${k.key}` } });
       const j = r.ok ? await r.json() : null;
@@ -333,6 +341,7 @@ export class ProjectShell {
     const b = $('ps-waiting-count');
     b.hidden = !n; b.textContent = String(n);
     $('ps-waiting').setAttribute('aria-label', n ? `Waiting for you, ${n}` : 'Waiting for you');
+    if (this.ctx.onWaitingCount) this.ctx.onWaitingCount(n, this.agentWaiting(), this.waitingCore); // WP-W1: badge, notifications
     if (this.waitingSheet) this.waitingSheet.render();
   }
   openWaiting() {
@@ -385,6 +394,7 @@ export class ProjectShell {
   /* ---------- Open a project (Ctrl+O): this computer, a linked computer, over SSH ---------- */
 
   openSheet(start = 'local', ssh = {}) {
+    if (this.ctx.openSheetWeb) return this.ctx.openSheetWeb(start); // WP-W1: the browser's own places
     const n = native();
     const a = this.ctx.adapter;
     const recent = n && Array.isArray(n.recentFolders) ? n.recentFolders.map((f, i) => ({ name: f.name, where: f.where === 'ssh' ? `${f.host || 'ssh'}, ssh` : 'this computer', open: () => this.leave(() => n.openRecent(i)) }))

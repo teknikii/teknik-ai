@@ -7,6 +7,7 @@
 import { api } from './api.js';
 import { request } from './backend-core.js';
 import { el, ICONS } from './render.js';
+import { projectUrl } from './web-projects.js';
 import { isCompact } from './mobile.js'; // WP-M1: read first on a phone
 
 const NAME = /^[\w.@-]{1,80}$/;
@@ -146,8 +147,17 @@ export function createComputerFiles(ctx) {
       if (!r.entries.length) out.push(el('p', { class: 'pc-muted', text: 'This folder is empty.' }));
       if (r.truncated) out.push(el('p', { class: 'pc-muted', text: 'Only the first 2000 entries are shown.' }));
       if (rootInfo() && rootInfo().write) out.push(newFileButton());
+      out.push(...projectLink());
       out.push(...sessionBox());
       body.replaceChildren(...out);
+    }
+
+    // ----- WP-W1: this folder as a project in Code in the browser (/code/, section 42) -----
+    // The desktop app opens folders on a linked computer its own way, so the link is for the browser only.
+    function projectLink() {
+      if (window.teknikNative) return [];
+      const href = projectUrl({ kind: 'computer', computer: name, root, path: dir });
+      return [el('a', { class: 'btn pc-open-project', href, text: 'Open as a project', title: 'Files, search, git, a terminal and the coding agent, in Code' })];
     }
 
     // ----- a coding session in this folder (section 36) -----

@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="xterm.css">
   <link rel="stylesheet" href="components.css">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="fold.css">
   <script src="frame.js" defer></script>
 </head>
 <body class="project">
@@ -61,6 +62,7 @@
 
   <div class="pmain">
     <header class="titlebar" data-teknik-titlebar data-teknik-drag>
+      <button type="button" class="icon-btn ghost side-toggle" id="btn-side" title="Project sidebar" aria-label="Show the project sidebar" aria-controls="psidebar" aria-expanded="false"></button>
       <div class="crumbs" id="crumbs"><span class="crumb" id="crumb-project"></span><span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-conv" id="crumb-conv">New conversation</span></div>
       <span class="tchip" id="chip-folder" hidden></span>
       <button type="button" class="tchip" id="chip-branch" hidden title="Source control"></button>
@@ -132,6 +134,7 @@
       <span id="st-branch" hidden></span><span id="st-lsp"></span><span id="st-lang"></span><span id="st-pos"></span><span id="st-ai"></span>
     </footer>
   </div>
+  <div class="side-scrim" id="side-scrim" aria-hidden="true"></div>
   <script type="module" src="main.js"></script>
 </body>
 </html>

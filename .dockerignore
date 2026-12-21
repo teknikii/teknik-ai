@@ -9,6 +9,12 @@ data
 dist
 test
 desktop
+# Code in the browser (WP-W1) is built from these in the image's codeweb stage.
+!desktop/package.json
+!desktop/code
+!desktop/shell
+!desktop/scripts/build-code.mjs
+**/node_modules
 site
 brand
 docs
