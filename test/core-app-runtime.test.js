@@ -63,8 +63,10 @@ test('first run: no mode yet, the catalog says what fits this computer', async (
   assert.equal(s.mode, null); assert.equal(s.engine.status, 'stopped');
   assert.deepEqual(s.models.installed.sort(), ['qwen3-4b', 'qwen3-8b']);
   const m = await api('GET', '/models');
-  assert.equal(m.recommended, 'qwen3-vl-30b');
-  assert.equal(m.data.find((x) => x.id === 'gpt-oss-20b').fits, 'gpu');
+  assert.equal(m.recommended, 'qwen3-vl-8b', 'the 30B would spill into RAM on this card: never the default');
+  assert.equal(m.data.find((x) => x.id === 'gpt-oss-20b').fits, 'easy');
+  assert.equal(m.data.find((x) => x.id === 'qwen3-vl-30b').fits, 'tight');
+  assert.ok(m.memory && m.memory.reserve > 0 && m.memory.loading === 'one-at-a-time', 'the budget the sheet shows');
   assert.equal(m.data.find((x) => x.id === 'qwen3-8b').installed, true);
 });
 

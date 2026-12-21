@@ -53,7 +53,7 @@ test('interactive: search Hugging Face for the Coder, take the recommended quant
   assert.equal(c.roles.coder.choice.repo, 'unsloth/Qwen3-0.6B-GGUF');
   assert.equal(c.roles.coder.choice.quant, 'Q8_0');
   assert.equal(c.roles.coder.choice.tuning.ctx, 32768);
-  assert.deepEqual(c.roles.main, { kind: 'curated', id: 'qwen3-vl-30b' });
+  assert.deepEqual(c.roles.main, { kind: 'curated', id: 'qwen3-vl-8b' }, 'a 16 GB GPU gets a Main that fits easily (WP-U5 fit rule)');
   assert.equal(c.voice, true); assert.equal(c.images, false);
 });
 

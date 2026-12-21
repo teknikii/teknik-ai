@@ -1,6 +1,6 @@
 'use strict';
 // `teknik-core update | status | doctor | logs | bench | bugreport | autostart | start | stop | restart |
-//  backend | components | pair | settings | uninstall`. Plain words by default, --json for scripts.
+//  backend | components | pair | settings | reset | uninstall`. Plain words by default, --json for scripts.
 const fs = require('fs');
 const common = require('./common');
 const update = require('./update');
@@ -8,7 +8,7 @@ const lc = require('./lifecycle');
 const local = require('./local');
 const { ask, canAsk, close, B } = require('./tty');
 
-const BOOL = new Set(['read-only', 'json', 'check', 'rollback', 'force', 'fix', 'yes', 'keep-models', 'delete-models', 'keep-config', 'delete-old', 'skip-models', 'help']);
+const BOOL = new Set(['read-only', 'json', 'check', 'rollback', 'force', 'fix', 'yes', 'keep-models', 'delete-models', 'keep-config', 'delete-old', 'skip-models', 'help', 'keep-conversations']);
 function parse(argv) {
   const pos = []; const flags = {};
   for (let i = 0; i < argv.length; i++) {
@@ -169,6 +169,25 @@ const COMMANDS = {
     throw new Error('teknik-core settings [get] | settings set <name|workspace|hf-token|backend|core|tools|mcp|admin|sessions|models-dir> <value> | settings folders [list|add <path> [--label L] [--read-only]|rm <path>]');
   },
 
+  // Start over: models (and, unless kept, conversations) go; then pick new models with teknik-core models setup.
+  async reset(argv) {
+    const { flags } = parse(argv);
+    let keepConversations = !!flags['keep-conversations'];
+    if (!flags.yes) {
+      if (!canAsk()) throw new Error('run this in a terminal, or pass --yes (and --keep-conversations to keep them)');
+      const st = common.store(); st.rescan();
+      const list = st.list();
+      console.log('Start over: this stops the model server and deletes these models:');
+      for (const e of list) console.log(`  ${e.name}  ${e.locations ? '(your own copy: only forgotten, the file stays)' : gb(e.size)}`);
+      if (!list.length) console.log('  (no models)');
+      if (!flags['keep-conversations']) { const k = await ask('Also delete your conversations, Crew and memories on this computer? (y/N): '); keepConversations = !/^y/i.test(k || ''); }
+      const go = await ask('Start over now? (y/N): '); close();
+      if (!/^y/i.test(go || '')) return console.log('Nothing was deleted.');
+    }
+    const r = local.reset({ keepConversations });
+    print(flags, r, `Deleted ${r.removedModels.length} models, ${gb(r.freed)} freed.${r.conversations ? ' Conversations deleted.' : ' Conversations kept.'}${r.kept.length ? ` Your own copies stay where they are: ${r.kept.join(', ')}.` : ''}\nPick new models with: teknik-core models setup`);
+  },
+
   async uninstall(argv) {
     const { flags } = parse(argv);
     let keepModels = flags['delete-models'] ? false : true; let keepConfig = !!flags['keep-config'];
@@ -192,7 +211,7 @@ const DESCRIBE = {
   bench: 'measure tokens per second for each model role', bugreport: 'a .tar.gz with logs and settings (secrets removed)',
   autostart: 'start with the computer: on or off', start: 'start the model server', stop: 'stop the model server', restart: 'restart the model server',
   backend: 'switch the GPU backend: vulkan, rocm, cuda or cpu', components: 'add or remove voice, images, sandbox, MCP',
-  pair: 'connect to a Teknik Core with a pairing code', settings: 'see or change settings (move the models folder too; folders the app may open)', uninstall: 'remove Teknik Core from this computer',
+  pair: 'connect to a Teknik Core with a pairing code', settings: 'see or change settings (move the models folder too; folders the app may open)', uninstall: 'remove Teknik Core from this computer', reset: 'start over: delete the models (and, unless kept, conversations), then pick new ones',
 };
 
 function register(registerCommand) {

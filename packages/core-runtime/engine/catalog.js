@@ -16,16 +16,10 @@ function plan(m, hw, opts = {}) {
   return hf.planFor(desc, hw, { ctx: opts.ctx || m.ctx });
 }
 
-// Best default for a new user: the biggest "main" model that fits on the GPU (or partially for MoE), else a small one.
+// Best default for a new user: the Main model that fits easily (packages/hf-models/fit.js, the one rule the first-run
+// sheet and the installer use). Never a model that only fits by spilling into RAM. Nothing fits: the tiny one.
 function recommend(hw) {
-  const order = ['qwen3-vl-30b', 'qwen3-vl-8b', 'qwen3-8b', 'qwen3-4b', 'qwen3-0.6b'];
-  for (const id of order) {
-    const m = byId(id); const p = plan(m, hw);
-    // MoE models stay fast with some experts in RAM, but only while the GPU holds most of the model.
-    const mostlyOnGpu = p.fits === 'partial' && m.moe && p.gpuBytes >= 0.6 * (p.gpuBytes + p.ramBytes);
-    if (p.fits === 'gpu' || mostlyOnGpu || (p.fits === 'cpu' && totalBytes(m) < 3 * GB)) return id;
-  }
-  return 'qwen3-0.6b';
+  return require('../../../packages/hf-models/fit').safeDefaults(hw).main || 'qwen3-0.6b';
 }
 
 // llama-server arguments for a model (paths come from the model store).

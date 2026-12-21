@@ -82,12 +82,13 @@ const CORE_ONLY = new Set(['permissions', 'tools', 'connections', 'schedules', '
 const LOCAL_ONLY = new Set(['data', 'cloud']);
 
 export class Settings {
-  constructor({ thread, nav, setTitle, setDrawer, onEnter, toast, getStatus, onLogout, onSettingsChanged, openConversation, onLocalChanged, onUseCore, coreAvailable, openComputers }) {
+  constructor({ thread, nav, setTitle, setDrawer, onEnter, toast, getStatus, onLogout, onSettingsChanged, openConversation, onLocalChanged, onUseCore, coreAvailable, openComputers, openSetup }) {
     this.thread = thread; this.nav = nav; this.setTitle = setTitle || (() => {}); this.setDrawer = setDrawer || (() => {}); this.onEnter = onEnter || (() => {});
     this.toast = toast; this.getStatus = getStatus; this.onLogout = onLogout;
     this.onSettingsChanged = onSettingsChanged; this.openConversation = openConversation;
     this.onLocalChanged = onLocalChanged || (() => {}); this.onUseCore = onUseCore || (() => {}); this.coreAvailable = coreAvailable || (() => false);
     this.openComputers = openComputers || (() => {});
+    this.openSetup = openSetup || null; // the first-run sheet, again (WP-U5: it can always be closed and reopened)
     this.settings = null; this.group = null; this.page = null; this.query = '';
     this.renderNav();
   }
@@ -502,6 +503,7 @@ export class Settings {
       for (const p of r.data) rows.push(srow(p.name, `${p.default_model || 'no model'}${p.has_key ? `, your key ending ${p.key_last4}` : ''}${p.enabled === false ? ', off' : ''}`, el('button', { type: 'button', class: 'btn btn-sm', text: 'Edit', onclick: open(`/models/provider/${p.id}`) })));
     }
     if (!rows.length) rows.push(srow('Nothing answers yet', 'Add a computer that runs Teknik Core, or a provider with your own key.', null));
+    if (this.openSetup) rows.push(srow('Set up Teknik', 'The first-run steps again: where your AI runs and which models fit this computer.', el('button', { type: 'button', class: 'btn btn-sm', 'data-action': 'setup.open', text: 'Set up', onclick: () => this.openSetup() })));
     rows.push(el('button', { type: 'button', class: 'srow srow-add', 'data-action': 'add-provider', onclick: open('/models/provider/new') }, el('span', { html: ICONS.plus }), el('span', { text: 'Add a provider: OpenAI, Anthropic, Gemini, LM Studio or any OpenAI-compatible server' })));
     return el('div', { class: 'panel' }, el('h3', { text: 'Where answers come from' }), el('div', { class: 'sgroup' }, ...rows));
   }

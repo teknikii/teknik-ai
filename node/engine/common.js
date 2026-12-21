@@ -127,7 +127,13 @@ function hardware() {
   let free = null;
   try { const p = paths().models; fs.mkdirSync(p, { recursive: true }); const s = fs.statfsSync(p); free = s.bavail * s.bsize; } catch { /* unknown */ }
   if (process.env.TEKNIK_FAKE_FREE_DISK_GB) free = Number(process.env.TEKNIK_FAKE_FREE_DISK_GB) * 1e9;
-  return { vramBytes: vram, ramBytes: os.totalmem(), gpu, freeDisk: free };
+  // Apple Silicon: one memory for CPU and GPU (the fit rule keeps a gap free for macOS and apps). The fit rule also
+  // uses what apps leave free now, and the reserve setting (engine.json memoryReserve, bytes).
+  const unified = process.platform === 'darwin' && process.arch === 'arm64' && !process.env.TEKNIK_FAKE_VRAM_GB;
+  if (unified) { vram = 0; gpu = gpu || 'Apple Silicon'; }
+  let availableBytes; try { availableBytes = process.env.TEKNIK_FAKE_VRAM_GB ? undefined : requireHf('fit').availableNow() || undefined; } catch { /* unknown */ }
+  const reserveBytes = Number(readConfig().memoryReserve) > 0 ? Number(readConfig().memoryReserve) : undefined;
+  return { vramBytes: vram, ramBytes: os.totalmem(), gpu, freeDisk: free, unified, availableBytes, reserveBytes };
 }
 
 // ---------- model store ----------

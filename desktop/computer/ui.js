@@ -117,7 +117,7 @@
 
   function modelCard(m) {
     const p = progress[m.id] || (m.downloading ? { done: m.downloading.done, total: m.downloading.total, bps: m.downloading.bps } : null);
-    const badge = { gpu: ['ok', 'Fits on your GPU'], partial: ['warn', m.fitLabel], cpu: ['warn', 'CPU only, slower'], no: ['bad', 'Too big for this computer'] }[m.fits];
+    const badge = { easy: ['ok', 'Fits easily'], tight: ['warn', 'Tight, may slow your computer'], gpu: ['ok', 'Fits on your GPU'], partial: ['warn', m.fitLabel], cpu: ['warn', 'CPU only, slower'], no: ['bad', 'Too big for this computer'] }[m.fits] || ['', m.fitLabel || ''];
     return el('div', { class: 'card model' },
       el('div', { class: 'row' }, el('h3', { text: m.name }), m.default ? el('span', { class: 'badge ok', text: 'Default' }) : null, m.vision ? el('span', { class: 'badge', text: 'Reads images' }) : null),
       el('div', { class: 'muted small', text: m.blurb }),
@@ -136,7 +136,7 @@
 
   // ---------- Models: yours (roles, edit, delete), recommended, and any model on Hugging Face ----------
   const ROLE_LABEL = { main: 'Main', coder: 'Coder', fast: 'Quick' };
-  const fitBadge = (fits, label) => { const b = { gpu: ['ok', 'Fits on your GPU'], partial: ['warn', label || 'GPU + RAM'], cpu: ['warn', 'CPU only, slower'], no: ['bad', 'Too big for this computer'] }[fits] || ['', label || '']; return el('span', { class: `badge ${b[0]}`, text: b[1] }); };
+  const fitBadge = (fits, label) => { const b = { easy: ['ok', 'Fits easily'], tight: ['warn', 'Tight, may slow your computer'], over: ['bad', 'Too big with your other picks'], gpu: ['ok', 'Fits on your GPU'], partial: ['warn', label || 'GPU + RAM'], cpu: ['warn', 'CPU only, slower'], no: ['bad', 'Too big for this computer'] }[fits] || ['', label || '']; return el('span', { class: `badge ${b[0]}`, text: b[1] }); };
   const labelBadges = (l) => (l ? [l.vision ? el('span', { class: 'badge', text: 'Reads images' }) : null, l.uncensored ? el('span', { class: 'badge warn', text: 'Uncensored' }) : null, l.adult ? el('span', { class: 'badge bad', text: '18+' }) : null, l.gated ? el('span', { class: 'badge', text: 'Needs a token' }) : null] : []);
   let hfQuery = ''; let hfResults = null; let hfBusy = false; let sheet = null;
 

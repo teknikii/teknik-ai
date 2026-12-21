@@ -26,6 +26,13 @@ const { createSettings } = require('./settings');
 const { createProxy } = require('./proxy');
 const { createControl } = require('./control');
 
+// Bytes in a folder (for "Start over": what it frees).
+function dirSize(d) {
+  let n = 0;
+  try { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) n += dirSize(p); else if (e.isFile()) { try { n += fs.statSync(p).size; } catch { /* gone */ } } } } catch { /* unreadable */ }
+  return n;
+}
+
 const emit = (obj) => { try { process.stdout.write(`${JSON.stringify(obj)}\n`); } catch { /* shell gone */ } };
 
 class App extends EventEmitter {
@@ -166,12 +173,30 @@ class App extends EventEmitter {
   setupPlan() {
     const setup = require('../../packages/hf-models/setup');
     const st = this.engine.store; st.rescan();
-    const hw = { ...this.hw, vramBytes: (this.hw.gpu && this.hw.gpu.vramTotal) || 0, ramBytes: this.hw.ramTotal, gpu: this.hw.gpu && this.hw.gpu.name, freeDisk: st.freeBytes() };
+    const hw = this.fitHw();
     const roles = Object.fromEntries(setup.ROLES.map((r) => [r, setup.roleOptions(r, hw, st).map((o) => ({ ...o, choice: undefined }))]));
-    const picks = setup.initialPicks({ hw, st, defaults: { main: 'qwen3-vl-30b', fast: 'gpt-oss-20b' } });
+    // No hard-coded defaults: one Main model that fits easily, shared by Coder and Quick (packages/hf-models/fit.js).
+    const picks = setup.initialPicks({ hw, st });
     const ops = require('../../packages/core-ops');
     return { steps: ops.SETUP_STEPS, sources: ops.ROLE_SOURCES, roles, picks, extras: this.engine.extrasState(), folders: this.engine.folders(), modelsDir: this.engine.modelsDir,
-      name: this.settings.get().attach.name || os.hostname(), freeDisk: st.freeBytes() };
+      name: this.settings.get().attach.name || os.hostname(), freeDisk: st.freeBytes(), memory: this.memorySummary(hw) };
+  }
+  // The hardware the fit rule needs: unified memory (Apple Silicon), GPU memory, memory, and what apps leave free now.
+  fitHw() {
+    const fit = require('../../packages/hf-models/fit');
+    const g = this.hw.gpu || null;
+    // Measured free memory only on the real computer (a given hw is a test's or a caller's: no live probe).
+    const available = this.o.availableBytes !== undefined ? this.o.availableBytes : this.o.hw ? null : fit.availableNow(this.hw.platform);
+    return { ...this.hw, unified: !!(g && g.vendor === 'apple'), vramBytes: (g && this.hw.backend !== 'cpu' && g.vendor !== 'apple' && g.vramTotal) || 0, ramBytes: this.hw.ramTotal,
+      gpu: g && g.name, availableBytes: available || undefined, reserveBytes: this.settings.get().memoryReserve || undefined, freeDisk: this.engine.store.freeBytes() };
+  }
+  // What the first-run sheet and Computers and models show above the models: the chip, the memory the AI can use
+  // (after the OS and open apps), free disk, and how the runtime loads models (one at a time; voice stays loaded).
+  memorySummary(hw = this.fitHw()) {
+    const fit = require('../../packages/hf-models/fit');
+    const m = fit.memoryOf(hw);
+    return { kind: m.kind, os: this.hw.platform, chip: (this.hw.gpu && this.hw.gpu.name) || null, total: m.total, ram: m.ram, vram: m.vram, reserve: m.reserve, ramReserve: m.ramReserve || null, reserveSetting: this.settings.get().memoryReserve || null, usable: m.usable, comfortable: m.comfortable, spill: m.spill,
+      available: m.available, freeDisk: hw.freeDisk, overhead: fit.OVERHEAD, extras: fit.EXTRA_MEMORY, loading: 'one-at-a-time', keepLoadedSetting: false };
   }
   // b: {roles:{main:{kind:'installed'|'curated'|'hf'|'none', id?, repo?, quant?}}, voice?, speech?, images?, imageModel?, modelsDir, name}
   // Called by the wizard's review step ("Download and set up"); starts the downloads in the background. Voice, spoken
@@ -197,6 +222,68 @@ class App extends EventEmitter {
     });
     this.emit('changed');
     return { started: jobs.length };
+  }
+
+  // ---------- a smaller model, and starting over ----------
+  // "Use a smaller model": the Main model that fits easily (fit.safeDefaults). Roles held by a model that does not fit
+  // easily move to it. Downloads it first when needed. -> {id, name, downloading, moved:[roles]}
+  async useSmaller() {
+    const fit = require('../../packages/hf-models/fit');
+    const hw = this.fitHw(); const id = fit.safeDefaults(hw).main;
+    if (!id) throw Object.assign(new Error('No recommended model fits this computer easily. Use a provider or another computer.'), { status: 409 });
+    const st = this.engine.store; const roles = st.roles();
+    const tooBig = (rid) => { const e = rid && this.engine.entry(rid); if (!e) return true; try { return fit.fitFor(st.descOf(e), hw).fit !== 'easy'; } catch { return true; } };
+    const moved = ['main', 'coder', 'fast'].filter((r) => r === 'main' ? tooBig(roles.main) || !roles.main : roles[r] && tooBig(roles[r]));
+    const name = (catalog.byId(id) || {}).name || id;
+    const assign = async () => { for (const r of moved) st.assign(id, r); this.engine.setState({ problem: null }); this.engine.emit('models'); if (this.engine.state.status === 'running' || this.engine.state.status === 'error') await this.engine.restart().catch((e) => this.log(`engine: ${e.message}`)); };
+    if (this.engine.isInstalled(id)) { await assign(); return { id, name, downloading: false, moved }; }
+    this.engine.downloadModel(id, { autoMain: false }).then(assign).catch((e) => this.log(`smaller model: ${e.message}`));
+    return { id, name, downloading: true, moved };
+  }
+
+  // What "Start over" deletes: every model Teknik downloaded (with sizes), the add-ons' files, and (only when asked)
+  // the conversations and settings. Files of models found in your own folders are never deleted, only forgotten.
+  resetPlan() {
+    const st = this.engine.store; st.rescan();
+    const models = st.list().map((e) => ({ id: e.id, name: e.name, size: e.locations ? 0 : e.size || 0, external: !!e.locations, present: e.present }));
+    const own = path.resolve(this.engine.modelsDir);
+    const extras = ['whisper', 'image', 'kokoro'].map((d) => path.join(own, d)).filter((d) => fs.existsSync(d)).map((d) => ({ path: d, size: dirSize(d) }));
+    const data = ['db', 'files'].map((d) => path.join(this.data, d)).filter((d) => fs.existsSync(d));
+    return { models, extras, freed: models.reduce((a, m) => a + m.size, 0) + extras.reduce((a, x) => a + x.size, 0), conversations: { paths: data, size: data.reduce((a, d) => a + dirSize(d), 0) }, dataDir: this.data, modelsDir: own };
+  }
+  // b: {conversations: bool} (default false: conversations, Crew, memories and settings stay). Stops the AI, cancels
+  // downloads, deletes what resetPlan lists and puts this computer back to "not set up", so the first-run sheet can
+  // make a new Core. Only Teknik's own folders are touched. -> {removed, freed, conversations, restart}
+  async reset(b = {}) {
+    const plan = this.resetPlan();
+    const wipe = b.conversations === true;
+    // Never outside our own data folder: it must be the folder this runtime keeps its settings in.
+    if (wipe && !fs.existsSync(path.join(this.data, 'settings.json'))) throw Object.assign(new Error('the data folder does not look like Teknik Core\'s; nothing was deleted'), { status: 409 });
+    for (const id of [...this.engine.downloads.keys()]) this.engine.cancelDownload(id);
+    if (this.engine.state.status !== 'stopped') await this.engine.stop().catch(() => {});
+    const removed = []; let freed = 0;
+    for (const m of plan.models) {
+      try { const r = this.engine.store.remove(m.id, { force: true }); freed += r.freed || 0; removed.push(m.id); } catch (e) { this.log(`start over: ${m.id}: ${e.message}`); }
+    }
+    for (const x of plan.extras) { if (x.path.startsWith(plan.modelsDir + path.sep)) { fs.rmSync(x.path, { recursive: true, force: true }); freed += x.size; } }
+    // Lending this GPU to another Core ends; this computer's own Core keeps its node link (its Core keeps running).
+    if (this.node && (wipe || this.settings.get().mode === 'attach')) { this.node.stop(); this.node = null; }
+    let restart = false;
+    if (wipe) {
+      await this.stopLocalCore().catch(() => {});
+      for (const d of plan.conversations.paths) if (d.startsWith(this.data + path.sep)) fs.rmSync(d, { recursive: true, force: true });
+      fs.rmSync(path.join(this.data, 'core.env'), { force: true });
+      // Settings back to new, keeping the ports (other apps may point at them).
+      const cur = this.settings.get(); const d = require('./settings').defaults();
+      this.settings.patch({ ...d, core: { ...d.core, port: cur.core.port }, endpoint: { ...d.endpoint, port: cur.endpoint.port }, swapPort: cur.swapPort });
+      restart = true; // the embedded database cannot reopen in this process: Teknik restarts the runtime
+    } else {
+      this.settings.patch({ mode: null, defaultModel: null, roles: {}, tuning: {}, extras: {}, autostartAsked: false });
+    }
+    this.engine.setState({ status: 'stopped', error: null, problem: null, running: [] });
+    this.engine.emit('models'); this.emit('changed');
+    this.log(`start over: removed ${removed.length} models${wipe ? ', conversations and settings' : ''}`);
+    return { removed, freed, conversations: wipe, restart };
   }
 
   async setupAttach({ core, code, name }) {
@@ -244,6 +331,9 @@ class App extends EventEmitter {
     if (b.tuning && typeof b.tuning === 'object') next.tuning = { ...s.tuning, ...b.tuning };
     if (b.roles && typeof b.roles === 'object') next.roles = { ...s.roles, ...b.roles };
     if (b.autostartAsked !== undefined) next.autostartAsked = !!b.autostartAsked;
+    // Advanced: memory kept free for the OS and apps (bytes, or null for the default). fit.reserveOf clamps it to at
+    // least max(2 GB, 10 percent).
+    if (b.memoryReserve !== undefined) { const v = Number(b.memoryReserve); next.memoryReserve = b.memoryReserve === null || !(v > 0) ? null : Math.round(v); }
     this.settings.patch(next);
     if (next.endpoint) this.endpoint = await this.proxy.applyPublic().catch((e) => { this.log(`local AI endpoint: ${e.message}`); return null; });
     if ((next.tuning || next.roles || (next.engine && 'backend' in b.engine)) && this.engine.state.status === 'running') await this.engine.restart();
@@ -269,7 +359,7 @@ class App extends EventEmitter {
       // The repo's (or the Core pack's teknik/) package.json: the same version as the app (version lock).
       version: require(path.join(__dirname, '..', '..', 'package.json')).version,
       mode: s.mode, hardware: this.hw, live, engine: { ...this.engine.state, installed: this.engine.engineInstalled() },
-      models: { installed: this.engine.installed(), default: roles.main, roles, recommended: catalog.recommend(this.hw) },
+      models: { installed: this.engine.installed(), default: roles.main, roles, recommended: catalog.recommend(this.fitHw()) },
       speed: { ...this.stats },
       core: s.mode === 'local' ? { url: this.coreUrl, running: !!this.core, lan: s.core.lan, lanUrl: s.core.lan && lanIp ? `http://${lanIp.address}:${s.core.port}` : null } : null,
       attach: s.mode === 'attach' ? { core: s.attach.core, name: s.attach.name } : null,

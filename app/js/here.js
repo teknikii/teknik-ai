@@ -7,7 +7,7 @@
 // section 28): home, models, memory, context, connections, logs, health, settings; #extras is a part of Models and
 // #folders a part of Settings. Native calls go through NATIVE below, the only place command names appear.
 import { el, copyText } from './render.js';
-import { ROLE_LABEL, fmtBytes, pct, fitBadge, labelBadges, meter, hfFinder, hfLink, sheet as openSheet } from './models-ui.js';
+import { ROLE_LABEL, fmtBytes, pct, fitBadge, labelBadges, meter, hfFinder, hfLink, sheet as openSheet, budgetFrom, budgetBar, hardwareSummary } from './models-ui.js';
 
 export const NATIVE = {
   info: 'core_here_info', // -> {control, token}; Err('off' | 'starting' | 'fatal: <reason>')
@@ -17,6 +17,7 @@ export const NATIVE = {
   status: 'core_here_status', // -> {supported, on, phase, message, progress:{done,total}}
   enable: 'core_here_enable', // turn on: download the pack if needed, start it
   disable: 'core_here_disable', // turn off: Teknik asks about the data itself (keep is the default)
+  engine: 'core_here_engine', // {action: start | stop | restart | restart-core}; restart-core restarts the whole runtime
 };
 const tauri = () => (window.__TAURI__ && window.__TAURI__.core) || null;
 export const native = (name, args) => tauri().invoke(NATIVE[name], args);
@@ -24,6 +25,47 @@ export const native = (name, args) => tauri().invoke(NATIVE[name], args);
 export function hereAvailable() {
   const n = window.teknikNative;
   return !!(tauri() && (!n || !n.features || n.features.coreHere !== false));
+}
+
+/**
+ * One calm message at a time (WP-U5): the same text within a few seconds is shown once, wherever it comes from
+ * (the first-run sheet and This computer both listen to the same downloads).
+ */
+const recent = new Map();
+export function calmToast(toast) {
+  return (msg, kind) => {
+    const k = `${kind || ''}:${msg}`; const now = Date.now();
+    if (recent.has(k) && now - recent.get(k) < 8000) return;
+    recent.set(k, now); toast(msg, kind);
+  };
+}
+/** "Download stopped: <reason>" in plain words: never a raw error code, and the next step. */
+export function downloadStopped(err) {
+  const e = String(err || '');
+  if (/ENOSPC|no space/i.test(e)) return 'Download stopped: the disk is full. Free some space or pick a smaller model.';
+  if (/401|403|gated|token/i.test(e)) return 'Download stopped: this model needs a Hugging Face token. Add one under Models.';
+  if (/ENOTFOUND|ECONNRESET|ETIMEDOUT|network|fetch failed|socket/i.test(e)) return 'Download stopped: the connection dropped. Press Download again to resume.';
+  return 'Download stopped. Press Download again to resume, or pick another model.';
+}
+
+/**
+ * What is wrong with Teknik Core here, in one calm message with the next step, or null. Used by the head of This
+ * computer (the only place that shows it; the list row only shows a dot).
+ * -> {tone: 'warn'|'bad', title, text, actions: ['start'|'restart'|'smaller'|'models'|'logs'], detail}
+ */
+export function coreProblem(state, models) {
+  if (!state || !state.engine) return null;
+  const e = state.engine; const main = state.models && state.models.roles && state.models.roles.main;
+  const all = models ? [...(models.data || []), ...(models.yours || [])] : [];
+  const m = all.find((x) => x.id === main);
+  const name = m ? m.name : 'The model';
+  const big = m && (m.fits === 'no' || m.fits === 'tight');
+  if (e.problem && e.problem.kind === 'memory') return { tone: 'bad', title: 'The model is too big for this computer', text: `${name} ran out of memory while loading. Use a smaller model that fits easily, then try again.`, actions: ['smaller', 'models'], detail: e.problem.detail };
+  if (e.status === 'error') return { tone: 'bad', title: 'Your AI stopped', text: big ? `${name} is ${m.fits === 'no' ? 'too big' : 'a tight fit'} for this computer, which is the likely reason. Use a smaller model, or start it again.` : 'It stopped unexpectedly. Start it again; if it keeps stopping, open the logs.', actions: big ? ['smaller', 'start'] : ['start', 'logs'], detail: e.error };
+  if (e.status === 'running' && m && m.fits === 'no') return { tone: 'warn', title: 'Your Main model is too big for this computer', text: `${name} needs more memory than Teknik keeps for the AI. It can freeze your computer.`, actions: ['smaller', 'models'] };
+  const tps = state.speed && state.speed.lastTps;
+  if (e.status === 'running' && big && tps && tps < 3) return { tone: 'warn', title: 'Answers are very slow', text: `${name} barely fits this computer (${tps} tokens a second). A smaller model answers much faster.`, actions: ['smaller'] };
+  return null;
 }
 
 export const SECTIONS = ['home', 'models', 'memory', 'context', 'connections', 'logs', 'health', 'settings'];
@@ -121,10 +163,11 @@ export function stepName(id, models) {
  * This computer's page, mounted into `root` (the detail pane of Computers and models).
  * ctx: {toast, onState(state) (for the list row and the strip), onSection(section) (to keep the address)}.
  */
-export function mountHere(root, { section = 'home', toast = () => {}, onState = () => {}, onSection = () => {} } = {}) {
+export function mountHere(root, { section = 'home', toast: rawToast = () => {}, onState = () => {}, onSection = () => {}, onStartOver = null } = {}) {
   let C = null; let api = null; let state = null; let models = null; let es = null; let timer = null; let closed = false;
   const first = sectionOf(section); let page = first.page; let scrollTo = first.anchor;
   const progress = {}; let logs = [];
+  const toast = calmToast(rawToast);
   const say = (m, bad) => toast(m, bad ? 'error' : '');
   const act = (fn, okMsg) => async (ev) => {
     const b = ev && ev.currentTarget; if (b) b.disabled = true;
@@ -152,13 +195,17 @@ export function mountHere(root, { section = 'home', toast = () => {}, onState = 
     const line = s.mode === 'attach'
       ? `Lends its GPU to ${s.attach ? s.attach.core : 'your Teknik Core'}${s.node && s.node.connected ? '' : `, not connected right now${s.node && s.node.lastError ? `: ${s.node.lastError}` : ''}`}.`
       : 'This computer runs Teknik Core. Your conversations, projects and Crew live here.';
+    const prob = coreProblem(s, models);
     const status = el('div', { class: 'hc-status', 'data-action': 'status' },
       el('div', { class: 'hc-big', text: running ? 'Your AI is running' : e.status === 'starting' ? 'Starting your AI' : e.status === 'error' ? 'Your AI stopped' : settingUp ? 'Setting up your AI' : 'Your AI is stopped' }),
-      el('div', { class: 'mmuted small', text: m ? `${m.name}${e.error ? `: ${e.error}` : ''}` : 'No model yet. Add one under Models.' }));
+      el('div', { class: 'mmuted small', text: m ? m.name : 'No model yet. Add one under Models.' }),
+      prob ? problemCard(prob) : null);
+    const unifiedMem = (s.hardware.gpu && s.hardware.gpu.vendor === 'apple') || s.hardware.backend === 'metal';
     const stats = el('div', { class: 'hc-stats' },
-      live.vramTotal || s.hardware.gpu ? el('div', { class: 'hc-stat', 'data-gpu': '1' }, el('div', { class: 'k', text: `GPU memory${s.hardware.gpu ? `, ${s.hardware.gpu.name}` : ''}` }),
+      // Apple Silicon: one memory shared by the CPU and GPU (WP-U5: no made-up "GPU memory" figure).
+      !unifiedMem && (live.vramTotal || s.hardware.gpu) ? el('div', { class: 'hc-stat', 'data-gpu': '1' }, el('div', { class: 'k', text: `GPU memory${s.hardware.gpu ? `, ${s.hardware.gpu.name}` : ''}` }),
         el('div', { class: 'v', text: gpuLine(live) }), el('div', { class: 'mmeter' }, el('span', { style: `width:${pct(live.vramUsed, live.vramTotal)}%` }))) : null,
-      el('div', { class: 'hc-stat' }, el('div', { class: 'k', text: 'Memory' }), el('div', { class: 'v', text: `${fmtBytes(live.ramUsed || 0)} of ${fmtBytes(live.ramTotal || 0)}` }), el('div', { class: 'mmeter' }, el('span', { style: `width:${pct(live.ramUsed, live.ramTotal)}%` }))),
+      el('div', { class: 'hc-stat' }, el('div', { class: 'k', text: unifiedMem ? `Memory, shared with the GPU${s.hardware.gpu && s.hardware.gpu.name ? `, ${s.hardware.gpu.name}` : ''}` : 'Memory' }), el('div', { class: 'v', text: `${fmtBytes(live.ramUsed || 0)} of ${fmtBytes(live.ramTotal || 0)}` }), el('div', { class: 'mmeter' }, el('span', { style: `width:${pct(live.ramUsed, live.ramTotal)}%` }))),
       el('div', { class: 'hc-stat' }, el('div', { class: 'k', text: 'Speed, last answer' }), el('div', { class: 'v', text: s.speed.lastTps ? `${s.speed.lastTps} tokens a second` : 'No answer yet' }), el('div', { class: 'k', text: `${s.speed.requests} ${Number(s.speed.requests) === 1 ? 'answer' : 'answers'}` })),
       el('div', { class: 'hc-stat' }, el('div', { class: 'k', text: 'Runs on' }), el('div', { class: 'v', text: ({ vulkan: 'GPU (Vulkan)', cuda: 'GPU (CUDA)', metal: 'GPU (Metal)', cpu: 'CPU' })[e.backend || s.hardware.backend] || s.hardware.backend }), el('div', { class: 'k', text: `${s.hardware.cpuCores} CPU cores` })));
     const tabs = el('div', { class: 'hc-tabs', role: 'tablist', id: 'nav', 'aria-label': 'This computer' }, SECTIONS.map((id) => el('button', {
@@ -173,6 +220,21 @@ export function mountHere(root, { section = 'home', toast = () => {}, onState = 
           el('button', { type: 'button', class: 'btn', 'data-action': 'server.restart', text: 'Restart', disabled: !running, onclick: act(() => api('POST', '/engine/restart'), 'Restarted') }),
           s.mode === 'local' ? el('button', { type: 'button', class: 'btn', text: 'Open its chats', title: 'Conversations on this Teknik Core, signed in', onclick: act(() => native('openTeknik')) }) : null)),
       status, stats, tabs);
+  }
+  // The one place a problem with Teknik Core here is shown: what happened and the next step.
+  function problemCard(p) {
+    const btn = (id) => ({
+      start: el('button', { type: 'button', class: 'btn btn-sm btn-primary', 'data-problem': 'start', text: 'Start', onclick: act(() => api('POST', '/engine/start')) }),
+      restart: el('button', { type: 'button', class: 'btn btn-sm', 'data-problem': 'restart', text: 'Restart', onclick: act(() => api('POST', '/engine/restart'), 'Restarted') }),
+      smaller: el('button', { type: 'button', class: 'btn btn-sm btn-primary', 'data-problem': 'smaller', text: 'Use a smaller model', onclick: act(async () => {
+        const r = await api('POST', '/models/use-smaller');
+        say(r.downloading ? `Downloading ${r.name}. It takes over when it is done.` : `${r.name} is your Main model now.`);
+      }) }),
+      models: el('button', { type: 'button', class: 'btn btn-sm', 'data-problem': 'models', text: 'Open Models', onclick: () => go('models') }),
+      logs: el('button', { type: 'button', class: 'btn btn-sm', 'data-problem': 'logs', text: 'Logs', onclick: () => go('logs') }),
+    })[id];
+    return el('div', { class: `hc-problem${p.tone === 'bad' ? ' bad' : ''}`, role: 'status', 'data-problem-kind': p.title, title: p.detail || '' },
+      el('b', { text: p.title }), el('p', { text: p.text }), ...p.actions.map(btn));
   }
   function gpuLine(live) {
     const used = live.vramUsed != null ? (live.vramTotal ? `${fmtBytes(live.vramUsed)} of ${fmtBytes(live.vramTotal)}` : `${fmtBytes(live.vramUsed)} in use`) : live.vramTotal ? `${fmtBytes(live.vramTotal)}, use not available` : 'not available';
@@ -199,7 +261,25 @@ export function mountHere(root, { section = 'home', toast = () => {}, onState = 
       el('div', { class: 'c-role', role: 'cell' }, downloading ? el('span', { class: 'mmuted', text: 'Not set' }) : roleSelect(m)),
       el('div', { class: 'c-size', role: 'cell', text: fmtBytes(m.size) }),
       el('div', { class: 'c-fit', role: 'cell' }, downloading ? meter(p.done, p.total || m.size, `${fmtBytes(p.done || 0)}${p.bps ? `, ${fmtBytes(p.bps)}/s` : ''}`) : fitBadge(m.fits, m.fitLabel)),
-      el('div', { class: 'c-act', role: 'cell' }, downloading ? el('button', { type: 'button', class: 'btn btn-sm', text: 'Cancel', onclick: act(() => api('POST', `/models/${m.id}/cancel`)) }) : m.installed ? more : null));
+      el('div', { class: 'c-act', role: 'cell' }, downloading ? el('button', { type: 'button', class: 'btn btn-sm', text: 'Cancel', onclick: act(() => api('POST', `/models/${m.id}/cancel`)) })
+        : m.installed ? [el('button', { type: 'button', class: 'btn btn-sm', 'data-action': 'models.remove', 'aria-label': `Remove ${m.name}`, text: 'Remove', onclick: removeModel(m) }), more] : null));
+  }
+  // Remove one model: its size, what it frees, and that it stops first if it is loaded.
+  const removeModel = (m) => act(async () => {
+    const held = (m.roles || []).map((r) => ROLE_LABEL[r]).join(' and ');
+    if (!confirm(`Remove ${m.name} (${fmtBytes(m.size)})? This frees ${fmtBytes(m.size)} of disk.${held ? ` It is your ${held} model${state.engine.status === 'running' ? ' and stops first' : ''}; another model takes over.` : ''} Your own copy in another folder is only forgotten, never deleted.`)) return;
+    await api('DELETE', `/models/${m.id}`);
+    say(`Removed ${m.name}`);
+  });
+  // The memory budget for what this computer has now: the roles' models (one loaded at a time) and the add-ons.
+  function budgetCard() {
+    const mem = models && models.memory; if (!mem) return null;
+    const all = [...models.data, ...(models.yours || [])];
+    const pick = (r) => { const id = (models.roles || {})[r]; const x = id && all.find((y) => y.id === id); return x ? { ...x } : null; };
+    const inst = (extras && extras.installed) || {};
+    const b = budgetFrom(mem, { main: pick('main'), coder: pick('coder'), fast: pick('fast'), voice: !!(extras && (extras.voice || inst.voice)), speech: !!(extras && extras.speech), images: extras && (extras.images || inst.images) ? (extras.imageModel || inst.imageModel || 'zimage') : null });
+    return el('div', { class: 'hc-budget', 'data-section': 'budget' }, hardwareSummary(mem), budgetBar(mem, b),
+      el('p', { class: 'mmuted small' }, el('a', { href: '#', text: 'Change how much memory is kept free', onclick: (ev) => { ev.preventDefault(); go('settings', 'memory-reserve'); } })));
   }
   function yours() { return [...models.data.filter((m) => m.installed || m.downloading || (progress[m.id] && !progress[m.id].finished && !progress[m.id].error)), ...(models.yours || [])]; }
   function modelTable() {
@@ -310,7 +390,7 @@ export function mountHere(root, { section = 'home', toast = () => {}, onState = 
   function pageModels() {
     if (!models) return [el('p', { class: 'mmuted', text: 'Loading...' })];
     const token = el('input', { class: 'input', type: 'password', placeholder: 'hf_... (only for gated models)', autocomplete: 'off', 'aria-label': 'Hugging Face token' });
-    return [modelsHead(), modelTable(), extrasCard(), foldersCard(),
+    return [budgetCard(), modelsHead(), modelTable(), extrasCard(), foldersCard(),
       h2('Hugging Face token'), card(el('p', { class: 'mmuted small', text: 'Only needed for gated models. It stays on this computer.' }),
         el('div', { class: 'mrow' }, token, el('button', { type: 'button', class: 'btn', text: 'Save token', onclick: act(() => api('POST', '/hf/token', { token: token.value }), 'Saved') })))];
   }
@@ -326,7 +406,7 @@ export function mountHere(root, { section = 'home', toast = () => {}, onState = 
       el('label', { class: 'hc-trow' }, el('span', { class: 'hc-trow-t' }, el('b', { text: 'Start with my computer' })), el('span', { class: 'switch' }, auto, el('span'))),
       toggleRow('Start the AI when Teknik Core starts', null, st.autoStart, (on) => act(() => api('POST', '/settings', { engine: { autoStart: on } }))()),
       state.mode === 'local' ? toggleRow('Let my phone and other devices use it', 'On your home network. Set a password under Connections.', state.core && state.core.lan, (on) => act(() => api('POST', '/settings', { core: { lan: on } }), 'Saved. Restart Teknik Core to apply')()) : null);
-    return [modelsHead(), modelTable(),
+    return [budgetCard(), modelsHead(), modelTable(),
       el('div', { class: 'hc-split' },
         el('div', {}, h2('Folders the AI can work in'), el('p', { class: 'mmuted small', text: 'Projects and Hands-on on this computer stay inside these. The AI asks before it changes anything unless you allowed it.' }), sharedFoldersCard(true)),
         el('div', {}, h2('On this computer'), el('p', { class: 'mmuted small', text: 'How Teknik Core behaves here.' }), behave))];
@@ -510,11 +590,60 @@ export function mountHere(root, { section = 'home', toast = () => {}, onState = 
       card(el('label', { class: 'hc-check' }, el('input', { type: 'checkbox', checked: st.autoStart, onchange: act(() => api('POST', '/settings', { engine: { autoStart: !st.autoStart } })) }), 'Start the AI when Teknik Core starts'),
         el('label', { class: 'hc-check' }, auto, 'Start with my computer'),
         el('label', { class: 'field' }, el('span', { text: 'Model runtime build' }), backend)),
-      el('div', { class: 'hc-card', 'data-section': 'turn-off' }, el('h4', { text: 'Teknik Core on this computer' }),
-        el('p', { class: 'mmuted small', text: 'Turning it off stops the AI and the models here and stops it starting with your computer. You choose whether to keep your conversations and models here.' }),
-        el('div', { class: 'mrow' }, el('button', { type: 'button', class: 'btn btn-danger', text: 'Turn off Teknik Core here', onclick: act(() => native('disable')) }))),
+      reserveCard(),
+      dangerCard(),
       h2('Advanced: model tuning'), el('p', { class: 'mmuted small', text: 'Leave empty for automatic. Lower the expert layers number for speed if you have spare GPU memory; raise it if a model runs out of GPU memory.' }),
       el('div', { class: 'hc-grid' }, tuneRows.length ? tuneRows : el('p', { class: 'mmuted', text: 'Download a model first.' }))];
+  }
+
+  // Advanced: memory kept free for the OS and apps. Never below max(2 GB, 10 percent): the runtime clamps it.
+  function reserveCard() {
+    const mem = models && models.memory; if (!mem) return null;
+    const total = mem.kind === 'gpu' ? mem.ram : mem.total;
+    const floor = Math.max(2e9, total * 0.1);
+    const input = el('input', { class: 'input', type: 'number', min: String(Math.ceil(floor / 1e8) / 10), step: '0.5', 'aria-label': 'Kept free, in GB', value: ((mem.reserveSetting || (mem.kind === 'gpu' ? mem.ramReserve : mem.reserve)) / 1e9).toFixed(1) });
+    return el('div', { class: 'hc-card', id: 'memory-reserve', 'data-section': 'memory-reserve' }, el('h4', { text: 'Memory kept free for your computer' }),
+      el('p', { class: 'mmuted small', text: `Teknik never uses this for models, so ${mem.os === 'darwin' ? 'macOS' : mem.os === 'win32' ? 'Windows' : 'the system'} and your apps stay responsive. The default is 4 GB or a quarter of the memory, whichever is more. It cannot go below ${fmtBytes(floor)}.` }),
+      el('div', { class: 'mrow' }, el('label', { class: 'field' }, el('span', { text: 'Kept free (GB)' }), input),
+        el('button', { type: 'button', class: 'btn', 'data-action': 'reserve.set', text: 'Save', onclick: act(async () => { const gb = Number(input.value); await api('POST', '/settings', { memoryReserve: gb > 0 ? Math.max(floor, gb * 1e9) : null }); }, 'Saved') }),
+        el('button', { type: 'button', class: 'btn', text: 'Default', onclick: act(() => api('POST', '/settings', { memoryReserve: null }), 'Back to the default') })));
+  }
+  // Stop Teknik Core here (Teknik asks about the data), and Start over: delete the models, optionally the
+  // conversations, then the first-run sheet makes a new Core.
+  function dangerCard() {
+    return el('div', { class: 'hc-card hc-danger', 'data-section': 'turn-off' }, el('h4', { text: 'Teknik Core on this computer' }),
+      el('p', { class: 'mmuted small', text: 'Stop it to free this computer: the AI and the models stop and it no longer starts with your computer. Start over deletes the models it downloaded and sets it up again with models that fit.' }),
+      el('div', { class: 'mrow' },
+        el('button', { type: 'button', class: 'btn', 'data-action': 'core.stop', text: 'Stop Teknik Core here', onclick: act(() => native('disable')) }),
+        el('button', { type: 'button', class: 'btn btn-danger', 'data-action': 'core.start-over', text: 'Start over', onclick: () => startOverSheet() }),
+      ));
+  }
+  async function startOverSheet() {
+    let plan; try { plan = await api('GET', '/reset'); } catch (e) { say(e.message, true); return; }
+    const conv = el('input', { type: 'checkbox', 'data-reset': 'conversations' });
+    const own = plan.models.filter((m) => !m.external); const ext = plan.models.filter((m) => m.external);
+    const go2 = el('button', { type: 'button', class: 'btn btn-danger', 'data-action': 'reset.confirm', text: 'Start over' });
+    let sh = null;
+    const body = el('div', { class: 'hc-form', 'data-reset': 'sheet' },
+      el('p', { text: 'Teknik Core stops on this computer, then these are deleted:' }),
+      el('ul', { class: 'reset-list', 'data-reset': 'models' }, own.length ? own.map((m) => el('li', { text: `${m.name}, ${fmtBytes(m.size)}` })) : el('li', { text: 'No downloaded models' }),
+        ...plan.extras.map((x) => el('li', { text: `${/whisper/.test(x.path) ? 'Speech to text' : /kokoro/.test(x.path) ? 'Spoken replies' : 'Image maker'} files, ${fmtBytes(x.size)}` }))),
+      ext.length ? el('p', { class: 'mmuted small', text: `Your own copies stay where they are (Teknik only stops using them): ${ext.map((m) => m.name).join(', ')}.` }) : null,
+      el('p', { class: 'small', text: `Frees about ${fmtBytes(plan.freed)}.` }),
+      el('label', { class: 'hc-check' }, conv, `Also delete my conversations, Crew, memories and settings here${plan.conversations && plan.conversations.size ? ` (${fmtBytes(plan.conversations.size)})` : ''}`),
+      el('p', { class: 'mmuted small', text: 'Nothing outside Teknik\'s own folders is touched. Afterwards you pick new models that fit this computer.' }),
+      el('div', { class: 'mrow' }, go2, el('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: () => sh.close() })));
+    go2.addEventListener('click', async () => {
+      go2.disabled = true;
+      try {
+        const r = await api('POST', '/reset', { conversations: conv.checked });
+        sh.close();
+        say(`Started over: ${fmtBytes(r.freed)} freed.`);
+        if (r.restart) await native('engine', { action: 'restart-core' }).catch(() => {});
+        if (onStartOver) onStartOver(r); else refresh();
+      } catch (e) { say(e.message, true); go2.disabled = false; }
+    });
+    sh = openSheet('Start over', body);
   }
 
   // ---------- render loop ----------
@@ -535,7 +664,12 @@ export function mountHere(root, { section = 'home', toast = () => {}, onState = 
   async function refresh() {
     if (closed || !api) return;
     try { [state, models] = await Promise.all([api('GET', '/state'), api('GET', '/models')]); if (page === 'logs') logs = (await api('GET', '/logs')).data; render(); }
-    catch (e) { show(el('p', { class: 'merror hc-center', text: `Teknik Core is not answering: ${e.message}` })); }
+    catch (e) {
+      show(el('div', { class: 'hc-center', 'data-core': 'not-answering' }, el('h2', { text: 'Teknik Core is not answering' }),
+        el('p', { class: 'mmuted', title: e.message, text: 'It may be restarting. Wait a moment, or restart it.' }),
+        el('div', { class: 'mrow' }, el('button', { type: 'button', class: 'btn btn-primary', text: 'Restart Teknik Core', onclick: async () => { await native('engine', { action: 'restart-core' }).catch(() => {}); setTimeout(refresh, 1500); } }),
+          el('button', { type: 'button', class: 'btn', text: 'Try again', onclick: () => refresh() }))));
+    }
   }
   async function go(p, anchor = null) {
     page = SECTIONS.includes(p) ? p : 'home'; scrollTo = anchor;
@@ -551,7 +685,7 @@ export function mountHere(root, { section = 'home', toast = () => {}, onState = 
     es.addEventListener('progress', (e) => {
       const p = JSON.parse(e.data); progress[p.id] = p;
       if (p.finished || p.error) {
-        if (p.error && p.error !== 'cancelled') say(`Download stopped: ${p.error}`, true);
+        if (p.error && p.error !== 'cancelled') say(downloadStopped(p.error), true);
         // A desktop notification while Teknik is in the background (os_notify, capabilities/notify.json, WP-U2b).
         else if (!p.error && !document.hasFocus()) {
           const m = models && models.data.find((x) => x.id === p.id);

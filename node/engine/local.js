@@ -278,4 +278,27 @@ function uninstall({ keepModels = true, keepConfig = false } = {}) {
   return { removed, keptModels: keepModels ? models : null, keptConfig: keepConfig ? p.config : null, keptCore };
 }
 
-module.exports = { writeExtras, componentsState, addComponent, removeComponent, switchBackend, pair, settingsGet, settingsSet, moveModels, uninstall, IMAGE_MODELS };
+// `teknik-core reset`: start over on this computer. Stops the model server, deletes every model Teknik downloaded (files
+// of models found in your own folders are only forgotten), the add-ons' files in the models folder, and the model
+// roles and tuning; with keepConversations false also the database of `teknik-core serve` (core-here: conversations,
+// Crew, memories). Only Teknik's own folders are touched; settings (engine.json) and the program stay.
+// -> {removedModels, freed, conversations, kept}
+function reset({ keepConversations = true } = {}) {
+  const p = common.paths();
+  try { common.service('stop', 'swap'); } catch { /* not running */ }
+  const st = common.store(); st.rescan();
+  const removedModels = []; const kept = []; let freed = 0;
+  for (const e of st.list()) {
+    if (e.locations) kept.push(e.name);
+    try { const r = st.remove(e.id, { force: true }); freed += r.freed || 0; removedModels.push(e.id); } catch { /* gone */ }
+  }
+  const own = path.resolve(p.models);
+  for (const d of ['whisper', 'image', 'kokoro']) { const full = path.join(own, d); if (fs.existsSync(full)) { freed += dirBytes(full); fs.rmSync(full, { recursive: true, force: true }); } }
+  let conversations = false;
+  const core = path.join(p.home, 'core-here');
+  if (!keepConversations && fs.existsSync(core) && core.startsWith(path.resolve(p.home) + path.sep)) { fs.rmSync(core, { recursive: true, force: true }); conversations = true; }
+  return { removedModels, freed, conversations, kept };
+}
+function dirBytes(d) { let n = 0; try { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); n += e.isDirectory() ? dirBytes(f) : (() => { try { return fs.statSync(f).size; } catch { return 0; } })(); } } catch { /* none */ } return n; }
+
+module.exports = { reset, writeExtras, componentsState, addComponent, removeComponent, switchBackend, pair, settingsGet, settingsSet, moveModels, uninstall, IMAGE_MODELS };

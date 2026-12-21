@@ -74,7 +74,7 @@ test('stdin is a pipe: arrows + Enter work, installed Voice and Chroma start che
     assert.equal(await p.exited, 0, p.output.slice(-800));
     const c = JSON.parse(fs.readFileSync(p.out, 'utf8'));
     assert.equal(c.voice, true); assert.equal(c.images, true); assert.equal(c.imageModel, 'chroma'); assert.equal(c.name, 'studio');
-    assert.deepEqual(c.roles.main, { kind: 'curated', id: 'qwen3-vl-30b' });
+    assert.deepEqual(c.roles.main, { kind: 'curated', id: 'qwen3-vl-8b' }, 'a 16 GB GPU gets a Main that fits easily (WP-U5 fit rule)');
   } finally { p.kill(); }
 });
 

@@ -72,20 +72,24 @@ async function pickForRole(role, hw, st, current) {
       continue;
     }
     const o = opts[Number(t) - 1];
+    if (o && (o.fits === 'tight' || o.fits === 'no')) { const y = await ask(`  ${o.name} is ${o.fits === 'no' ? 'too big for this computer' : 'a tight fit and may slow your computer'}. Use it anyway? (y/N): `); if (!/^y/i.test(y || '')) continue; }
     if (o) return o;
   }
 }
 
+// One line about the memory the AI can use, with the gap kept free for the OS (packages/hf-models/fit.js).
+function budgetLine(hw) {
+  const m = common.requireHf('fit').memoryOf(hw);
+  const g = (b) => `${(b / 1e9).toFixed(1)} GB`;
+  return m.kind === 'gpu' ? `Memory for models: ${g(m.usable)} of GPU memory (${g(m.reserve)} kept free). Models load one at a time.`
+    : `Memory for models: ${g(m.usable)} of ${g(m.total)} (${g(m.reserve)} kept free for the system and your apps). Models load one at a time.`;
+}
+
 // The numbered version of the installer's first screen, for dumb terminals and typed-answer tests (TEKNIK_TTY_IN).
-async function setupNumbered({ hw, st, defaults = { main: 'qwen3-vl-30b', fast: 'gpt-oss-20b' }, voice = false, images = false, imageModel = 'zimage' }) {
-  const H = hf(); const cur = H.curated;
-  const pick = {};
-  const installedRoles = st.roles();
-  for (const r of ['main', 'coder', 'fast']) {
-    const have = installedRoles[r] && st.list().find((e) => e.id === installedRoles[r] && e.present);
-    if (have) pick[r] = { kind: 'installed', id: have.id, name: have.name, size: 0, fitLabel: have.tuning.fitLabel || '' };
-    else if (defaults[r]) { const c = cur.byId(defaults[r]); const p = H.planFor(cur.descOf(c), hw, { ctx: c.ctx }); pick[r] = { kind: 'curated', id: c.id, name: c.name, size: cur.totalBytes(c), fitLabel: p.label }; }
-  }
+async function setupNumbered({ hw, st, defaults, voice = false, images = false, imageModel = 'zimage' }) {
+  // The same preselection as everywhere (packages/hf-models/fit.js): one Main model that fits easily, shared by Coder
+  // and Quick; nothing big is preselected.
+  const pick = initialPicks({ hw, st, defaults });
   const extras = { voice: { on: voice, size: 0.9e9, label: 'Voice  (Whisper + Kokoro)', what: 'talk and listen; runs on the CPU' }, images: { on: images, size: 6.7e9, label: 'Images (Z-Image Turbo)', what: 'make pictures; about 8 GB of GPU memory' } };
   // Image model: Z-Image Turbo (fast) or Chroma1-HD (uncensored, better at people; slower).
   const IMAGE_MODELS = {
@@ -98,11 +102,12 @@ async function setupNumbered({ hw, st, defaults = { main: 'qwen3-vl-30b', fast: 
   for (;;) {
     console.log(`\n${B('Your computer:')} ${hw.gpu || 'no GPU found (models run on the CPU, slowly)'}, ${Math.round(hw.vramBytes / 1073741824)} GB GPU memory, ${Math.round(hw.ramBytes / 1073741824)} GB RAM, ${hw.freeDisk !== null ? `${Math.round(hw.freeDisk / 1e9)} GB free disk` : 'free disk unknown'}`);
     console.log(`\n  ${B('Models')} (one per role; pick from the list, search Hugging Face, or none)`);
-    let total = 0; let k = 1;
+    let total = 0; let k = 1; const counted = new Set();
+    console.log(`  ${budgetLine(hw)}`);
     for (const r of ['main', 'coder', 'fast']) {
       const p = pick[r];
-      if (p && p.kind !== 'none') total += p.size || 0;
-      console.log(`  ${pad(k++, 4)}${pad(common.roleLabel(r), 8)}${p && p.kind !== 'none' ? `${pad(p.name, 30)}${pad(p.kind === 'installed' ? 'installed' : common.fmtGB(p.size), 11)}${p.fitLabel || ''}` : 'none'}`);
+      if (p && p.kind !== 'none' && !counted.has(p.id || p.name)) { counted.add(p.id || p.name); total += p.size || 0; }
+      console.log(`  ${pad(k++, 4)}${pad(common.roleLabel(r), 8)}${p && p.kind !== 'none' ? `${pad(p.name, 30)}${pad(p.shared ? 'shared with Main' : p.kind === 'installed' ? 'installed' : common.fmtGB(p.size), 17)}${p.fitLabel || ''}` : 'none'}`);
     }
     console.log(`\n  ${B('Extras')}`);
     for (const key of ['voice', 'images']) {
@@ -178,6 +183,8 @@ async function tuiPickForRole(T, term, role, hw, st, current, { startWith = null
     const v = first ? { act: first } : await T.select(term, { title: `${common.roleLabel(role)} model`, help: current ? `Now: ${current.name}. Enter picks, Esc keeps it as is.` : 'Enter picks, Esc keeps it as is.', items });
     first = null;
     if (!v) return undefined;
+    if (v.pick && (v.pick.fits === 'tight' || v.pick.fits === 'no')
+      && !(await T.confirm(term, { title: v.pick.fits === 'no' ? 'Too big for this computer' : 'Tight, may slow your computer', message: `${v.pick.name} needs ${v.pick.loaded ? common.fmtGB(v.pick.loaded) : 'more memory than is comfortable'}. It can freeze this computer. Use it anyway?`, default: false }))) continue;
     if (v.pick) return v.pick;
     if (v.act === 'none') return { kind: 'none' };
     let item;
@@ -206,15 +213,15 @@ async function setupTui({ hw, st, defaults, voice, images, imageModel, name, mod
   let folder = modelsDir || st.dir;
   const installed = common.installedExtras();
   let last = null;
-  const total = () => ROLES.reduce((a, r) => a + (pick[r] && pick[r].kind !== 'none' ? pick[r].size || 0 : 0), 0)
+  const total = () => [...new Map(ROLES.filter((r) => pick[r] && pick[r].kind !== 'none').map((r) => [pick[r].id || pick[r].name, pick[r].size || 0])).values()].reduce((a, b) => a + b, 0)
     + (ex.voice && !installed.voice ? VOICE.size : 0) + (ex.images && !(img === 'chroma' ? installed.chroma : installed.zimage) ? IMAGE_MODELS[img].size : 0);
   const over = () => hw.freeDisk !== null && hw.freeDisk !== undefined && total() > hw.freeDisk;
-  const hwLine = `${hw.gpu || 'No GPU found (models run on the CPU, slowly)'}, ${Math.round(hw.vramBytes / 1073741824)} GB GPU memory, ${Math.round(hw.ramBytes / 1073741824)} GB RAM, ${hw.freeDisk !== null && hw.freeDisk !== undefined ? `${Math.round(hw.freeDisk / 1e9)} GB free disk` : 'free disk unknown'}`;
+  const hwLine = `${hw.gpu || 'No GPU found (models run on the CPU, slowly)'}, ${hw.unified ? 'shared memory' : `${Math.round(hw.vramBytes / 1073741824)} GB GPU memory`}, ${Math.round(hw.ramBytes / 1073741824)} GB RAM, ${hw.freeDisk !== null && hw.freeDisk !== undefined ? `${Math.round(hw.freeDisk / 1e9)} GB free disk` : 'free disk unknown'}\n${budgetLine(hw)}`;
   try {
     for (;;) {
       const items = () => {
         const out = [{ heading: true, label: 'Models (one per role; Enter to change)' }];
-        for (const r of ROLES) { const p = pick[r]; out.push({ label: pad(common.roleLabel(r), 8) + (p && p.kind !== 'none' ? pad(p.name, 32) + pad(p.kind === 'installed' ? 'installed' : p.found ? 'on disk' : common.fmtGB(p.size), 11) + (p.fitLabel || '') : S.muted('none')), value: { role: r } }); }
+        for (const r of ROLES) { const p = pick[r]; out.push({ label: pad(common.roleLabel(r), 8) + (p && p.kind !== 'none' ? pad(p.name, 32) + pad(p.shared ? 'shared with Main' : p.kind === 'installed' ? 'installed' : p.found ? 'on disk' : common.fmtGB(p.size), 17) + (p.fitLabel || '') : S.muted('none')), value: { role: r } }); }
         out.push({ heading: true, label: '' }, { heading: true, label: 'Extras (Space to check)' });
         out.push({ label: `${ex.voice ? S.accent('[x]') : '[ ]'} ${pad('Voice (Whisper + Kokoro)', 30)}${pad(installed.voice ? 'installed' : common.fmtGB(VOICE.size), 11)}talk and listen; runs on the CPU`, value: { toggle: 'voice' } });
         out.push({ label: `${ex.images ? S.accent('[x]') : '[ ]'} ${pad('Images', 30)}${pad(installed.images ? 'installed' : '', 11)}make pictures`, value: { toggle: 'images' } });
@@ -272,7 +279,8 @@ async function setupTui({ hw, st, defaults, voice, images, imageModel, name, mod
 // -> {roles:{main,coder,fast}, voice, images, imageModel, name?} or null (quit)
 async function setup(opts) {
   const installed = common.installedExtras();
-  const o = { defaults: { main: 'qwen3-vl-30b', fast: 'gpt-oss-20b' }, ...opts };
+  // No hard-coded defaults: initialPicks uses the fit rule (one Main model that fits easily, shared by Coder and Quick).
+  const o = { ...opts };
   // Installed extras start checked (never silently dropped); an installed Chroma makes it the default image model.
   o.voice = !!o.voice || installed.voice;
   o.images = !!o.images || installed.images;

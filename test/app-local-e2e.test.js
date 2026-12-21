@@ -68,10 +68,14 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
     await page.waitForSelector('#setup-sheet .setup-sheet');
     assert.equal(await page.locator('#choice-signin').count(), 0, 'no core here, so no sign-in choice');
     assert.equal(await page.isVisible('#login'), false);
-    // In a browser Teknik Core cannot run: that choice says so and cannot be picked to go on.
-    await page.click('#choice-here');
-    assert.match(await page.textContent('#here-no'), /desktop app/);
-    assert.equal(await page.isDisabled('#setup-next'), true);
+    // In a browser Teknik Core cannot run: that choice is last, says so, links the download and cannot be picked
+    // (WP-U5); the provider choice is preselected instead.
+    assert.equal(await page.getAttribute('#choice-here', 'aria-disabled'), 'true');
+    assert.match(await page.textContent('#setup-sheet [aria-describedby="blurb-here"], #blurb-here'), /desktop app/);
+    assert.match(await page.getAttribute('#here-download', 'href'), /^https:\/\/github\.com\/teknikii\/teknik-ai\/releases/);
+    assert.equal(await page.getAttribute('#choice-provider', 'aria-checked'), 'true');
+    const order = await page.locator('#setup-sheet [role="radio"]').evaluateAll((r) => r.map((x) => x.id));
+    assert.equal(order[order.length - 1], 'choice-here', 'On this computer comes last in a browser');
     await shot(page, 'setup-desktop');
   });
 

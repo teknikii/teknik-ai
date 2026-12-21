@@ -24,7 +24,7 @@ import { setupMobile, ready as mobileReady, shareParts } from './js/mobile.js'; 
 import { createComputers } from './js/computers.js'; // RD2: Computers and models
 import { createSetup } from './js/setup-sheet.js'; // RD2: first run as a sheet in this window
 import { hereAvailable } from './js/here.js';
-import { isBundled, savedChoice, nativeGo, connectCore } from './js/connect.js';
+import { isBundled, savedChoice, currentChoice, nativeGo, connectCore } from './js/connect.js';
 
 const $ = (sel) => document.querySelector(sel);
 let projectsUI = null; // set once the projects module is wired (below)
@@ -184,7 +184,7 @@ function renderStatus() {
 
 // The second line of the "where your AI runs" strip at the foot of the sidebar.
 function statusSub(s) {
-  if (backendKind() === 'local') return (s.providers || []).length ? 'Your own AI, from this browser' : 'Set one up in Settings';
+  if (backendKind() === 'local') return (s.providers || []).length ? 'Your own AI, from this browser' : 'Set up your AI';
   if (s.offlineCore) return 'Check the address in Settings';
   const nodes = s.nodes || [];
   const ready = (s.models || []).filter((m) => m.available && !m.deprecated).length;
@@ -233,7 +233,9 @@ function manageModelsPath() {
   return node && backendKind() !== 'local' ? `/models/pc/${encodeURIComponent(node.name)}/models` : '/models';
 }
 // The "where your AI runs" strip at the foot of the sidebar opens Computers and models (RD2).
-ui.pill.addEventListener('click', () => commands.run('view.computers'));
+// Nothing set up yet (the first-run sheet was closed): the strip opens the sheet again instead.
+ui.pill.addEventListener('click', () => { if (noAiSetUp()) { openSetupAgain(); return; } commands.run('view.computers'); });
+function noAiSetUp() { return backendKind() === 'local' && !((state.status && state.status.providers) || []).length && !currentChoice(); }
 function openComputers(path = '/models') {
   setDrawer(false);
   if (computersUI.open(path)) return;
@@ -1055,6 +1057,7 @@ const settings = new Settings({
   onLocalChanged: () => { refreshStatus(); loadConversations(); state.settings = null; api.get('/api/settings').then((x) => { state.settings = x; renderModelSelect(); }).catch(() => {}); },
   onUseCore: () => { saveMode(null); showLogin(); },
   coreAvailable: () => state.coreAvailable,
+  openSetup: () => openSetupAgain(),
 });
 const computersUI = createComputers({
   thread: ui.thread, setTitle, setDrawer, onEnter: leavePages, toast,
@@ -1072,8 +1075,12 @@ const setupUI = createSetup({
   onProvider: () => { if (backendKind() !== 'local') { saveMode('local'); enterLocal(); return; } refreshStatus(); loadConversations(); api.get('/api/settings').then((x) => { state.settings = x; renderModelSelect(); }).catch(() => {}); newChat(); },
   onUseCore: () => { saveMode(null); showLogin(); },
   onKeep: () => launch({ again: true }),
+  // Closed without finishing (WP-U5): the app stays usable with "No AI set up"; the strip and Settings reopen it.
+  onClosed: () => { refreshStatus(); },
   openComputers: (p) => openComputers(p),
 });
+// The first-run sheet again, from Settings or the strip: a first run when nothing is set up, else "change".
+function openSetupAgain() { const c = currentChoice(); setupUI.open(c ? 'change' : 'first'); }
 
 /* ---------- projects + plugin prompts ---------- */
 projectsUI = createProjects({
