@@ -46,6 +46,7 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
   });
   await new Promise((r) => relaySrv.listen(0, '127.0.0.1', r));
   const relayUrl = `http://127.0.0.1:${relaySrv.address().port}`;
+  process.env.TEKNIK_LINK_RELAY = relayUrl; // this computer's default relay (the shipped one is cloud.teknik.sh)
   const bundle = serveBundle([]);
   await new Promise((r) => bundle.listen(0, '127.0.0.1', r));
   const phoneUrl = `http://127.0.0.1:${bundle.address().port}`;
@@ -66,14 +67,14 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
     await pc.waitForSelector('#open-phone-link');
     await pc.click('#open-phone-link');
     await pc.waitForSelector('#phone-link-computer .pl-tile[data-state="waiting"] img.pl-qr');
-    assert.equal(await pc.locator('#pl-relay-none').isChecked(), true, 'no relay until the owner picks one');
+    // Zero choices: the default relay is preselected (owner, 2026-12-21) and already in the code.
+    assert.equal(await pc.locator('#pl-relay-0').isChecked(), true, 'the default relay is preselected');
+    assert.equal(await pc.locator('#pl-relay-none').isChecked(), false);
     assert.ok(!/\bnull\b|undefined/.test(await pc.locator('#phone-link-computer').innerText()), 'no stray null text');
-    await shot(pc, 'phone-link-computer-sheet');
-    // Away from home: another relay (the public list is one choice; nothing is preselected).
-    await pc.click('#pl-relay-other');
-    await pc.fill('#pl-relay-url', relayUrl);
-    await pc.click('#phone-link-computer button:has-text("Use it")');
     await pc.waitForSelector('#pl-relay-state:has-text("Connected to")', { timeout: 15000 });
+    await pc.waitForTimeout(2500); // two status polls later it is still connected
+    assert.match(await pc.locator('#pl-relay-state').innerText(), /^Connected to/);
+    await shot(pc, 'phone-link-computer-sheet');
     await pc.waitForFunction(() => { const t = document.querySelector('.pl-tile[data-state="waiting"]'); return t && /[?&]r=/.test(t.dataset.link); });
     const link = await pc.getAttribute('.pl-tile', 'data-link');
     assert.match(link, /^teknik:\/\/link\?v=1&/);

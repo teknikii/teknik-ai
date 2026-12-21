@@ -26,6 +26,9 @@ const HOSTED = /\b(?:ai|chat|cloud)\.teknik\.sh\b/;
 const ALLOW = [
   'app/js/cloud-servers.js', // the public Teknik Cloud servers offered as one choice in the picker
   'cloud/deploy/', // nginx and service files for running cloud.teknik.sh itself
+  // Owner exception (owner, 2026-12-21: "Preselect Teknik Cloud"): the phone link relay a computer uses until the
+  // owner picks another or turns it off. Only this file, only the relay; checked below.
+  'packages/phone-link/default-relay.cjs',
 ];
 
 function* walk(rel) {
@@ -82,4 +85,16 @@ test('remote work (ssh, remote folders, computer files, sessions, live) names no
     for (const f of files) fs.readFileSync(path.join(ROOT, f), 'utf8').split('\n').forEach((line, i) => { if (ANY_TEKNIK_HOST.test(line)) out.push(`${f}:${i + 1}: ${line.trim().slice(0, 120)}`); });
   }
   assert.deepEqual(out, [], `Teknik server addresses in remote code:\n${out.join('\n')}`);
+});
+
+test('the one owner exception: the phone link default relay, used by the phone link alone and changeable', () => {
+  const { DEFAULT_RELAY } = require('../packages/phone-link/default-relay.cjs');
+  assert.equal(DEFAULT_RELAY, 'https://cloud.teknik.sh');
+  const src = fs.readFileSync(path.join(ROOT, 'packages/phone-link/default-relay.cjs'), 'utf8');
+  assert.match(src, /owner, 2026-12-21: "Preselect Teknik Cloud"/);
+  assert.match(src, /TEKNIK_LINK_RELAY/);
+  // Nothing else reads it: not sync, not backups, not providers.
+  const users = [];
+  for (const dir of DIRS) for (const f of walk(dir)) if (fs.readFileSync(path.join(ROOT, f), 'utf8').includes('default-relay')) users.push(f);
+  assert.deepEqual(users.sort(), ['core/phone-link.js']);
 });

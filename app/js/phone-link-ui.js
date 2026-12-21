@@ -90,7 +90,7 @@ export function computerPanel(link, { toast = () => {} } = {}) {
 
   async function pickRelay(url) {
     busy = true; render();
-    try { await link.setRelay(url); relayPick = undefined; toast(url ? `Away from home it goes through ${hostOf(url)}` : 'Only on the same network'); await refresh(); await newCode(); }
+    try { await link.setRelay(st && url && url === st.default_relay ? 'default' : url); relayPick = undefined; toast(url ? `Away from home it goes through ${hostOf(url)}` : 'Only on the same network'); await refresh(); await newCode(); }
     catch (e) { toast(e.message, 'error'); }
     busy = false; render();
   }
@@ -121,8 +121,12 @@ export function computerPanel(link, { toast = () => {} } = {}) {
   function relayPicker() {
     const cur = st && st.relay ? st.relay.url : null;
     const opts = [];
-    if (st && st.cloud && !PUBLIC_CLOUD_SERVERS.some((x) => x.url === st.cloud)) opts.push({ url: st.cloud, label: `${hostOf(st.cloud)}, the Teknik Cloud you back up to` });
-    for (const x of PUBLIC_CLOUD_SERVERS) opts.push({ url: x.url, label: x.label });
+    const def = st && st.default_relay;
+    const known = (u) => PUBLIC_CLOUD_SERVERS.find((x) => x.url === u);
+    // The default relay first (owner, 2026-12-21: preselected so linking from mobile data needs no choice).
+    if (def) opts.push({ url: def, label: known(def) ? known(def).label : hostOf(def), sub: 'Used unless you pick another. Free, and it cannot read your messages.' });
+    if (st && st.cloud && st.cloud !== def && !known(st.cloud)) opts.push({ url: st.cloud, label: `${hostOf(st.cloud)}, the Teknik Cloud you back up to`, sub: 'Your own pick.' });
+    for (const x of PUBLIC_CLOUD_SERVERS) if (x.url !== def) opts.push({ url: x.url, label: x.label, sub: 'Free. You can run your own instead.' });
     const sel = relayPick !== undefined ? relayPick : cur;
     const isOther = sel !== null && sel !== undefined && !opts.some((o) => o.url === sel);
     const row = (id, value, title, sub) => el('label', { class: 'pl-opt' },
@@ -134,11 +138,11 @@ export function computerPanel(link, { toast = () => {} } = {}) {
       el('h3', { id: 'pl-away-h', text: 'Away from home' }),
       el('p', { class: 'pl-lead', text: 'On the same Wi-Fi the phone talks to this computer directly. To reach it from anywhere else, it goes through a relay. The relay passes on locked messages it cannot read.' }),
       el('div', { class: 'pl-opts', role: 'radiogroup', 'aria-label': 'Relay' },
-        row('pl-relay-none', null, 'Only on the same Wi-Fi', 'Nothing leaves your network.'),
-        ...opts.map((o, i) => row(`pl-relay-${i}`, o.url, o.label, 'Free. You can run your own instead.')),
-        row('pl-relay-other', '', 'Another relay', 'Any Teknik Cloud server, your own included.')),
+        ...opts.map((o, i) => row(`pl-relay-${i}`, o.url, o.label, o.sub)),
+        row('pl-relay-other', '', 'Another relay', 'Any Teknik Cloud server, your own included.'),
+        row('pl-relay-none', null, 'Only on the same Wi-Fi', 'Nothing leaves your network.')),
       sel === '' || isOther ? el('div', { class: 'pl-row' }, otherBox, el('button', { type: 'button', class: 'btn btn-sm', text: 'Use it', disabled: busy, onclick: () => { if (other.trim()) pickRelay(other.trim()); } })) : null,
-      st && st.relay ? el('p', { class: `pl-small${st.relay.connected ? '' : ' pl-bad'}`, id: 'pl-relay-state', text: st.relay.connected ? `Connected to ${hostOf(st.relay.url)}` : `Not connected to ${hostOf(st.relay.url)} yet${st.relay.error ? ` (${st.relay.error})` : ''}` }) : null);
+      st && st.relay ? el('p', { class: `pl-small${st.relay.connected || !st.relay.error ? '' : ' pl-bad'}`, id: 'pl-relay-state', text: st.relay.connected ? `Connected to ${hostOf(st.relay.url)}` : st.relay.error ? `Cannot reach ${hostOf(st.relay.url)} right now (${st.relay.error}). Trying again.` : `Connecting to ${hostOf(st.relay.url)}` }) : null);
   }
 
   function asks() {

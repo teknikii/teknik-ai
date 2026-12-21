@@ -24,6 +24,16 @@ const MAX_BODY = 32 * 1024 * 1024;
 const CHUNK = 192 * 1024;
 const LAN_PORT = () => Number(process.env.TEKNIK_LINK_PORT || 47325);
 // The network listener: on in the desktop app's Core (TEKNIK_LINK_LAN=1), off on servers unless asked for.
+// The relay when the owner has not picked one: TEKNIK_LINK_RELAY (an address, or "off"), else the default in
+// packages/phone-link/default-relay.cjs (owner exception 2026-12-21). relay_url in the database: NULL = this default,
+// '' = "Only on the same Wi-Fi", an address = the owner's pick.
+const { DEFAULT_RELAY } = require('../packages/phone-link/default-relay.cjs');
+function defaultRelay() {
+  const v = String(process.env.TEKNIK_LINK_RELAY == null ? DEFAULT_RELAY : process.env.TEKNIK_LINK_RELAY).trim();
+  if (!v || /^(off|0|false|no|none)$/i.test(v)) return null;
+  try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? `${u.origin}${u.pathname.replace(/\/+$/, '')}` : null; } catch { return null; }
+}
+const relayUrlOf = (ident) => (ident.relayUrl === '' ? null : ident.relayUrl || defaultRelay());
 const LAN_ON = () => /^(1|on|true|yes)$/i.test(String(process.env.TEKNIK_LINK_LAN || ''));
 
 const st = {
@@ -48,7 +58,7 @@ async function identity() {
   }
   const kp = await L.importKeyPair({ pub: row.pub, jwk: JSON.parse(secrets.decrypt(row.priv_enc)) });
   const token = secrets.decrypt(row.relay_token_enc);
-  st.ident = { ...kp, relayUrl: row.relay_url || null, relayToken: token, relayId: await L.relayIdFor(token), cloudRev: Number(row.cloud_rev) || 0 };
+  st.ident = { ...kp, relayUrl: row.relay_url == null ? null : row.relay_url, relayToken: token, relayId: await L.relayIdFor(token), cloudRev: Number(row.cloud_rev) || 0 };
   return st.ident;
 }
 
@@ -72,7 +82,7 @@ function directUrls() {
   try { const u = new URL(pub); if (!/^(127\.|localhost$|\[?::1)/.test(u.hostname)) out.push(u.origin); } catch { /* none */ }
   return [...new Set(out)].slice(0, 6);
 }
-function relayInfo(ident) { return ident.relayUrl ? { url: ident.relayUrl, id: ident.relayId } : null; }
+function relayInfo(ident) { const url = relayUrlOf(ident); return url ? { url, id: ident.relayId } : null; }
 
 /* ---------- offers (QR codes) ---------- */
 function sweepNow() {
@@ -93,6 +103,7 @@ async function createOffer(userId) {
   const offer = { id, userId, secret, expires: Date.now() + OFFER_TTL_MS, used: false, device: null };
   st.offers.set(id, offer);
   const parts = { name: computerName(), pub: ident.pub, secret, direct: directUrls(), relay: relayInfo(ident) };
+  ensureRelay(); // a code is out: the phone may scan it from mobile data
   return { id, link: L.offerLink(parts, { https: false }), qr: L.offerLink(parts), expires_at: new Date(offer.expires).toISOString(),
     direct: parts.direct, relay: parts.relay };
 }
@@ -335,9 +346,10 @@ async function startLan() {
 function startRelay() {
   stopRelay();
   const ident = st.ident;
-  if (!ident || !ident.relayUrl) return;
+  const url = ident && relayUrlOf(ident);
+  if (!url) return;
   const ctrl = new AbortController();
-  const base = `${ident.relayUrl}/v1/relay/${ident.relayId}`;
+  const base = `${url}/v1/relay/${ident.relayId}`;
   const auth = { authorization: `Bearer ${ident.relayToken}` };
   const outbox = new Map(); // ch -> {msgs:[], busy}
   const flush = async (ch) => {
@@ -351,7 +363,7 @@ function startRelay() {
     } finally { o.busy = false; if (!o.msgs.length) outbox.delete(ch); }
   };
   const replyFor = (ch) => (m) => { let o = outbox.get(ch); if (!o) { o = { msgs: [], busy: false }; outbox.set(ch, o); } o.msgs.push(m); flush(ch); };
-  const r = { ctrl, url: ident.relayUrl, connected: false, error: null };
+  const r = { ctrl, url, connected: false, error: null };
   st.relay = r;
   (async () => {
     const L = await lib();
@@ -370,10 +382,24 @@ function startRelay() {
     }
   })().catch(() => {});
 }
+// The relay stream is only kept open while it can be needed: a phone is linked, or a code is out.
+function ensureRelay() { const url = st.ident && relayUrlOf(st.ident); if (url && (!st.relay || st.relay.url !== url)) startRelay(); }
+async function relayNeeded() {
+  if ([...st.offers.values()].some((o) => !o.used && o.expires > Date.now())) return true;
+  if ((await db.query('SELECT 1 FROM phone_links WHERE revoked_at IS NULL LIMIT 1')).rows.length) return true;
+  // Signed in to a Teknik Cloud account: a phone may "Sign in instead" and ask through the relay.
+  return (await db.query("SELECT 1 FROM cloud_links WHERE coalesce(kind, 'cloud') = 'cloud' LIMIT 1")).rows.length > 0;
+}
 function stopRelay() { if (st.relay) { st.relay.ctrl.abort(); st.relay = null; } }
 
-/** Pick the relay (an address, or null for none). Checks that it answers as a relay first. */
+/** Pick the relay: an address, null for none ("Only on the same Wi-Fi"), or 'default'. Checks that it answers first. */
 async function setRelay(url) {
+  if (url === 'default') {
+    const ident = await identity();
+    await db.query('UPDATE phone_link_identity SET relay_url = NULL WHERE id = 1');
+    ident.relayUrl = null; stopRelay(); if (await relayNeeded()) startRelay(); publishSoon(0);
+    return relayInfo(ident);
+  }
   const ident = await identity();
   let clean = null;
   if (url) {
@@ -383,8 +409,8 @@ async function setRelay(url) {
     try { const r = await fetch(`${clean}/v1/relay`, { signal: AbortSignal.timeout(6000) }); const j = await r.json(); ok = !!(j && j.relay); } catch { ok = false; }
     if (!ok) throw bad(`${clean} does not answer as a Teknik relay. Check the address, or pick another.`, 400, 'not_a_relay');
   }
-  await db.query('UPDATE phone_link_identity SET relay_url = $1 WHERE id = 1', [clean]);
-  ident.relayUrl = clean;
+  await db.query('UPDATE phone_link_identity SET relay_url = $1 WHERE id = 1', [clean || '']);
+  ident.relayUrl = clean || '';
   startRelay();
   publishSoon(0);
   return relayInfo(ident);
@@ -430,7 +456,8 @@ async function status(userId) {
   return {
     name: computerName(), fingerprint: await L.fingerprint(ident.pub),
     direct: directUrls(), network: { on: !!st.lan, port: st.lanPort || null },
-    relay: ident.relayUrl ? { url: ident.relayUrl, id: ident.relayId, connected: !!(st.relay && st.relay.connected), error: (st.relay && st.relay.error) || null } : null,
+    relay: relayUrlOf(ident) ? { url: relayUrlOf(ident), id: ident.relayId, default: ident.relayUrl == null, connected: !!(st.relay && st.relay.connected), error: (st.relay && st.relay.error) || null } : null,
+    default_relay: defaultRelay(),
     devices: await devices(userId), asks: asksFor(),
     cloud: (await db.query("SELECT url FROM cloud_links WHERE user_id = $1 AND coalesce(kind, 'cloud') = 'cloud'", [userId])).rows[0]?.url || null,
   };
@@ -445,7 +472,8 @@ async function start(server) {
     st.local = st.box.attachLocal(st.ident.relayId, (ch, m) => receive('direct', ch, m, (x) => st.local.send(ch, x)));
   }
   await startLan();
-  startRelay();
+  stopRelay();
+  if (await relayNeeded()) startRelay();
   if (!st.sweep) { st.sweep = setInterval(sweepNow, 30e3); st.sweep.unref?.(); }
   publishSoon();
 }

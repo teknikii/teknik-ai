@@ -16,6 +16,7 @@ process.env.TEKNIK_SECRET_KEY = crypto.randomBytes(32).toString('base64');
 process.env.TEKNIK_ENV_FILE = path.join(os.tmpdir(), `teknik-phone-no-env-${process.pid}`);
 process.env.TEKNIK_LINK_LAN = '1'; process.env.TEKNIK_LINK_PORT = '0'; process.env.TEKNIK_LINK_HOST = '127.0.0.1';
 process.env.TEKNIK_COMPUTER_NAME = 'studio';
+process.env.TEKNIK_LINK_RELAY = 'off'; // no default relay here; the default is tested below with a local relay
 delete process.env.TEKNIK_PUBLIC_URL;
 
 const db = require('../core/db');
@@ -277,4 +278,36 @@ test('a relay address that is not a relay is refused; choosing none turns it off
   assert.match(o.json.qr, /^teknik:\/\/link\?/, 'no relay: the QR is the app link');
   assert.ok(!o.json.qr.includes('&r='));
   await owner('PUT', '/api/phone-link/relay', { url: relayUrl });
+});
+
+test('zero choices: the default relay is used until the owner picks another or turns it off', async () => {
+  // The shipped default (owner, 2026-12-21) with nothing set; read only, nothing connects to it here.
+  const saved = process.env.TEKNIK_LINK_RELAY;
+  delete process.env.TEKNIK_LINK_RELAY;
+  try { assert.equal((await owner('GET', '/api/phone-link')).json.default_relay, 'https://cloud.teknik.sh'); } finally { process.env.TEKNIK_LINK_RELAY = saved; }
+  // A computer whose default is the test relay, owner has picked nothing.
+  process.env.TEKNIK_LINK_RELAY = relayUrl;
+  try {
+    const d = await owner('PUT', '/api/phone-link/relay', { url: 'default' });
+    assert.equal(d.status, 200);
+    let st = (await owner('GET', '/api/phone-link')).json;
+    assert.equal(st.relay.url, relayUrl); assert.equal(st.relay.default, true);
+    assert.equal((await db.query('SELECT relay_url FROM phone_link_identity')).rows[0].relay_url, null, 'stored as "the default", not as an address');
+    const o = await owner('POST', '/api/phone-link/offers');
+    assert.ok(o.json.qr.startsWith(`${relayUrl}/link#`), 'the code carries the default relay');
+    for (let i = 0; i < 50 && !(phoneLink._state.relay && phoneLink._state.relay.connected); i++) await new Promise((r) => setTimeout(r, 40));
+    // Linking from "mobile data" (no direct address) works with no choice made.
+    const { record, conn } = await L.linkWithOffer({ ...L.parseLink(o.json.link), direct: [] }, { name: 'Default phone', fetch });
+    assert.equal(conn.via, 'relay'); conn.close();
+    assert.ok(record.relay && record.relay.url === relayUrl);
+    // "Only on the same Wi-Fi" overrides the default and stays off.
+    await owner('PUT', '/api/phone-link/relay', { url: null });
+    st = (await owner('GET', '/api/phone-link')).json;
+    assert.equal(st.relay, null);
+    assert.equal((await db.query('SELECT relay_url FROM phone_link_identity')).rows[0].relay_url, '');
+    assert.equal(phoneLink._state.relay, null, 'nothing listens on any relay');
+  } finally {
+    process.env.TEKNIK_LINK_RELAY = 'off';
+    await owner('PUT', '/api/phone-link/relay', { url: relayUrl });
+  }
 });
