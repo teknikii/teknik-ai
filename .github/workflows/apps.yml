@@ -22,7 +22,7 @@ on:
     tags: ['v*']
     # Build-only check (no release) when the native side changes on main, so a compile error shows before a tag.
     branches: [main, 'wp/**']
-    paths: ['desktop/src-tauri/**', 'desktop/mobile/**', 'desktop/package.json', 'desktop/code/**', 'desktop/redirect/**', 'desktop/quick/**', 'desktop/shim/**', 'desktop/scripts/**', '.github/workflows/apps.yml', 'packages/core-runtime/**']
+    paths: ['desktop/src-tauri/**', 'desktop/mobile/**', 'desktop/package.json', 'desktop/code/**', 'desktop/redirect/**', 'desktop/quick/**', 'desktop/shim/**', 'desktop/scripts/**', '.github/workflows/apps.yml', 'packages/core-runtime/**', 'app/**']
 
 permissions:
   contents: read
