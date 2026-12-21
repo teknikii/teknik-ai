@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quick ask - Teknik</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="quick">
+  <div class="qa">
+    <header class="qa-head">
+      <span class="mark" aria-hidden="true"></span>
+      <strong>Quick ask</strong>
+      <span class="spacer"></span>
+      <label class="check qa-page hidden" id="qa-page-wrap"><input type="checkbox" id="qa-page" checked> <span id="qa-page-label">About this page</span></label>
+    </header>
+    <div class="notice hidden" id="qa-notice" role="status"></div>
+    <form id="qa-form" class="qa-form">
+      <textarea id="qa-input" rows="2" placeholder="Ask Teknik" aria-label="Question"></textarea>
+      <button class="primary" id="qa-send" type="submit">Ask</button>
+    </form>
+    <main class="qa-answer md hidden" id="qa-answer" aria-live="polite"></main>
+    <footer class="qa-foot">
+      <span class="muted small" id="qa-hint">Enter to ask, Esc to close.</span>
+      <span class="spacer"></span>
+      <button class="hidden" id="qa-open" type="button">Open in Teknik</button>
+      <button class="ghost" id="qa-close" type="button">Close</button>
+    </footer>
+  </div>
+  <script src="vendor/marked.min.js"></script>
+  <script src="vendor/purify.min.js"></script>
+  <script src="lib/local.js"></script>
+  <script src="lib/connect.js"></script>
+  <script src="lib/api.js"></script>
+  <script src="lib/pagectx.js"></script>
+  <script src="quickask.js"></script>
+</body>
+</html>

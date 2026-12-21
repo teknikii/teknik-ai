@@ -219,6 +219,49 @@ real `sshd`. The desktop remote folder code is built in CI (Rust) and its JavaSc
 against the fake helper, but it has not been run on a real desktop. The Windows ssh parts (ssh.exe without
 ControlMaster, the Node ustar writer) are covered by unit tests only.
 
+## 5d. The owner's own browser (phase 18 B2)
+
+Plan: [plans/browser-control.md](plans/browser-control.md). Contract: section 43 of [contracts.md](contracts.md).
+The browser extension can take `browser_*` commands from the owner's Teknik Core, so a Hands-on chat can work in the
+browser the owner is signed in to. That browser holds their logins, so the rules are strict and enforced twice:
+in Core (`core/browser-endpoint.js`) and in the extension (`extension/lib/endpoint.js`).
+
+- **Pairing and the token.** Paired with the same single-use 10-minute code as a computer. The token (`tb_`, 32 random
+  bytes, stored hashed in `node_tokens`) only opens `/api/browser/*`: Core's computer socket takes only `tn_` and the
+  API takes only `tk_`. A computer's token is refused on the browser routes. Revoking the row, Unpair in the
+  extension or `DELETE /api/browser/endpoints/:id` disconnects at once (pg NOTIFY plus a 60 s recheck). A browser only
+  ever serves the user who made the code.
+- **Off unless turned on.** Nothing connects until the owner pairs and leaves "Let Teknik use this browser" on.
+  Turning it off closes the connection.
+- **Which tabs.** Only Teknik tabs: the "Teknik" tab group in Chrome, tabs Teknik opened, and tabs the owner shared
+  from the side panel. Other tabs are never listed, read or driven, even if Core names one. `browser_tabs` lists and
+  closes only Teknik tabs.
+- **Which sites.** Only sites this browser granted (optional host permissions, one site at a time, or every site if the
+  owner chooses). Anything else is refused before the page is touched, also when a click moves the tab to another
+  site; the side panel offers an Allow button. Browser pages (`chrome://`, `about:`) are refused.
+- **Approvals.** In Core, before the command is sent: a site not visited in this chat, a link to another site, a
+  control that submits, sends, buys, posts, deletes or changes settings, and typing with submit ask the owner unless
+  they allowed the site (`PUT /api/browser/sites`). A password, one-time code or payment card field, and text that
+  looks like a card number (Luhn check), always ask, and the approval card never shows the typed text. With no way to
+  ask (no chat), these steps are refused.
+- **Untrusted pages.** Snapshots, titles and tab lists come back between random markers with a line that it is
+  untrusted data; a page cannot close the block (markers in the page text are removed). When a page asks for
+  passwords or payment details, the result says to tell the owner instead. Snapshots hide password values.
+- **Visible and stoppable.** While Teknik acts on a tab it shows an "AI" badge and a bar on the page with Stop. Stop
+  (only a real click counts, never a page script), Chrome's Cancel on its own debugging bar, or Stop in the chat ends
+  the action in flight and refuses the rest of that turn. After 2 minutes without commands the bar and badge go away
+  and Chrome's debugger detaches.
+- **Audit.** `browser.pair`, `browser.unpair`, `browser.sites`, `browser.stop` and every `browser.action` with its
+  decision (ran, approved, denied, failed, stopped), the site and the browser's name. Typed text is never logged,
+  only its length.
+- **Chrome's debugger permission.** Chrome uses `chrome.debugger` for real input events and the accessibility tree,
+  and shows its own "started debugging this browser" bar while attached. The extension attaches only to Teknik tabs
+  while it works.
+- **Limits.** A page can still show the model misleading text; approvals and the untrusted marking are the defence,
+  so keep approvals on for sites with money or accounts. Firefox has no debugger API: clicks there are DOM clicks and
+  screenshots need access to every site. Firefox is covered by static checks of its build and unit tests of the
+  content-script path (and that path run in Chromium), not by a real Firefox run.
+
 ## 6. Monitoring
 
 `ops/teknik-health.sh` checks teknik-ai, teknik-site, Core and site HTTP, the SearXNG container, Postgres, TLS expiry

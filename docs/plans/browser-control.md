@@ -43,6 +43,38 @@ Safety, both targets:
 - Per-site permission through `optional_host_permissions`; the AI works only in a "Teknik" tab group (Chrome) or tabs it opened, marked with a badge and an in-page bar with Stop.
 - Never reads other tabs unless the owner shares them.
 
+### B2 status (2026-12-21, branch `wp/extension-v3`): built, tested in Chromium, Firefox only by static checks and unit tests
+
+- Core: `core/browser-endpoint.js`, one line in `core/server.js`. Wire is SSE down + POST up (contracts section 43):
+  `nodes.attach` only upgrades `/node/connect`, and a browser cannot put a bearer token on a WebSocket.
+- Token: a `node_tokens` row whose secret starts with `tb_`, made by `POST /api/browser/pair` from the same 8-character
+  code as a computer (Settings > Computers > Make a pairing code). `auth.checkNodeToken` only takes `tn_`, so a browser
+  token can never join as a computer, and it opens no other API. Revoking it (or `DELETE /api/browser/endpoints/:id`,
+  or Unpair in the extension) disconnects at once.
+- B0 entry point for the routing in `core/tools.js` (target `your-browser`):
+  `require('./browser-endpoint').execute(tool, args, ctx)` returns `{ok, result, file?}` and never throws.
+  `ctx = {userId, convId?, conv?, signal?, emit?, approve?, browser?}`. Also `available(userId)`, `list({userId})`,
+  `stop({userId})`. The endpoint does its own fine-grained approvals (it knows the element and the site), so the
+  routing should not also put `browser_*` in `NEEDS_APPROVAL` for this target, or the owner is asked twice. With
+  `ctx.approve` it asks through that; else, with `ctx.convId`, it emits `approval_required` through `ctx.emit` and waits
+  with `agent.waitApproval` (so the card, the approvals inbox and the phone work as for `pc_*`); with neither it refuses.
+- Approvals: going to a site not visited in this chat, following a link to another site, a control whose name or type
+  says it submits, sends, buys, posts, deletes or changes settings, typing with `submit`, all ask unless the owner
+  allowed the site (`PUT /api/browser/sites`). A password, one-time code or card field, or text that looks like a card
+  number, always asks, and the card shows "(hidden, N characters)" instead of the text.
+- Page content comes back between random markers as untrusted data, with a note when the page asks for passwords or
+  payment details. Stop (the page bar, Chrome's own Cancel on its debugging bar, or the chat's Stop through the turn's
+  signal) ends the action in flight and refuses the rest of that turn. Audit actions: `browser.pair`, `browser.action`
+  (`decision` ran, approved, denied, failed, stopped; typed text never, only its length), `browser.stop`,
+  `browser.sites`, `browser.unpair`.
+- Extension 0.3.0: `lib/endpoint.js` (connection, Teknik tabs, site checks, badge, page bar), `lib/driver-cdp.js`
+  (Chrome, `chrome.debugger`), `lib/driver-page.js` + `lib/page-tools.js` (Firefox, content scripts and
+  `tabs.captureVisibleTab`, or `browser.tabs.captureTab` for a whole page), `lib/browser-setup.js` (pairing card).
+  Teknik tabs are the "Teknik" tab group (Chrome), tabs it opened, and tabs the owner shared from the side panel.
+- Firefox limits: clicks are DOM clicks (a few sites ignore them), and screenshots need access to every site.
+- Not done here: the app's "your browser" choice in the chat and Settings > Computers listing browsers (they come from
+  `GET /api/browser/endpoints`), which belong to the B0/B1 branch.
+
 ## B3. Desktop computer use
 
 - Engine tools `computer_screenshot`, `computer_click(x, y, button?)`, `computer_type(text)`, `computer_key(keys)`, `computer_scroll(x, y, dy)`, `computer_move(x, y)`.
@@ -57,11 +89,24 @@ Safety, both targets:
 - Connect straight to Teknik Core on this computer (127.0.0.1, paired by code), not only to a server.
 - "Open in Teknik": carry the page and the side-panel chat into a full chat in the app.
 
+### B4 status (2026-12-21, branch `wp/extension-v3`): built and tested in Chromium
+
+- Quick ask: `commands` entry `quick-ask`, Alt+Shift+K by default, changeable in the browser's shortcut settings.
+  It opens `quickask.html` for the tab you are on (the shortcut grants activeTab), streams the answer, and has
+  Open in Teknik. A headless browser cannot press a browser shortcut, so the test checks the registration and calls
+  the same handler.
+- Ask across tabs: the tabs button in the side panel lists this window's web pages; the chosen ones go in one
+  `[Page context]` block ("Title: N tabs"), each tab capped at 8000 characters.
+- Teknik Core on this computer: "On this computer" in the Core setup looks on 127.0.0.1 (port 47320 for the desktop
+  app's Core, then 3420) and signs in by the same approval code as any Core.
+- Open in Teknik: chats from the extension already live in Core (`source: chrome`), so it opens `<Core>/c/<id>`;
+  before the first message it sends the page first. Hidden with "Just chat" (nothing to open).
+
 ## Work packages and owners
 
 | WP | Branch | Scope |
 |---|---|---|
 | B0 + B1, then B3 | `wp/browser-hands-on` | `core/tools.js` browser and computer DEFS + routing, `node/` engine side, app approval cards and screenshots, docs, tests |
-| B4, then B2 | `wp/extension-v3` | `extension/`, a `core/browser-endpoint.js` module for the extension endpoint (the only core file it owns; a one-line hook into routing), docs, tests |
+| B4, then B2 (both built 2026-12-21) | `wp/extension-v3` | `extension/`, a `core/browser-endpoint.js` module for the extension endpoint (the only core file it owns; a one-line hook into routing), docs, tests |
 
 B2 uses the B0 contract as written here; the two branches meet in review. Done when: a Hands-on chat can open a JavaScript site on a linked computer, search it, fill a form with approval and show screenshots; the same chat set to "your browser" does it in the owner's Chrome and Firefox with the stop bar; computer use clicks a button in a desktop app on Windows, macOS and Linux X11 (CI or VM where possible); the extension's shortcut, tabs and local Core work in Chrome and Firefox.

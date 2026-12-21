@@ -6,3 +6,4 @@ try {
   document.title = `${name} settings`;
 } catch { /* not running as an extension (tests) */ }
 renderSetup(document.getElementById('setup'));
+renderBrowserSetup(document.getElementById('browser-setup'));

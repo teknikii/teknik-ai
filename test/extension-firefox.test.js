@@ -56,14 +56,25 @@ test('build makes a Firefox zip with a Firefox manifest', () => {
   const m = JSON.parse(execFileSync('unzip', ['-p', zip, 'manifest.json'], { encoding: 'utf8' }));
   assert.equal(m.manifest_version, 3);
   assert.equal(m.name, 'Teknik for Firefox');
-  assert.deepEqual(m.background, { scripts: ['background.js'] });
+  // Event page: the libraries the Chrome service worker imports come first, in the same order (BG_LIBS in background.js).
+  const libs = BG.match(/const BG_LIBS = \[([^\]]*)\]/)[1].match(/'([^']+)'/g).map((x) => x.slice(1, -1));
+  assert.deepEqual(libs, ['lib/page-tools.js', 'lib/driver-cdp.js', 'lib/driver-page.js', 'lib/endpoint.js']);
+  assert.deepEqual(m.background, { scripts: [...libs, 'background.js'] });
   assert.equal(m.sidebar_action.default_panel, 'sidepanel.html');
   assert.equal(m.side_panel, undefined);
   assert.ok(!m.permissions.includes('sidePanel'));
+  // Phase 18: no chrome.debugger or tab groups in Firefox (the content-script driver is used); the shortcut is kept.
+  assert.ok(!m.permissions.includes('debugger') && !m.permissions.includes('tabGroups'));
+  assert.ok(m.permissions.includes('alarms') && m.permissions.includes('scripting'));
+  assert.equal(m.commands['quick-ask'].suggested_key.default, 'Alt+Shift+K');
+  assert.deepEqual(m.optional_host_permissions, ['<all_urls>']);
+  assert.equal(m.version, JSON.parse(fs.readFileSync(path.join(ROOT, 'extension/manifest.json'), 'utf8')).version);
   assert.equal(m.minimum_chrome_version, undefined);
   assert.equal(m.browser_specific_settings.gecko.id, 'teknik@teknik.sh');
   const files = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).split('\n');
   assert.ok(!files.some((f) => f.startsWith('dev/')), 'no dev files');
+  for (const f of [...m.background.scripts, 'quickask.html', 'quickask.js', 'lib/pagectx.js', 'lib/browser-setup.js']) assert.ok(files.includes(f), `${f} is in the Firefox zip`);
+  for (const f of m.background.scripts) execFileSync('node', ['--check', '-'], { input: execFileSync('unzip', ['-p', zip, f]) });
   // the Chrome manifest is untouched
   const c = JSON.parse(execFileSync('unzip', ['-p', path.join(ROOT, 'dist/teknik-chrome.zip'), 'manifest.json'], { encoding: 'utf8' }));
   assert.equal(c.side_panel.default_path, 'sidepanel.html');
@@ -170,4 +181,114 @@ test('Firefox build: device link sign-in against a real Teknik Core on PGlite', 
     await auth.stopRevokeListener().catch(() => {});
     await db.pool.end();
   }
+});
+
+// ---------- phase 18 B2: the browser endpoint on Firefox (content scripts, no chrome.debugger, no tab groups) ----------
+// The zip's background scripts run in a vm with Firefox's APIs faked; the page functions themselves (tkSnapshot, tkAct)
+// run in a real page in test/extension-browser.test.js with this same path forced in Chromium.
+function firefoxBackground({ granted = [], tabs = [] } = {}) {
+  const zip = path.join(ROOT, 'dist/teknik-firefox.zip');
+  if (!fs.existsSync(zip)) execFileSync('bash', [path.join(ROOT, 'bin/build-extension.sh')], { stdio: 'pipe' });
+  const manifest = JSON.parse(unzipText(zip, 'manifest.json'));
+  const calls = { scripts: [], captured: [], captureTab: [], created: [], fetches: [], grouped: 0 };
+  const area = () => { const d = {}; return { d,
+    get: async (k) => Object.fromEntries((k == null ? Object.keys(d) : [].concat(k)).filter((x) => x in d).map((x) => [x, d[x]])),
+    set: async (o) => { Object.assign(d, o); }, remove: async (k) => { for (const x of [].concat(k)) delete d[x]; } }; };
+  const local = area(); const session = area();
+  let nextId = 100;
+  const allTabs = tabs.map((t) => ({ status: 'complete', active: false, windowId: 1, ...t }));
+  const ev = () => ({ addListener: () => {} });
+  const chrome = {
+    runtime: { onInstalled: ev(), onStartup: ev(), onMessage: { fns: [], addListener(f) { this.fns.push(f); } }, getManifest: () => manifest, openOptionsPage: () => {}, getPlatformInfo: (cb) => cb && cb({}) },
+    contextMenus: { removeAll: (cb) => cb && cb(), create: () => {}, onClicked: ev() },
+    action: { onClicked: ev(), setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
+    commands: { onCommand: ev() },
+    alarms: { create: () => {}, onAlarm: ev() },
+    storage: { local, session, onChanged: ev() },
+    permissions: { contains: async ({ origins }) => origins.every((o) => granted.includes(o)) },
+    tabs: {
+      query: async () => allTabs.slice(),
+      get: async (id) => { const t = allTabs.find((x) => x.id === id); if (!t) throw new Error('No tab'); return { ...t }; },
+      create: async ({ url }) => { const t = { id: nextId++, url, title: 'Shop', status: 'complete', active: true, windowId: 1 }; allTabs.push(t); calls.created.push(url); return { ...t }; },
+      update: async (id, o) => { const t = allTabs.find((x) => x.id === id); Object.assign(t, o); return { ...t }; },
+      remove: async (id) => { allTabs.splice(allTabs.findIndex((x) => x.id === id), 1); },
+      captureVisibleTab: async (win, o) => { calls.captured.push([win, o]); return 'data:image/png;base64,iVBORw0KGgo='; },
+      group: () => { calls.grouped++; },
+    },
+    scripting: {
+      executeScript: async ({ target, func, args }) => {
+        calls.scripts.push([func.name, target.tabId, args]);
+        if (func.name === 'tkSnapshot') return [{ result: { title: 'Shop', url: allTabs.find((x) => x.id === target.tabId).url, snapshot: '- button "Buy" [ref=e1]', refs: [{ ref: 'e1', role: 'button', name: 'Buy' }] } }];
+        if (func.name === 'tkAct') return [{ result: { ok: true } }];
+        if (func.name === 'tkBar') return [{ result: true }];
+        return [{ result: { w: 1000, h: 3000 } }];
+      },
+    },
+  };
+  delete chrome.tabs.group; // Firefox: no tab groups API to rely on
+  const browser = { ...chrome, runtime: { ...chrome.runtime, getBrowserInfo: async () => ({ name: 'Firefox' }) }, sidebarAction: { open: async () => {}, toggle: async () => {} },
+    tabs: { ...chrome.tabs, captureTab: async (id, o) => { calls.captureTab.push([id, o]); return 'data:image/png;base64,iVBORw0KGgo='; } } };
+  const fetchFake = async (url, init = {}) => {
+    calls.fetches.push([url, init.method || 'GET', init.body || null]);
+    if (url.endsWith('/api/browser/connect')) return { status: 200, ok: true, body: { getReader: () => ({ read: () => new Promise(() => {}) }) } };
+    return { status: 200, ok: true, json: async () => ({}) };
+  };
+  const ctx = vm.createContext({ chrome, browser, fetch: fetchFake, URL, AbortController, TextDecoder, setTimeout, clearTimeout, console, Promise });
+  for (const f of manifest.background.scripts) vm.runInContext(unzipText(zip, f), ctx, { filename: f });
+  return { ctx, chrome, calls, local, session, allTabs };
+}
+
+test('Firefox endpoint: picks the content-script driver and works only in tabs it opened or was given', async () => {
+  const env = firefoxBackground({ granted: ['https://shop.test/*'], tabs: [{ id: 1, url: 'https://bank.test/account', title: 'My bank', active: true }] });
+  const E = env.ctx.TeknikEndpoint;
+  assert.ok(E, 'the endpoint loads from the manifest scripts');
+  assert.equal(E.browserKind(), 'firefox');
+  assert.equal(env.ctx.TeknikPageDriver.kind, 'page');
+  const r = await E._exec('browser_open', { url: 'https://shop.test/cart' }, new AbortController().signal);
+  assert.equal(r.ok, true);
+  assert.deepEqual(env.calls.created, ['https://shop.test/cart']);
+  assert.equal(env.calls.grouped, 0, 'no tab groups in Firefox');
+  assert.deepEqual(env.session.d.tkOpened, [100]);
+  assert.ok(env.calls.scripts.some(([f, id, a]) => f === 'tkBar' && id === 100 && a[0] === true), 'the page bar is shown');
+  assert.ok(env.calls.scripts.some(([f, id]) => f === 'tkSnapshot' && id === 100), 'the snapshot comes from the content script');
+  assert.equal(r.refs[0].ref, 'e1');
+  assert.ok(!env.calls.scripts.some(([, id]) => id === 1), 'the bank tab is never touched');
+
+  await E._exec('browser_click', { ref: 'e1' }, new AbortController().signal);
+  assert.deepEqual(env.calls.scripts.filter(([f]) => f === 'tkAct').at(-1).slice(1), [100, ['click', 'e1', null, null]]);
+  await E._exec('browser_type', { ref: 'e1', text: 'hi', submit: true }, new AbortController().signal);
+  assert.deepEqual(env.calls.scripts.filter(([f]) => f === 'tkAct').at(-1)[2], ['type', 'e1', 'hi', true]);
+  await E._exec('browser_scroll', { direction: 'down' }, new AbortController().signal);
+  assert.deepEqual(env.calls.scripts.filter(([f]) => f === 'tkAct').at(-1)[2], ['scrollPage', null, 'down', null]);
+
+  const shot = await E._exec('browser_screenshot', {}, new AbortController().signal);
+  assert.match(shot.image, /^data:image\/png;base64,/);
+  assert.equal(env.calls.captured.length, 1, 'tabs.captureVisibleTab');
+  const full = await E._exec('browser_screenshot', { full_page: true }, new AbortController().signal);
+  assert.ok(full.image);
+  assert.deepEqual(env.calls.captureTab[0], [100, { format: 'png', rect: { x: 0, y: 0, width: 1000, height: 3000 } }], 'a whole page through browser.tabs.captureTab');
+
+  let tabs = await E._exec('browser_tabs', { action: 'list' }, new AbortController().signal);
+  assert.deepEqual(tabs.tabs.map((x) => x.url), ['https://shop.test/cart'], 'only tabs Teknik opened');
+  await E.shareTab(1);
+  tabs = await E._exec('browser_tabs', { action: 'list' }, new AbortController().signal);
+  assert.deepEqual(tabs.tabs.map((x) => x.url).sort(), ['https://bank.test/account', 'https://shop.test/cart'], 'a tab the owner shares joins them');
+
+  // A site this browser has not allowed: refused before anything happens, and the side panel is asked to offer Allow.
+  await assert.rejects(E._exec('browser_open', { url: 'https://evil.test/', new_tab: true }, new AbortController().signal), (e) => e.code === 'no_site_permission' && e.site === 'evil.test');
+  assert.equal(env.calls.created.length, 1);
+  assert.equal(env.session.d.tkSiteRequest.host, 'evil.test');
+  await assert.rejects(E._exec('browser_open', { url: 'about:config' }, new AbortController().signal), (e) => e.code === 'not_web');
+});
+
+test('Firefox endpoint: the page bar Stop posts a stop to Core', async () => {
+  const env = firefoxBackground();
+  await env.local.set({ browserToken: 'tb_x', browserCore: 'https://core.test', browserOn: true });
+  const [onMessage] = env.chrome.runtime.onMessage.fns;
+  await new Promise((resolve) => onMessage({ teknik: 'stop' }, { tab: { id: 5 } }, resolve));
+  const stop = env.calls.fetches.find(([u, m]) => u === 'https://core.test/api/browser/event' && m === 'POST');
+  assert.ok(stop, 'stop sent');
+  assert.equal(stop[2], JSON.stringify({ type: 'stop' }));
+  // A content script can never share a tab; only the extension's own pages can.
+  assert.equal(onMessage({ teknik: 'share', tabId: 5 }, { tab: { id: 5 } }, () => {}), undefined);
 });

@@ -14,6 +14,9 @@
         <span class="dot" id="status-dot" aria-hidden="true"></span><span class="status-label" id="status-label"></span>
       </span>
       <span class="spacer"></span>
+      <button class="icon" id="btn-open-app" title="Open in Teknik: continue this chat in the full app" aria-label="Open in Teknik">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>
+      </button>
       <button class="icon" id="btn-new" title="New chat" aria-label="New chat">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       </button>
@@ -38,6 +41,12 @@
 
     <footer class="composer" id="composer">
       <div class="notice hidden" id="offline-notice" role="status"></div>
+      <div class="browser-strip hidden" id="browser-strip" role="status"></div>
+      <div class="tab-picker hidden" id="tab-picker" role="group" aria-label="Pick tabs to send">
+        <div class="tp-head"><strong>Tabs to send</strong><span class="muted small">Their text goes with your message.</span></div>
+        <div class="tp-list" id="tp-list"></div>
+        <div class="tp-actions"><button class="primary" id="tp-use">Use these tabs</button><button class="ghost" id="tp-cancel">Cancel</button></div>
+      </div>
       <div class="attach-row" id="attach-row"></div>
       <textarea id="input" rows="2" placeholder="Message Teknik" aria-label="Message"></textarea>
       <div class="tools-row">
@@ -46,6 +55,9 @@
         </button>
         <button class="icon" id="btn-shot" title="Attach a screenshot of the visible tab" aria-label="Screenshot">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        </button>
+        <button class="icon" id="btn-tabs" title="Ask across open tabs: pick tabs to send" aria-label="Pick tabs">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="14" height="13" rx="2"/><path d="M7 7V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2"/></svg>
         </button>
         <span class="spacer"></span>
         <select id="model" title="Model" aria-label="Model"></select>
@@ -64,6 +76,8 @@
   <script src="lib/connect.js"></script>
   <script src="lib/api.js"></script>
   <script src="lib/setup.js"></script>
+  <script src="lib/browser-setup.js"></script>
+  <script src="lib/pagectx.js"></script>
   <script src="sidepanel.js"></script>
 </body>
 </html>

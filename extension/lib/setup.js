@@ -119,6 +119,7 @@ function renderCoreSetup(container, { onSaved } = {}) {
       <input id="setup-url" type="url" spellcheck="false" autocomplete="off" placeholder="https://teknik.example.com">
       <div class="row">
         <button class="primary" id="setup-connect">Connect</button>
+        <button id="setup-local" title="Find Teknik Core running on this computer (127.0.0.1)">On this computer</button>
         <span class="msg-line" id="setup-msg" role="status"></span>
       </div>
       <div class="link-box hidden" id="link-box">
@@ -156,8 +157,10 @@ function renderCoreSetup(container, { onSaved } = {}) {
     if (!n) { say('Type the address of your Teknik Core.', 'err'); return null; }
     if (n.error) { say(n.error, 'err'); return null; }
     let granted = false;
-    try { const u = new URL(n.url); granted = await chrome.permissions.request({ origins: [`${u.protocol}//${u.hostname}/*`] }); }
-    catch (e) { say(e.message, 'err'); return null; }
+    try {
+      const origins = [`${new URL(n.url).protocol}//${new URL(n.url).hostname}/*`];
+      granted = await chrome.permissions.contains({ origins }) || await chrome.permissions.request({ origins });
+    } catch (e) { say(e.message, 'err'); return null; }
     if (!granted) { say('Teknik needs permission to talk to your Teknik Core.', 'err'); return null; }
     url.value = n.url;
     return n.url;
@@ -222,7 +225,22 @@ function renderCoreSetup(container, { onSaved } = {}) {
     } finally { saveBtn.disabled = false; }
   }
 
+  // Teknik Core on this computer: the desktop app's Core (port 47320) or a Core started by hand (3420), on 127.0.0.1.
+  // Sign-in is the same approval by code as for any Core.
+  async function useThisComputer() {
+    if (ctrl) return;
+    let granted = false;
+    try { granted = await chrome.permissions.request({ origins: ['http://127.0.0.1/*'] }); } catch (e) { say(e.message, 'err'); return; }
+    if (!granted) { say('Teknik needs permission to talk to this computer.', 'err'); return; }
+    say('Looking for Teknik Core on this computer...');
+    const found = await TeknikSetupLocal.find();
+    if (!found) { say('No Teknik Core answered on this computer. Start Teknik Core (or the Teknik app with Core on), or type its address.', 'err'); return; }
+    url.value = found;
+    connect();
+  }
+
   connectBtn.addEventListener('click', connect);
+  $('setup-local').addEventListener('click', useThisComputer);
   url.addEventListener('keydown', (e) => { if (e.key === 'Enter' && keyBox.classList.contains('hidden')) connect(); });
   $('link-cancel').addEventListener('click', () => { if (ctrl) ctrl.abort(); });
   $('use-key').addEventListener('click', showKey);
@@ -230,4 +248,20 @@ function renderCoreSetup(container, { onSaved } = {}) {
   key.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveKey(); });
 }
 
+// Where a Teknik Core on this computer listens: the Teknik app's Core, then a Core started by hand.
+// devLocalCorePorts in extension storage replaces the list (automated tests use a free port).
+const TeknikSetupLocal = {
+  PORTS: [47320, 3420],
+  async find() {
+    const { devLocalCorePorts } = await chrome.storage.local.get('devLocalCorePorts');
+    const ports = Array.isArray(devLocalCorePorts) && devLocalCorePorts.length ? devLocalCorePorts : this.PORTS;
+    for (const p of ports) {
+      const addr = `http://127.0.0.1:${Number(p)}`;
+      try { await TeknikConnect.checkCore(addr, { timeoutMs: 1500 }); return addr; } catch { /* not here */ }
+    }
+    return null;
+  },
+};
+
 self.renderSetup = renderSetup;
+self.TeknikSetupLocal = TeknikSetupLocal;
