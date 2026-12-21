@@ -13,6 +13,7 @@
 //   FAKE_REMOTE_HOME      what hello.home says (default: os.homedir())
 //   FAKE_REMOTE_LOG       append every line received on stdin here (traffic capture for tests)
 //   FAKE_REMOTE_ARGV_LOG  append the argv as one JSON line here
+//   FAKE_SSH_PROMPTS      host key and password questions first, through SSH_ASKPASS (fake-ssh-auth.js)
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -27,6 +28,8 @@ const mode = process.env.FAKE_REMOTE_MODE || 'ok';
 
 if (!target) { process.stderr.write('usage: ssh [options] -- destination command\n'); process.exit(255); }
 if (mode === 'ssh-fail') { process.stderr.write(`${target}: Permission denied (publickey).\n`); process.exit(255); }
+// Sign-in questions (FAKE_SSH_PROMPTS, FAKE_SSH_PASSWORD) through SSH_ASKPASS, as OpenSSH asks them.
+require('./fake-ssh-auth').authenticate({ target, batch: argv.includes('BatchMode=yes'), remoteHome: process.env.FAKE_REMOTE_HOME });
 if (!/remote[\s\S]*--stdio/.test(remoteCmd)) {
   // The terminal: run the remote command here with sh, stdio inherited (the desktop gives it a PTY).
   const r = spawnSync('/bin/sh', ['-c', remoteCmd || 'exec "${SHELL:-sh}" -l'], { stdio: 'inherit' });

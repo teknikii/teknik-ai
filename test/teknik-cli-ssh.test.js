@@ -23,6 +23,7 @@ const tar = require('../packages/cli/ssh/tar');
 const proxy = require('../packages/cli/ssh/proxy');
 const run = require('../packages/cli/ssh/run');
 const inst = require('../packages/cli/ssh/install');
+const keys = require('../packages/cli/ssh/keys');
 const code = require('../packages/cli/commands/code');
 const { Config } = require('../packages/cli/config');
 const { CliError, EXIT } = require('../packages/cli/errors');
@@ -390,7 +391,7 @@ test('probe output: banners before the sentinel are dropped; missing teknik and 
 function fakeSh(dir) {
   fs.writeFileSync(path.join(dir, 'sh'), '#!/bin/sh\nif [ "$1" = -lc ]; then shift; exec /bin/sh -c "$@"; fi\nexec /bin/sh "$@"\n', { mode: 0o755 });
 }
-const TOOLS = ['uname', 'tar', 'mkdir', 'mv', 'rm', 'cat', 'chmod', 'cp', 'ls', 'cut', 'grep', 'head', 'dirname', 'env', 'sleep', 'gzip'];
+const TOOLS = ['uname', 'tar', 'mkdir', 'mv', 'rm', 'cat', 'chmod', 'cp', 'ls', 'cut', 'grep', 'head', 'tail', 'touch', 'dirname', 'env', 'sleep', 'gzip'];
 function remoteBin(dir, { node = true } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   fakeSh(dir);
@@ -625,4 +626,141 @@ test('remote --version: the sentinel comes first, then one JSON value', async ()
   assert.equal(v.opencode, null);
   const bad = await cli(['remote', 'install', '-oProxyCommand=x'], process.env);
   assert.equal(bad.code, 2);
+});
+
+// ---------- sign-in: askpass, plain errors, key setup (WP-U4) ----------
+
+const FAKE_ASKPASS = path.join(__dirname, 'fixtures', 'fake-askpass.js');
+const FAKE_KEYGEN = path.join(__dirname, 'fixtures', 'fake-ssh-keygen.js');
+const lines = (f) => { try { return fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+
+test('ssh errors in plain words (the same reasons as the desktop explain.rs)', () => {
+  const r = (s) => (ssh.explainSsh(s, 'vps', 'me@vps') || {}).reason || null;
+  assert.equal(r('me@vps: Permission denied (publickey).'), 'auth_key');
+  assert.equal(r('me@vps: Permission denied (publickey,password).'), 'auth');
+  assert.equal(r('Permission denied, please try again.\nme@vps: Permission denied (publickey,keyboard-interactive).'), 'auth');
+  assert.equal(r('ssh: Could not resolve hostname vps: Name or service not known'), 'unreachable');
+  assert.equal(r('ssh: connect to host vps port 22: Connection refused'), 'unreachable');
+  assert.equal(r('ssh: connect to host vps port 22: Operation timed out'), 'unreachable');
+  assert.equal(r('Host key verification failed.'), 'host_key');
+  assert.equal(r('sh: teknik: not found'), null);
+  const changed = ssh.explainSsh('@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nHost key verification failed.', 'vps', 'me@vps');
+  assert.equal(changed.reason, 'host_key_changed');
+  assert.match(changed.message, /ssh-keygen -R vps/);
+  assert.match(ssh.explainSsh('me@vps: Permission denied (publickey).', 'vps', 'me@vps').message, /teknik remote key-setup me@vps/);
+  const e = ssh.sshFailed({ display: 'me@vps', host: 'vps' }, { code: 255, stderr: 'me@vps: Permission denied (publickey).\n' }, 'Connecting');
+  assert.equal(e.reason, 'auth_key'); assert.match(e.message, /^Connecting on me@vps failed\. vps only signs in with SSH keys/);
+});
+
+test('askpass: BatchMode only when nothing can answer ssh', () => {
+  const t = parseTarget('me@vps');
+  assert.ok(ssh.sshArgv(t, { batch: true, platform: 'linux', env: {}, control: null }).includes('BatchMode=yes'));
+  const env = { SSH_ASKPASS: '/opt/Teknik/teknik-askpass', SSH_ASKPASS_REQUIRE: 'force' };
+  assert.ok(!ssh.sshArgv(t, { batch: true, platform: 'linux', env, control: null }).includes('BatchMode=yes'), 'the app answers through askpass');
+  assert.ok(ssh.sshArgv(t, { batch: true, platform: 'linux', env: { SSH_ASKPASS: '/x' }, control: null }).includes('BatchMode=yes'), 'askpass alone (no force) is not enough');
+});
+
+test('key setup parts: only public keys, ed25519 argv, the authorized_keys script', () => {
+  assert.equal(keys.publicKey('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq2 me@laptop\n').kind, 'ssh-ed25519');
+  for (const bad of ['', '-----BEGIN OPENSSH PRIVATE KEY-----', 'ssh-ed25519 short', 'ssh-ed25519 AAAA$(id)AAAAAAAAAAAAAA', 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq2 a\nb', 'rsa AAAAB3NzaC1yc2EAAAADAQAB']) assert.equal(keys.publicKey(bad), null, bad);
+  assert.deepEqual(keys.keygenArgs('/h/.ssh/id_ed25519', 'me@laptop'), ['-t', 'ed25519', '-f', '/h/.ssh/id_ed25519', '-C', 'me@laptop']);
+  assert.deepEqual(keys.keygenArgs('/k', 'c', { emptyPassphrase: true }).slice(-2), ['-N', '']);
+  const ci = keys.copyIdArgs(parseTarget('me@vps:2222'), '/h/.ssh/id_ed25519.pub', { env: {} });
+  assert.deepEqual(ci.slice(0, 4), ['-i', '/h/.ssh/id_ed25519.pub', '-p', '2222']);
+  assert.deepEqual(ci.slice(-2), ['--', 'me@vps']);
+  assert.ok(!ci.includes('BatchMode=yes') && !ci.some((a) => /StrictHostKeyChecking/.test(a)));
+  assert.equal(keys.copyIdBin({ TEKNIK_SSH_BIN: '/x/ssh' }, 'linux'), null, 'ssh-copy-id runs the system ssh, not TEKNIK_SSH_BIN');
+  assert.equal(keys.copyIdBin({}, 'win32'), null);
+  if (WIN) return;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-ak-'));
+  const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq2 it's me";
+  const runIt = () => spawnSync('/bin/sh', ['-c', ssh.shCommand(keys.installScript(key))], { env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8' });
+  fs.mkdirSync(path.join(home, '.ssh'));
+  fs.writeFileSync(path.join(home, '.ssh', 'authorized_keys'), 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAB old'); // no final newline
+  let r = runIt(); assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout.trim(), keys.ADDED);
+  r = runIt(); assert.equal(r.stdout.trim(), keys.PRESENT, 'never added twice');
+  assert.equal(fs.readFileSync(path.join(home, '.ssh', 'authorized_keys'), 'utf8'), `ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAB old\n${key}\n`);
+  assert.equal(fs.statSync(path.join(home, '.ssh')).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(path.join(home, '.ssh', 'authorized_keys')).mode & 0o777, 0o600);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('password and host key questions go through SSH_ASKPASS; nothing is accepted on its own', E2E, async () => {
+  const w = world();
+  const asked = path.join(w.root, 'askpass.jsonl');
+  const base = (answers, extra = {}) => envFor(w, { SSH_ASKPASS: FAKE_ASKPASS, SSH_ASKPASS_REQUIRE: 'force', FAKE_ASKPASS_LOG: asked, FAKE_ASKPASS_ANSWERS: JSON.stringify(answers), FAKE_SSH_PROMPTS: 'hostkey,password', ...extra });
+  // Host key refused: no connection, and the message says why.
+  let r = await cli(['remote', 'install', 'me@vps', '--yes'], base({ hostkey: 'no', password: 'secret' }));
+  assert.equal(r.code, 1); assert.match(r.stderr, /identity of vps was not confirmed/);
+  assert.deepEqual(lines(asked).map((a) => a.kind), ['hostkey'], 'the password is never asked for a host that was not trusted');
+  // Wrong password: three tries, then a plain message.
+  fs.writeFileSync(asked, '');
+  r = await cli(['remote', 'install', 'me@vps', '--yes'], base({ hostkey: 'yes', password: 'wrong' }));
+  assert.equal(r.code, 1); assert.match(r.stderr, /vps did not accept the sign-in/);
+  assert.deepEqual(lines(asked).map((a) => a.kind), ['hostkey', 'password', 'password', 'password']);
+  assert.match(lines(asked)[0].prompt, /SHA256:FAKE/);
+  // Right password: installed, no BatchMode on any ssh run, the host key asked only once (then known).
+  fs.writeFileSync(asked, ''); fs.writeFileSync(w.log, '');
+  r = await cli(['remote', 'install', 'me@vps', '--yes', '--json'], base({ hostkey: 'yes', password: 'secret' }));
+  assert.equal(r.code, 0, r.stderr); assert.equal(r.json.installed, true);
+  assert.ok(sshCalls(w).length >= 2 && sshCalls(w).every((c) => !c.argv.includes('BatchMode=yes')));
+  assert.equal(lines(asked).filter((a) => a.kind === 'hostkey').length, 0, 'known since the last run');
+  assert.ok(lines(asked).every((a) => a.kind === 'password'));
+  // Without askpass: BatchMode, and the message points at key-setup.
+  r = await cli(['remote', 'install', 'me@vps', '--yes'], envFor(w, { FAKE_SSH_PROMPTS: 'password' }));
+  assert.equal(r.code, 1); assert.match(r.stderr, /did not accept the sign-in.*teknik remote key-setup me@vps/s);
+  // A changed host key: refused before any question, with how to check it.
+  fs.writeFileSync(asked, '');
+  r = await cli(['remote', 'install', 'me@vps', '--yes'], base({ hostkey: 'yes', password: 'secret' }, { FAKE_SSH_PROMPTS: 'hostkey-changed,password' }));
+  assert.equal(r.code, 1); assert.match(r.stderr, /has changed since you last connected/); assert.match(r.stderr, /ssh-keygen -R vps/);
+  assert.deepEqual(lines(asked), []);
+});
+
+test('remote key-setup: makes a key with ssh-keygen, shows the public key, adds it once; private keys never move', E2E, async () => {
+  const w = world();
+  const keygenLog = path.join(w.root, 'keygen.jsonl');
+  const sshDir = path.join(w.local, '.ssh');
+  const env = envFor(w, { TEKNIK_SSH_KEYGEN_BIN: FAKE_KEYGEN, FAKE_KEYGEN_LOG: keygenLog, SSH_ASKPASS: FAKE_ASKPASS, SSH_ASKPASS_REQUIRE: 'force',
+    FAKE_ASKPASS_ANSWERS: JSON.stringify({ password: 'secret' }), FAKE_SSH_PROMPTS: 'password', FAKE_SSH_CLIENT_PUB: path.join(sshDir, 'id_ed25519.pub') });
+  // No terminal and no --yes: asks for the flag, changes nothing.
+  let r = await cli(['remote', 'key-setup', 'me@vps'], env);
+  assert.equal(r.code, 2, r.stderr); assert.match(r.stderr, /--yes/);
+  assert.ok(!fs.existsSync(sshDir));
+  r = await cli(['remote', 'key-setup', 'me@vps:/srv'], env);
+  assert.equal(r.code, 2); assert.match(r.stderr, /not a folder/);
+  // --yes: a new ed25519 key (no terminal for a passphrase: said so), then added on the remote.
+  r = await cli(['remote', 'key-setup', 'me@vps', '--yes', '--json'], env);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual([r.json.created, r.json.added, r.json.already, r.json.method], [true, true, false, 'ssh']);
+  assert.match(r.stderr, /no terminal to type a passphrase/);
+  const pub = fs.readFileSync(path.join(sshDir, 'id_ed25519.pub'), 'utf8').trim();
+  assert.ok(r.stderr.includes(pub), 'the public key is shown');
+  assert.equal(r.json.public_key, pub);
+  const kg = lines(keygenLog);
+  assert.equal(kg.length, 1);
+  assert.deepEqual(kg[0].slice(0, 4), ['-t', 'ed25519', '-f', path.join(sshDir, 'id_ed25519')]);
+  assert.deepEqual(kg[0].slice(-2), ['-N', '']);
+  const ak = path.join(w.remote, '.ssh', 'authorized_keys');
+  assert.equal(fs.readFileSync(ak, 'utf8'), `${pub}\n`);
+  assert.equal(fs.statSync(ak).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.join(w.remote, '.ssh')).mode & 0o777, 0o700);
+  // The private key never left: not on the remote, not in any ssh argv, stdin or environment.
+  assert.deepEqual(remoteLeaks(w, ['FAKE-PRIVATE-KEY-NEVER-COPY']), []);
+  // Again: the key exists (no ssh-keygen), it is already there (not added twice), and no password is asked now.
+  fs.writeFileSync(w.log, '');
+  r = await cli(['remote', 'key-setup', 'me@vps', '--yes', '--json'], { ...env, FAKE_ASKPASS_ANSWERS: '{}' });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual([r.json.created, r.json.added, r.json.already], [false, false, true]);
+  assert.equal(lines(keygenLog).length, 1);
+  assert.equal(fs.readFileSync(ak, 'utf8'), `${pub}\n`);
+  // With the key in place, the usual BatchMode probe signs in with no askpass at all.
+  r = await cli(['remote', 'install', 'me@vps', '--yes'], envFor(w, { FAKE_SSH_PROMPTS: 'password', FAKE_SSH_CLIENT_PUB: path.join(sshDir, 'id_ed25519.pub') }));
+  assert.equal(r.code, 0, r.stderr);
+  // A private key without its .pub is never replaced.
+  const w2 = world();
+  fs.mkdirSync(path.join(w2.local, '.ssh'), { mode: 0o700 });
+  fs.writeFileSync(path.join(w2.local, '.ssh', 'id_ed25519'), 'PRIVATE', { mode: 0o600 });
+  r = await cli(['remote', 'key-setup', 'me@vps', '--yes'], envFor(w2, { TEKNIK_SSH_KEYGEN_BIN: FAKE_KEYGEN, FAKE_KEYGEN_LOG: keygenLog }));
+  assert.equal(r.code, 1); assert.match(r.stderr, /never replaces a key/);
+  assert.equal(fs.readFileSync(path.join(w2.local, '.ssh', 'id_ed25519'), 'utf8'), 'PRIVATE');
 });

@@ -1,6 +1,6 @@
 # Teknik security: threat model and controls
 
-Last reviewed: 2026-12-20 (remote work added, section 5c; Phase 8 before that). Scope: Teknik Core, Teknik (the web/desktop/phone app), Teknik Core on the computer on the owner's computer,
+Last reviewed: 2026-12-21 (ssh questions and key setup in 5c; remote work added 2026-12-20; Phase 8 before that). Scope: Teknik Core, Teknik (the web/desktop/phone app), Teknik Core on the computer on the owner's computer,
 the Chrome extension, Teknik Cloud (`cloud/`), the project's public site and the self-host stack. Anyone can run
 every piece on their own server; hosted copies run by the Teknik project are one choice among others.
 
@@ -122,9 +122,9 @@ uses a relay or an account of ours: every address is an ssh target the user type
 ### The ssh tunnel (`teknik code --ssh`)
 
 - Teknik runs the system `ssh` binary, so `~/.ssh/config`, keys, agents and `known_hosts` apply as usual. It never
-  reads, copies or stores ssh keys or passwords, never passes `-i` or `StrictHostKeyChecking=no`, and never edits
-  `~/.ssh`. Targets that start with `-` or hold spaces, quotes or shell characters are refused, and the target
-  always comes after `--`, so it cannot become an ssh option.
+  reads, copies or stores private keys or passwords, never passes `-i` or `StrictHostKeyChecking=no`, and changes
+  `~/.ssh` only in key setup (below), after a yes. Targets that start with `-` or hold spaces, quotes or shell
+  characters are refused, and the target always comes after `--`, so it cannot become an ssh option.
 - The proxy listens on `127.0.0.1` only and checks T in constant time. Requests are capped at 25 MB. For a Core
   profile it forwards only this allowlist, with the real key added on the way out:
 
@@ -144,6 +144,26 @@ uses a relay or an account of ours: every address is an ssh target the user type
   root on the remote could read it; it is useless once ssh exits and limited by the allowlist meanwhile.
 - Nothing is installed on the remote without a yes (a prompt, `--install` or `--yes`). Node, when missing, comes only
   from nodejs.org and only after a second yes.
+
+### ssh questions in the app, and key setup (WP-U4)
+
+- Password, key passphrase and unknown host key questions in the desktop app come from ssh itself through
+  `SSH_ASKPASS` (`teknik-askpass`, a small program next to the app). Each ssh run gets its own listener on
+  127.0.0.1 and a 32-byte random token in ssh's environment; a connection without the token is answered "no" and
+  never reaches a window. Only the window that started the run sees and answers its questions. Answers go to ssh
+  once and are kept nowhere (not on disk, not in a log, not in the recent list); a question left open is cancelled
+  after 10 minutes. Other local processes of the same user could read ssh's environment (and so the token) while it
+  runs; they can already read that user's ssh files, so this adds nothing for them.
+- An unknown host key is shown exactly as ssh words it (fingerprint included) with "Do not connect" focused; only the
+  person's "Trust and connect" sends "yes". A changed host key is refused by ssh before any question, and Teknik shows
+  how to check it (`ssh-keygen -R <host>` only once the change is understood). There is no override button, and
+  `StrictHostKeyChecking` is never changed.
+- Key setup ("Use an SSH key for this computer", `teknik remote key-setup`) reads only `~/.ssh/*.pub`. A new key is
+  made by the system `ssh-keygen` (ed25519, `~/.ssh/id_ed25519`, never over an existing file); its passphrase is
+  typed by the person and reaches ssh-keygen through askpass (never on a command line, so never in a process list),
+  and is then dropped. Only the public key line is sent to the remote, appended to `~/.ssh/authorized_keys` with
+  modes 700/600 (or by `ssh-copy-id`), once. The private key never leaves `~/.ssh`.
+- Without the askpass program the app falls back to BatchMode: ssh fails with an explained message and asks nothing.
 
 ### Shared folders (a linked computer's files from the app)
 

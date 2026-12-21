@@ -5,6 +5,8 @@ description = "Teknik: your own AI, on every device"
 license = "MIT"
 edition = "2021"
 rust-version = "1.77.2"
+# src/bin/teknik-askpass.rs is the small program ssh runs as SSH_ASKPASS (remote::askpass); the app is `teknik`.
+default-run = "teknik"
 
 [lib]
 name = "teknik_lib"
@@ -33,6 +35,8 @@ flate2 = "1"
 tar = "0.4"
 # Code view (moved from editor/src-tauri): terminals, project search, window labels
 portable-pty = "0.9.0"
+# The one-off token of each ssh run's askpass listener (remote::askpass)
+getrandom = "0.3"
 ignore = "0.4.35"
 # Teknik Core on this computer (core_here::runtime, autostart): login entry (enabled only by the owner), pack
 # download with Range resume over the same reqwest/rustls (ring) build the updater plugin uses

@@ -42,6 +42,10 @@
     "allow-remote-recent",
     "allow-remote-install",
     "allow-code-open-remote",
+    "allow-remote-askpass-answer",
+    "allow-remote-key-status",
+    "allow-remote-key-create",
+    "allow-remote-key-install",
     "allow-check-updates",
     "allow-get-auto-updates",
     "allow-set-auto-updates"
