@@ -1,6 +1,6 @@
 [package]
 name = "teknik-core"
-version = "0.10.2"
+version = "0.10.3"
 description = "Teknik Core: run your own AI on your computer"
 license = "MIT"
 edition = "2021"

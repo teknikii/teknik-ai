@@ -1,6 +1,6 @@
 {
   "name": "teknik-ai",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "private": true,
   "description": "Teknik AI: one core (models, history, tools) that every Teknik app talks to",
   "main": "core/server.js",
