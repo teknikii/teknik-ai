@@ -259,7 +259,9 @@ test('phone link key: vault_* on phones only, bundled pages only, never in a des
   for (const c of caps) if (c.identifier !== 'vault') assert.ok(!c.permissions.some((p) => String(p).startsWith('allow-vault-')), `${c.file} grants vault_*`);
   const lib = read('src', 'lib.rs');
   assert.match(lib, /#\[cfg\(mobile\)\]\s*mod vault;/, 'the vault module is phones only');
-  assert.match(lib, /#\[cfg\(mobile\)\]\s*\{\s*builder = builder\.invoke_handler\(gate_mobile\(tauri::generate_handler!\[vault::vault_put, vault::vault_get, vault::vault_delete\]\)\);/);
+  assert.match(lib, /#\[cfg\(target_os = "ios"\)\]\s*\{\s*builder = builder\.invoke_handler\(gate_mobile\(tauri::generate_handler!\[vault::vault_put, vault::vault_get, vault::vault_delete\]\)\);/);
+  // Never on Android: webview.url() there can block the UI thread (the v0.10.1 black screen).
+  assert.match(lib, /#\[cfg\(target_os = "ios"\)\]\s*fn gate_mobile/, 'the url() gate is iOS only');
   assert.match(lib, /fn gate_mobile[\s\S]*?starts_with\("vault_"\)\s*&& webview\.url\(\)\.map_or\(false, \|u\| native::page_kind\(&u\) != native::Page::Other\)[\s\S]*?invoke\.resolver\.reject/, 'a remote page cannot read the key');
   const rs = read('src', 'vault.rs');
   assert.match(rs, /#\[cfg\(target_os = "ios"\)\]\s*fn get[\s\S]*?get_generic_password\(SERVICE, name\)/);

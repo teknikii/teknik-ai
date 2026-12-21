@@ -145,9 +145,10 @@ fn gate<R: tauri::Runtime>(
     }
 }
 
-/// The invoke gate on phones: the vault commands (the phone link key) only for the bundled app and its Code view,
-/// never a remote Teknik Core page.
-#[cfg(mobile)]
+/// The invoke gate on iPhone and iPad: the vault commands (the phone link key) only for the bundled app and its Code
+/// view, never a remote Teknik Core page. iOS only: on Android `webview.url()` can block the UI thread (wry's main
+/// pipe; the v0.10.1 black screen), and Android keeps the key through MainActivity.kt instead.
+#[cfg(target_os = "ios")]
 fn gate_mobile<R: tauri::Runtime>(
     handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
@@ -260,8 +261,8 @@ pub fn run() {
             });
     }
 
-    // Phones: the phone link key in the OS's secure storage (iOS Keychain; Android answers through MainActivity.kt).
-    #[cfg(mobile)]
+    // iPhone and iPad: the phone link key in the Keychain. Android answers through MainActivity.kt (no invoke here).
+    #[cfg(target_os = "ios")]
     {
         builder = builder.invoke_handler(gate_mobile(tauri::generate_handler![vault::vault_put, vault::vault_get, vault::vault_delete]));
     }
