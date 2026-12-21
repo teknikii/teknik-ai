@@ -82,7 +82,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 body.side-hidden .shell { grid-template-columns: 0 minmax(0, 1fr); }
 body.side-hidden .sidebar { visibility: hidden; }
 .sidebar {
-  display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden;
+  display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; container: side / inline-size;
   background: var(--side-bg); border-right: 1px solid var(--line-soft);
   padding-bottom: env(safe-area-inset-bottom);
 }
@@ -102,6 +102,8 @@ kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid 
 .btn-new { flex: 1; min-width: 0; justify-content: flex-start; height: var(--control); min-height: 0; padding: 0 10px; gap: 8px; background: color-mix(in oklab, var(--surface) 80%, transparent); border-color: var(--line); color: var(--ink); font-weight: var(--w-medium); }
 .btn-new span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btn-new kbd { margin-left: auto; }
+/* The shortcut shows when there is room for it next to the full label (it is also in the tooltip and the palette). */
+@container side (max-width: 300px) { .btn-new kbd { display: none; } }
 .btn-new:hover { background: var(--surface); border-color: var(--line); color: var(--ink); }
 .btn-square { width: var(--control); height: var(--control); min-height: 0; padding: 0; flex: none; background: color-mix(in oklab, var(--surface) 80%, transparent); }
 
@@ -207,7 +209,7 @@ kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid 
 :root[data-frame="custom"] .topbar-controls { padding-right: var(--sp-1); }
 .model-picker { position: relative; display: inline-flex; align-items: center; }
 .model-picker select {
-  appearance: none; -webkit-appearance: none; height: 26px; max-width: 220px; padding: 0 24px 0 8px; border: 0; border-radius: var(--r-ctl);
+  appearance: none; -webkit-appearance: none; field-sizing: content; height: 26px; max-width: 220px; padding: 0 24px 0 8px; border: 0; border-radius: var(--r-ctl);
   background: none; color: var(--ink); font-size: var(--fs-sm); font-weight: var(--w-medium); outline: none; cursor: default;
 }
 .model-picker select:hover, .model-picker select:focus-visible { background: var(--surface-3); }

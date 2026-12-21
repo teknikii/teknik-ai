@@ -191,7 +191,7 @@
     value: function (t) {
       if (!t || typeof t !== 'object' || typeof document === 'undefined' || !document.documentElement) return;
       var r = document.documentElement;
-      var set = function (k, v) { if (v) r.setAttribute(k, v); else r.removeAttribute(k); };
+      var set = function (k, v) { if (v === null || v === undefined) r.removeAttribute(k); else r.setAttribute(k, v); };
       set('data-os-theme', t.dark === true ? 'dark' : t.dark === false ? 'light' : null);
       var accent = typeof t.accent === 'string' && HEX.test(t.accent) ? t.accent : null;
       set('data-accent', accent ? 'system' : null);

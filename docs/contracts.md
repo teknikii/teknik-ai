@@ -1945,3 +1945,40 @@ Remote folders and the browser demo keep the simple assistant (`ai.js`); running
 Tests: `test/code-agent-opencode.test.js` (real OpenCode; nightly workflow; `RECORD_AGENT_FIXTURE` records
 `test/fixtures/opencode-agent-2.6.4.json`), `test/code-agent-panel.test.js` (Chromium against
 `test/fixtures/fake-opencode-agent.js`, which replays that recording), Rust unit tests in `code::agent::tests`.
+
+## 39. The window frame, the OS look and the app menu (2026-12-21, redesign RD1)
+
+Desktop builds only (`desktop/src-tauri/src/frame.rs`, `os_theme.rs`). Section 28 stays valid: pages still get no
+IPC, everything below is navigation or a script Rust runs in the page.
+
+**Frame.** Windows and Linux: the main window has no system decorations and the page draws the title bar. macOS: the
+title bar is an overlay (traffic lights over the page, no title text). `teknikNative.frame` is `'custom'`,
+`'overlay'`, `'native'` (the system title bar is back) or `null` (Android, no app data). The page marks its title bar
+with `[data-teknik-titlebar]` and the areas that move the window with `[data-teknik-drag]`. About 400 ms after a page
+loads the shim asks for the system title bar when the page has no `[data-teknik-titlebar]` (`frame&native=1`) and for
+the app's frame again when it has one (`frame&native=0`). The new frame arrives in `__teknikNativeSync` (`frame` key)
+and in the initial data.
+
+**Window actions.** `teknikNative.window(action[, x, y])`, action one of `minimize`, `maximize` (or restore), `close`,
+`drag`, `menu`, `fullscreen`, `zoomIn`, `zoomOut`, `zoomReset`; anything else does nothing, and nothing happens while
+`frame` is `null`. Address: `<local>__native/window?do=<action>`, `menu` adds `&x=&y=` (page pixels, kept within
+0..100000), `frame` takes `&native=1|0`. `drag` is done at once in the navigation handler (the button is still
+down). Any page in the main window may ask, a remote Teknik Core page included: these act on the window only.
+
+**The OS look.** Rust runs `window.__teknikNativeTheme({dark, accent, onAccent, font, scale, vibrancy, reduceMotion,
+highContrast})` in windows that show a bundled page (never a remote one), after every page load, on focus and when
+the OS theme changes. The shim writes on `<html>`: `data-os-theme` (`light|dark`), `data-accent="system"` with
+`--os-accent` and `--os-on-accent` (only `#rrggbb`), `--os-font` (only letters, digits, space, `.`, `-`, `_`, at most
+64), `data-vibrancy` (`mica|sidebar`), `data-reduce-motion`, `data-contrast="more"`, then fires
+`teknik-native-theme`. `scale` (1 to 2.25, the OS text size) is not for the page: Rust sets the window zoom to the
+View zoom times it. `app/tokens.css` reads the attributes.
+
+**The app menu.** Teknik, File, Edit, View, Conversation, Go, Window, Help. The menu bar on macOS; on Windows and
+Linux the page's menu button (or a lone Alt) opens it as a popup. Item ids are command ids of the page's registry
+(`app/js/commands.js`), for example `conversation.new`, `view.sidebar`, `palette.open`. Rust runs
+`window.__teknikNativeCommand('<id>')` (ids match `^[a-zA-Z][\w.-]{0,63}$`) in the focused main or Code window; the
+shim fires a cancelable `teknik-command` event with `detail.id`, and when no page cancels it, navigates for
+`conversation.new`, `project.openFolder`, `view.computers`, `app.thisComputer`, `server.change` and `settings.open`.
+Rust keeps for itself: `check-updates`, `auto-updates`, `recent:<n>` (File > Open recent, by index), zoom, full
+screen and the system's Edit and Window items. There is no Reload item and no Change server item; Change server is in
+Settings and in Search everything.
