@@ -1,17 +1,19 @@
-/* WP-W1: the Code view's layout by window width, never by device (a browser, a phone, an unfolded foldable, a
-   desktop window made narrow). Only layout here: resizing moves panes, it never rebuilds them, so a draft, the open
-   file, the cursor and scroll positions stay as they were.
-   - 641px and wider: two panes, the project sidebar and the conversation (the editor takes the conversation's place
-     below 900px, and sits beside it above). An unfolded foldable (about 673 to 884px) is here.
-   - 640px and narrower: one pane. The sidebar is a drawer from the title bar's button.
-   - A screen in two side-by-side segments (Viewport Segments API, a foldable's hinge): the sidebar fills the left
-     segment and the conversation or the editor the right one; nothing sits under the hinge. */
+/* WP-W1: the Code view's layout by window width, never by device, with the app's window size classes and hinge
+   (WP-M1, app/js/mobile.js sets <html data-size> and <html data-fold> with --fold-start, --fold-end and --fold-gap).
+   Only layout here: resizing moves panes, it never rebuilds them, so a draft, the open file, the cursor and scroll
+   positions stay as they were.
+   - compact (under 600px): one pane. The sidebar is a drawer from the title bar's button.
+   - medium and expanded (600px and up; an unfolded foldable is about 673 to 884px): two panes, the project sidebar and
+     the conversation (the editor takes the conversation's place below 900px, and sits beside it above).
+   - data-fold="book" (a hinge top to bottom): the sidebar fills the part left of the hinge, the conversation or the
+     editor the part right of it; nothing sits under the hinge.
+   - data-fold="tabletop" (a hinge across): the conversation above it, the editor or terminal below it. */
 .side-toggle, .side-scrim { display: none; }
 
-@media (max-width: 640px) {
+@media (max-width: 599.98px) {
   body { grid-template-columns: minmax(0, 1fr); }
   .psidebar { position: fixed; inset: 0 auto 0 0; z-index: 30; width: min(86vw, 320px); background: var(--side-solid); box-shadow: var(--e-sheet);
-    transform: translateX(-102%); transition: transform var(--dur-3) var(--ease); padding-bottom: env(safe-area-inset-bottom); }
+    transform: translateX(-102%); transition: transform var(--dur-3) var(--ease); padding-bottom: env(safe-area-inset-bottom); padding-left: env(safe-area-inset-left); }
   body.side-open .psidebar { transform: none; }
   body.side-open .side-scrim { display: block; position: fixed; inset: 0; z-index: 25; background: var(--scrim); }
   .side-toggle { display: inline-grid; flex: none; }
@@ -27,26 +29,22 @@
   .welcome { padding: 16px; }
   .tab { padding-left: 10px; }
 }
+@media (min-width: 600px) and (max-width: 839.98px) { body { grid-template-columns: 232px minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .psidebar { transition: none; } }
 
-@media (horizontal-viewport-segments: 2) {
-  body { grid-template-columns: env(viewport-segment-width 0 0) calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0)) minmax(0, 1fr); }
-  .psidebar { grid-column: 1; position: static; transform: none; width: auto; box-shadow: none; }
-  .pmain { grid-column: 3; }
-  .side-toggle, .side-scrim { display: none !important; }
-  .split[data-editor="1"] { grid-template-columns: minmax(0, 1fr); }
-  .split[data-editor="1"] .convo { display: none; }
-}
-/* Two segments one above the other (a half-folded laptop or phone): the conversation stays in the top one and the
-   editor or terminal goes to the bottom one. */
-@media (vertical-viewport-segments: 2) {
-  .statusbar { display: none; }
-  .pmain { grid-template-rows: var(--titlebar) minmax(0, 1fr) 0; }
-  .split[data-editor="1"] { grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: calc(env(viewport-segment-bottom 0 0) - var(--titlebar)) calc(env(viewport-segment-top 0 1) - env(viewport-segment-bottom 0 0)) minmax(0, 1fr); }
-  .split[data-editor="1"] .convo { display: flex; grid-row: 1; border-right: 0; }
-  .split[data-editor="1"] #editor-pane { grid-row: 3; }
-}
+:root[data-fold="book"] body { grid-template-columns: var(--fold-start) var(--fold-gap) minmax(0, 1fr); }
+:root[data-fold="book"] .psidebar { grid-column: 1; position: static; transform: none; width: auto; box-shadow: none; }
+:root[data-fold="book"] .pmain { grid-column: 3; }
+:root[data-fold="book"] .side-toggle, :root[data-fold="book"] .side-scrim { display: none !important; }
+:root[data-fold="book"] .split[data-editor="1"] { grid-template-columns: minmax(0, 1fr); }
+:root[data-fold="book"] .split[data-editor="1"] .convo { display: none; }
+
+:root[data-fold="tabletop"] .statusbar { display: none; }
+:root[data-fold="tabletop"] .pmain { grid-template-rows: var(--titlebar) minmax(0, 1fr) 0; }
+:root[data-fold="tabletop"] .split[data-editor="1"] { grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: calc(var(--fold-start) - var(--titlebar)) var(--fold-gap) minmax(0, 1fr); }
+:root[data-fold="tabletop"] .split[data-editor="1"] .convo { display: flex; grid-row: 1; border-right: 0; }
+:root[data-fold="tabletop"] .split[data-editor="1"] #editor-pane { grid-row: 3; }
 
 /* The browser's own bits (WP-W1). */
 .web-agent-note { margin: 10px auto 0; max-width: 780px; width: calc(100% - 32px); padding: 8px 12px; border-radius: var(--r-ctl); background: var(--surface-2); color: var(--ink-2); font-size: var(--fs-sm); }

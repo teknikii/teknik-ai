@@ -290,7 +290,7 @@ function download(rel) {
     const a = asset(p.file);
     if (!a) return '';
     return `<a class="btn primary big dl-primary" data-os="${p.os}" href="${esc(link(p.file))}" hidden>${ICONS.download}<span>Download for ${esc(p.label)}</span></a>`;
-  }).join('') + `<a class="btn primary big dl-primary" data-os="ios" href="#web-app" hidden><span>Install on iPhone or iPad</span></a>`;
+  }).join('') + `<a class="btn primary big dl-primary" data-os="ios" href="#iphone" hidden><span>Install on iPhone or iPad</span></a>`;
 
   const cards = R.PLATFORMS.map((p) => {
     const a = asset(p.file);
@@ -304,7 +304,19 @@ function download(rel) {
   <div class="cta-row">${buttons}</div>
   <p class="dl-note">${esc(p.note)}</p>
 </div>`;
-  }).join('');
+  }).join('') + iphoneCard();
+
+  // iPhone and iPad: the web app first; sideloading the unsigned app is the second option, with the 7-day catch said
+  // up front. The tools are examples, none is required or ours.
+  function iphoneCard() {
+    const ipa = asset(R.IOS.file);
+    return `<div class="dl-card" data-os="ios" id="iphone">
+  <div class="dl-card-head"><strong>${esc(R.IOS.label)}</strong>${ipa ? `<span class="dl-size">${esc(R.fmtSize(ipa.size))}</span>` : ''}</div>
+  <span class="dl-detail">The web app, or the app if you sideload it</span>
+  <div class="cta-row"><a class="btn primary" href="#web-app">Install the web app</a>${ipa ? `<a class="btn" href="${esc(link(R.IOS.file))}">Sideload the app</a>` : '<span class="btn disabled">Sideload build coming soon</span>'}</div>
+  <p class="dl-note">The web app is the easy way: in Safari, tap Share, then Add to Home Screen. The app is not in the App Store and is not signed. A sideloading tool on your computer signs it with your own Apple ID. With a free Apple ID it has to be refreshed every 7 days. <a href="#ios-sideload">How to sideload</a>.</p>
+</div>`;
+  }
 
   // The old Teknik Code and Teknik Core apps are inside Teknik now. While the newest release is still from before
   // the merge (no Core pack in it), their separate downloads stay reachable from one short line.
@@ -325,8 +337,8 @@ function download(rel) {
   const body = `<section class="page-head"><h1>Download Teknik</h1><p>Free and MIT licensed. Teknik works with the AI you choose: an API key from any provider, a model on your own computer, or your own Teknik Core.</p>${status}
 <div class="dl-hero">${primaries}</div></section>
 
-<h2 class="dl-h2" id="apps">Teknik for desktop and Android</h2>
-<p class="dl-sub">One app. On Windows, macOS and Linux it includes Code (the editor) and, if you choose, Teknik Core on this computer. On Android it is chat.</p>
+<h2 class="dl-h2" id="apps">Teknik for desktop and phones</h2>
+<p class="dl-sub">One app. On Windows, macOS and Linux it includes Code (the editor) and, if you choose, Teknik Core on this computer. On Android, iPhone and iPad it is chat, Waiting for you and the folders on your linked computers.</p>
 <div class="dl-grid">${cards}</div>
 
 <h2 class="dl-h2" id="teknik-code">Code, inside Teknik</h2>
@@ -354,6 +366,19 @@ ${codeBlock('cd my-project && teknik code', 'Code in a project folder')}
 <li><strong>Android:</strong> in Chrome, open the menu and choose Install app (or Add to Home screen).</li>
 <li><strong>Desktop:</strong> in Chrome or Edge, click the install icon at the right end of the address bar.</li>
 </ul>
+</section>
+
+<section class="prose" id="ios-sideload">
+<h2>Sideload the iPhone and iPad app</h2>
+<p><code>Teknik-ios-unsigned.ipa</code> is Teknik for iPhone and iPad without a signature. Apple only runs signed apps, so a sideloading tool signs it for your own device with your own Apple ID while it installs it. No paid developer account is needed, and nothing is sent to us.</p>
+<ol>
+<li>On your computer, download <code>Teknik-ios-unsigned.ipa</code> from the iPhone and iPad card above.</li>
+<li>Install a sideloading tool, for example AltStore, SideStore or Sideloadly, and follow its own setup. Any tool that signs an .ipa with your Apple ID works.</li>
+<li>Connect your iPhone or iPad, open the .ipa in the tool and sign in with your Apple ID when it asks. A free Apple ID is enough.</li>
+<li>On the iPhone or iPad: Settings, General, VPN and Device Management, then trust your Apple ID. On iOS 16 and later, turn on Developer Mode in Settings, Privacy and Security when iOS asks.</li>
+<li>Open Teknik and connect it to your own Teknik Core or your own AI, the same as on any other device.</li>
+</ol>
+<p>With a free Apple ID the signature lasts 7 days. After that the app does not open until you refresh it in the tool (some tools can refresh it from the phone itself). Your settings stay. A free Apple ID can also keep only a few sideloaded apps at a time. If that is too much bother, the web app above does the same job and never expires.</p>
 </section>
 
 <section class="prose" id="extension">

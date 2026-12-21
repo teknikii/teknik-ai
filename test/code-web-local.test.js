@@ -59,7 +59,7 @@ test('a folder on this computer in the browser, the installed app\'s shortcuts, 
     await page.waitForFunction(() => window.__teknik.editor.text() === 'hello\n');
     await page.click('.cm-content'); await page.keyboard.press('Control+End'); await page.keyboard.type('saved from the browser\n');
     await page.keyboard.press('Control+s');
-    await h.until(async () => (await readOpfs(page, 'hello.txt')) === 'hello\nsaved from the browser\n');
+    await h.until(async () => (await readOpfs(page, 'hello.txt').catch(() => '')) === 'hello\nsaved from the browser\n'); // read while the save writes: try again
     // The agent and the terminal say what a browser cannot do.
     assert.match(await page.textContent('#ai'), /The coding agent runs programs, which a browser cannot\./);
     await page.click('#btn-terminal');

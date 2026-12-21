@@ -503,8 +503,9 @@ body.handson-working .tool-approve { box-shadow: 0 0 0 4px var(--accent-soft); }
 
 .only-phone { display: none !important; }
 
-/* Phone and small tablet */
-@media (max-width: 820px) {
+/* Compact windows (WP-M1 window size classes, js/mobile.js): a phone, a folded phone's cover screen, a narrow split
+   screen. From 600 px (an unfolded foldable, a tablet) the sidebar stays beside the conversation. */
+@media (max-width: 599.98px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
   .only-phone { display: inline-grid !important; }
   .sidebar {

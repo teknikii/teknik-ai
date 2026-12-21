@@ -87,6 +87,9 @@ test('a computer\'s folders in the app at 390x844: browse, edit with conflict, c
     await page.click('.pc-row[data-name="math.js"]');
     await page.waitForSelector('textarea.pc-editor');
     assert.equal(await page.inputValue('textarea.pc-editor'), 'export const add = (a, b) => a + b;\n');
+    // WP-M1: on a phone the file opens for reading first; Edit makes it editable.
+    assert.equal(await page.evaluate(() => document.querySelector('textarea.pc-editor').readOnly), true, 'read first on a phone');
+    await page.click('.pc-file-bar button:has-text("Edit")');
     assert.ok(await page.locator('.pc-file-bar .btn-primary').isDisabled(), 'Save waits for a change');
 
     // Edit and save: the file changes on the computer.

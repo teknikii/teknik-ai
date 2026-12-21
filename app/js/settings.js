@@ -560,6 +560,15 @@ Settings.prototype.panel_desktop = function panelDesktop() {
 };
 Settings.prototype.panel_updates = function panelUpdates() {
   const n = window.teknikNative;
+  // WP-M1: the phone apps have no updater: a new APK installs over the old one; a sideloaded iPhone app is refreshed
+  // and updated in the person's own sideloading tool.
+  const phone = n && n.apiVersion >= 2 && (n.platform === 'android' || n.platform === 'ios') ? n.platform : null;
+  if (phone) {
+    return el('div', { class: 'panel' }, el('h3', { text: 'Updates' }), el('div', { class: 'sgroup' },
+      srow(`Teknik for ${phone === 'android' ? 'Android' : 'iPhone and iPad'} ${n.version}`, phone === 'android'
+        ? 'New versions are on teknik.sh/download. Install the new APK over this one; your settings stay.'
+        : 'Sideloaded with your own Apple ID: refresh it in your sideloading tool before 7 days pass. Install a newer .ipa from teknik.sh/download the same way.', null)));
+  }
   if (!(n && n.apiVersion >= 2 && typeof n.checkUpdates === 'function' && n.autoUpdates !== null && n.autoUpdates !== undefined)) {
     const status = this.getStatus() || {};
     return el('div', { class: 'panel' }, el('h3', { text: 'Updates' }), el('div', { class: 'sgroup' },

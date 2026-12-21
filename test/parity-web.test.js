@@ -115,6 +115,6 @@ test('the installed web app: shortcuts go to routes the app handles, and Core se
   assert.match(stat, /pathname === '\/code' \|\| pathname\.startsWith\('\/code\/'\)/);
   // The service worker keeps the new browser modules for offline starts.
   const sw = read('app/sw.js');
-  for (const f of ['/js/web-projects.js', '/js/web-os.js', '/fold.css']) assert.ok(sw.includes(`'${f}'`), `${f} in the service worker shell`);
-  for (const f of ['app/js/web-projects.js', 'app/js/web-os.js', 'app/fold.css']) assert.ok(fs.existsSync(path.join(ROOT, f)), f);
+  for (const f of ['/js/web-projects.js', '/js/web-os.js', '/js/mobile.js']) assert.ok(sw.includes(`'${f}'`), `${f} in the service worker shell`);
+  for (const f of ['app/js/web-projects.js', 'app/js/web-os.js', 'desktop/code/fold.css']) assert.ok(fs.existsSync(path.join(ROOT, f)), f);
 });

@@ -2149,11 +2149,13 @@ The Badging API carries the Waiting for you count. Manifest shortcuts: New conve
 (a new conversation, message box focused), Open a project `/?do=project` (the sheet). A browser has no background
 hotkey; Ctrl+N and Ctrl+W belong to the browser in a tab and reach Teknik in the installed app's window.
 
-**Width, not device; foldables.** `desktop/code/fold.css` and `app/fold.css`, loaded last and layout only: one pane
-(a drawer sidebar) at 640px and narrower, two panes above (an unfolded foldable is about 673 to 884px; the app keeps
-its phone layout below 641px). With two side-by-side viewport segments the sidebar fills the left segment and the
-page the right one; with two stacked segments the conversation stays in the top one and the editor or terminal in
-the bottom one. Resizing moves panes and never rebuilds them: drafts, open files and scroll positions stay.
+**Width, not device; foldables.** The app's window size classes and hinge (WP-M1, `app/js/mobile.js`: `<html
+data-size=compact|medium|expanded>`, `<html data-fold=book|tabletop>` with `--fold-start`, `--fold-end`,
+`--fold-gap`) also drive `/code/`, which calls the same `setupMobile()`; `desktop/code/fold.css` (layout only) gives
+it one pane with a drawer sidebar when compact (under 600px) and two panes from 600px (an unfolded foldable is about
+673 to 884px). With a book hinge the sidebar fills the part left of it and the page the part right of it; with a
+tabletop hinge the conversation stays above it and the editor or terminal below. Resizing moves panes and never
+rebuilds them: drafts, open files and scroll positions stay.
 
 **Parity.** `packages/features/registry.json` features that live in the app, the Code view or This computer carry
 `web: {status: has, where}` or `web: {status: desktop-only, reason}`; `test/parity-web.test.js` checks them, that

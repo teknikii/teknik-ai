@@ -11,7 +11,9 @@
   var INIT = /*TEKNIK_NATIVE_INIT*/null;
   var SECTIONS = ['home', 'models', 'context', 'extras', 'connections', 'memory', 'health', 'logs', 'settings'];
   var ua = navigator.userAgent || '';
-  var platform = /Android/i.test(ua) ? 'android' : /Mac OS X/i.test(ua) ? 'macos' : /Windows/i.test(ua) ? 'windows' : 'linux';
+  // iOS before macOS: an iPhone says "like Mac OS X", and an iPad's WebView may say Macintosh but has touch points.
+  var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1);
+  var platform = /Android/i.test(ua) ? 'android' : ios ? 'ios' : /Mac OS X/i.test(ua) ? 'macos' : /Windows/i.test(ua) ? 'windows' : 'linux';
   var localBase = (platform === 'windows' || platform === 'android') ? 'http://tauri.localhost/' : 'tauri://localhost/';
 
   function readFeatures(f) {

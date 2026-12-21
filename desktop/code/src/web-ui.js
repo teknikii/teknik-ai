@@ -6,6 +6,7 @@ import { el, icon, toast } from './ui.js';
 import { openProjectSheet } from '../../../app/js/open-project.js';
 import { recentProjects, projectUrl, chooseBrowserFolder, canPickFolders, forgetProject } from '../../../app/js/web-projects.js';
 import { webNotify, setWebBadge } from '../../../app/js/web-os.js';
+import { setupMobile, isCompact } from '../../../app/js/mobile.js'; // WP-M1: window size classes and the hinge
 import { coreJson } from './web-host.js';
 
 const $ = (id) => document.getElementById(id);
@@ -121,6 +122,8 @@ export function createWaitingWatch() {
 
 // The sidebar as a drawer when the window is narrow (one pane): a button in the title bar, Esc and the scrim close it.
 export function sidebarDrawer() {
+  // The app's window size classes and hinge (WP-M1): <html data-size> and <html data-fold>, used by fold.css.
+  setupMobile();
   const btn = $('btn-side');
   if (!btn) return;
   btn.append(icon('split'));
@@ -129,5 +132,7 @@ export function sidebarDrawer() {
   $('side-scrim').addEventListener('click', () => set(false));
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('side-open')) set(false); });
   // Picking a file or a conversation in the drawer closes it.
-  $('psidebar').addEventListener('click', (e) => { if (e.target.closest('.tree-row:not([data-dir="1"]), .ps-conv, .sr-hit') && matchMedia('(max-width: 640px)').matches) set(false); });
+  $('psidebar').addEventListener('click', (e) => { if (e.target.closest('.tree-row:not([data-dir="1"]), .ps-conv, .sr-hit') && isCompact()) set(false); });
+  // Wider than compact (unfolded, a bigger window): the drawer is the sidebar again.
+  window.addEventListener('resize', () => { if (!isCompact() && document.body.classList.contains('side-open')) set(false); });
 }
