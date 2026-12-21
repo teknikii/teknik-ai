@@ -99,6 +99,22 @@ function applySize() {
 const DRAWER = 'teknikDrawer';
 let swallowPop = false;
 
+// The page is on its way to another document (a link, location.href, the desktop app's __native/ addresses): taking
+// back a drawer's or an overlay's step now would cancel that navigation, so the step is left in place. Cleared after a
+// moment, since an address the app handles itself (__native/) never leaves the page.
+let leaving = false; let leavingTimer = null;
+function markLeaving() { leaving = true; clearTimeout(leavingTimer); leavingTimer = setTimeout(() => { leaving = false; }, 2000); }
+if (typeof window !== 'undefined') {
+  if (window.navigation && typeof window.navigation.addEventListener === 'function') {
+    window.navigation.addEventListener('navigate', (e) => {
+      if (e.navigationType !== 'traverse' && !e.hashChange && e.destination && e.destination.sameDocument === false) markLeaving();
+    });
+  }
+  window.addEventListener('beforeunload', markLeaving);
+}
+// Take back a step this module added, unless the page is leaving.
+function stepBack() { if (leaving) return; swallowPop = true; history.back(); }
+
 function shell() { return document.getElementById('shell'); }
 function closeDrawer() {
   const s = shell(); if (!s || !s.classList.contains('drawer-open')) return;
@@ -117,7 +133,7 @@ function watchDrawer() {
     if (now && !ours) history.pushState({ ...(history.state || {}), [DRAWER]: true }, '', location.href);
     // Closed by a tap (the scrim, the close button): take back the step the drawer added. Closed because a page
     // opened from it: that page already moved history on, so nothing to undo.
-    else if (!now && ours) { swallowPop = true; history.back(); }
+    else if (!now && ours) stepBack();
   }).observe(s, { attributes: true, attributeFilter: ['class'] });
   // Registered before app.js's own popstate handler (this module loads first), so it can stop the re-route.
   window.addEventListener('popstate', (e) => {
@@ -156,7 +172,7 @@ function watchOverlays() {
     open = now;
     const ours = history.state && history.state[OVERLAY];
     if (now && !ours) history.pushState({ ...(history.state || {}), [OVERLAY]: true }, '', location.href);
-    else if (!now && ours) { swallowPop = true; history.back(); }
+    else if (!now && ours) stepBack();
   };
   new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(check); } })
     .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open'] });
