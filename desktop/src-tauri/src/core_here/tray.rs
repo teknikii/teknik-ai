@@ -19,7 +19,7 @@ pub struct TrayState(Mutex<Option<MenuItem<Wry>>>);
 /// Tray menu item ids. Distinct from every app menu id, so the app menu's handler never acts on them.
 pub const ITEMS: [(&str, &str); 8] = [
     ("core-here-open", "Open Teknik"),
-    ("core-here-tray-computer", "This computer..."),
+    ("core-here-tray-computer", "Computers and models..."),
     ("core-here-start", "Start AI"),
     ("core-here-stop", "Stop AI"),
     ("core-here-restart", "Restart AI"),

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "computer",
-  "description": "This computer (bundled computer/index.html in the main window, never a remote URL): Teknik Core on this computer. It may read the pack and runtime status, turn it on or off (turning off asks about the data natively), start, stop or restart the AI, get the runtime's control address and token, open Teknik, switch Start with my computer, and check for updates. The invoke gate in lib.rs (native::command_allowed) lets only the bundled computer/ page in the main window call them: not the bundled chat, not the Code view, not code-* windows, and a remote Teknik Core page gets nothing.",
+  "description": "Teknik Core on this computer, for the bundled app in the main window (never a remote URL): This computer in Computers and models and the first-run sheet (RD2). It may read the pack and runtime status, turn it on or off (turning off asks about the data natively), start, stop or restart the AI, get the runtime's control address and token, open Teknik, switch Start with my computer, and check for updates. The invoke gate in lib.rs (native::command_allowed) lets only the bundled app in the main window call them: not the Code view, not code-* windows, not Quick ask, not the redirect pages, and a remote Teknik Core page (the local Core's own page included) gets nothing.",
   "windows": [
     "main"
   ],

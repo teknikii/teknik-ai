@@ -9,14 +9,17 @@
 //! feature flags and the recent folder names. The same data is pushed again when a page finishes loading and when
 //! the main window gets focus, so the list stays current after a Code window opens.
 //!
-//! One window (WP-U1): the Code view (`code/index.html`) and the "This computer" pages (`computer/index.html`) open
-//! in the main window, in place of the chat. Those bundled pages may call app commands; nothing else may:
+//! One window (WP-U1): the Code view (`code/index.html`) opens in the main window, in place of the chat. RD2: "This
+//! computer" is no longer a page of its own: it is a row of Computers and models inside the bundled app
+//! (`index.html#/models/this`), and the first run is a sheet in that same app. Bundled pages may call app commands;
+//! nothing else may:
 //! - `command_allowed` is checked for every app command (the invoke gate in lib.rs): the calling page must be on the
-//!   bundled origin, and the command must belong to that page (`core_here_*`: the This computer page in the main
-//!   window; Code commands: a Code page). A remote Teknik Core page, or the bundled chat, gets nothing.
-//! - The main window opens a bundled Code or This computer page only when Rust put it there (`show_bundled` sets a
-//!   one-time pass) or as a reload or section change of the page it already shows. A remote page cannot send the
-//!   window to `code/index.html?folder=<anything>`, so it cannot pick a folder for the person.
+//!   bundled origin, and the command must belong to that page (`core_here_*` and the download notice: the bundled app
+//!   in the main window, which hosts Computers and models and the first-run sheet; Code commands: a Code page). A
+//!   remote Teknik Core page gets nothing.
+//! - The main window opens a bundled Code page only when Rust put it there (`show_bundled` sets a one-time pass) or
+//!   as a reload of the page it already shows. A remote page cannot send the window to
+//!   `code/index.html?folder=<anything>`, so it cannot pick a folder for the person.
 //! - Leaving a page ends the terminals, language servers and ssh connections it started.
 //! - `__native/chat` goes back to the last chat page the window showed (a Teknik Core or the bundled own-AI app).
 //! - The Code view uses the same AI as the chat: Rust adds `ai=own` or `ai=core&core=<origin of that chat page>` to
@@ -35,7 +38,7 @@ use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 /// Replaced in the shim by the JSON from `init_json`.
 pub const PLACEHOLDER: &str = "/*TEKNIK_NATIVE_INIT*/null";
 const SHIM: &str = include_str!("../../shim/teknik-native.js");
-/// Sections the "This computer" pages know; anything else becomes `home`.
+/// Sections of This computer (`openComputer(section)`, contract section 28); anything else becomes `home`.
 const SECTIONS: &[&str] = &["home", "models", "context", "extras", "connections", "memory", "health", "logs", "settings"];
 
 /// Set to true by the Core-here runtime (WP-D6b) while Teknik Core runs on this computer.
@@ -73,6 +76,9 @@ pub struct Init {
     /// RD1: `custom` (the page draws the title bar), `overlay` (macOS traffic lights over the page) or `native`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<&'static str>,
+    /// RD2: "Check for updates automatically" (Settings > General). Absent on Android.
+    #[serde(rename = "autoUpdates", skip_serializing_if = "Option::is_none")]
+    pub auto_updates: Option<bool>,
 }
 
 /// A window action from the page's own title bar (`__native/window?do=...`).
@@ -112,6 +118,9 @@ pub enum Action {
     Os(tauri::Url),
     /// `window?do=...`: the page's own title bar (RD1).
     Window(WindowAction),
+    /// RD2 `updates?check=1`: check for an update now (it always asks before installing); `updates?auto=1|0`: the
+    /// "Check for updates automatically" setting. Settings > General, the only place for updates.
+    Updates { check: bool, auto: Option<bool> },
     /// A `__native` address that means nothing: cancel and do nothing.
     Nothing,
 }
@@ -155,6 +164,15 @@ pub fn parse(url: &tauri::Url) -> Option<Action> {
         },
         r if r.starts_with("os/") => Action::Os(url.clone()),
         "window" => window_action(query("do").as_deref(), query("x"), query("y"), query("native")).map_or(Action::Nothing, Action::Window),
+        "updates" => {
+            let check = query("check").as_deref() == Some("1");
+            let auto = match query("auto").as_deref() {
+                Some("1") => Some(true),
+                Some("0") => Some(false),
+                _ => None,
+            };
+            if check || auto.is_some() { Action::Updates { check, auto } } else { Action::Nothing }
+        }
         _ => Action::Nothing,
     })
 }
@@ -202,9 +220,10 @@ pub fn code_link(url: &tauri::Url) -> Option<String> {
 pub enum Page {
     /// Bundled `code/...`: the Code view.
     Code,
-    /// Bundled `computer/...`: This computer (Teknik Core on this computer).
-    Computer,
-    /// Anything else: the start page, the bundled chat, a Teknik Core.
+    /// The bundled app (`index.html` and the paths it moves to with history.pushState: `/c/<id>`, `/settings/...`,
+    /// `/models/...`): own-AI chat, Settings, Computers and models with This computer, and the first-run sheet (RD2).
+    App,
+    /// Anything else: a Teknik Core page, the Quick ask page, the redirect pages (`connect.html`, `computer/`).
     Other,
 }
 
@@ -215,10 +234,10 @@ pub fn page_kind(url: &tauri::Url) -> Page {
     let path = url.path();
     if path.starts_with("/code/") {
         Page::Code
-    } else if path.starts_with("/computer/") {
-        Page::Computer
-    } else {
+    } else if ["/quick/", "/computer/", "/shell/", "/__native"].iter().any(|p| path.starts_with(p)) || path == "/connect.html" {
         Page::Other
+    } else {
+        Page::App
     }
 }
 
@@ -227,15 +246,16 @@ pub fn page_kind(url: &tauri::Url) -> Page {
 pub fn command_allowed(cmd: &str, label: &str, url: &tauri::Url) -> bool {
     let page = page_kind(url);
     let ours = label == "main" || label.starts_with("code-");
+    // RD2: This computer lives in the bundled app (Computers and models, the first-run sheet), main window only.
     if cmd.starts_with("core_here_") {
-        return label == "main" && page == Page::Computer;
+        return label == "main" && page == Page::App;
     }
     // WP-U2b: the Quick ask window's own page, and the download notice from This computer.
     if cmd.starts_with("os_quick_") {
         return label == "quick" && is_local(url) && url.path().starts_with("/quick/");
     }
     if cmd == "os_notify" {
-        return label == "main" && page == Page::Computer;
+        return label == "main" && page == Page::App;
     }
     match cmd {
         "check_updates" | "get_auto_updates" | "set_auto_updates" => ours && page != Page::Other,
@@ -249,10 +269,10 @@ fn without_fragment(url: &tauri::Url) -> String {
     u.to_string()
 }
 
-/// May the main window go to `url`? Bundled Code and This computer pages only with the one-time pass Rust set
-/// (`pending`) or as a reload or section change of the page it already shows (`current`). Anything else as before.
+/// May the main window go to `url`? A bundled Code page only with the one-time pass Rust set (`pending`) or as a
+/// reload of the page it already shows (`current`). Anything else as before.
 pub fn main_may_navigate(url: &tauri::Url, current: Option<&tauri::Url>, pending: Option<&str>) -> bool {
-    if page_kind(url) == Page::Other {
+    if page_kind(url) != Page::Code {
         return true;
     }
     let want = without_fragment(url);
@@ -260,9 +280,12 @@ pub fn main_may_navigate(url: &tauri::Url, current: Option<&tauri::Url>, pending
 }
 
 /// A page the chat can come back to: the bundled own-AI app or a Teknik Core page (any http or https address).
+/// The bundled app showing This computer or the first-run sheet (`#/models...`, `#/setup...`) is not: from there,
+/// back goes to the chat shown before it.
 pub fn is_chat_page(url: &tauri::Url) -> bool {
     if is_local(url) {
-        return matches!(url.path(), "/" | "/index.html");
+        let tool = url.fragment().map_or(false, |f| f.starts_with("/models") || f.starts_with("/setup"));
+        return matches!(url.path(), "/" | "/index.html") && !tool;
     }
     matches!(url.scheme(), "http" | "https")
 }
@@ -276,13 +299,15 @@ pub struct MainNav {
     link: Mutex<Option<String>>,
 }
 
-/// Shows a bundled page (`code/index.html?...` or `computer/index.html...`) in the main window, in place of the
+/// Shows a bundled page (`code/index.html?...` or `index.html#/models/this`) in the main window, in place of the
 /// chat. The chat page is remembered, so `__native/chat` goes back to it.
 pub fn show_bundled<R: Runtime>(app: &AppHandle<R>, path: &str) {
     let Ok(url) = format!("{}{}", local_base(), path).parse::<tauri::Url>() else { return };
     let Some(main) = app.get_webview_window("main") else { return };
-    if let Some(nav) = app.try_state::<MainNav>() {
-        *nav.pending.lock().unwrap() = Some(without_fragment(&url));
+    if page_kind(&url) == Page::Code {
+        if let Some(nav) = app.try_state::<MainNav>() {
+            *nav.pending.lock().unwrap() = Some(without_fragment(&url));
+        }
     }
     let _ = main.navigate(url);
     #[cfg(desktop)]
@@ -323,9 +348,10 @@ pub fn code_ai_now<R: Runtime>(app: &AppHandle<R>) -> String {
     code_ai_query(chat.as_ref(), link.as_deref())
 }
 
-/// Where `__native/chat` goes: the conversation on the chat page shown last, that page, or the start page.
+/// Where `__native/chat` goes: the conversation on the chat page shown last, that page, or the app's start (which
+/// opens the Teknik Core or own AI chosen last, else the first-run sheet).
 pub fn chat_target(last: Option<&tauri::Url>, conversation: Option<&str>, new: bool) -> String {
-    let Some(last) = last else { return format!("{}connect.html", local_base()) };
+    let Some(last) = last else { return format!("{}{}", local_base(), START) };
     let local = is_local(last);
     let base = if local { format!("{}index.html", local_base()) } else { format!("{}/", last.origin().ascii_serialization()) };
     match conversation {
@@ -414,6 +440,10 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> Init {
         frame: crate::frame::current(app),
         #[cfg(not(desktop))]
         frame: None,
+        #[cfg(desktop)]
+        auto_updates: Some(crate::prefs::auto_check(app)),
+        #[cfg(not(desktop))]
+        auto_updates: None,
     }
 }
 
@@ -546,9 +576,26 @@ fn run<R: Runtime>(app: &AppHandle<R>, action: Action) {
         }
         #[cfg(desktop)]
         Action::Window(a) => crate::frame::window_action(app, a),
+        #[cfg(desktop)]
+        Action::Updates { check, auto } => {
+            if let (Some(on), Some(app)) = (auto, crate::core_here::wry(app)) {
+                let _ = crate::updates::set_auto_updates(app.clone(), on);
+                if let Some(main) = app.get_webview_window("main") {
+                    sync(&main);
+                }
+            }
+            if check {
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move { crate::updates::check(&handle, true).await });
+            }
+        }
         _ => {}
     }
 }
+
+/// The main window's first page: the bundled app. On its first load in a session it goes on to the Teknik Core or
+/// own AI chosen last, or shows the first-run sheet (RD2; the old start page connect.html is only a redirect now).
+pub const START: &str = "index.html";
 
 /// Bundled origin for this platform.
 pub fn local_base() -> &'static str {
@@ -630,6 +677,7 @@ mod tests {
             os: None,
             code_core: Some("https://core.example.com".into()),
             frame: Some("custom"),
+            auto_updates: Some(true),
         };
         let s = shim_with(&init);
         assert!(!s.contains(PLACEHOLDER));
@@ -639,6 +687,20 @@ mod tests {
         assert!(!s.contains("/a/"), "no full path in the page");
         assert!(s.contains(r#""codeCore":"https://core.example.com""#));
         assert!(s.contains(r#""frame":"custom""#));
+        assert!(s.contains(r#""autoUpdates":true"#));
+    }
+
+    #[test]
+    fn updates_from_settings() {
+        for base in ["tauri://localhost/", "http://tauri.localhost/"] {
+            let w = |q: &str| p(&format!("{base}__native/updates?{q}"));
+            assert_eq!(w("check=1"), Some(Action::Updates { check: true, auto: None }));
+            assert_eq!(w("auto=0"), Some(Action::Updates { check: false, auto: Some(false) }));
+            assert_eq!(w("auto=1"), Some(Action::Updates { check: false, auto: Some(true) }));
+            assert_eq!(w("auto=yes"), Some(Action::Nothing));
+            assert_eq!(w(""), Some(Action::Nothing));
+        }
+        assert_eq!(p("https://core.example.com/__native/updates?check=1"), None, "only the bundled origin");
     }
 
     #[test]
@@ -669,25 +731,36 @@ mod tests {
     #[test]
     fn pages_and_the_invoke_gate() {
         assert_eq!(page_kind(&u("tauri://localhost/code/index.html?folder=%2Fa")), Page::Code);
-        assert_eq!(page_kind(&u("http://tauri.localhost/computer/index.html#models")), Page::Computer);
-        assert_eq!(page_kind(&u("tauri://localhost/index.html")), Page::Other);
+        assert_eq!(page_kind(&u("tauri://localhost/index.html")), Page::App);
+        assert_eq!(page_kind(&u("http://tauri.localhost/index.html#/models/this")), Page::App);
+        assert_eq!(page_kind(&u("tauri://localhost/settings/general")), Page::App, "the app moved there with pushState");
+        assert_eq!(page_kind(&u("http://tauri.localhost/computer/index.html#models")), Page::Other, "only a redirect now");
+        assert_eq!(page_kind(&u("tauri://localhost/connect.html")), Page::Other, "only a redirect now");
+        assert_eq!(page_kind(&u("tauri://localhost/quick/index.html")), Page::Other);
         assert_eq!(page_kind(&u("https://core.example.com/code/index.html")), Page::Other, "a remote page is never ours");
+        assert_eq!(page_kind(&u("https://core.example.com/index.html")), Page::Other, "a remote page is never ours");
+        assert_eq!(page_kind(&u("http://127.0.0.1:47320/models/this")), Page::Other, "the local Teknik Core's own page neither");
         let code = u("tauri://localhost/code/index.html?folder=%2Fa");
-        let comp = u("tauri://localhost/computer/index.html#home");
+        let comp = u("tauri://localhost/index.html#/models/this");
         let chat = u("tauri://localhost/index.html");
-        let remote = u("https://core.example.com/computer/index.html");
+        let redirect = u("tauri://localhost/computer/index.html#home");
+        let remote = u("https://core.example.com/index.html#/models/this");
         assert!(command_allowed("read_file", "main", &code));
         assert!(command_allowed("pty_spawn", "code-1a2b3c4d", &code));
-        assert!(!command_allowed("read_file", "main", &comp), "This computer cannot read files");
-        assert!(!command_allowed("read_file", "main", &chat), "the bundled chat gets nothing");
+        assert!(!command_allowed("read_file", "main", &comp), "the app cannot read files");
+        assert!(!command_allowed("read_file", "main", &chat), "the bundled chat gets no Code command");
         assert!(!command_allowed("read_file", "main", &remote));
         assert!(command_allowed("core_here_info", "main", &comp));
+        assert!(command_allowed("core_here_enable", "main", &u("tauri://localhost/index.html#/setup")), "the first-run sheet");
         assert!(!command_allowed("core_here_info", "main", &code), "the Code view cannot run Core here");
+        assert!(!command_allowed("core_here_info", "main", &redirect), "the old page path is only a redirect");
         assert!(!command_allowed("core_here_enable", "main", &remote), "a remote page never");
+        assert!(!command_allowed("core_here_enable", "main", &u("http://127.0.0.1:47320/index.html")), "nor the local Core's page");
         assert!(!command_allowed("core_here_enable", "code-1a2b3c4d", &comp), "only the main window");
+        assert!(!command_allowed("core_here_enable", "quick", &comp), "only the main window");
         assert!(!command_allowed("read_file", "other", &code), "unknown webviews get nothing");
         assert!(command_allowed("check_updates", "main", &comp) && command_allowed("check_updates", "main", &code));
-        assert!(!command_allowed("check_updates", "main", &chat));
+        assert!(!command_allowed("check_updates", "main", &remote) && !command_allowed("check_updates", "main", &redirect));
         // WP-U2b: Quick ask only from its own window and page; the download notice only from This computer.
         let quick = u("tauri://localhost/quick/index.html");
         assert!(command_allowed("os_quick_send", "quick", &quick) && command_allowed("os_quick_hide", "quick", &quick));
@@ -696,7 +769,7 @@ mod tests {
         assert!(!command_allowed("os_quick_send", "quick", &u("https://core.example.com/quick/index.html")));
         assert!(!command_allowed("read_file", "quick", &quick), "Quick ask gets no Code command");
         assert!(command_allowed("os_notify", "main", &comp));
-        assert!(!command_allowed("os_notify", "main", &chat) && !command_allowed("os_notify", "main", &remote));
+        assert!(!command_allowed("os_notify", "main", &code) && !command_allowed("os_notify", "main", &remote));
         assert!(!command_allowed("os_notify", "code-1a2b3c4d", &comp));
     }
 
@@ -707,8 +780,7 @@ mod tests {
         assert!(!main_may_navigate(&code, None, Some("tauri://localhost/code/index.html?folder=%2Fother")));
         assert!(main_may_navigate(&code, None, Some(code.as_str())), "the pass Rust set");
         assert!(main_may_navigate(&code, Some(&code), None), "a reload");
-        let comp = u("tauri://localhost/computer/index.html#models");
-        assert!(main_may_navigate(&comp, Some(&u("tauri://localhost/computer/index.html#home")), None), "another section");
+        assert!(main_may_navigate(&u("tauri://localhost/index.html#/models/this"), None, None), "the app, any time");
         assert!(main_may_navigate(&u("https://core.example.com/"), None, None), "everything else as before");
         assert!(main_may_navigate(&u("tauri://localhost/connect.html?change=1"), None, None));
     }
@@ -719,11 +791,13 @@ mod tests {
         let own = u("tauri://localhost/index.html#/c/2");
         assert!(is_chat_page(&core) && is_chat_page(&own) && is_chat_page(&u("http://127.0.0.1:47320/")));
         assert!(!is_chat_page(&u("tauri://localhost/connect.html")) && !is_chat_page(&u("tauri://localhost/code/index.html")));
+        assert!(!is_chat_page(&u("tauri://localhost/index.html#/models/this")), "This computer: back goes to the chat before");
+        assert!(!is_chat_page(&u("tauri://localhost/index.html#/setup")), "the first-run sheet");
         assert_eq!(chat_target(Some(&core), Some("7"), false), "https://core.example.com/c/7");
         assert_eq!(chat_target(Some(&core), None, true), "https://core.example.com/");
         assert_eq!(chat_target(Some(&core), None, false), core.as_str());
         assert!(chat_target(Some(&own), Some("7"), false).ends_with("index.html#/c/7"));
-        assert!(chat_target(None, None, false).ends_with("connect.html"));
+        assert!(chat_target(None, None, false).ends_with("/index.html"));
         assert_eq!(code_ai_query(Some(&core), Some("tkd_abc")), "&ai=core&core=https%3A%2F%2Fcore.example.com&link=tkd_abc");
         assert_eq!(code_ai_query(Some(&own), Some("tkd_abc")), "&ai=own", "no link for own AI");
         assert_eq!(code_ai_query(None, None), "");

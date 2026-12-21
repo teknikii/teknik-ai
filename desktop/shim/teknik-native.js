@@ -59,6 +59,9 @@
   // its controls), 'overlay' (macOS: traffic lights over the page), 'native' (a system title bar), or null.
   function readFrame(f) { return f === 'custom' || f === 'overlay' || f === 'native' ? f : null; }
   var frame = readFrame(INIT && INIT.frame);
+  // RD2: "Check for updates automatically" (Settings > General), or null without the app's data (Android, a test).
+  function readAuto(a) { return a === true || a === false ? a : null; }
+  var autoUpdates = readAuto(INIT && INIT.autoUpdates);
   var WINDOW = ['minimize', 'maximize', 'close', 'drag', 'menu', 'fullscreen', 'zoomIn', 'zoomOut', 'zoomReset'];
   // Items the app hands to the page (a clicked notification, a file to attach, a Quick ask question), by number.
   var pending = [];
@@ -127,10 +130,15 @@
         var c = typeof conversation === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(conversation) ? conversation : null;
         go('__native/chat' + (c ? '?c=' + c : ''));
       },
-      // "This computer" (Teknik Core running here), or the choice to run it here when it is off.
+      // This computer (Teknik Core running here) in the app's Computers and models; it offers to turn it on when off.
       openComputer: function (section) {
         go('__native/computer#' + (SECTIONS.indexOf(section) >= 0 ? section : 'home'));
       },
+      // RD2: updates, from Settings > General (the only place besides the app menu). Each does nothing when
+      // autoUpdates is null. Checking always asks before anything is downloaded or installed.
+      get autoUpdates() { return autoUpdates; },
+      checkUpdates: function () { if (autoUpdates !== null) send('__native/updates?check=1'); },
+      setAutoUpdates: function (on) { if (autoUpdates !== null) send('__native/updates?auto=' + (on ? '1' : '0')); },
       // ---- Native OS features (desktop, section 37). Each does nothing when `os` is null. ----
       get os() { return os; },
       // Settings > Desktop. Turning on the shortcut or "Open in Teknik" shows a native question first.
@@ -177,6 +185,7 @@
       if ('os' in data) os = readOs(data.os);
       codeCore = readCore(data.codeCore);
       if ('frame' in data) frame = readFrame(data.frame);
+      if ('autoUpdates' in data) autoUpdates = readAuto(data.autoUpdates);
       try { window.dispatchEvent(new Event('teknik-native-change')); } catch (e) { /* old engine */ }
     },
     enumerable: false,
