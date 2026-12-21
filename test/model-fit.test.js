@@ -93,3 +93,56 @@ test('memory available now: vm_stat and /proc/meminfo', () => {
   assert.equal(fit.linuxAvailable('MemTotal: 100 kB\nMemAvailable:   2048 kB\n'), 2048 * 1024);
   assert.equal(fit.macAvailable('nothing'), null);
 });
+
+// Quant lists (a pasted Hugging Face link, search, the Computer page) follow the same rule: the badge, the
+// recommendation and the context. Qwen3 VL 8B quants on the owner's 16 GB Mac mini and on a 24 GB GPU.
+const hf = require('../packages/hf-models');
+const VL8 = { blockCount: 36, headCountKv: 8, keyLength: 128, valueLength: 128, ctxTrain: 262144, expertCount: 0 };
+const quants = (sizes) => ({ quants: Object.entries(sizes).map(([quant, gb]) => ({ quant, files: [{ path: `m-${quant}.gguf`, size: gb * 1e9 }], size: gb * 1e9, first: `m-${quant}.gguf`, quality: { Q4_K_M: 6, Q5_K_M: 7, Q6_K: 8, Q8_0: 9, F16: 10 }[quant] })), mmproj: [] });
+const VL8_QUANTS = quants({ Q4_K_M: 5.0, Q5_K_M: 5.9, Q6_K: 6.7, Q8_0: 8.7, F16: 16.4 });
+
+test('quant rows carry the fit rule verdict; a 16 GB Mac is recommended one that fits easily', () => {
+  const rows = hf.planQuants(VL8_QUANTS, VL8, MAC16, { mmprojBytes: 0.6e9 });
+  for (const r of rows) {
+    assert.ok(r.fit && ['easy', 'tight', 'no'].includes(r.fit.fit), `${r.quant} has a fit verdict`);
+    assert.equal(r.fit.fits, r.fit.fit);
+    assert.equal(r.fit.label, fit.LABEL[r.fit.fit]);
+  }
+  const by = Object.fromEntries(rows.map((r) => [r.quant, r]));
+  assert.equal(by.F16.fit.fit, 'no', 'F16 (16 GB) is too big beside macOS');
+  const rec = rows.find((r) => r.recommended);
+  assert.equal(rec.fit.fit, 'easy', `recommended ${rec.quant} fits easily`);
+  // The context saved for the pick is never larger than the one the fit rule judged best.
+  for (const r of rows) assert.ok(r.plan.ctx <= r.fit.ctx || r.fit.fit === 'no', `${r.quant}: ctx ${r.plan.ctx} <= ${r.fit.ctx}`);
+});
+
+test('a 24 GB GPU is recommended the best quality up to Q8_0 that fits easily', () => {
+  const rows = hf.planQuants(VL8_QUANTS, VL8, GPU24, { mmprojBytes: 0.6e9 });
+  const rec = rows.find((r) => r.recommended);
+  assert.equal(rec.quant, 'Q8_0');
+  assert.equal(rec.fit.fit, 'easy');
+});
+
+test('nothing fits: the smallest is recommended and every row says too big', () => {
+  const rows = hf.planQuants(quants({ Q4_K_M: 40, Q8_0: 70 }), VL8, MAC8);
+  assert.ok(rows.every((r) => r.fit.fit === 'no'));
+  assert.equal(rows.find((r) => r.recommended).quant, 'Q4_K_M');
+});
+
+test('bestCtx stays within the context the fit rule allows', () => {
+  const desc = { weights: 6.7e9, mmproj: 0.6e9, info: VL8, layers: 36, moe: false };
+  const f = fit.fitFor(desc, MAC16);
+  assert.ok(hf.bestCtx(desc, MAC16).ctx <= f.ctx);
+});
+
+test('teknik-core models list works out each installed model label now, not the one saved at download', () => {
+  const admin = require('../node/engine/admin');
+  const desc = { weights: 18e9, mmproj: 0, info: { ...VL8, blockCount: 48 }, layers: 48, moe: true };
+  const entry = { id: 'qwen3-30b', name: 'Qwen3 30B', size: 18e9, roles: ['main'], tuning: { ctx: 16384, fit: 'gpu', fitLabel: 'Fits on your GPU' } };
+  const store = { descOf: () => desc };
+  const live = admin.view(entry, store, MAC16);
+  assert.equal(live.fits, 'no');
+  assert.equal(live.fitLabel, fit.LABEL.no);
+  assert.equal(live.fit, 'gpu', 'placement saved for tuning stays as it was');
+  assert.equal(admin.view(entry).fitLabel, 'Fits on your GPU', 'without hardware the saved label is shown');
+});

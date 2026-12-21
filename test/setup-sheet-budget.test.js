@@ -34,7 +34,7 @@ test.before(async () => {
   const { chromium } = require(PW);
   browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
 });
-test.after(async () => { if (skip) return; await browser.close(); bundle.close(); });
+test.after(async () => { if (skip) return; await browser.close(); bundle.close(); bundle.closeAllConnections(); });
 
 async function runtime(opts = {}) {
   const a = new App({ data: await dataDir(opts), resources: ROOT, hw: MAC16, binDir: BIN, releases: noReleases, workspace: workspace() });
@@ -53,7 +53,7 @@ async function page(rt, { path: p, width = 1200, scheme = 'dark', invoke = null,
   await ctx.addInitScript(bundleShim({ platform: 'macos' }));
   if (here) await ctx.addInitScript(() => { if (!sessionStorage.getItem('u5.once')) { sessionStorage.setItem('u5.once', '1'); localStorage.setItem('teknik.coreUrl', 'here'); } });
   const pg = await ctx.newPage();
-  const errors = []; pg.on('pageerror', (e) => errors.push(e.message)); pg.on('console', (m) => { if (m.type() === 'error' && !/status of 404/.test(m.text())) errors.push(m.text()); });
+  const errors = []; pg.on('pageerror', (e) => errors.push(e.message)); pg.on('response', async (r) => { if (r.status() >= 500) errors.push('URL ' + r.request().method() + ' ' + r.url() + ' ' + (await r.text().catch(() => '?'))); }); pg.on('console', (m) => { if (m.type() === 'error' && !/status of 404/.test(m.text())) errors.push(m.text()); });
   await pg.goto(`http://127.0.0.1:${bundle.address().port}${p}`);
   return { p: pg, errors, ctx };
 }
@@ -115,7 +115,7 @@ test('models step on a 16 GB Mac: labels never collapse, the budget keeps a gap 
         await ctx.close();
       }
     }
-  } finally { rt.ctl.server.close(); await rt.app.shutdown(); }
+  } finally { rt.ctl.server.close(); rt.ctl.server.closeAllConnections(); await rt.app.shutdown(); }
 });
 
 test('This computer: the budget, Remove per model, and Start over reopens the sheet', { skip }, async () => {
@@ -156,5 +156,5 @@ test('This computer: the budget, Remove per model, and Start over reopens the sh
       }
       await ctx.close();
     }
-  } finally { rt.ctl.server.close(); await rt.app.shutdown(); }
+  } finally { rt.ctl.server.close(); rt.ctl.server.closeAllConnections(); await rt.app.shutdown(); }
 });

@@ -212,16 +212,16 @@
         d && d.info ? el('p', { class: 'muted small', text: `${d.info.arch}, ${d.info.blockCount} layers${d.info.expertCount > 1 ? `, ${d.info.expertCount} experts (MoE)` : ''}, trained for ${d.info.ctxTrain} tokens${d.mmproj ? `; reads images (+${fmtBytes(d.mmproj.size)})` : ''}` }) : null,
         d ? el('div', { class: 'quants' }, d.quants.map((q) => el('label', { class: 'quant' },
           el('input', { type: 'radio', name: 'quant', value: q.quant, checked: q.recommended, onchange: () => { pick = q; } }),
-          el('strong', { text: q.quant }), el('span', { class: 'muted', text: fmtBytes(q.size) }), fitBadge(q.plan.fits, q.plan.label),
+          el('strong', { text: q.quant }), el('span', { class: 'muted', text: fmtBytes(q.size) }), fitBadge((q.fit || q.plan).fits, (q.fit || q.plan).label),
           q.recommended ? el('span', { class: 'badge ok', text: 'Recommended' }) : null))) : null,
         // In the first-run wizard a pick only fills the role; the review step downloads it.
         d && wiz.searchFor && wiz.sel ? el('div', { class: 'row' }, el('button', { class: 'btn primary', onclick: () => {
-          if (pick.plan.fits === 'no' && !confirm('That one is too big for this computer. Pick it anyway?')) return;
-          wiz.sel.roles[wiz.searchFor] = { kind: 'hf', repo: it.id, quant: pick.quant, name: `${it.id.split('/')[1].replace(/-GGUF$/i, '')} (${pick.quant})`, size: pick.size, fitLabel: pick.plan.label, fits: pick.plan.fits };
+          if ((pick.fit || pick.plan).fits === 'no' && !confirm('That one is too big for this computer. Pick it anyway?')) return;
+          wiz.sel.roles[wiz.searchFor] = { kind: 'hf', repo: it.id, quant: pick.quant, name: `${it.id.split('/')[1].replace(/-GGUF$/i, '')} (${pick.quant})`, size: pick.size, fitLabel: (pick.fit || pick.plan).label, fits: (pick.fit || pick.plan).fits };
           sheet = null; wiz.searchFor = null; render();
         } }, `Use for ${ROLE_LABEL[wiz.searchFor]}`), el('button', { class: 'btn', onclick: close }, 'Close')) :
         d ? el('div', { class: 'row' }, role, el('button', { class: 'btn primary', onclick: act(async () => {
-          if (pick.plan.fits === 'no' && !confirm('That one is too big for this computer. Download it anyway?')) return;
+          if ((pick.fit || pick.plan).fits === 'no' && !confirm('That one is too big for this computer. Download it anyway?')) return;
           await api('POST', '/hf/add', { repo: it.id, quant: pick.quant, role: role.value || undefined }); sheet = null;
         }, 'Downloading. It shows under Your models.') }, 'Download'), el('button', { class: 'btn', onclick: close }, 'Close')) : el('div', { class: 'row' }, el('button', { class: 'btn', onclick: close }, 'Close'))];
     }
@@ -279,10 +279,10 @@
       d ? el('div', {}, el('p', { class: 'small' }, el('strong', { text: d.ref.repo }), d.info ? el('span', { class: 'muted', text: `  ${d.info.arch}, ${d.info.blockCount} layers${d.info.ctxTrain ? `, trained for ${d.info.ctxTrain} tokens` : ''}` }) : null),
         el('div', { class: 'quants' }, d.quants.map((q) => el('label', { class: 'quant' },
           el('input', { type: 'radio', name: 'link-quant', value: q.quant, checked: q === pick || q.quant === pick.quant, onchange: () => { pick = q; } }),
-          el('strong', { text: q.quant }), el('span', { class: 'muted', text: fmtBytes(q.size) }), fitBadge(q.plan.fits, q.plan.label),
+          el('strong', { text: q.quant }), el('span', { class: 'muted', text: fmtBytes(q.size) }), fitBadge((q.fit || q.plan).fits, (q.fit || q.plan).label),
           q.recommended ? el('span', { class: 'badge ok', text: 'Recommended' }) : null))),
         el('div', { class: 'row' }, role, el('button', { class: 'btn primary', onclick: act(async () => {
-          if (pick.plan.fits === 'no' && !confirm('That one is too big for this computer. Download it anyway?')) return;
+          if ((pick.fit || pick.plan).fits === 'no' && !confirm('That one is too big for this computer. Download it anyway?')) return;
           await api('POST', '/hf/add', { repo: d.ref.repo, file: pick.first, role: role.value || undefined }); link = { text: '', busy: false, detail: null, error: null };
         }, 'Downloading. It shows under Your models.') }, 'Download'))) : null));
   }

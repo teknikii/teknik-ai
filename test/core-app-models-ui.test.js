@@ -144,7 +144,7 @@ test('paste a Hugging Face link: the linked quant is preselected with fit, a bad
   await card.locator('.quant').first().waitFor();
   assert.match(await card.innerText(), /ggml-org\/Qwen3-0\.6B-GGUF\s+qwen3, 28 layers/);
   assert.equal(await card.locator('.quant input:checked').getAttribute('value'), 'Q4_0', 'the linked file is preselected');
-  assert.ok(await card.locator('.quant .badge', { hasText: 'Fits on your GPU' }).count() >= 1);
+  assert.ok(await card.locator('.quant .badge', { hasText: 'Fits easily' }).count() >= 1, 'quant badges use the fit rule');
   await shot(p, 'models-link');
   await card.locator('select').selectOption('fast');
   await card.getByRole('button', { name: 'Download' }).click();

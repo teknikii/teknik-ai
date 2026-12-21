@@ -16,6 +16,8 @@ export function fitBadge(fits, label) {
     gpu: ['ok', label || 'Fits on the GPU'], partial: ['warn', label || 'GPU and memory'], cpu: ['warn', label || 'CPU only, slower'], no: ['bad', label || 'Too big for this computer'] }[fits] || ['', label || ''];
   return el('span', { class: `mbadge ${b[0]}`, text: b[1] });
 }
+/** A quantization's fit for the badge and the "too big" check: the fit rule's verdict when the Core sent one. */
+export const quantFit = (q) => (q.fit ? q.fit : q.plan);
 /** What a model is: reads images, uncensored, 18+, needs a token. */
 export function labelBadges(l) {
   if (!l) return [];
@@ -33,7 +35,7 @@ export function quantList(quants, { name = 'quant', pick = null } = {}) {
   let chosen = pick || quants.find((q) => q.recommended) || quants[0];
   const node = el('div', { class: 'mquants', role: 'radiogroup', 'aria-label': 'Size' }, quants.map((q) => el('label', { class: 'mquant' },
     el('input', { type: 'radio', name, value: q.quant, checked: q === chosen || (chosen && q.quant === chosen.quant), onchange: () => { chosen = q; } }),
-    el('strong', { text: q.quant }), el('span', { class: 'mmuted', text: fmtBytes(q.size) }), fitBadge(q.plan.fits, q.plan.label),
+    el('strong', { text: q.quant }), el('span', { class: 'mmuted', text: fmtBytes(q.size) }), fitBadge(quantFit(q).fits, quantFit(q).label),
     q.recommended ? el('span', { class: 'mbadge ok', text: 'Recommended' }) : null)));
   return { node, picked: () => chosen };
 }
@@ -73,7 +75,7 @@ export function hfFinder(adapter, opts = {}) {
     const go = el('button', { type: 'button', class: 'btn btn-primary', text: opts.pickOnly ? `Use for ${opts.pickOnly}` : 'Download', 'data-action': 'models.add' });
     go.addEventListener('click', async () => {
       const pick = q.picked();
-      if (pick.plan.fits === 'no' && !confirm(`That one is too big for this computer. ${opts.pickOnly ? 'Pick' : 'Download'} it anyway?`)) return;
+      if (quantFit(pick).fits === 'no' && !confirm(`That one is too big for this computer. ${opts.pickOnly ? 'Pick' : 'Download'} it anyway?`)) return;
       if (opts.pickOnly) { opts.onPicked({ item, quant: pick, detail: d }); return; }
       go.disabled = true;
       try {
@@ -129,7 +131,7 @@ export function hfLink(adapter, { toast = () => {}, onAdded } = {}) {
     }
     const dl = d ? el('button', { type: 'button', class: 'btn btn-primary', text: 'Download', onclick: async () => {
       const pick = q.picked();
-      if (pick.plan.fits === 'no' && !confirm('That one is too big for this computer. Download it anyway?')) return;
+      if (quantFit(pick).fits === 'no' && !confirm('That one is too big for this computer. Download it anyway?')) return;
       try { await adapter.addFile({ repo: d.ref.repo, file: pick.first, role: role.value || undefined }); toast('Downloading. It shows in the list of models.'); detail = null; text = ''; input.value = ''; render(); if (onAdded) onAdded(); }
       catch (e) { toast(e.message, 'error'); }
     } }) : null;

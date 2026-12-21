@@ -63,11 +63,21 @@ function defaultCtx() {
 }
 
 // ---------- model ops ----------
-const view = (e) => ({ id: e.id, name: e.name, repo: e.repo, quant: e.quant, size: e.size, roles: e.roles || [], present: e.present !== false,
-  vision: !!e.mmproj, source: e.source, labels: e.labels || null, tuning: e.tuning, fit: e.tuning && e.tuning.fit, fitLabel: e.tuning && e.tuning.fitLabel, measured: e.measured || null });
+// fitLabel: the fit rule (hf-models/fit.js) worked out now for this computer and the model's own context, when the
+// store and hardware are given; otherwise the label saved when the model was added.
+function liveFit(e, store, hw) {
+  if (!store || !hw || !store.descOf) return null;
+  try { const f = common.requireHf('fit').fitFor(store.descOf(e), hw, e.tuning && e.tuning.ctx ? { ctx: e.tuning.ctx } : {}); return f; } catch { return null; }
+}
+const view = (e, store, hw) => {
+  const f = liveFit(e, store, hw);
+  return { id: e.id, name: e.name, repo: e.repo, quant: e.quant, size: e.size, roles: e.roles || [], present: e.present !== false,
+    vision: !!e.mmproj, source: e.source, labels: e.labels || null, tuning: e.tuning, fit: e.tuning && e.tuning.fit,
+    fits: f ? f.fit : undefined, fitLabel: f ? f.label : e.tuning && e.tuning.fitLabel, measured: e.measured || null };
+};
 
 registerOp('ops.list', async () => listOps(), { describe: 'list the operations this engine supports' });
-registerOp('models.list', async (a, c) => ({ models: c.store.list().map(view), roles: c.store.roles(), freeDisk: c.store.freeBytes() }), { describe: 'installed models and which role each holds' });
+registerOp('models.list', async (a, c) => ({ models: (() => { const hw = common.hardware(); return c.store.list().map((x) => view(x, c.store, hw)); })(), roles: c.store.roles(), freeDisk: c.store.freeBytes() }), { describe: 'installed models and which role each holds' });
 registerOp('models.rescan', async (a, c) => ({ adopted: c.store.rescan() }), { describe: 'adopt GGUF files already in the models folder' });
 registerOp('models.assign', async (a, c) => { const roles = c.store.assign(a.id === null ? null : String(a.id), a.role); if (a.apply !== false) await c.apply(); return { roles }; },
   { destructive: true, describe: 'point a role (main, coder, quick) at a model and restart the engine' });

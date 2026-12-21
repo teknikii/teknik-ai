@@ -78,3 +78,19 @@ test('start over: lists models with sizes, deletes only Teknik\'s own files, kee
   assert.ok(fs.existsSync(outside));
   fs.rmSync(outside, { force: true });
 });
+
+test('Remove counts as done when the model server does not start again afterwards', async () => {
+  const { Engine } = require('../packages/core-runtime/engine/manager');
+  const left = ['a'];
+  const fake = {
+    state: { status: 'running' }, emit() {}, log() {},
+    entry: (id) => (id === 'b' ? { id } : null),
+    installed: () => left,
+    store: { remove: (id) => ({ removed: id }), roles: () => ({ main: 'a' }), assign() {} },
+    async stop() { this.state.status = 'stopped'; },
+    async start() { throw new Error('engine failed to start'); },
+  };
+  const r = await Engine.prototype.deleteModel.call(fake, 'b');
+  assert.equal(r.removed, 'b');
+  assert.equal(r.startError, 'engine failed to start');
+});

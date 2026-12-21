@@ -56,16 +56,25 @@ an 8 GB Mac gets Qwen3 4B; a 32 GB Mac gets Qwen3 VL 8B (30B is tight); a 24 GB 
 ## How "does it fit" works
 
 The picker reads each model's GGUF header over HTTP Range requests (no full download) to get its architecture,
-layer count, experts and attention shape, then works out for your GPU memory and RAM:
+layer count, experts and attention shape. Every quantization then gets the label from the fit rule above (Fits
+easily, Tight, Too big), the same as the recommended list and the setup sheet. Picking a Too big one asks first.
 
-- **Fits on your GPU**: everything on the GPU, the largest context (up to 32k, capped by training) that still fits.
-- **Runs on GPU + RAM (fast, MoE)**: mixture-of-experts models keep attention on the GPU and some expert layers in
-  RAM (`--n-cpu-moe N`, computed).
-- **Runs on GPU + RAM (slower)**: dense models split by layers (`-ngl N`).
-- **CPU only** or **too big**.
+Behind the label, Teknik works out where the layers go, for the model server's settings:
 
-The recommended quantization is the best quality that fits on the GPU (up to Q8_0), else a MoE quant that stays
-mostly on the GPU, else the smallest that runs with at least Q4 quality.
+- **On the GPU**: everything on the GPU.
+- **GPU + RAM (fast, MoE)**: mixture-of-experts models keep attention on the GPU and some expert layers in RAM
+  (`--n-cpu-moe N`, computed).
+- **GPU + RAM (slower)**: dense models split by layers (`-ngl N`).
+- **CPU only** (also every Mac: Apple Silicon has one shared memory, counted by the fit rule).
+
+The context is the largest of 32k, 16k, 8k and 4k (capped by the model's training) that keeps the best label, and
+never larger than that, so a model that fits easily with 16k is not set up with 32k and made tight.
+
+The recommended quantization is the best quality that fits easily (up to Q8_0). When none does: a MoE quant that
+stays mostly on the GPU, else the smallest tight one with at least Q4 quality, else the smallest.
+
+`teknik-core models list`, its dashboard and This computer show each installed model's label worked out now, for
+this computer, its context setting and the memory reserve, not the label saved when it was downloaded.
 
 ## Hugging Face tokens
 

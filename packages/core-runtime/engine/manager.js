@@ -163,13 +163,17 @@ class Engine extends EventEmitter {
     if (!this.entry(id)) throw new Error(`unknown model ${id}`);
     const running = this.state.status === 'running';
     if (running) await this.stop();
-    let r;
+    let r; let startError = null;
     try { r = this.store.remove(id, { force }); } finally {
       if (!this.store.roles().main && this.installed().length) this.store.assign(this.installed()[0], 'main');
       this.log(`deleted ${id}`); this.emit('models');
-      if (running && this.installed().length) await this.start();
+      // The model is gone either way: a model server that does not start again is its own problem (shown with the
+      // engine's state), not a failed Remove.
+      if (running && this.installed().length) {
+        try { await this.start(); } catch (e) { startError = e.message; this.log(`could not start again after deleting ${id}: ${e.message}`); }
+      }
     }
-    return r;
+    return startError ? { ...(r || {}), startError } : r;
   }
 
   async setRole(id, role) { this.store.assign(id, role); if (this.state.problem) this.setState({ problem: null }); this.emit('models'); if (this.state.status === 'running') await this.restart(); return this.store.roles(); }

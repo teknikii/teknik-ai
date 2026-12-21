@@ -38,6 +38,7 @@ const SUBCOMMANDS = [
   ['pair', 'connect to a Teknik Core with a pairing code'],
   ['settings', 'see or change settings (move the models folder too)'],
   ['folders', 'the folders the Teknik app may open here: list, add <path> [--read-only], rm <path>'],
+  ['reset', 'start over: delete the models (and, unless kept, conversations), then pick new ones'],
   ['uninstall', 'remove Teknik Core from this computer'],
   ['version', 'the installed version'],
   ['help', 'teknik-core\'s own help'],

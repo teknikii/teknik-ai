@@ -231,6 +231,19 @@ test('phone layout (Android, 390x844 and 412x915): no desktop frame, drawer, Bac
       await page.mouse.click(width - 10, height / 2);
       await page.waitForFunction(() => !document.getElementById('shell').classList.contains('drawer-open') && !(history.state && history.state.teknikDrawer));
       assert.equal(await page.evaluate(() => location.pathname), where);
+      // An overlay (here: Search everything) adds a step too: Back closes it and the conversation stays.
+      await page.keyboard.press('Control+k');
+      await page.waitForFunction(() => !document.getElementById('palette').hidden && history.state && history.state.teknikOverlay === true);
+      await page.goBack();
+      await page.waitForFunction(() => document.getElementById('palette').hidden);
+      assert.equal(await page.evaluate(() => location.pathname), where, 'Back closed the search, the conversation stays');
+      assert.equal(await page.evaluate(() => !!document.querySelector('#thread > [data-keep="1"]')), true, 'not re-rendered');
+      // Closed with Escape: its step is taken back, so Back is not used up by a closed overlay.
+      await page.keyboard.press('Control+k');
+      await page.waitForFunction(() => !document.getElementById('palette').hidden && history.state && history.state.teknikOverlay === true);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.getElementById('palette').hidden && !(history.state && history.state.teknikOverlay));
+      assert.equal(await page.evaluate(() => location.pathname), where);
 
       if (scheme === 'light' && width === 390) {
         // A linked computer's files open read first on a phone; Edit makes the file editable.

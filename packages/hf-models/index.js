@@ -275,6 +275,11 @@ function bestCtx(desc, hw, steps = [32768, 16384, 8192, 4096]) {
   const cap = (desc.info && desc.info.ctxTrain) || desc.ctx || 32768;
   const options = steps.filter((c) => c <= cap);
   if (!options.length) options.push(Math.min(cap, 4096));
+  // Never past the context the fit rule (fit.js) judged best: on a Mac or any computer without a big GPU the old
+  // middle step could make a model "Tight" that fits easily with a smaller context.
+  let most = Infinity; try { most = require('./fit').fitFor(desc, hw).ctx || Infinity; } catch { most = Infinity; }
+  const capped = options.filter((c) => c <= most);
+  if (capped.length) options.splice(0, options.length, ...capped);
   for (const c of options) { const p = planFor(desc, hw, { ctx: c }); if (p.fits === 'gpu') return p; }
   const mid = options.find((c) => c <= 16384) || options[options.length - 1];
   return planFor(desc, hw, { ctx: mid });
@@ -283,19 +288,26 @@ function bestCtx(desc, hw, steps = [32768, 16384, 8192, 4096]) {
 // Plans every quant of a repo for this machine and marks the recommended one.
 // info: header info (or null). mmprojBytes: projector size when the model reads images.
 function planQuants(groups, info, hw, { mmprojBytes = 0 } = {}) {
+  const fitRule = require('./fit');
   const rows = groups.quants.map((q) => {
     const desc = { weights: q.size, mmproj: mmprojBytes, info, layers: info && info.blockCount, moe: !!(info && info.expertCount > 1) };
+    // plan: where the layers go (GPU, GPU + RAM, CPU) for the server arguments. fit: the one fit rule (fit.js, with
+    // the gap kept free for the OS), which the badge, the "too big" check and the recommendation follow. The
+    // context never goes past the largest one the fit rule judged best (bestCtx), so a pick does not grow into a freeze.
     const p = bestCtx(desc, hw);
-    return { ...q, plan: p };
+    let f = null; try { f = fitRule.fitFor(desc, hw); } catch { f = null; }
+    return { ...q, plan: p, fit: f ? { fit: f.fit, fits: f.fit, label: f.label, ctx: f.ctx, loaded: f.loaded } : null };
   });
-  // Recommend: best quality that fits on the GPU (capped at Q8_0), else a MoE quant that stays mostly on
-  // the GPU, else the best that runs at all with at least Q4 quality, else the smallest.
+  // Recommend by the fit rule: the best quality that fits easily (capped at Q8_0); else, when only tight ones run,
+  // a MoE quant that stays mostly on the GPU, else the smallest tight one with at least Q4 quality; else the smallest.
   const usable = (r) => r.quant !== 'F32';
-  const gpu = rows.filter((r) => usable(r) && r.plan.fits === 'gpu' && r.quality <= 9).sort((a, b) => b.quality - a.quality)[0];
-  const moeOk = rows.filter((r) => usable(r) && r.plan.fits === 'partial' && r.plan.nCpuMoe > 0 && r.plan.gpuBytes >= 0.5 * (r.plan.gpuBytes + r.plan.ramBytes) && r.quality >= 5.5).sort((a, b) => b.quality - a.quality)[0];
-  const any = rows.filter((r) => usable(r) && r.plan.fits !== 'no' && r.quality >= 5.5).sort((a, b) => a.size - b.size)[0];
-  const smallest = rows.filter((r) => r.plan.fits !== 'no').sort((a, b) => a.size - b.size)[0];
-  const rec = gpu || moeOk || any || smallest || null;
+  const fitOf = (r) => (r.fit ? r.fit.fits : r.plan.fits === 'no' ? 'no' : r.plan.fits === 'gpu' ? 'easy' : 'tight');
+  const easy = rows.filter((r) => usable(r) && fitOf(r) === 'easy' && r.quality <= 9).sort((a, b) => b.quality - a.quality)[0];
+  const tight = rows.filter((r) => usable(r) && fitOf(r) === 'tight');
+  const moeOk = tight.filter((r) => r.plan.fits === 'partial' && r.plan.nCpuMoe > 0 && r.plan.gpuBytes >= 0.5 * (r.plan.gpuBytes + r.plan.ramBytes) && r.quality >= 5.5).sort((a, b) => b.quality - a.quality)[0];
+  const any = tight.filter((r) => r.quality >= 5.5).sort((a, b) => a.size - b.size)[0];
+  const smallest = rows.filter((r) => fitOf(r) !== 'no').sort((a, b) => a.size - b.size)[0] || rows.slice().sort((a, b) => a.size - b.size)[0];
+  const rec = easy || moeOk || any || smallest || null;
   for (const r of rows) r.recommended = rec === r;
   return rows;
 }

@@ -39,7 +39,7 @@ function createAdminOps(app) {
   R('ops.list', async () => list(), { describe: 'list the operations this computer supports' });
 
   // ---------- models ----------
-  R('models.list', async () => ({ models: e().store.list().map(view), roles: e().store.roles(), freeDisk: e().store.freeBytes() }), { describe: 'installed models and which role each holds' });
+  R('models.list', async () => ({ models: (() => { const hw = app.fitHw ? app.fitHw() : hwFit(); return e().store.list().map((x) => view(x, e().store, hw)); })(), roles: e().store.roles(), freeDisk: e().store.freeBytes() }), { describe: 'installed models and which role each holds' });
   R('models.rescan', async () => e().rescan(), { describe: 'adopt GGUF files already in the models folders' });
   R('models.assign', async (a) => {
     const id = a.id === null ? null : String(a.id);

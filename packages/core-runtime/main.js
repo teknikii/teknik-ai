@@ -72,8 +72,15 @@ class App extends EventEmitter {
   }
 
   // ---------- local Core ----------
-  async startLocalCore() {
-    if (this.core) return;
+  // One start at a time; shutdown waits for a start in progress (else a Core that finished starting after the app
+  // shut down kept listening with nobody to stop it).
+  startLocalCore() {
+    if (this.core) return Promise.resolve();
+    if (!this.coreStarting) this.coreStarting = this.startLocalCoreNow().finally(() => { this.coreStarting = null; });
+    return this.coreStarting;
+  }
+
+  async startLocalCoreNow() {
     const s = this.settings.get();
     const host = s.core.lan ? '0.0.0.0' : '127.0.0.1';
     const lanIp = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
@@ -470,7 +477,8 @@ class App extends EventEmitter {
 
   async shutdown() {
     this.gpuSampler.stop();
-    if (this.node) this.node.stop();
+    if (this.coreStarting) await this.coreStarting.catch(() => {});
+    if (this.node) { this.node.stop(); this.node = null; }
     await this.engine.stop().catch(() => {});
     await this.stopLocalCore().catch(() => {});
     this.proxy.close();

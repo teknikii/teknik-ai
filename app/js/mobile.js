@@ -11,7 +11,8 @@
 // or from the browser's Viewport Segments API (window.viewport.segments), or the older window.getWindowSegments().
 // Folding, unfolding and resizing never reload the page: the draft, the open conversation and the scroll position
 // stay (the reading position is kept through the reflow, see keepScroll).
-// The Android back button goes back in the page's history: an open drawer adds a step, so Back closes it first.
+// The Android back button goes back in the page's history: an open drawer adds a step, so Back closes it first;
+// an open overlay (sheet, dialog, search, menu, image viewer) does the same and closes before the drawer.
 
 export const COMPACT_MAX = 599.98;
 export const MEDIUM_MAX = 839.98;
@@ -125,6 +126,52 @@ function watchDrawer() {
   });
 }
 
+/* ---------- overlays and the back button ---------- */
+// An open overlay (a sheet, a dialog, the search palette, a menu, the image viewer) adds a step too, so Back closes
+// the top one the way Escape does, and never leaves the page under it. A native <dialog> is closed directly.
+const OVERLAY = 'teknikOverlay';
+const OVERLAY_SELECTOR = 'dialog[open], [role="dialog"]:not([hidden]), [role="menu"]:not([hidden])';
+export function topOverlay(doc = document) {
+  const all = [...doc.querySelectorAll(OVERLAY_SELECTOR)].filter((el) => el.isConnected && el.getClientRects().length > 0);
+  return all.length ? all[all.length - 1] : null;
+}
+export function closeOverlay(el, doc = document) {
+  if (!el) return;
+  if (el.tagName === 'DIALOG' && typeof el.close === 'function') {
+    const ev = new Event('cancel', { cancelable: true }); el.dispatchEvent(ev);
+    if (!ev.defaultPrevented && el.open) el.close();
+    return;
+  }
+  const target = (el.contains(doc.activeElement) && doc.activeElement) || el;
+  target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
+}
+
+function watchOverlays() {
+  let open = !!topOverlay();
+  let queued = false;
+  const check = () => {
+    queued = false;
+    const now = !!topOverlay();
+    if (now === open) return;
+    open = now;
+    const ours = history.state && history.state[OVERLAY];
+    if (now && !ours) history.pushState({ ...(history.state || {}), [OVERLAY]: true }, '', location.href);
+    else if (!now && ours) { swallowPop = true; history.back(); }
+  };
+  new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(check); } })
+    .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open'] });
+  // Registered before the drawer's and app.js's handlers: an overlay sits above both.
+  window.addEventListener('popstate', (e) => {
+    if (swallowPop) return; // the drawer's handler takes it
+    const el = topOverlay();
+    if (!el) return;
+    e.stopImmediatePropagation();
+    open = false; // the step is gone; a still-open overlay adds a new one at the next check
+    closeOverlay(el);
+    if (!queued) { queued = true; requestAnimationFrame(check); }
+  });
+}
+
 /* ---------- the reading position through a reflow ---------- */
 // Folding, unfolding, rotating or resizing the split screen changes the width, so every message reflows. The message
 // at the top of the view stays at the same place (or the view stays at the bottom when it was there).
@@ -197,6 +244,7 @@ export function setupMobile() {
   window.addEventListener('resize', again);
   if (window.visualViewport) window.visualViewport.addEventListener('resize', applyFold);
   try { if (window.viewport && typeof window.viewport.addEventListener === 'function') window.viewport.addEventListener('segmentschange', applyFold); } catch { /* old browser */ }
+  watchOverlays();
   watchDrawer();
   keepScroll(document.getElementById('thread-scroll'), document.getElementById('thread'));
   const b = bridge();
