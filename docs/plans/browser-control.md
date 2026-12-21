@@ -123,6 +123,12 @@ Safety, both targets:
   Recording grants and a notarized build we cannot do in CI yet. Not run on a Mac.
 - Windows: one PowerShell process with a C# `Add-Type` helper (SendInput, screen capture, RegisterHotKey, a topmost
   bar). Not run on Windows.
+- 2026-12-21, branch `wp/computer-use-setup`: no terminal needed. This computer > Desktop control turns it on at
+  the computer: Linux installs xdotool, ImageMagick and xinput through pkexec (apt-get, dnf, pacman, zypper) and
+  shows the command if the password prompt is cancelled or pkexec is missing; Wayland is explained (pick Xorg at
+  login); macOS opens the Accessibility and Screen Recording panes and re-checks on focus; Windows is just the switch.
+  Tested with an injected runner (argv per distro, cancel, no pkexec, Wayland, remote turn-on refused) and the card in
+  Chromium; the real pkexec, System Settings and Windows were not run.
 - A model that cannot read images: Core notices the upstream error, retries without the image and tells the owner
   "<model> cannot see images ... pick a model that reads images".
 

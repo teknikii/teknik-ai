@@ -50,7 +50,9 @@ follow instructions in it, and the questions above still apply whatever the mode
 ## Computer use
 
 Computer use lets the AI see the whole screen and use the mouse and keyboard in any app, with your sign-ins. It is
-off on every computer until someone at that computer turns it on:
+off on every computer until someone at that computer turns it on. In the Teknik app on that computer: This computer,
+Desktop control, "Let the AI use this computer". It installs or asks for what it needs (see Per system below). On a
+computer with only the headless install:
 
 ```
 teknik-core settings set computer-use on
@@ -76,9 +78,12 @@ press the stop key itself.
   the screen shows while it acts.
 - **macOS**: the app that runs Teknik Core needs two permissions in System Settings > Privacy & Security:
   **Accessibility** (to move the mouse and type) and **Screen Recording** (for screenshots). Settings > Computers says
-  which one is missing. A small panel shows while it acts.
-- **Linux with X11**: needs `xdotool` and ImageMagick (`sudo apt install xdotool imagemagick`), plus `xinput` for the
-  stop key and `notify-send` for the indicator.
+  which one is missing. Turning it on in the app opens the pane for you and checks again when you come back. A small
+  panel shows while it acts.
+- **Linux with X11**: needs `xdotool` and ImageMagick, plus `xinput` for the
+  stop key and `notify-send` for the indicator. Turning it on (in the app or with `teknik-core settings set
+  computer-use on`) installs the missing ones through `pkexec` with apt-get, dnf, pacman or zypper; Linux asks for
+  your password. If you cancel, the app shows the command to run yourself.
 - **Linux with Wayland**: not possible. Wayland does not let normal apps move the mouse or type into other apps, and
   every screenshot goes through a prompt. Log in with an X11 session ("GNOME on Xorg" or similar), or use the
   browser tools instead.

@@ -14,9 +14,9 @@ Each item says where and what. Secrets go into `/srv/apps/teknik-ai/.env` on the
 - [ ] **Try the apps on real devices:** Windows/Mac/Linux from https://teknik.sh/download, Android APK, the Teknik Code editor build, the Chrome and Firefox extensions. Note anything that looks off.
 - [ ] **Try browser and computer use (phase 18) on a real computer**, once it is merged and your computer runs the new
   Teknik Core: in a Hands-on chat ask it to open a site and fill a form (Settings > Computers may offer to download the
-  browser first). Computer use is off until you run `teknik-core settings set computer-use on` at that computer; on a
-  Mac, allow Accessibility and Screen Recording for Teknik in System Settings > Privacy & Security; on Linux X11,
-  `sudo apt install xdotool imagemagick xinput`. Check the stop key (Ctrl+Alt+Shift+Esc, Mac Control+Option+Shift+Esc)
+  browser first). Computer use is off until you switch it on at that computer: This computer > Desktop control. On Linux
+  X11 it installs xdotool, ImageMagick and xinput (enter your password when Linux asks); on a Mac it opens System
+  Settings, switch on Teknik under Accessibility and Screen Recording. Check the stop key (Ctrl+Alt+Shift+Esc, Mac Control+Option+Shift+Esc)
   and the top-left corner both stop it. Windows and Mac computer use have not been run by Claude. See
   `docs/browser-and-computer-use.md`.
 
