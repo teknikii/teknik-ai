@@ -45,6 +45,17 @@ export function manifest(xml) {
     const close = xml.indexOf('</activity>', start);
     xml = xml.slice(0, close) + share.trimStart() + '\n        ' + xml.slice(close);
   }
+  // No EmojiCompat start-up: it binds the app to Google Play Services' font provider, and when that process dies
+  // Android ends every app that holds it (seen on the emulator as "DEPENDENCY DIED ... FontsProvider"). The WebView
+  // draws emoji itself, so nothing is lost.
+  if (!xml.includes('androidx.emoji2.text.EmojiCompatInitializer')) {
+    if (!/xmlns:tools=/.test(xml)) xml = xml.replace(/<manifest\b/, '<manifest xmlns:tools="http://schemas.android.com/tools"');
+    const provider = `
+        <provider android:name="androidx.startup.InitializationProvider" android:authorities="\${applicationId}.androidx-startup" android:exported="false" tools:node="merge">
+            <meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer" tools:node="remove" />
+        </provider>`;
+    xml = xml.replace(/<\/application>/, `${provider.trimStart()}\n    </application>`);
+  }
   return xml;
 }
 

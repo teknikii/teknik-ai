@@ -101,6 +101,9 @@ test('Android setup: folding never restarts the activity, resizable, Share to Te
   assert.match(act, /android:resizeableActivity="true"/);
   assert.doesNotMatch(xml, /screenOrientation/, 'no orientation lock');
   assert.match(xml.match(/<application\b[^>]*>/)[0], /android:resizeableActivity="true"/);
+  // The app must not depend on Play Services: EmojiCompat start-up is removed (the emulator showed DEPENDENCY DIED).
+  assert.match(xml, /androidx\.emoji2\.text\.EmojiCompatInitializer" tools:node="remove"/);
+  assert.match(xml, /xmlns:tools="http:\/\/schemas\.android\.com\/tools"/);
   const inside = xml.slice(xml.indexOf(act), xml.indexOf('</activity>'));
   for (const a of ['android.intent.action.SEND', 'android.intent.action.SEND_MULTIPLE']) assert.ok(inside.includes(`<action android:name="${a}" />`), a);
   assert.match(inside, /<data android:mimeType="text\/\*" \/>/); assert.match(inside, /<data android:mimeType="image\/\*" \/>/);
