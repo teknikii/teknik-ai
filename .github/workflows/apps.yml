@@ -465,14 +465,13 @@ jobs:
 
   release:
     name: Publish release
-    # Every desktop build, both Android jobs and the Core pack must succeed. The sideload IPA may be missing only when
-    # GitHub cancelled its job (no Mac runner came: "The job was not acquired by Runner"); a failed iOS build still
-    # stops the release. Without this, one cancelled extra held back the whole release (v0.10.3, three tag runs).
+    # Every desktop build, both Android jobs and the Core pack must succeed. The sideload IPA never holds the release
+    # back: when no Mac runner comes GitHub reports the iOS job as failed ("The job was not acquired by Runner"), not
+    # cancelled (v0.10.3 and v0.10.4). The release notes say when the IPA is missing.
     if: >-
       always() && startsWith(github.ref, 'refs/tags/v') &&
       needs.linux.result == 'success' && needs.windows.result == 'success' && needs.macos.result == 'success' &&
-      needs.android.result == 'success' && needs.android-smoke.result == 'success' && needs.core-pack.result == 'success' &&
-      (needs.ios.result == 'success' || needs.ios.result == 'cancelled')
+      needs.android.result == 'success' && needs.android-smoke.result == 'success' && needs.core-pack.result == 'success'
     needs: [linux, windows, macos, android, android-smoke, ios, core-pack]
     runs-on: ubuntu-latest
     permissions:

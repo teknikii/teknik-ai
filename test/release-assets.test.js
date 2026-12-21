@@ -147,8 +147,9 @@ test('apps.yml: iOS builds an unsigned IPA (Payload/Teknik.app) without an Apple
   assert.doesNotMatch(yml, /# ios:|TestFlight|app-store-connect/);
   const rel = job(yml, 'release');
   assert.match(rel, /pick '\*-ios-unsigned\.ipa' Teknik-ios-unsigned\.ipa/);
-  // Only a cancelled iOS job (no Mac runner) may leave the IPA out; everything else must have succeeded.
-  assert.match(rel, /needs\.ios\.result == 'success' \|\| needs\.ios\.result == 'cancelled'/);
+  // The IPA never holds the release back (no Mac runner shows as a failed iOS job); everything else must succeed.
+  assert.doesNotMatch(rel.split('runs-on')[0], /needs\.ios\.result/);
+  assert.match(rel, /needs: \[[^\]]*\bios\b/, 'the release still waits for the iOS job to finish');
   for (const j of ['linux', 'windows', 'macos', 'android', 'android-smoke', 'core-pack']) assert.match(rel, new RegExp(`needs\\.${j}\\.result == 'success'`), `${j} must succeed`);
   assert.match(rel, /if \[ "\$IOS_RESULT" = success \]; then pick/);
   assert.match(rel, /sideload Teknik-ios-unsigned\.ipa/);
