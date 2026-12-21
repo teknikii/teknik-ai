@@ -2311,7 +2311,7 @@ One decision for every surface: `packages/permissions` `decide(mode, {tool, args
 | `DELETE /api/phone-link/offers/:id` | cancel |
 | `POST /api/phone-link/asks/:id/allow`, `/deny` | answer a signed-in phone (both screens show the same six digits) |
 | `DELETE /api/phone-link/devices/:id` | unlink: revokes the phone's API key, ends its sessions with `{t:'error', code:'unlinked'}`. Audit `phone.unlink` |
-| `PUT /api/phone-link/relay` `{url\|null}` | the relay for away from home; the address must answer `GET <url>/v1/relay` with `relay:true` (else 400 `not_a_relay`). `null` = same Wi-Fi only. Audit `phone.relay` |
+| `PUT /api/phone-link/relay` `{url\|'default'\|null}` | the relay for away from home; the address must answer `GET <url>/v1/relay` with `relay:true` (else 400 `not_a_relay`). `'default'` = the default relay (46.5), `null` = same Wi-Fi only. Audit `phone.relay` |
 
 An API key gets 403 `session_required` on the POST, PUT and DELETE routes. A new phone is audited as `phone.link`.
 The desktop runtime's control API mirrors these as `/phone-link`, `/phone-link/offers`, `/phone-link/offers/:id`,
@@ -2362,3 +2362,53 @@ the computer. The phone tries the addresses in the link first and the relay last
 - Android: `teknik://link?...` opens the app (intent filter); `MainActivity` hands it to the page as `{link}`
   (`window.teknikPendingLink`, event `teknik-phone-link`). Camera permission is requested by the WebView when Scan is
   tapped.
+
+### 46.5 The default relay (owner exception, 2026-12-21: "Preselect Teknik Cloud")
+
+- `packages/phone-link/default-relay.cjs` `DEFAULT_RELAY = 'https://cloud.teknik.sh'` is the only hosted default in
+  the repo (`test/no-hosted-defaults.test.js` allows this one file, and only `core/phone-link.js` reads it), so a phone
+  links from mobile data with no choices. `TEKNIK_LINK_RELAY=<url>` changes the default for a self-hosted install,
+  `TEKNIK_LINK_RELAY=off` turns it off. Under `NODE_ENV=test` there is no default unless the variable is set.
+- `phone_link_identity.relay_url`: `NULL` = the default relay, `''` = same Wi-Fi only, a URL = the owner's pick.
+  `GET /api/phone-link` adds `default_relay` and `relay.default` (true while the default is in use).
+- Core opens the relay stream only when needed: a live code, a linked phone, or a phone that signs in.
+- The picker lists the default first ("Used unless you pick another"), then the other servers, "Another relay" and
+  "Only on the same Wi-Fi" last.
+
+### 46.6 Pictures and downloads over the link (`app/js/link-media.js`)
+
+While the app runs over a link, a `MutationObserver` rewrites `img`, `video`, `audio` and `source` `src` (and
+`poster`) that point at `/api/*` or `/v1/*` to `blob:` URLs fetched through the link. Each path is fetched once and
+shared; a blob URL is revoked 30 s after the last element that uses it is gone. A click on `a[href^="/api/"]`
+downloads through the link (`a[download]` keeps its name). `startLinkMedia(fetch)` on link, `stopLinkMedia()` on unlink.
+
+### 46.7 The Code view on a linked phone
+
+`/code/index.html?link=1&computer=<id>&root=<path>&path=<file>` in the app bundle (desktop-target Code view build)
+runs the web adapters (Core's computer files, terminal, git) with `window.fetch` for same-origin `/api/*` and
+`/v1/*` sent through the link (`installLinkFetch` in `desktop/code/src/web-host.js`). `web-projects.js`
+`projectUrl()` makes these addresses when `teknik.coreUrl` is `link:<id>`. Leaving the Code view keeps `link=1` for
+Code addresses and goes back to `/index.html#/...` for the app. Not linked: "This phone is not linked to a computer.
+Open Teknik and link it first." The gateway replays requests only on the port Core is listening on; while Core is
+starting it answers `fail` "Teknik Core on the computer is still starting. Try again in a moment."
+
+### 46.8 The phone's link key in the OS's secure storage (`app/js/link-vault.js`)
+
+The private half of the phone's link key pair (a JWK) is kept by the OS; the record in `teknik.phoneLink.v1` then has
+`key: {pub, vault: true}` and no `jwk`. Vault entry name: `phone-link-<device_id>`. Kinds:
+
+- `keystore` (Android): the `teknikAndroid` channel, `{"vault": {id, op: "put"|"get"|"delete", name, value}}` with
+  the answer `{"vault": {id, ok, value?, error?}}`. `MainActivity.kt` encrypts the value with AES-256-GCM using a key
+  that lives in the Android Keystore (alias `teknik-phone-link`, never exportable) and keeps the ciphertext in the
+  app's private preferences (`teknik-vault`). Only pages on `http://tauri.localhost` get an answer. A value the key
+  cannot open (restored from a backup onto another phone) counts as missing.
+- `keychain` (iPhone, iPad): Tauri commands `vault_put {name, value}`, `vault_get {name}`, `vault_delete {name}`
+  (`desktop/src-tauri/src/vault.rs`, generic passwords of service `sh.teknik.phone-link`), granted by
+  `capabilities/vault.json` (main window, iOS and Android) and refused by the mobile invoke gate for any page that is
+  not bundled.
+- `app` (desktops, browsers, and phones where neither answers): the JWK stays in the app's storage, as before.
+  Settings > the linked computer shows where the key is kept.
+
+The key is moved to the vault right after linking (`secureRecord`: put, read back, then drop the JWK). A vault that
+answers but has lost the key gives `key_missing`: "This phone's link key is gone (a new phone, or the app was
+reinstalled). Link it again." Forgetting a computer deletes its vault entry.

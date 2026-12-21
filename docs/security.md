@@ -323,10 +323,25 @@ contracts section 46.
   so nothing readable crosses the Wi-Fi. Windows asks once whether to allow it through the firewall.
 - **The relay** is in the Teknik Cloud server, stateless, with no accounts: a computer listens on an id made from a
   token only it holds. Limits: 1 MB a message, 4 MB queued and 64 MB a minute per id, 1200 messages a minute per
-  address, idle channels closed after 2 minutes. None is preselected; the owner picks one or keeps it to the same
-  Wi-Fi. `CLOUD_RELAY=off` turns it off on a server.
-- **Not covered:** a phone that is already compromised (its stored key pair links it until it is unlinked) and
-  traffic analysis on the relay. The phone keeps its private key in the app's storage, not in the OS keystore yet.
+  address, idle channels closed after 2 minutes. `CLOUD_RELAY=off` turns it off on a server.
+- **Default relay.** Teknik Cloud (`https://cloud.teknik.sh`) is preselected so linking from mobile data needs no
+  choices: the one owner exception to "never force our hosted services" (owner, 2026-12-21: "Preselect Teknik
+  Cloud"). The relay only ever carries ciphertext. The owner can pick another relay or "Only on the same Wi-Fi";
+  self-hosters set `TEKNIK_LINK_RELAY` (a URL or `off`). Core connects to it only while a code is open or a phone is
+  linked. `test/no-hosted-defaults.test.js` allows this one file and still checks every other default.
+- **The gateway only talks to its own Core.** It replays requests on the port the Core server is listening on, never
+  a guessed one (a test found the old fallback could reach another Core on the same host); while Core is starting it
+  answers "still starting".
+- **Pictures, downloads and the Code view** on a linked phone go through the same link and the same per-phone key:
+  pictures become `blob:` URLs on the phone (revoked when no longer shown); the Code view's file, terminal and git
+  calls are the ones the browser Code view makes to Core.
+- **The phone's private key** is kept by the OS where it can be: Android encrypts it with an AES key held in the
+  Android Keystore (not exportable), iPhone keeps it in the Keychain (Keychain defaults: readable while the phone
+  is unlocked, not synced to iCloud Keychain). Only the app's own bundled pages may ask for it (the Android channel checks the
+  origin; the iOS commands are gated and granted to the main window only). Browsers and desktops keep it in the app's
+  storage, and Settings says which one is used.
+- **Not covered:** a phone that is already compromised (its key links it until it is unlinked) and traffic analysis
+  on the relay.
 
 ## 6. Monitoring
 
