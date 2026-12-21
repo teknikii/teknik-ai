@@ -15,7 +15,7 @@ RUN bash bin/build-extension.sh
 FROM node:20-bookworm-slim AS codeweb
 WORKDIR /src
 COPY desktop/package.json ./desktop/
-RUN cd desktop && npm install --no-audit --no-fund --ignore-scripts --omit=optional
+RUN cd desktop && npm install --no-audit --no-fund --ignore-scripts
 COPY desktop/code ./desktop/code
 COPY desktop/shell ./desktop/shell
 COPY desktop/scripts/build-code.mjs ./desktop/scripts/
