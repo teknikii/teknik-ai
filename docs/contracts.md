@@ -1560,7 +1560,7 @@ terminal, so when the connection is not shared yet ssh asks there).
   when stderr closes (a ControlPersist master keeps stderr open in the background).
 
 **SSH key setup in the app** (WP-U4). "Use an SSH key for this computer" in the Open remote folder dialog, and "Set up
-an SSH key" on the connect error when `key_help`. Commands (Code windows only):
+an SSH key" on the connect error when `key_help`. Commands (the Code view only, the same gate as `window_target`):
 `remote_key_status() -> {keys:[{path, pub_path, kind, public_key}], default_path, can_create, askpass}` (section 32
 key rules; only `.pub` files read); `remote_key_create(passphrase|null) -> key` (`ssh-keygen -q -t ed25519 -f
 <default_path> -C <user>@<host>`, `-N ""` only when there is no passphrase; a passphrase reaches ssh-keygen through
