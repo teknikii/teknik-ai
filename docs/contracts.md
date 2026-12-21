@@ -2160,3 +2160,39 @@ rebuilds them: drafts, open files and scroll positions stay.
 **Parity.** `packages/features/registry.json` features that live in the app, the Code view or This computer carry
 `web: {status: has, where}` or `web: {status: desktop-only, reason}`; `test/parity-web.test.js` checks them, that
 the browser adapters cover the desktop adapter (except the desktop-only list there, with reasons), and the shortcuts.
+
+## 43. The browser extension as a browser endpoint (2026-12-21, phase 18 B2)
+
+Plan: [plans/browser-control.md](plans/browser-control.md). Code: `core/browser-endpoint.js`, `extension/lib/endpoint.js`.
+A paired browser shows as "Chrome on <name>" or "Firefox on <name>" and runs the B0 `browser_*` tools for a Hands-on
+chat set to the owner's own browser.
+
+Pairing (public, rate limited like `/api/nodes/pair`):
+- `POST /api/browser/pair` `{code, browser: "chrome"|"firefox"|"edge", name}` uses a code from
+  `POST /api/nodes/pair-codes` (single use, 10 minutes) and answers `201 {token: "tb_...", name, id}`. The name is
+  "<Browser> on <the code's name, else the given name, else 'this computer'>". The browser belongs to the user who made
+  the code.
+
+Browser token routes (`Authorization: Bearer tb_...`; a `tn_` or `tk_` is 401):
+- `GET /api/browser/connect`: a server-sent event stream. Events: `hello {name}`, `cmd {id, tool, args}`,
+  `cancel {id}`, `stop {via}`, `ping {}` (every 20 s). A second connection with the same token replaces the first.
+- `POST /api/browser/result` `{id, ok, title?, url?, snapshot?, refs?, tabs?, image?, note?, site?, error?, code?}`.
+  `refs`: `[{ref, role, name, type?, autocomplete?, href?, secret?, label?}]`, used by the approval rules. `image` is
+  base64 PNG (a `data:` URL is accepted). Codes the extension sends: `no_site_permission` (with `site`), `not_web`,
+  `no_tab`, `stale_ref`, `needs_all_sites`, `not_visible`, `not_editable`, `no_option`, `attach_failed`.
+- `POST /api/browser/event` `{type: "stop"}`: the Stop button on the page.
+- `POST /api/browser/unpair`: revokes this token.
+
+Signed-in routes:
+- `GET /api/browser/endpoints` (scope `tools` or `conversations`): `{data: [{id, name, connected, created_at, last_seen_at}]}`,
+  the caller's paired browsers.
+- `DELETE /api/browser/endpoints/:id` (scope `tools`): unpair one of the caller's browsers; it disconnects at once.
+- `GET /api/browser/sites`, `PUT /api/browser/sites` `{sites: ["example.com", ...]}` (scope `tools`): sites where the
+  browser may press risky controls without asking (subdomains included). Secret fields always ask.
+
+In Core: `execute(tool, args, ctx)` returns `{ok, result, file?}` and never throws; `ctx` is
+`{userId, convId?, conv?, signal?, emit?, approve?, browser?}`. Results for page tools are the snapshot between random
+`<<<page TAG>>>` and `<<<end page TAG>>>` markers with a line saying it is untrusted data. A screenshot is saved as the
+user's file and returned as `file`. Approvals emit `approval_required` with `name` = the tool, `arguments` = the args
+plus `why` and `site` (typed secrets shown as "(hidden, N characters)"), `computer` = the browser's name, and wait like
+any other approval (`POST /api/conversations/:id/approvals`, the inbox).

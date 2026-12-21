@@ -99,7 +99,7 @@ Ryzen 5800X3D, 64 GB RAM, Linux) has **not been connected yet**.
 |---|---|---|
 | `core/` | Teknik Core: auth (keys, sessions), model router, node hub, conversations, tool loop with approvals, files, memory, settings, schedules, voice, static app | Live, tested |
 | `app/` | Teknik (the app): web/PWA, Core mode + local "own AI" mode | Live (ai.teknik.sh, chat.teknik.sh) |
-| `extension/` | Teknik for Chrome: side panel, page context, screenshots, approvals, Core or own-AI mode | Built, zip at `/install/teknik-chrome.zip` |
+| `extension/` | Teknik for Chrome and Firefox: side panel, page context, screenshots, several tabs, quick ask shortcut, approvals, Core or own-AI mode, and the browser endpoint (phase 18 B2) | Built, zip at `/install/teknik-chrome.zip` |
 | `node/` | Teknik Core (headless) (`teknik-engine.js`; `teknik-node.js` alias): runs on a computer with a GPU, dials out to Core, proxies models, runs computer tools in bubblewrap | Tested here, not yet on the real PC |
 | `home-pc/` | `install.sh` (llama.cpp Vulkan, llama-swap, models, voice, images, services), `code.sh` (Teknik Code CLI = OpenCode configured for Teknik), `teknik-tts.js` | Never run on x86_64 yet |
 | `desktop/` | Teknik, the one app for Windows, macOS, Linux, Android: chat, the Code view (`desktop/code`), Run Teknik Core on this computer (`desktop/computer`, Core pack) + `.github/workflows/apps.yml`. See docs/desktop.md | One app since 2026-12-20 (one-app plan), CI-built for every OS; tray, autostart and pack download not yet tried on a real desktop |
@@ -281,6 +281,7 @@ From the competitor check (Jan, Open WebUI, LM Studio, AnythingLLM, Zed, LibreCh
 
 ### Phase 18: Browser and computer control (owner 2026-12-21) [IN PROGRESS, docs/plans/browser-control.md]
 Hands-on browser on a linked computer (B1), the extension driving the owner's own Chrome and Firefox (B2), desktop computer use (B3) and extension upgrades: quick-ask shortcut, ask across tabs, local Core, Open in Teknik (B4). One browser tool contract (B0). No store listings (owner). Built in parallel with the Code view workspace on wp/browser-hands-on and wp/extension-v3.
+- Status 2026-12-21: B4 and B2 built on wp/extension-v3 (extension 0.3.0, `core/browser-endpoint.js`, contracts section 43, security.md 5d). Tested in Chromium; Firefox by static checks and unit tests only. Waiting on B0/B1 for the chat's "your browser" choice and the routing.
 
 ### Phase 9: Teknik Cloud: free, end-to-end encrypted sync + backup [LIVE 2026-12-20 09:50 UTC at https://cloud.teknik.sh, v0.6.0; server-wide cap set to 2 GB in /srv/apps/teknik-cloud/cloud.env because the disk is at 95%]
 Owner decision 2026-12-20: free sync + backup, never AI. Built (contracts section 24, `cloud/README.md`):

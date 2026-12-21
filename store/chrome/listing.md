@@ -55,7 +55,11 @@ Teknik for Chrome lets the user chat with an AI model of their choice in the sid
 - `activeTab`: reads the current tab's title, address, selected text and visible text, or captures a screenshot, only when the user clicks "Use this page", "Screenshot" or a right-click item.
 - `scripting`: runs a small function in the current tab, at the user's request, to collect its title, URL, selection and visible text for the question.
 - No fixed host permissions. When the user saves a Teknik Core address or an AI provider address in settings, the extension asks for access to that one site (`optional_host_permissions`) and talks only to it.
-- Optional host permission `<all_urls>`: requested at runtime, the first time the user turns on page reading or screenshots, or saves a Core or AI provider at another address, so the extension can read pages on any site the user chooses and reach the address they configured. Never used in the background.
+- Optional host permission `<all_urls>`: requested at runtime, the first time the user turns on page reading or screenshots, or saves a Core or AI provider at another address, so the extension can read pages on any site the user chooses and reach the address they configured. In the background only for "Let Teknik use this browser", only on sites the user allowed, only in Teknik tabs.
+- `debugger`: only when the user pairs the browser with their Teknik Core and turns on "Let Teknik use this browser": attaches to the tabs in the Teknik tab group to read the page's accessibility tree and send clicks and typing the user's own AI asked for, with an approval for anything risky. Chrome shows its debugging bar while attached.
+- `tabGroups`: keeps the tabs Teknik may use in one "Teknik" tab group, so the user sees which tabs those are and can drag a tab in or out.
+- `alarms`: reconnects to the user's Teknik Core once a minute while "Let Teknik use this browser" is on.
+- Keyboard shortcut (`commands`): Alt+Shift+K opens a quick ask about the current page.
 
 **Remote code**: No, I am not using remote code. All JavaScript is packaged in the extension (including vendored marked and DOMPurify).
 
