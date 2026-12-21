@@ -53,13 +53,24 @@ capture() { # <scenario>
   local ids id want
   ids="$(adb shell dumpsys SurfaceFlinger --display-id 2>/dev/null | tr -d '\r' | sed -n 's/^Display \([0-9][0-9]*\) .*/\1/p')"
   want="$(screen | sed 's/.*: //')"
-  rm -f "$d"/screen-*.raw
-  for id in ${ids:-default}; do
-    if [ "$id" = default ]; then adb exec-out screencap > "$d/screen-default.raw" 2>/dev/null || true
-    else adb exec-out screencap -d "$id" > "$d/screen-$id.raw" 2>/dev/null || true; fi
+  # The page text can be there before a busy emulator paints it (seen: 273 skipped frames, all-black capture while
+  # the WebView already listed 36 texts). Take the picture again, 10 s apart, while it is still almost all black.
+  # The real black-screen bug never gets here with page text, so this cannot hide it.
+  local shots=0 blk
+  while :; do
+    rm -f "$d"/screen-*.raw
+    for id in ${ids:-default}; do
+      if [ "$id" = default ]; then adb exec-out screencap > "$d/screen-default.raw" 2>/dev/null || true
+      else adb exec-out screencap -d "$id" > "$d/screen-$id.raw" 2>/dev/null || true; fi
+    done
+    python3 "$(dirname "$0")/android-smoke-shot.py" --want "$want" "$d"/screen-*.raw > "$d/shot.txt" 2>&1 || true
+    rm -f "$d"/screen-*.raw
+    shots=$((shots + 1))
+    blk="$(sed -n 's/^black_below_status=//p' "$d/shot.txt")"
+    if [ $shots -ge 5 ] || [ -z "$blk" ] || ! awk -v b="$blk" 'BEGIN { exit !(b > 0.9) }'; then break; fi
+    sleep 10
   done
-  python3 "$(dirname "$0")/android-smoke-shot.py" --want "$want" "$d"/screen-*.raw > "$d/shot.txt" 2>&1 || true
-  rm -f "$d"/screen-*.raw
+  echo "pictures=$shots" >> "$d/shot.txt"
   id="$(sed -n 's/^display=//p' "$d/shot.txt")"
   if [ -n "$id" ] && [ "$id" != default ]; then adb exec-out screencap -d "$id" -p > "$d/screen.png" 2>/dev/null || true
   else adb exec-out screencap -p > "$d/screen.png" 2>/dev/null || true; fi
