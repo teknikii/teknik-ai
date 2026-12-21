@@ -185,24 +185,34 @@ function switchRow(title, hint, checked, onChange) {
     el('label', { class: 'switch' }, input, el('span')));
 }
 
-/** The Settings > Desktop panel. Rebuilds itself when the app pushes new settings. */
-export function desktopPanel({ toast }) {
+/** Desktop settings (notifications, badge, Quick ask shortcut, Open in Teknik), shown in the Settings groups that
+ * hold them (RD2: Notifications, Shortcuts, General). parts picks which; rebuilds itself when the app pushes new settings. */
+export function desktopPanel({ toast, parts = ['notifications', 'badge', 'quickAsk', 'openWith'], title = null }) {
   const n = nativeOs();
   const root = el('div', { class: 'panel' });
-  if (!n) { root.append(el('h3', { text: 'Desktop' }), el('p', { class: 'lead', text: 'These settings are in the Teknik desktop app.' })); return root; }
+  if (!n) { root.append(el('h3', { text: title || 'Desktop' }), el('p', { class: 'lead', text: 'These settings are in the Teknik desktop app.' })); return root; }
+  const want = new Set(parts);
 
   function render() {
     const os = n.os;
     const can = os.can || {};
     const rows = [];
-    rows.push(switchRow('Notifications',
+    if (want.has('notifications')) rows.push(switchRow('Notifications',
       'Tell me when an approval is waiting, a long answer is ready, a session needs an answer or a download finishes, while Teknik is in the background. Click one to go there.',
       os.notifications, (on) => { n.setOs('notifications', on); if (on) toast('Notifications are on'); }));
-    rows.push(switchRow('Waiting approvals on the app icon',
+    if (want.has('badge')) rows.push(switchRow('Waiting approvals on the app icon',
       can.jumpList ? 'A small number on the taskbar button.' : 'A number on the app icon in the dock or launcher, where your desktop shows one.',
       os.badge, (on) => n.setOs('badge', on)));
 
     // Quick ask shortcut: record a combination, Rust checks it and asks before taking it.
+    if (want.has('quickAsk')) quickAskRow(rows);
+    if (want.has('openWith')) openWithRow(rows);
+    root.replaceChildren(
+      title ? el('h3', { text: title }) : null,
+      el('div', { class: 'row-list' }, ...rows));
+  }
+  function quickAskRow(rows) {
+    const os = n.os;
     const shown = el('input', { class: 'input', readonly: true, value: comboLabel(os.quickAsk) || 'Off', 'aria-label': 'Quick ask shortcut' });
     let recording = false;
     const rec = el('button', { type: 'button', class: 'btn', text: os.quickAsk ? 'Change' : 'Set shortcut' });
@@ -230,7 +240,9 @@ export function desktopPanel({ toast }) {
       el('div', { class: 'row' }, shown, rec, useSuggested, off),
       os.quickAskError ? el('div', { class: 'notice', text: os.quickAskError }) : null,
       el('span', { class: 'hint', text: 'Opens a small Quick ask window from anywhere, answered by the same AI as this window. Esc closes it. Off until you set one; Teknik asks before taking the keys.' })));
-
+  }
+  function openWithRow(rows) {
+    const os = n.os; const can = os.can || {};
     if (can.openWith) {
       rows.push(switchRow('Open in Teknik',
         'Adds "Open in Teknik" to your file manager for folders (they open in the Code view) and files (attached to a new chat). Only for you; turning this off removes it.',
@@ -238,10 +250,6 @@ export function desktopPanel({ toast }) {
     } else {
       rows.push(el('p', { class: 'hint', text: 'Open in Teknik from the Finder is not available yet. You can open a folder with: teknik code --desktop <folder>' }));
     }
-    root.replaceChildren(
-      el('h3', { text: 'Desktop' }),
-      el('p', { class: 'lead', text: 'How Teknik works with this computer. These settings stay on this computer.' }),
-      el('div', { class: 'row-list' }, ...rows));
   }
   render();
   const onChange = () => { if (root.isConnected) render(); else window.removeEventListener('teknik-native-change', onChange); };

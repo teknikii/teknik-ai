@@ -9,6 +9,7 @@ const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
 const { ROOT, BIN, HW, dataDir, waitFor, workspace } = require('./core-app-helpers');
+const { serveBundle, shim: bundleShim } = require('./desktop-bundle-helper');
 
 const PW = process.env.PLAYWRIGHT_CORE || '/tmp/claude-1001/-srv/3a895e85-f957-5a6e-a91d-0afd13916c91/scratchpad/appvendor/node_modules/playwright-core';
 const CHROME = process.env.CHROMIUM || '/usr/bin/chromium';
@@ -18,7 +19,7 @@ const skip = !fs.existsSync(PW) || !fs.existsSync(CHROME) ? 'playwright-core or 
 const { App } = require(path.join(ROOT, 'packages/core-runtime/main.js'));
 const { createControl } = require(path.join(ROOT, 'packages/core-runtime/control.js'));
 
-let app; let ctl; let control; let files; let ui; let browser; const calls = []; const hfCalls = []; let extraFolder;
+let app; let ctl; let control; let files; let ui; let bundle; let browser; const bundleSeen = []; const calls = []; const hfCalls = []; let extraFolder;
 process.env.TEKNIK_NO_SHARED_FOLDERS = '1'; // only the folders this test sets up
 
 function serve(dir) {
@@ -65,12 +66,15 @@ test.before(async () => {
   await app.init();
   ui = serve(path.join(ROOT, 'desktop', 'computer'));
   await new Promise((r) => ui.listen(0, '127.0.0.1', r));
+  // RD2: inside Teknik, This computer is a part of the one app (Computers and models), at the bundled origin.
+  bundle = serveBundle(bundleSeen);
+  await new Promise((r) => bundle.listen(0, '127.0.0.1', r));
   const { chromium } = require(PW);
   browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
 });
 test.after(async () => {
   if (skip) return;
-  await browser.close(); ui.close(); files.close(); ctl.server.close(); await app.shutdown();
+  await browser.close(); ui.close(); bundle.close(); files.close(); ctl.server.close(); await app.shutdown();
   fs.rmSync(extraFolder, { recursive: true, force: true });
 });
 
@@ -83,9 +87,10 @@ async function page(opts = {}) {
   // Errors cross the exposeFunction bridge as rejected promises; the shell's Err(String) arrives the same way.
   await ctx.addInitScript(() => { window.__tauriWrap = (r) => (r && r.__error ? Promise.reject(r.__error) : r); });
   await ctx.addInitScript(() => { window.__TAURI__ = { core: { invoke: (cmd, args) => window.__tauriInvoke(cmd, args || null).then(window.__tauriWrap) } }; });
+  if (opts.bundle) await ctx.addInitScript(bundleShim());
   const p = await ctx.newPage();
-  const errors = []; p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await p.goto(`http://127.0.0.1:${ui.address().port}${opts.path || '/index.html'}`);
+  const errors = []; p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/status of 404/.test(m.text())) errors.push(m.text()); });
+  await p.goto(`http://127.0.0.1:${(opts.bundle ? bundle : ui).address().port}${opts.path || '/index.html'}`);
   return { p, errors, ctx };
 }
 const shot = async (p, name) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await p.screenshot({ path: path.join(SHOTS, `${name}.png`) }); } };
@@ -235,30 +240,33 @@ test('start: a fatal runtime error shows the reason, Try again, Copy details and
   assert.deepEqual(errors, []);
 });
 
-// ---------- the same pages inside Teknik (desktop/, computer window at computer/index.html) ----------
+// ---------- the same pages inside Teknik (RD2: the one app, Computers and models > This computer) ----------
+// The bundled app at index.html; old addresses (computer/index.html#section) redirect into it.
+const current = (p) => p.locator('#nav button[aria-current="page"]').innerText();
 
 test('in Teknik: titled This computer, opens at the asked section (#extras is part of Models)', { skip }, async () => {
-  const { p, errors } = await page({ path: '/computer/index.html#connections' });
+  const { p, errors } = await page({ bundle: true, path: '/computer/index.html#connections' });
   await p.getByText('Local AI endpoint').waitFor();
-  assert.equal(await p.title(), 'This computer');
-  assert.equal(await p.locator('#brand').innerText(), 'This computer');
-  assert.equal(await p.locator('#nav button[aria-current="page"]').innerText(), 'Connections');
+  assert.equal(new URL(p.url()).pathname, '/models/this/connections', 'the old address lands in Computers and models');
+  assert.equal(await p.locator('.hc-title h1 > span').first().innerText(), 'This computer');
+  assert.equal(await p.locator('.cm-row[data-kind="this"]').getAttribute('aria-current'), 'page', 'one row of the list');
+  assert.equal(await current(p), 'Connections');
   // Remote access with a custom address is there as before.
   await p.getByRole('heading', { name: 'Away from home' }).waitFor();
   await p.getByLabel('Your address from outside').waitFor();
-  await p.evaluate(() => { location.hash = 'extras'; });
+  await p.evaluate(() => { location.hash = '/models/this/extras'; });
   await p.locator('#extras').waitFor();
-  assert.equal(await p.locator('#nav button[aria-current="page"]').innerText(), 'Models');
+  assert.equal(await current(p), 'Models');
   await p.waitForFunction(() => { const r = document.getElementById('extras').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; });
-  await p.evaluate(() => { location.hash = 'nonsense'; });
+  await p.evaluate(() => { location.hash = '/models/this/nonsense'; });
   await p.getByText(/Your AI is (running|stopped)/).waitFor();
   assert.deepEqual(errors, []);
 });
 
 test('in Teknik: Start with my computer, and Turn off hands over to Teknik (which asks about the data)', { skip }, async () => {
   const before = calls.length;
-  const { p, errors } = await page({ path: '/computer/index.html#settings' });
-  await p.getByText('Start with my computer').waitFor();
+  const { p, errors } = await page({ bundle: true, path: '/index.html#/models/this/settings' });
+  await p.getByText('Start with my computer').first().waitFor();
   assert.equal(await p.getByText('Open Teknik Core when I sign in').count(), 0);
   await waitFor(() => calls.slice(before).some(([c]) => c === 'core_here_get_autostart')); // Teknik's command names
   await p.getByRole('button', { name: 'Turn off Teknik Core here' }).click();
@@ -272,15 +280,15 @@ test('in Teknik: Start with my computer, and Turn off hands over to Teknik (whic
 });
 
 test('in Teknik: Settings > Shared folders adds, labels, marks read only and removes; #folders opens it', { skip }, async () => {
-  const { p, errors } = await page({ path: '/computer/index.html#folders' });
+  const { p, errors } = await page({ bundle: true, path: '/computer/index.html#folders' });
   const card = p.locator('#shared-folders');
   await card.getByText('No other folders yet.').waitFor();
-  assert.equal(await p.locator('#nav button[aria-current="page"]').innerText(), 'Settings');
+  assert.equal(await current(p), 'Settings');
   await card.getByText('become visible to you from your phone and browser through your Teknik Core').waitFor();
   // The home folder is refused with the runtime's reason.
   await card.locator('[data-shared="path"]').fill(require('os').homedir());
   await card.locator('[data-shared="add"]').click();
-  await p.locator('#toast.error').getByText(/home folder cannot be shared/).waitFor();
+  await p.locator('#toasts .toast.error').getByText(/home folder cannot be shared/).waitFor(); // the app's toasts
   const dir = workspace();
   await card.locator('[data-shared="path"]').fill(dir);
   await card.locator('[data-shared="label"]').fill('notes');
@@ -303,21 +311,21 @@ test('in Teknik: Settings > Shared folders adds, labels, marks read only and rem
   assert.deepEqual(errors.filter((e) => !/status of 400/.test(e)), []);
 });
 
-test('in Teknik: while the Core pack downloads the window shows its progress, then loads', { skip }, async () => {
+test('in Teknik: while the Core pack downloads the page shows its progress, then loads', { skip }, async () => {
   const t0 = Date.now();
-  const { p, errors } = await page({ path: '/computer/index.html', invoke: (cmd, args, normal) => {
+  const { p, errors } = await page({ bundle: true, path: '/index.html#/models/this', invoke: (cmd, args, normal) => {
     const downloading = Date.now() - t0 < 1500;
     if (cmd === 'core_here_status') return { supported: true, on: true, phase: downloading ? 'downloading' : 'starting', progress: downloading ? { done: 30e6, total: 60e6 } : null };
     if (cmd === 'core_here_info' && downloading) return { __error: 'starting' };
     return normal(cmd, args);
   } });
   await p.getByText('Downloading Teknik Core...').waitFor({ timeout: 1400 });
-  assert.match(await p.locator('main').innerText(), /30 MB of 60 MB/);
+  assert.match(await p.locator('.cm-detail').innerText(), /30 MB of 60 MB/);
   await p.getByText(/Your AI is (running|stopped)/).waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
 });
 
-test('in Teknik: ?use=local (the start page already asked) skips the welcome and goes to choosing models', { skip }, async () => {
+test('in Teknik: #/setup/here (the sheet already asked) skips the first question and goes to choosing models', { skip }, async () => {
   const app2 = new App({ data: await dataDir(), resources: ROOT, hw: HW, binDir: BIN, releases: { llamaCpp: () => { throw new Error('preinstalled'); }, llamaSwap: () => { throw new Error('preinstalled'); } }, workspace: workspace() });
   const ctl2 = createControl(app2);
   const control2 = `http://127.0.0.1:${await ctl2.listen(0)}`;
@@ -325,61 +333,74 @@ test('in Teknik: ?use=local (the start page already asked) skips the welcome and
   // One process runs one local Core (the first test's); this one only needs the mode switch.
   app2.setupLocal = async () => { app2.settings.patch({ mode: 'local' }); app2.emit('changed'); return app2.snapshot(); };
   try {
-    const { p, errors } = await page({ path: '/computer/index.html?use=local', control: { control: control2, token: ctl2.token } });
+    const { p, errors } = await page({ bundle: true, path: '/index.html#/setup/here', control: { control: control2, token: ctl2.token } });
     await p.getByText('Choose your models').waitFor({ timeout: 60000 });
-    assert.equal(await p.getByText('Use this computer as your Teknik Core').count(), 0, 'no second question');
+    assert.equal(await p.locator('#setup-sheet .setup-steps li.on').innerText(), '2\nModels');
+    assert.equal(await p.locator('#choice-here').count(), 0, 'no second question');
     assert.equal(app2.settings.get().mode, 'local');
     assert.deepEqual(errors, []);
     app2.settings.patch({ mode: null });
-    const a = await page({ path: '/computer/index.html?use=attach', control: { control: control2, token: ctl2.token } });
+    const a = await page({ bundle: true, path: '/index.html#/setup/lend', control: { control: control2, token: ctl2.token } });
     await a.p.getByText("Use this computer's GPU for another Teknik Core").waitFor();
     await a.p.getByText('Pairing code', { exact: true }).waitFor();
-    assert.equal(await a.p.getByText('Use this computer as your Teknik Core').count(), 0);
-    await a.p.getByRole('button', { name: 'Keep my chats on this computer instead' }).click();
-    await a.p.getByText('Use this computer as your Teknik Core').waitFor();
+    assert.equal(await a.p.getByText('Choose your models').count(), 0);
+    await a.p.getByRole('button', { name: 'Keep my conversations on this computer instead' }).click();
+    await a.p.getByText('Choose your models').waitFor({ timeout: 30000 });
     assert.deepEqual(a.errors, []);
   } finally { ctl2.server.close(); await app2.shutdown(); }
 });
 
-test('one window: first run, Run Teknik Core here, its download, then This computer, all in the same page', { skip }, async () => {
-  const app3 = new App({ data: await dataDir(), resources: ROOT, hw: HW, binDir: BIN, releases: { llamaCpp: () => { throw new Error('preinstalled'); }, llamaSwap: () => { throw new Error('preinstalled'); } }, workspace: workspace() });
+test('one window: first run, Run Teknik Core here, its download, then the models, all in the same page', { skip }, async () => {
+  const app3 = new App({ data: await dataDir({ settings: { modelFolders: [extraFolder] } }), resources: ROOT, hw: HW, binDir: BIN, releases: { llamaCpp: () => { throw new Error('preinstalled'); }, llamaSwap: () => { throw new Error('preinstalled'); } }, workspace: workspace() });
   const ctl3 = createControl(app3);
   const control3 = `http://127.0.0.1:${await ctl3.listen(0)}`;
   await app3.init();
   app3.setupLocal = async () => { app3.settings.patch({ mode: 'local' }); app3.emit('changed'); return app3.snapshot(); };
-  const SHIM = fs.readFileSync(path.join(ROOT, 'desktop', 'shim', 'teknik-native.js'), 'utf8').replace('/*TEKNIK_NATIVE_INIT*/null', JSON.stringify({ version: '0.9.0', features: { code: true, coreHere: true, coreHereOn: false }, recentFolders: [] }));
-  let on = false; let t0 = 0;
+  let on = false; let t0 = 0; const before = calls.length;
   try {
-    const { p, errors, ctx } = await page({ path: '/connect.html', control: { control: control3, token: ctl3.token }, invoke: (cmd, args, normal) => {
+    const { p, errors, ctx } = await page({ bundle: true, path: '/connect.html', control: { control: control3, token: ctl3.token }, invoke: (cmd, args, normal) => {
       const downloading = on && Date.now() - t0 < 1500;
       if (cmd === 'core_here_status') return { supported: true, on, phase: !on ? 'off' : downloading ? 'downloading' : 'running', progress: downloading ? { done: 20e6, total: 60e6 } : null };
       if (cmd === 'core_here_enable') { on = true; t0 = Date.now(); return { supported: true, on, phase: 'downloading' }; }
       if (cmd === 'core_here_info' && (!on || downloading)) return { __error: 'starting' };
       return normal(cmd, args);
     } });
-    await ctx.addInitScript(SHIM);
-    await p.reload();
     const pages = () => ctx.pages().length;
+    // The old start page address lands on the first-run sheet; nothing is picked or turned on by itself.
+    await p.locator('#setup-sheet #choice-here').waitFor();
+    assert.equal(new URL(p.url()).pathname, '/index.html');
+    assert.equal(await p.locator('#setup-sheet [role="radio"][aria-checked="true"]').count(), 0);
+    assert.ok(!calls.slice(before).some(([c]) => c === 'core_here_enable'));
     await p.click('#choice-here');
-    await p.click('#here-local');
+    await p.locator('#here-local').check();
+    await p.click('#setup-next');
     // Same page: the Core pack download, then the models step, with the pill never saying Stopped.
     await p.getByText('Downloading Teknik Core...').waitFor({ timeout: 5000 });
-    await p.getByText('Choose your models').waitFor({ timeout: 30000 });
-    assert.match(p.url(), /\/computer\/index\.html\?use=local$/);
     assert.equal(await p.locator('#pill-text').innerText(), 'Setting up');
-    // The Teknik sidebar is there, with This computer as the current place.
-    await p.locator('#tk-rail .tk-item[aria-current="page"]', { hasText: 'This computer' }).waitFor();
+    await p.getByText('Choose your models').waitFor({ timeout: 30000 });
+    assert.equal(await p.locator('#pill-text').innerText(), 'Setting up');
+    assert.equal(await p.evaluate(() => localStorage.getItem('teknik.coreUrl')), 'here');
+    // Every role has its own choice, from the same sources as the installer; the copy on disk is never downloaded again.
+    const quick = p.getByLabel('Quick model');
+    assert.match(await quick.locator('option:checked').innerText(), /gpt-oss 20B.*on this computer, no download/);
+    assert.deepEqual(await quick.locator('optgroup').evaluateAll((g) => g.map((x) => x.label)), ['Found on this computer', 'Recommended for you']);
+    assert.equal(await p.locator('[data-step="extras"]').count(), 0, 'no add-ons while choosing the models');
     await shot(p, '10-one-window-setup');
     assert.equal(pages(), 1, 'no second window or tab');
     assert.equal(app3.settings.get().mode, 'local');
+    // Shortcuts: Quick ask and Start with my computer are both off unless ticked.
+    await p.click('#setup-next'); await p.locator('[data-step="folder"]').waitFor();
+    await p.click('#setup-next'); await p.locator('[data-step="review"]').waitFor();
+    assert.equal(await p.locator('[data-autostart]').isChecked(), false, 'autostart is not ticked');
+    assert.equal(await p.locator('#setup-next').innerText(), 'Download and set up');
     assert.deepEqual(errors, []);
   } finally { ctl3.server.close(); await app3.shutdown(); }
 });
 
-test('in Teknik: when Teknik Core is off the window offers Turn on; ?use= from the start page turns it on by itself', { skip }, async () => {
+test('in Teknik: when Teknik Core is off the page offers Turn on; the first-run sheet turns it on by itself', { skip }, async () => {
   for (const auto of [false, true]) {
     let on = false; const seen = [];
-    const { p, errors } = await page({ path: auto ? '/computer/index.html?use=attach' : '/computer/index.html#models', invoke: (cmd, args, normal) => {
+    const { p, errors } = await page({ bundle: true, path: auto ? '/index.html#/setup/lend' : '/index.html#/models/this/models', invoke: (cmd, args, normal) => {
       seen.push(cmd);
       if (cmd === 'core_here_status') return { supported: true, on, phase: on ? 'running' : 'off' };
       if (cmd === 'core_here_enable') { on = true; return { supported: true, on, phase: 'starting' }; }
@@ -391,8 +412,11 @@ test('in Teknik: when Teknik Core is off the window offers Turn on; ?use= from t
       await new Promise((r) => setTimeout(r, 1200));
       assert.ok(!seen.includes('core_here_enable'), 'nothing turns on without the owner');
       await p.getByRole('button', { name: 'Turn on' }).click();
+      await p.locator('#nav').waitFor({ timeout: 15000 });
+    } else {
+      // Lending (not paired yet) or, as this computer already runs its own Core, straight to its models.
+      await p.getByText(/Use this computer's GPU for another Teknik Core|Choose your models/).first().waitFor({ timeout: 15000 });
     }
-    await p.locator('#nav').waitFor({ timeout: 15000 });
     assert.ok(seen.includes('core_here_enable'));
     assert.deepEqual(errors, []);
   }

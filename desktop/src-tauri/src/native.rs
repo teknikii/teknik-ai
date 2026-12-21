@@ -39,7 +39,7 @@ use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 pub const PLACEHOLDER: &str = "/*TEKNIK_NATIVE_INIT*/null";
 const SHIM: &str = include_str!("../../shim/teknik-native.js");
 /// Sections of This computer (`openComputer(section)`, contract section 28); anything else becomes `home`.
-const SECTIONS: &[&str] = &["home", "models", "context", "extras", "connections", "memory", "health", "logs", "settings"];
+const SECTIONS: &[&str] = &["home", "models", "context", "extras", "folders", "connections", "memory", "health", "logs", "settings"];
 
 /// Set to true by the Core-here runtime (WP-D6b) while Teknik Core runs on this computer.
 #[derive(Default)]

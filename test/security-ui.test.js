@@ -12,7 +12,7 @@ const CHROME = process.env.CHROMIUM || '/usr/bin/chromium';
 const have = fs.existsSync(PW) && fs.existsSync(CHROME);
 
 const envFile = fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8');
-process.env.DATABASE_URL = envFile.match(/DATABASE_URL=(.*)/)[1].replace(/\/teknik_ai$/, '/teknik_ai_test_sec');
+process.env.DATABASE_URL = envFile.match(/DATABASE_URL=(.*)/)[1].replace(/\/teknik_ai$/, `/${process.env.TEKNIK_TEST_DB || 'teknik_ai_test_sec'}`);
 process.env.NODE_ENV = 'test';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

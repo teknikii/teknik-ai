@@ -1,8 +1,10 @@
-// Computers: the machines running Teknik Core that run your models ("engines" in the API). Pick one, then swap models between
-// roles (Main, Coder, Quick), edit tuning, delete, restart, or add/replace a model from Hugging Face.
+// A linked computer in Computers and models (RD2): a machine running Teknik Core that runs models for this Core
+// ("engines" in the API). Overview (update, status, model server, autostart), Models (swap roles, edit tuning, delete,
+// restart, add or replace one through the shared Hugging Face finder in models-ui.js), Health, Logs and Speed.
 // Core mode only; owner only. Every change asks that computer and is audit-logged on the Core.
 import { request } from './backend-core.js';
 import { el } from './render.js';
+import { hfFinder } from './models-ui.js';
 
 const ROLE = { main: 'Main', coder: 'Coder', fast: 'Quick' };
 const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round((n || 0) / 1e6))} MB`);
@@ -44,30 +46,16 @@ function style() {
 const badges = (l) => (l ? [l.vision && el('span', { class: 'eng-badge', text: 'Reads images' }), l.uncensored && el('span', { class: 'eng-badge warn', text: 'Uncensored' }), l.adult && el('span', { class: 'eng-badge bad', text: '18+' }), l.gated && el('span', { class: 'eng-badge', text: 'Needs a token' })].filter(Boolean) : []);
 const fit = (f, label) => el('span', { class: `eng-badge ${f === 'gpu' ? 'ok' : f === 'no' ? 'bad' : 'warn'}`, text: label || '' });
 
-export async function enginesPanel(settings) {
-  style();
-  const toast = settings.toast || ((m) => console.log(m));
-  const root = el('div', { class: 'panel' });
-  const say = (m) => toast(m);
-  async function list() {
-    const r = await request('GET', '/api/engines');
-    // WP-R4: computers whose folders the app can open (contracts section 34); app.js opens the page on the event.
-    const pcs = await request('GET', '/api/computers').catch(() => null);
-    const withFiles = new Set(((pcs && pcs.data) || []).filter((c) => c.online && c.files).map((c) => c.name));
-    const openFiles = (n) => el('button', { class: 'btn', 'data-open-files': n, onclick: () => window.dispatchEvent(new CustomEvent('teknik:open-computer', { detail: { name: n } })) }, 'Open files');
-    root.replaceChildren(el('h3', { text: 'Computers' }),
-      el('p', { class: 'muted', text: 'The computers that run your models. Swap, edit, replace or delete models on each one from here.' }),
-      ...(r.data.length ? r.data.map((e) => el('div', { class: 'eng-card' },
-        el('h4', { text: e.name }),
-        el('div', { class: 'eng-muted', text: e.offline ? `Teknik Core ${e.version || '?'}, offline` : `Online, Teknik Core ${e.version || '?'}${e.models.length ? `, serving ${e.models.join(', ')}` : ''}${e.sandbox === 'none' ? ', no sandbox' : ''}` }),
-        e.offline ? el('div', { class: 'eng-muted', text: updateLine(e.last_update) || 'Restarting...' }) : null,
-        e.update_available ? el('div', { class: 'eng-row' }, el('span', { class: 'eng-badge warn', text: `Update available: ${e.latest_version}` })) : null,
-        el('div', { class: 'eng-row' }, e.offline ? null : e.models_admin
-          ? [el('button', { class: 'btn primary', onclick: () => overview(e.name) }, 'Open'), el('button', { class: 'btn', onclick: () => manage(e.name) }, 'Manage models')]
-          : el('button', { class: 'btn', onclick: () => overview(e.name) }, 'Open'), !e.offline && withFiles.has(e.name) ? openFiles(e.name) : null)))
-        : [el('p', { class: 'muted', text: 'No computer is online. Start Teknik Core on your computer, or add one from the Install tab.' })]));
-  }
+/** The linked computers, from Core (owner only). */
+export async function listEngines() { return request('GET', '/api/engines'); }
 
+/** One linked computer, rendered into root. tab: overview, models, health, logs or speed. */
+export function engineDetail(root, name, { toast = () => {}, tab = 'overview', onTab = () => {}, openFiles = null } = {}) {
+  style();
+  const say = (m) => toast(m);
+  let alive = true;
+  // The list of computers is the page's own column now; when this one cannot be read, say so here.
+  const list = () => root.replaceChildren(el('div', { class: 'eng-card' }, el('h4', { text: name }), el('p', { class: 'eng-muted', text: `${name} is offline or cannot be reached right now.` })));
   async function manage(name, note) {
     let r;
     try { r = await request('GET', `/api/engines/${encodeURIComponent(name)}/models`); } catch (e) { say(e.message); return list(); }
@@ -97,10 +85,10 @@ export async function enginesPanel(settings) {
               el('label', {}, 'Extra llama.cpp flags (sampling and performance only)', extra),
               m.vision ? el('label', { class: 'eng-row' }, vis, 'Read images') : null,
               el('div', { class: 'eng-row' },
-                el('button', { class: 'btn primary', onclick: () => call('PATCH', `/models/${encodeURIComponent(m.id)}`, { confirm: true, tuning: { ctx: Number(ctx.value), nCpuMoe: Number(ncm.value), ngl: Number(ngl.value), extraArgs: extra.value.trim() ? extra.value.trim().split(/\s+/) : [], ...(m.vision ? { vision: vis.checked } : {}) } }, 'Saved; the model server restarted') }, 'Save'),
+                el('button', { class: 'btn btn-primary', onclick: () => call('PATCH', `/models/${encodeURIComponent(m.id)}`, { confirm: true, tuning: { ctx: Number(ctx.value), nCpuMoe: Number(ncm.value), ngl: Number(ngl.value), extraArgs: extra.value.trim() ? extra.value.trim().split(/\s+/) : [], ...(m.vision ? { vision: vis.checked } : {}) } }, 'Saved; the model server restarted') }, 'Save'),
                 el('button', { class: 'btn', onclick: () => call('PATCH', `/models/${encodeURIComponent(m.id)}`, { confirm: true, tuning: { auto: true } }, 'Tuned for that computer') }, 'Auto'))));
           } }, 'Edit'),
-          el('button', { class: 'btn danger', onclick: () => {
+          el('button', { class: 'btn btn-danger', onclick: () => {
             const held = m.roles.map((x) => ROLE[x]).join(' and ');
             if (!confirm(`Delete ${m.name} (${size(m.size)}) from ${name}?${held ? ` It is the ${held} model; that role will be empty until you pick another.` : ''}`)) return;
             call('DELETE', `/models/${encodeURIComponent(m.id)}`, { confirm: true, force: m.roles.length > 0 }, 'Deleted');
@@ -109,42 +97,22 @@ export async function enginesPanel(settings) {
       return card;
     });
 
-    // Add or replace from Hugging Face (never filtered; badges say what a model is).
-    const q = el('input', { type: 'search', placeholder: 'Search Hugging Face: qwen3 coder, llama 3.1 8b...' });
-    const results = el('div');
-    const search = async (uncensored) => {
-      results.replaceChildren(el('p', { class: 'eng-muted', text: 'Searching...' }));
-      try {
-        const res = await request('GET', `/api/engines/${encodeURIComponent(name)}/search?${uncensored ? 'uncensored=1' : `q=${encodeURIComponent(q.value)}`}`);
-        results.replaceChildren(...(res.items.length ? res.items.map((it) => el('button', { class: 'eng-hit', onclick: () => openRepo(it) },
-          el('div', { class: 'eng-row' }, el('strong', { text: it.id }), ...badges(it.labels)),
-          el('div', { class: 'eng-muted', text: `${it.downloads.toLocaleString()} downloads${it.role === 'coder' ? ', good for Coder' : ''}` }))) : [el('p', { class: 'eng-muted', text: 'No GGUF models found.' })]));
-      } catch (e) { results.replaceChildren(el('p', { class: 'eng-muted', text: e.message })); }
-    };
-    const openRepo = async (it) => {
-      results.replaceChildren(el('p', { class: 'eng-muted', text: 'Reading the model...' }));
-      let d; try { d = await request('GET', `/api/engines/${encodeURIComponent(name)}/repo?repo=${encodeURIComponent(it.id)}`); } catch (e) { results.replaceChildren(el('p', { class: 'eng-muted', text: e.message })); return; }
-      let pick = d.quants.find((x) => x.recommended) || d.quants[0];
-      const role = el('select', {}, el('option', { value: '', text: 'Just download it' }), ...['main', 'coder', 'fast'].map((x) => el('option', { value: x, text: `Replace ${ROLE[x]}`, selected: it.role === x ? 'selected' : null })));
-      const prog = el('div');
-      results.replaceChildren(el('div', { class: 'eng-card eng-sheet' },
-        el('h4', { text: it.id }), el('div', { class: 'eng-row' }, ...badges(it.labels)),
-        d.info ? el('div', { class: 'eng-muted', text: `${d.info.arch}, ${d.info.blockCount} layers${d.info.expertCount > 1 ? `, ${d.info.expertCount} experts` : ''}${d.mmproj ? ', reads images' : ''}` }) : null,
-        ...d.quants.map((x) => el('label', { class: 'eng-quant' }, el('input', { type: 'radio', name: `q-${it.id}`, checked: x === pick, onchange: () => { pick = x; } }),
-          el('strong', { text: x.quant }), el('span', { class: 'eng-muted', text: size(x.size) }), fit(x.plan.fits, x.plan.label), x.recommended ? el('span', { class: 'eng-badge ok', text: 'Recommended' }) : null)),
-        el('div', { class: 'eng-row' }, role, el('button', { class: 'btn primary', onclick: async () => {
-          if (pick.plan.fits === 'no' && !confirm('That one is too big for that computer. Download it anyway?')) return;
-          let start; try { start = await request('POST', `/api/engines/${encodeURIComponent(name)}/models`, { repo: it.id, quant: pick.quant, role: role.value || undefined, confirm: true }); } catch (e) { say(e.message); return; }
-          for (;;) {
-            const j = await request('GET', `/api/engines/${encodeURIComponent(name)}/jobs/${start.job.id}`).catch((e) => ({ status: 'error', error: e.message }));
-            const pc = j.progress && j.progress.total ? Math.round((j.progress.done / j.progress.total) * 100) : 0;
-            prog.replaceChildren(el('div', { class: 'eng-bar' }, el('span', { style: `width:${pc}%` })), el('div', { class: 'eng-muted', text: j.progress ? `${size(j.progress.done)} of ${size(j.progress.total)}` : '' }));
-            if (j.status === 'done') { say(role.value ? `Downloaded and switched ${ROLE[role.value]}. The old model stays until you delete it.` : 'Downloaded'); return manage(name); }
-            if (j.status === 'error') { say(j.error); return; }
-            await new Promise((res) => setTimeout(res, 1000));
-          }
-        } }, 'Download')), prog));
-    };
+    // Add or replace from Hugging Face: the shared finder (models-ui.js), talking to Core for that computer.
+    const enc1 = encodeURIComponent(name);
+    const finder = hfFinder({
+      search: (q, unc) => request('GET', `/api/engines/${enc1}/search?${unc ? 'uncensored=1' : `q=${encodeURIComponent(q)}`}`),
+      repo: (id) => request('GET', `/api/engines/${enc1}/repo?repo=${encodeURIComponent(id)}`),
+      add: async (b, onProgress) => {
+        const start = await request('POST', `/api/engines/${enc1}/models`, { repo: b.repo, quant: b.quant, role: b.role, confirm: true });
+        for (;;) {
+          const j = await request('GET', `/api/engines/${enc1}/jobs/${start.job.id}`).catch((e) => ({ status: 'error', error: e.message }));
+          if (j.progress) onProgress(j.progress);
+          if (j.status === 'done') { say(b.role ? `Downloaded and switched ${ROLE[b.role]}. The old model stays until you delete it.` : 'Downloaded'); return; }
+          if (j.status === 'error') throw new Error(j.error);
+          await new Promise((res) => setTimeout(res, 1000));
+        }
+      },
+    }, { toast: (m, k) => toast(m, k), onAdded: () => manage(name) });
 
     root.replaceChildren(...[
       head(name, 'models'),
@@ -153,9 +121,7 @@ export async function enginesPanel(settings) {
       ...cards,
       el('div', { class: 'eng-row' }, el('button', { class: 'btn', onclick: () => call('POST', '/restart', { confirm: true }, 'The model server restarted') }, 'Restart the model server')),
       el('h3', { text: 'Add or replace a model' }),
-      el('div', { class: 'eng-search' }, q, el('button', { class: 'btn primary', onclick: () => search(false) }, 'Search'), el('button', { class: 'btn', onclick: () => search(true) }, 'Uncensored')),
-      el('p', { class: 'eng-muted', text: 'Search results are never filtered; 18+ and Uncensored badges come from the model tags and names.' }),
-      results].filter(Boolean)); // replaceChildren would print a null as text
+      finder].filter(Boolean)); // replaceChildren would print a null as text
   }
 
   // ---------- one computer: overview (status, update, model server, autostart), health, logs, speed ----------
@@ -163,9 +129,12 @@ export async function enginesPanel(settings) {
   let engines = [];
   async function info(name) { const r = await request('GET', '/api/engines'); engines = r.data; return { e: r.data.find((x) => x.name === name), latest: r.latest_version }; }
   function head(name, active) {
-    const tab = (id, label, fn) => el('button', { type: 'button', 'aria-current': active === id ? 'page' : null, onclick: () => fn(name) }, label);
-    return el('div', {},
-      el('div', { class: 'eng-row' }, el('button', { class: 'btn', onclick: list }, 'All computers'), el('h3', { text: name })),
+    const tab = (id, label, fn) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(active === id), 'aria-current': active === id ? 'page' : null, onclick: () => { onTab(id); fn(name); } }, label);
+    const e = engines.find((x) => x.name === name);
+    return el('div', { class: 'eng-head' },
+      el('div', { class: 'eng-title' }, el('h1', { text: name }),
+        el('p', { class: 'eng-muted', text: e ? (e.offline ? `Offline, Teknik Core ${e.version || '?'}` : `Online, Teknik Core ${e.version || '?'}${e.models && e.models.length ? `, serving ${e.models.join(', ')}` : ''}`) : '' }),
+        openFiles && e && !e.offline ? el('button', { class: 'btn', 'data-open-files': name, onclick: () => openFiles(name) }, 'Open files') : null),
       el('div', { class: 'eng-tabs', role: 'tablist' }, tab('overview', 'Overview', overview), tab('models', 'Models', manage), tab('health', 'Health', health), tab('logs', 'Logs', logsView), tab('speed', 'Speed', speed)));
   }
   const hasOp = (e, op) => !!(e && (e.ops || []).includes(op));
@@ -215,7 +184,7 @@ export async function enginesPanel(settings) {
           en.changelog && en.available ? el('div', { text: `What is new: ${en.changelog}` }) : null,
           ...((c.components || []).filter((x) => x.installed).map((x) => el('div', { text: `${x.name}: ${x.current || '?'}${x.available ? `, ${x.latest} available` : ' (up to date)'}` }))));
         if (en.updatable === false) btnRow.append(el('span', { class: 'eng-muted', text: 'This is the Teknik Core desktop app; it updates itself.' }));
-        if (en.available && en.updatable !== false) btnRow.append(el('button', { class: 'btn primary', onclick: async () => {
+        if (en.available && en.updatable !== false) btnRow.append(el('button', { class: 'btn btn-primary', onclick: async () => {
           if (!confirm(`Update ${name} from ${en.current} to ${en.latest}? It restarts; if it does not reconnect within a minute, the previous version comes back by itself.`)) return;
           try { const u = await request('POST', `/api/engines/${enc(name)}/update`, { confirm: true }); say(u.phase === 'up_to_date' ? 'Already up to date' : `Updating to ${u.to}...`); if (u.phase === 'restarting') { upd.append(el('div', { class: 'eng-muted', text: `Updating ${u.from} to ${u.to}: restarting...` })); pollUpdate(name, u.to); } } catch (err) { say(err.message); }
         } }, `Update Teknik Core to ${en.latest}`));
@@ -310,13 +279,14 @@ export async function enginesPanel(settings) {
         ...r.results.map((x) => el('div', { class: 'eng-check' }, el('span', { class: `eng-badge ${x.error ? 'bad' : x.tokensPerSecond >= 20 ? 'ok' : 'warn'}`, text: x.error ? 'Failed' : `${x.tokensPerSecond} tok/s` }),
           el('div', {}, el('strong', { text: `${ROLE[x.role] || x.role}: ${x.model}` }), el('div', { class: 'eng-muted', text: x.error || `Reads prompts at ${x.promptTokensPerSecond || '?'} tok/s, loads in ${x.loadS} s. ${x.advice}` })))))
         : el('p', { class: 'eng-muted', text: 'No speed test yet. It runs each model role once to load it, then measures the second answer.' }),
-      el('div', { class: 'eng-row' }, el('button', { class: 'btn primary', onclick: async () => {
+      el('div', { class: 'eng-row' }, el('button', { class: 'btn btn-primary', onclick: async () => {
         try { const j = await request('POST', `/api/engines/${enc(name)}/bench`, { confirm: true }); const res = await job(name, j.job.id, box, 'Measuring (loading each model takes a moment)'); show(res); } catch (err) { say(err.message); }
       } }, 'Run speed test')));
     root.replaceChildren(head(name, 'speed'), box);
     try { show(await request('GET', `/api/engines/${enc(name)}/bench`)); } catch (err) { box.replaceChildren(el('div', { class: 'eng-muted', text: err.message })); }
   }
 
-  await list();
-  return root;
+  const tabs = { overview, models: manage, health, logs: logsView, speed };
+  (tabs[tab] || overview)(name);
+  return { close() { alive = false; }, get alive() { return alive; } };
 }

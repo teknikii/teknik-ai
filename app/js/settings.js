@@ -1,17 +1,20 @@
-// Settings dialog: general, permissions, memory, schedules, API keys, install, account.
-import { setTheme, themeChoice } from './shell.js';
+// Settings (RD2): one page in the main window, grouped the way docs/plans/redesign.md "One Settings, grouped" lists it.
+// It replaces the old Settings dialog and its 16 tabs; each control is in one place. While it is open the sidebar
+// shows the groups. Addresses: /settings/<group>; settings.open(<old tab name>) still works and lands on the group
+// and the section that took that tab in (TAB_TO_GROUP). Computers and providers live in Computers and models
+// (computers.js); This computer too (here.js).
+import { setTheme, themeChoice, lookChoice, setLook } from './shell.js';
 import { api, backendKind, localData } from './api.js';
 import { el, ICONS, copyText } from './render.js';
 import * as localCfg from './local/config.js';
-import { providerForm } from './local/provider-form.js';
 import { toolsPanel } from './tools-panel.js';
 import { securityPanel, scopePicker, scopeText } from './security.js';
 import { connectionsPanel } from './connections.js';
 import { auditPanel } from './audit.js';
-import { enginesPanel } from './engines.js';
 import { cloudPanel, backupsPanel } from './cloud-panel.js';
 import { pendingLinksSection } from './link.js';
-import { nativeOs, desktopPanel } from './native-os.js';
+import { nativeOs, desktopPanel, comboLabel } from './native-os.js';
+import * as commands from './commands.js';
 
 // This Core's own address, as the browser sees it (install commands and API base URLs use it).
 const ORIGIN = location.origin;
@@ -35,38 +38,142 @@ function toggle(checked, onChange, label) {
   input.addEventListener('change', () => onChange(input.checked, input));
   return el('label', { class: 'switch' }, input, el('span'));
 }
+// A settings row: title and a line under it on the left, the control on the right.
+function srow(title, sub, control, attrs = {}) {
+  return el('div', { class: 'srow', ...attrs }, el('div', { class: 'srow-t' }, el('b', { text: title }), sub ? el('small', { text: sub }) : null), control ? el('div', { class: 'srow-c' }, control) : null);
+}
+const desktopApp = () => { const n = window.teknikNative; return !!(n && n.apiVersion >= 2 && ['windows', 'macos', 'linux'].includes(n.platform)); };
+
+const SVG = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
+// The groups, in the order of the plan. `you` starts the second part of the list ("You").
+export const GROUPS = [
+  { id: 'general', title: 'General', icon: SVG('<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'), lead: 'How Teknik starts, and its updates.',
+    sections: ['desktop', 'updates', 'about'], words: 'startup start tray open in teknik file manager updates version about language' },
+  { id: 'appearance', title: 'Appearance', icon: SVG('<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor"/>'), lead: "Teknik follows your computer's look unless you change it here.",
+    sections: ['theme', 'look'], words: 'theme light dark accent colour color sidebar see-through mica density compact comfortable font' },
+  { id: 'ai', title: 'AI and models', icon: SVG('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>'), lead: 'One setup for everything: conversations, projects, Hands-on, the terminal agent and Quick ask.',
+    sections: ['providers', 'defaults', 'memory'], words: 'providers models default model instructions history memory remember key openai anthropic ollama' },
+  { id: 'computers', title: 'Computers', icon: ICONS.pc, lead: 'The computers that run your models, and which one Hands-on uses.',
+    sections: ['engines', 'handson'], words: 'computers this computer gpu hands-on default computer share models core' },
+  { id: 'permissions', title: 'Permissions', icon: SVG('<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/>'), lead: 'What runs without asking.',
+    sections: ['permissions'], words: 'permissions approve auto-approve ask run commands write files' },
+  { id: 'tools', title: 'Tools and connections', icon: SVG('<path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5"/>'), lead: 'Tools the AI can use, your email and calendar, and work Teknik does on a schedule.',
+    sections: ['tools', 'connections', 'schedules'], words: 'tools mcp plugins email calendar connections schedules' },
+  { id: 'notifications', title: 'Notifications', icon: SVG('<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/>'), lead: 'What Teknik tells you about while it is in the background.',
+    sections: ['notify'], words: 'notifications badge approvals finished downloads' },
+  { id: 'shortcuts', title: 'Shortcuts', icon: SVG('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h1M11 10h1M15 10h2M7 14h10"/>'), lead: 'Every shortcut, and the Quick ask hotkey.',
+    sections: ['quickask', 'keys-list'], words: 'shortcuts keyboard keys hotkey quick ask' },
+  { id: 'editor', title: 'Editor', icon: ICONS.code, lead: 'The editor in projects: font, tabs, saving and language servers.',
+    sections: ['editor'], words: 'editor code font tabs autosave language servers lsp' },
+  { id: 'account', title: 'Account and sign-in', you: true, icon: SVG('<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>'), lead: 'Who you are signed in as, and how you sign in.',
+    sections: ['account', 'security'], words: 'account sign in sign out password two-step 2fa passkeys' },
+  { id: 'keys', title: 'Keys, SSH and devices', you: true, icon: SVG('<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/>'), lead: 'Keys for other apps, devices you linked, and what happened on your account.',
+    sections: ['keys', 'install', 'activity'], words: 'api keys devices link install cli terminal extension chrome activity audit ssh' },
+  { id: 'data', title: 'Data and backups', you: true, icon: SVG('<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>'), lead: 'Your data, its backups, and the Teknik Core this app uses.',
+    sections: ['server', 'data', 'cloud', 'backups'], words: 'data export backup sync server address change server delete' },
+];
+// Old tab names (Settings dialog, docs, links) to the group that took them in.
+export const TAB_TO_GROUP = { general: 'ai', providers: 'ai', permissions: 'permissions', engines: 'computers', tools: 'tools', connections: 'tools', memory: 'ai',
+  schedules: 'tools', keys: 'keys', security: 'account', activity: 'keys', data: 'data', cloud: 'data', backups: 'data', install: 'keys', desktop: 'general', account: 'account',
+  appearance: 'appearance', notifications: 'notifications', shortcuts: 'shortcuts', editor: 'editor', server: 'data', updates: 'general' };
+// Sections that only make sense in one mode (Core: signed in to a Teknik Core; local: your own AI).
+const CORE_ONLY = new Set(['permissions', 'tools', 'connections', 'schedules', 'keys', 'security', 'activity', 'backups', 'install', 'handson']);
+const LOCAL_ONLY = new Set(['data', 'cloud']);
 
 export class Settings {
-  constructor({ dialog, toast, getStatus, onLogout, onSettingsChanged, openConversation, onLocalChanged, onUseCore, coreAvailable }) {
-    this.dialog = dialog; this.toast = toast; this.getStatus = getStatus; this.onLogout = onLogout;
+  constructor({ thread, nav, setTitle, setDrawer, onEnter, toast, getStatus, onLogout, onSettingsChanged, openConversation, onLocalChanged, onUseCore, coreAvailable, openComputers }) {
+    this.thread = thread; this.nav = nav; this.setTitle = setTitle || (() => {}); this.setDrawer = setDrawer || (() => {}); this.onEnter = onEnter || (() => {});
+    this.toast = toast; this.getStatus = getStatus; this.onLogout = onLogout;
     this.onSettingsChanged = onSettingsChanged; this.openConversation = openConversation;
     this.onLocalChanged = onLocalChanged || (() => {}); this.onUseCore = onUseCore || (() => {}); this.coreAvailable = coreAvailable || (() => false);
-    this.panels = dialog.querySelector('#settings-panels');
-    this.tabs = [...dialog.querySelectorAll('[role="tab"]')];
-    // Settings > Desktop exists only in the desktop app (native-os.js).
-    this.tabs.forEach((t) => { if (t.hasAttribute('data-desktop-only')) t.hidden = !nativeOs(); });
-    this.tabs.forEach((t) => t.addEventListener('click', () => this.show(t.dataset.tab)));
-    dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
-    dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
-    this.settings = null;
+    this.openComputers = openComputers || (() => {});
+    this.settings = null; this.group = null; this.page = null; this.query = '';
+    this.renderNav();
   }
 
-  open(tab = 'general') { if (!this.dialog.open) this.dialog.showModal(); this.show(tab); }
-
   get local() { return backendKind() === 'local'; }
+  isOpen() { return document.body.classList.contains('settings-view'); }
+  allowed(section) { return this.local ? !CORE_ONLY.has(section) : !LOCAL_ONLY.has(section); }
+  groups() { return GROUPS.filter((g) => g.sections.some((x) => this.allowed(x))); }
 
-  show(tab) {
-    const allowed = (t) => (this.local ? !t.hasAttribute('data-core-only') : !t.hasAttribute('data-local-only')) && (!t.hasAttribute('data-desktop-only') || !!nativeOs());
-    const want = this.tabs.find((t) => t.dataset.tab === tab);
-    if (!want || !allowed(want)) tab = 'general';
-    this.tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
-    const sel = this.tabs.find((t) => t.dataset.tab === tab);
-    if (sel) sel.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    this.panels.replaceChildren(el('div', { class: 'panel' }, el('p', { class: 'muted', text: 'Loading' })));
-    this.panels.scrollTop = 0;
-    const fn = this[`panel_${tab}`];
-    Promise.resolve(fn.call(this)).then((node) => { if (node) this.panels.replaceChildren(node); })
-      .catch((e) => this.panels.replaceChildren(el('div', { class: 'panel' }, el('div', { class: 'notice', text: e.message }))));
+  /** Open Settings at a group (or an old tab name, which also scrolls to its section). */
+  open(target = 'general', { push = true } = {}) {
+    let group = GROUPS.find((g) => g.id === target) ? target : TAB_TO_GROUP[target] || 'general';
+    if (!this.groups().some((g) => g.id === group)) group = 'general';
+    const section = GROUPS.find((g) => g.id === target) ? null : target;
+    this.setDrawer(false);
+    if (!this.isOpen() || !this.page || !this.page.isConnected) {
+      this.onEnter();
+      document.body.classList.add('settings-view');
+      this.page = el('div', { class: 'sp-page' });
+      this.thread.replaceChildren(this.page);
+      const gone = new MutationObserver(() => { if (this.page && !this.page.isConnected) { gone.disconnect(); this.leave(); } });
+      gone.observe(this.thread, { childList: true });
+    }
+    const path = `/settings/${group}`;
+    if (location.pathname !== path) { if (push) history.pushState({ settings: group }, '', path); else history.replaceState({ settings: group }, '', path); }
+    this.show(group, section);
+    return true;
+  }
+  /** /settings/<group> addresses; false when the path is not one. */
+  route(path, opts) {
+    const m = String(path || '').match(/^\/settings(?:\/([a-z-]+))?\/?$/);
+    if (!m) return false;
+    return this.open(m[1] || 'general', opts);
+  }
+  leave() {
+    if (!this.isOpen()) return;
+    document.body.classList.remove('settings-view');
+    this.page = null; this.group = null;
+    this.renderNav();
+  }
+
+  renderNav() {
+    const nav = this.nav; if (!nav) return;
+    const q = this.query.trim().toLowerCase();
+    const match = (g) => !q || g.title.toLowerCase().includes(q) || g.words.includes(q) || g.lead.toLowerCase().includes(q);
+    const search = el('input', { type: 'search', class: 'sn-search', placeholder: 'Search settings', 'aria-label': 'Search settings', value: this.query });
+    search.addEventListener('input', () => { this.query = search.value; this.renderNav(); const f = this.nav.querySelector('.sn-search'); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } });
+    search.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const first = this.nav.querySelector('.sn-item'); if (first) first.click(); } });
+    const item = (g) => {
+      const a = el('a', { class: 'sn-item', href: `/settings/${g.id}`, 'data-group': g.id, 'aria-current': this.group === g.id ? 'page' : null }, el('span', { class: 'sn-ico', html: g.icon }), el('span', { text: g.title }));
+      a.addEventListener('click', (e) => { e.preventDefault(); this.open(g.id); });
+      return a;
+    };
+    const list = this.groups().filter(match);
+    const back = el('button', { type: 'button', class: 'sn-back', 'aria-label': 'Back', title: 'Back', html: ICONS.back || '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>' });
+    back.addEventListener('click', () => { if (history.length > 1) history.back(); });
+    nav.replaceChildren(el('div', { class: 'sn-head' }, back, el('span', { class: 'sn-title', text: 'Settings' })), search,
+      el('div', { class: 'sn-list' }, ...list.filter((g) => !g.you).map(item), list.some((g) => g.you) ? el('div', { class: 'sn-sh', text: 'You' }) : null, ...list.filter((g) => g.you).map(item),
+        list.length ? null : el('p', { class: 'sn-none', text: 'No setting matches.' })));
+    nav.hidden = !this.isOpen();
+  }
+
+  show(group, section) {
+    const g = GROUPS.find((x) => x.id === group);
+    this.group = group;
+    this.renderNav();
+    this.setTitle('Settings');
+    // On a phone the sidebar is a drawer: a group picker at the top of the page as well.
+    const pick = el('select', { class: 'input sp-pick only-phone', 'aria-label': 'Settings group' }, ...this.groups().map((x) => el('option', { value: x.id, text: x.title, selected: x.id === group ? 'selected' : null })));
+    pick.addEventListener('change', () => this.open(pick.value));
+    const body = el('div', { class: 'sp-body', id: 'settings-panels', 'data-group': group });
+    this.page.replaceChildren(el('div', { class: 'sp-inner' }, pick, el('h1', { class: 'sp-h1', text: g.title }), el('p', { class: 'sp-lead', text: this.groupLead(g) }), body));
+    this.page.scrollTop = 0; if (this.thread.parentElement) this.thread.parentElement.scrollTop = 0;
+    const secs = g.sections.filter((x) => this.allowed(x));
+    for (const id of secs) {
+      const box = el('section', { class: 'sp-sec', 'data-section': id }, el('p', { class: 'muted', text: 'Loading' }));
+      body.append(box);
+      const fn = this[`panel_${id.replace(/-/g, '_')}`];
+      Promise.resolve(fn ? fn.call(this) : null).then((node) => {
+        if (node) box.replaceChildren(node); else box.remove();
+        if (section && id === section) box.scrollIntoView({ block: 'start' });
+      }).catch((e) => box.replaceChildren(el('div', { class: 'notice', text: e.message })));
+    }
+  }
+  groupLead(g) {
+    if (g.id === 'ai' && this.local) return 'One setup for everything in this app: conversations, projects and Quick ask.';
+    return g.lead;
   }
 
   async loadSettings() { this.settings = await api.get('/api/settings'); return this.settings; }
@@ -77,7 +184,7 @@ export class Settings {
     return this.settings;
   }
 
-  async panel_general() {
+  async panel_defaults() {
     const s = await this.loadSettings();
     const status = this.getStatus();
     const ta = el('textarea', { id: 'set-instructions', placeholder: 'For example: I use Arch Linux. Keep answers short. Explain code changes step by step.' });
@@ -103,16 +210,15 @@ export class Settings {
       catch (e) { this.toast(e.message, 'error'); } finally { saveBtn.disabled = false; }
     });
     return el('div', { class: 'panel' },
-      el('h3', { text: 'General' }),
-      el('p', { class: 'lead', text: this.local ? 'These apply to every chat in this browser.' : 'These apply to every conversation in every Teknik app.' }),
+      el('h3', { text: 'Default model and instructions' }),
+      el('p', { class: 'lead', text: this.local ? 'These apply to every conversation in this app. The model menu in a conversation changes it for that conversation only.' : 'These apply to every conversation in every Teknik app. The model menu in a conversation changes it for that conversation only.' }),
       el('label', { class: 'field' }, el('span', { text: 'Custom instructions' }), ta,
         el('span', { class: 'hint', text: 'Teknik reads these before every reply, along with everything in Memory.' })),
-      el('label', { class: 'field' }, el('span', { text: 'Default model' }), sel),
+      el('label', { class: 'field' }, el('span', { text: 'Default model for conversations' }), sel),
       this.local ? null : el('label', { class: 'field' }, el('span', { text: 'Chat history: newest messages sent word for word (0 = all)' }), recent,
         el('span', { class: 'hint', text: 'Long chats stay fast and fit the model. Tool approvals are always sent word for word.' })),
       this.local ? null : el('div', { class: 'field' }, el('div', { class: 'row' }, summarize, el('span', { text: 'Summarize older messages with the Quick model instead of leaving them out' }))),
-      el('div', { class: 'panel-actions' }, saveBtn, note),
-      appearanceFields());
+      el('div', { class: 'panel-actions' }, saveBtn, note));
   }
 
   // MCP servers and plugins (Phase 4). Lives in tools-panel.js.
@@ -141,8 +247,6 @@ export class Settings {
     return el('div', { class: 'panel' },
       el('h3', { text: 'Permissions' }),
       el('p', { class: 'lead', text: 'In Hands-on mode Teknik can use your computer through Teknik Core on it. Reading files never asks. Running commands and writing files ask first unless you turn on auto-approve.' }),
-      this.local ? null : await this.defaultComputerRow(s),
-      this.local ? null : this.shareModelsRow(s),
       row('pc_shell', 'Run commands', 'Shell commands in your Teknik workspace folder, on every computer.'),
       row('pc_write_file', 'Write files', 'Create or overwrite files in your Teknik workspace folder, on every computer.'),
       ...perRows,
@@ -335,38 +439,13 @@ export class Settings {
     return wrap;
   }
 
-  // Teknik Core desktop app: pair this server with a computer by a short code (no token copying).
-  pairStep() {
-    const out = el('div', { class: 'pair-out' });
-    const btn = el('button', { class: 'btn btn-primary', type: 'button', text: 'Make a pairing code' });
-    btn.addEventListener('click', async () => {
-      btn.disabled = true;
-      try {
-        const r = await api.post('/api/nodes/pair-codes', {});
-        const mins = Math.max(1, Math.round((new Date(r.expires_at) - Date.now()) / 60000));
-        out.replaceChildren(
-          el('p', { class: 'pair-code', text: r.code }),
-          el('p', { class: 'muted', text: `In the Teknik Core app on that computer, choose "Connect to my Teknik server", enter ${r.core} and this code. It works once, for ${mins} minutes.` }));
-      } catch (e) { out.replaceChildren(el('p', { class: 'error', text: e.message })); } finally { btn.disabled = false; }
-    });
-    return el('div', { class: 'install-step' },
-      el('h4', { text: 'Pair a computer (Teknik Core app)' }),
-      el('p', { text: 'Let a computer with a GPU run models for this server. Install the Teknik Core app on it, then pair it with a code.' }),
-      btn, out);
-  }
-
   panel_install() {
     return el('div', { class: 'panel' },
-      el('h3', { text: 'Install' }),
-      el('p', { class: 'lead', text: 'Every Teknik app shares the same chats, memory and settings.' }),
-      this.pairStep(),
-      el('div', { class: 'install-step' },
-        el('h4', { text: 'Teknik Core on another computer (runs the models)' }),
-        el('p', { text: 'Easiest: install the Teknik Core app on that computer (downloads at teknik.sh/download, or build it from the source), choose "Join another Teknik Core" and pair it with the code above. On a Linux machine without a desktop, run this instead (make the token on the server: node bin/teknik.js engine-token create my-computer).' }),
-        cmdBox(`curl -fsSL ${ORIGIN}/install/core.sh | bash -s -- --token <computer token>`)),
+      el('h3', { text: 'Devices and other apps' }),
+      el('p', { class: 'lead', text: 'Every Teknik app shares the same conversations, memory and settings. To link a computer that runs models, use Add a computer or provider in Computers and models.' }),
       el('div', { class: 'install-step' },
         el('h4', { text: 'Teknik Code CLI (terminal agent)' }),
-        el('p', { text: 'Installs the coding agent in your terminal and connects it to your account. It asks for an API key from the API keys tab.' }),
+        el('p', { text: 'Installs the coding agent in your terminal and connects it to your account. It asks for an API key: make one above.' }),
         cmdBox(`curl -fsSL ${ORIGIN}/install/code.sh | bash`)),
       el('div', { class: 'install-step' },
         el('h4', { text: 'Teknik for Chrome' }),
@@ -386,7 +465,7 @@ export class Settings {
     const me = await api.me().catch(() => null);
     const status = this.getStatus();
     const out = el('button', { type: 'button', class: 'btn btn-danger', text: 'Sign out' });
-    out.addEventListener('click', async () => { try { await api.logout(); } catch { /* ignore */ } this.dialog.close(); this.onLogout(); });
+    out.addEventListener('click', async () => { try { await api.logout(); } catch { /* ignore */ } this.leave(); this.onLogout(); });
     const nodes = (status && status.nodes) || [];
     return el('div', { class: 'panel' },
       el('h3', { text: 'Account' }),
@@ -399,128 +478,24 @@ export class Settings {
       el('div', { class: 'panel-actions', style: 'margin-top:18px' }, out));
   }
 
-  /* ---------- providers: your own AI (both modes) ---------- */
-  async panel_providers() { return this.local ? this.providersLocal() : this.providersCore(); }
-
-  // Core mode: providers are saved on the Teknik Core (keys encrypted there) and used when no computer serves a model.
-  async providersCore() {
-    const wrap = el('div', { class: 'panel' });
-    const ALIASES = ['main', 'coder', 'quick']; // model roles (old names teknik, teknik-code, teknik-fast are read as these)
-    const testModels = async (c) => {
-      const body = c.coreId ? { id: c.coreId, base_url: c.baseUrl, ...(c.apiKey ? { api_key: c.apiKey } : {}) } : { kind: c.kind, base_url: c.baseUrl, api_key: c.apiKey, name: c.name };
-      const r = await api.post('/api/providers/test', body);
-      if (!r.ok) throw new Error(r.error || 'Could not connect');
-      return r.models;
-    };
-    const render = async () => {
-      const [r, s] = await Promise.all([api.get('/api/providers'), this.loadSettings()]);
-      const aliases = s.aliases || {};
-      const list = el('div', { class: 'row-list' });
-      if (!r.data.length) list.append(el('div', { class: 'empty-row', text: 'No provider yet. Add one to use an API key or a model server when your computer is off.' }));
-      for (const p of r.data) {
-        const usedBy = ALIASES.filter((a) => aliases[a] && String(aliases[a].provider_id) === String(p.id));
-        const edit = el('button', { type: 'button', class: 'btn', text: 'Edit' });
-        const del = el('button', { type: 'button', class: 'icon-btn', 'aria-label': `Remove ${p.name}`, title: 'Remove', html: ICONS.trash });
-        const use = el('button', { type: 'button', class: 'btn', text: 'Use for Teknik', hidden: usedBy.length === ALIASES.length || !p.default_model });
-        edit.addEventListener('click', () => showForm(p));
-        del.addEventListener('click', async () => {
-          if (!confirm(`Remove ${p.name}? Its saved API key is deleted from your Core.`)) return;
-          try {
-            if (usedBy.length) await this.save({ aliases: Object.fromEntries(usedBy.map((a) => [a, null])) });
-            await api.del(`/api/providers/${p.id}`); this.onLocalChanged(); await render();
-          } catch (e) { this.toast(e.message, 'error'); }
-        });
-        use.addEventListener('click', async () => {
-          try {
-            await this.save({ aliases: Object.fromEntries(ALIASES.map((a) => [a, { provider_id: p.id, model: p.default_model }])) });
-            this.onLocalChanged(); await render(); this.toast(`Teknik uses ${p.name} when your computer is off`);
-          } catch (e) { this.toast(e.message, 'error'); }
-        });
-        const on = toggle(p.enabled, async (v, input) => {
-          try { await api.patch(`/api/providers/${p.id}`, { enabled: v }); this.onLocalChanged(); } catch (e) { input.checked = !v; this.toast(e.message, 'error'); }
-        }, `Enable ${p.name}`);
-        const key = p.has_key ? `key ending in ${p.key_last4}` : 'no key';
-        list.append(el('div', { class: 'row provider-row' },
-          el('div', { class: 'row-main' },
-            el('b', {}, p.name, ...(usedBy.length ? [el('span', { class: 'badge', text: 'Used for Teknik' })] : [])),
-            el('small', { text: `${p.default_model || 'no model'} at ${p.base_url}, ${key}. Model ids: ${p.slug}:<model>` })),
-          el('div', { class: 'row-actions' }, on, use, edit, del)));
-      }
-      const add = el('button', { type: 'button', class: 'btn btn-primary', text: 'Add provider' });
-      add.addEventListener('click', () => showForm(null));
-      wrap.replaceChildren(el('h3', { text: 'Providers' }),
-        el('p', { class: 'lead', text: 'Bring your own AI: an API key (OpenAI, Anthropic, OpenRouter and more) or any OpenAI-compatible server. Your computer is used first when it is online; providers take over when it is not.' }),
-        list, el('div', { class: 'panel-actions', style: 'margin-top:14px' }, add));
-    };
-    const showForm = (p) => {
-      const initial = p ? { id: String(p.id), coreId: p.id, preset: p.preset || 'custom', kind: p.kind, name: p.name, baseUrl: p.base_url, apiKey: '', model: p.default_model || '', thinking: p.thinking, models: p.models || [] } : null;
-      wrap.replaceChildren(el('h3', { text: p ? `Edit ${p.name}` : 'Add a provider' }),
-        providerForm({ initial, mode: 'core', keyLast4: p && p.has_key ? p.key_last4 : null, testModels, toast: this.toast, onCancel: () => render(), onSave: async (np) => {
-          const body = { name: np.name, kind: np.kind, preset: np.preset, base_url: np.baseUrl, default_model: np.model, thinking: !!np.thinking, models: np.models || [] };
-          if (np.apiKey) body.api_key = np.apiKey;
-          const saved = p ? await api.patch(`/api/providers/${p.id}`, body) : await api.post('/api/providers', body);
-          const st = await this.loadSettings();
-          if (!p && !Object.keys(st.aliases || {}).length && saved.default_model) {
-            await this.save({ aliases: Object.fromEntries(ALIASES.map((a) => [a, { provider_id: saved.id, model: saved.default_model }])) });
-          }
-          this.onLocalChanged(); this.toast(`${np.name} saved`); await render();
-        } }));
-    };
-    await render();
-    return wrap;
-  }
-
-  /* ---------- local mode (your own AI) ---------- */
-  async providersLocal() {
-    const wrap = el('div', { class: 'panel' });
-    const render = () => {
-      const cfg = localCfg.load();
-      const active = localCfg.activeProvider(cfg);
-      const list = el('div', { class: 'row-list' });
-      if (!cfg.providers.length) list.append(el('div', { class: 'empty-row', text: 'No provider yet. Add one below.' }));
-      const st = this.getStatus() || {};
-      for (const p of cfg.providers) {
-        const reach = (st.providers || []).find((x) => x.id === p.id);
-        const edit = el('button', { type: 'button', class: 'btn', text: 'Edit' });
-        const del = el('button', { type: 'button', class: 'icon-btn', 'aria-label': `Remove ${p.name}`, title: 'Remove', html: ICONS.trash });
-        const use = el('button', { type: 'button', class: 'btn', text: 'Use', hidden: active && active.id === p.id });
-        edit.addEventListener('click', () => showForm(p));
-        del.addEventListener('click', () => {
-          if (!confirm(`Remove ${p.name}? Its API key is deleted from this browser.`)) return;
-          localCfg.update((c) => { c.providers = c.providers.filter((x) => x.id !== p.id); if (c.activeProvider === p.id) c.activeProvider = c.providers[0] ? c.providers[0].id : null; if (c.settings.default_model && c.settings.default_model.startsWith(`${p.id}::`)) c.settings.default_model = null; });
-          localData.forgetProbe(p.id); this.onLocalChanged(); render();
-        });
-        use.addEventListener('click', () => {
-          localCfg.update((c) => { c.activeProvider = p.id; c.settings.default_model = localCfg.modelId(p.id, p.model); });
-          this.onLocalChanged(); render(); this.toast(`New chats use ${p.name}`);
-        });
-        const state = reach ? (reach.ok ? 'Connected' : 'Not reachable') : '';
-        list.append(el('div', { class: 'row provider-row' },
-          el('div', { class: 'row-main' },
-            el('b', {}, p.name, ...(active && active.id === p.id ? [el('span', { class: 'badge', text: 'Default' })] : [])),
-            el('small', { text: `${p.model || 'no model'} at ${p.baseUrl}${state ? `. ${state}` : ''}` })),
-          el('div', { class: 'row-actions' }, use, edit, del)));
-      }
-      const add = el('button', { type: 'button', class: 'btn btn-primary', text: 'Add provider' });
-      add.addEventListener('click', () => showForm(null));
-      wrap.replaceChildren(el('h3', { text: 'Providers' }),
-        el('p', { class: 'lead', text: 'The AI that answers you. Keys are stored only in this browser and only sent to the provider they belong to.' }),
-        list, el('div', { class: 'panel-actions', style: 'margin-top:14px' }, add));
-    };
-    const showForm = (p) => {
-      wrap.replaceChildren(el('h3', { text: p ? `Edit ${p.name}` : 'Add a provider' }),
-        providerForm({ initial: p, toast: this.toast, onCancel: render, onSave: async (np) => {
-          localCfg.update((c) => {
-            const i = c.providers.findIndex((x) => x.id === np.id);
-            if (i >= 0) c.providers[i] = np; else c.providers.push(np);
-            if (!c.activeProvider || !c.providers.some((x) => x.id === c.activeProvider)) c.activeProvider = np.id;
-            if (c.activeProvider === np.id) c.settings.default_model = localCfg.modelId(np.id, np.model);
-          });
-          localData.forgetProbe(np.id); this.onLocalChanged(); this.toast(`${np.name} saved`); render();
-        } }));
-    };
-    render();
-    return wrap;
+  /* ---------- AI and models: where answers come from (the forms are in Computers and models) ---------- */
+  async panel_providers() {
+    const rows = [];
+    const open = (path) => () => this.openComputers(path);
+    if (this.local) {
+      const cfg = localCfg.load(); const active = localCfg.activeProvider(cfg);
+      for (const p of cfg.providers) rows.push(srow(p.name + (active && active.id === p.id ? ' (default)' : ''), `${p.model || 'no model'} at ${p.baseUrl}`, el('button', { type: 'button', class: 'btn btn-sm', text: 'Edit', onclick: open(`/models/provider/${encodeURIComponent(p.id)}`) })));
+    } else {
+      const status = this.getStatus() || {};
+      const nodes = status.nodes || [];
+      const ready = (status.models || []).filter((m) => m.available && !m.deprecated && !m.group).length;
+      if (nodes.length) rows.push(srow(`Teknik Core on ${nodes[0].name}${nodes.length > 1 ? ` and ${nodes.length - 1} more` : ''}`, `${ready} ${ready === 1 ? 'model' : 'models'} on your computers`, el('button', { type: 'button', class: 'btn btn-sm', text: 'Manage models', onclick: open(`/models/pc/${encodeURIComponent(nodes[0].name)}/models`) })));
+      const r = await api.get('/api/providers').catch(() => ({ data: [] }));
+      for (const p of r.data) rows.push(srow(p.name, `${p.default_model || 'no model'}${p.has_key ? `, your key ending ${p.key_last4}` : ''}${p.enabled === false ? ', off' : ''}`, el('button', { type: 'button', class: 'btn btn-sm', text: 'Edit', onclick: open(`/models/provider/${p.id}`) })));
+    }
+    if (!rows.length) rows.push(srow('Nothing answers yet', 'Add a computer that runs Teknik Core, or a provider with your own key.', null));
+    rows.push(el('button', { type: 'button', class: 'srow srow-add', 'data-action': 'add-provider', onclick: open('/models/provider/new') }, el('span', { html: ICONS.plus }), el('span', { text: 'Add a provider: OpenAI, Anthropic, Gemini, LM Studio or any OpenAI-compatible server' })));
+    return el('div', { class: 'panel' }, el('h3', { text: 'Where answers come from' }), el('div', { class: 'sgroup' }, ...rows));
   }
 
   async panel_data() {
@@ -530,13 +505,10 @@ export class Settings {
       const { store } = await import('./local/store.js');
       await store.clearAll();
       try { localStorage.removeItem('teknik.local.v1'); } catch { /* ignore */ }
-      this.dialog.close(); location.reload();
+      location.reload();
     });
-    const toBackup = el('button', { type: 'button', class: 'btn', text: 'Open Sync and backup' });
-    toBackup.addEventListener('click', () => { const t = document.querySelector('[role="tab"][data-tab="cloud"]'); if (t) t.click(); });
     return el('div', { class: 'panel' }, el('h3', { text: 'Your data' }),
-      el('p', { class: 'lead', text: 'In this mode your chats, memories, settings and keys live in this browser. To keep a copy or move it to another device, download a backup file or pick a place to sync to in Sync and backup.' }),
-      el('div', { class: 'panel-actions' }, toBackup),
+      el('p', { class: 'lead', text: 'With your own AI, your conversations, memories, settings and keys live in this app. To keep a copy or move it to another device, download a backup file or pick a place to sync to under Sync and backup, below.' }),
       el('h3', { text: 'Start over', style: 'margin-top:26px' }),
       el('div', { class: 'panel-actions' }, clear));
   }
@@ -546,7 +518,7 @@ export class Settings {
       el('p', { class: 'lead', text: 'You are using your own AI. There is no account: your chats stay in this browser and go only to the providers you set up.' })];
     if (this.coreAvailable()) {
       const b = el('button', { type: 'button', class: 'btn', text: 'Sign in to Teknik Core instead' });
-      b.addEventListener('click', () => { this.dialog.close(); this.onUseCore(); });
+      b.addEventListener('click', () => { this.leave(); this.onUseCore(); });
       items.push(el('div', { class: 'row-list' }, el('div', { class: 'row' }, el('div', { class: 'row-main' }, el('b', { text: 'Teknik Core on this site' }),
         el('small', { text: 'Use its models, tools and synced history. Your local chats stay here.' })), b)));
     }
@@ -555,33 +527,145 @@ export class Settings {
 }
 
 // Desktop tab (desktop app only: notifications, Quick ask shortcut, Open in Teknik, badge) lives in native-os.js.
-Settings.prototype.panel_desktop = function () { return desktopPanel({ toast: this.toast }); };
+// General: how Teknik starts and Open in Teknik (desktop only).
+Settings.prototype.panel_desktop = function panelDesktop() {
+  if (!desktopApp()) return null;
+  const parts = [];
+  // Start with my computer: Teknik's own login item, asked through the bundled page (core_here_*_autostart).
+  const inv = window.__TAURI__ && window.__TAURI__.core;
+  if (inv) {
+    const box = el('input', { type: 'checkbox', 'aria-label': 'Start Teknik when I sign in', 'data-autostart': '1' });
+    inv.invoke('core_here_get_autostart').then((on) => { box.checked = !!on; }).catch(() => { row.hidden = true; });
+    box.addEventListener('change', () => inv.invoke('core_here_set_autostart', { enabled: box.checked }).catch((e) => { box.checked = !box.checked; this.toast(String(e), 'error'); }));
+    const row = srow('Start Teknik when I sign in', 'Teknik opens in the tray, so Quick ask and Teknik Core on this computer are ready.', el('label', { class: 'switch' }, box, el('span')));
+    parts.push(row);
+  }
+  const os = nativeOs() ? desktopPanel({ toast: this.toast, parts: ['openWith'] }) : null;
+  if (!parts.length && !os) return null;
+  return el('div', { class: 'panel' }, el('h3', { text: 'Startup' }), parts.length ? el('div', { class: 'sgroup' }, ...parts) : null, os);
+};
+Settings.prototype.panel_updates = function panelUpdates() {
+  const n = window.teknikNative;
+  if (!(n && n.apiVersion >= 2 && typeof n.checkUpdates === 'function' && n.autoUpdates !== null && n.autoUpdates !== undefined)) {
+    const status = this.getStatus() || {};
+    return el('div', { class: 'panel' }, el('h3', { text: 'Updates' }), el('div', { class: 'sgroup' },
+      srow('Teknik in the browser', this.local ? 'This page is always the newest version the site serves.' : `It is the version your Teknik Core runs${status.version ? ` (${status.version})` : ''}. Update Teknik Core to update it.`, null)));
+  }
+  const auto = toggle(n.autoUpdates, (on) => n.setAutoUpdates(on), 'Check for updates automatically');
+  return el('div', { class: 'panel', 'data-section-id': 'updates' }, el('h3', { text: 'Updates' }), el('div', { class: 'sgroup' },
+    srow('Check for updates automatically', 'Teknik only checks. It always asks before downloading or installing anything.', auto),
+    srow(`Teknik ${n.version || ''}`.trim(), 'Look for a newer version now.', el('button', { type: 'button', class: 'btn btn-sm', text: 'Check for updates', onclick: () => { n.checkUpdates(); this.toast('Checking for updates'); } }))));
+};
+Settings.prototype.panel_about = function panelAbout() {
+  const status = this.getStatus() || {};
+  const n = window.teknikNative;
+  const rows = [];
+  if (n && n.version) rows.push(srow('Teknik', `Version ${n.version}`, null));
+  if (!this.local) rows.push(srow('Teknik Core', `Version ${status.version || 'unknown'}`, null));
+  rows.push(srow('Help and source', 'Teknik is open source. Your data stays on the computers and providers you pick.', null));
+  return el('div', { class: 'panel' }, el('h3', { text: 'About' }), el('div', { class: 'sgroup' }, ...rows));
+};
+
+// Appearance: light or dark, accent, see-through sidebar, density, fonts. Kept in this app (localStorage).
+Settings.prototype.panel_theme = function panelTheme() {
+  const cards = el('div', { class: 'theme-cards', role: 'radiogroup', 'aria-label': 'Theme' });
+  const draw = () => cards.replaceChildren(...[['system', 'Match system'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => {
+    const on = themeChoice() === v;
+    const b = el('button', { type: 'button', role: 'radio', class: `theme-card t-${v}`, 'aria-checked': String(on), 'data-theme-choice': v },
+      el('span', { class: 'tc-preview', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')), el('span', { class: 'tc-label' }, on ? el('span', { class: 'tc-dot' }) : null, t));
+    b.addEventListener('click', () => { setTheme(v); draw(); });
+    return b;
+  }));
+  draw();
+  // The old select stays for keyboards and tests that pick by value.
+  const sel = el('select', { id: 'set-theme', class: 'sr-only', 'aria-label': 'Appearance', tabindex: '-1' },
+    el('option', { value: 'system', text: 'Match the system' }), el('option', { value: 'light', text: 'Light' }), el('option', { value: 'dark', text: 'Dark' }));
+  sel.value = themeChoice(); sel.addEventListener('change', () => { setTheme(sel.value); draw(); });
+  return el('div', { class: 'panel' }, el('h3', { text: 'Theme' }), cards, sel);
+};
+const ACCENTS = [['system', 'Your system colour'], ['teal', 'Teknik teal'], ['blue', 'Blue'], ['violet', 'Violet'], ['orange', 'Orange'], ['slate', 'Slate']];
+Settings.prototype.panel_look = function panelLook() {
+  const look = lookChoice();
+  const sw = el('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Accent colour' });
+  const drawSw = () => sw.replaceChildren(...ACCENTS.map(([v, t]) => el('button', { type: 'button', role: 'radio', class: `swatch a-${v}`, title: t, 'aria-label': t, 'aria-checked': String(lookChoice().accent === v),
+    onclick: () => { setLook({ accent: v }); drawSw(); } })));
+  drawSw();
+  const vib = document.documentElement.dataset.vibrancy;
+  const n = window.teknikNative;
+  const rows = [srow('Accent colour', 'Buttons, selection and the Hands-on frame. The first one is your system\'s, when it has one.', sw)];
+  if (vib || (n && (n.platform === 'windows' || n.platform === 'macos'))) {
+    rows.push(srow('See-through sidebar', n && n.platform === 'macos' ? 'Uses the macOS sidebar material' : 'Uses Mica on Windows 11', toggle(!look.solidSidebar, (on) => setLook({ solidSidebar: !on }), 'See-through sidebar')));
+  }
+  const seg = el('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Density' });
+  const drawSeg = () => seg.replaceChildren(...[['compact', 'Compact'], ['comfortable', 'Comfortable']].map(([v, t]) => el('button', { type: 'button', role: 'radio', 'aria-checked': String((lookChoice().density || 'compact') === v), text: t, onclick: () => { setLook({ density: v }); drawSeg(); } })));
+  drawSeg();
+  rows.push(srow('Density', 'Compact fits more conversations and files on screen', seg));
+  const font = getComputedStyle(document.documentElement).getPropertyValue('--font-ui').split(',')[0].replace(/["']/g, '').trim();
+  rows.push(srow('Fonts', `The system font for text (${font || 'system'}); the editor font for code is set under Editor.`, null));
+  return el('div', { class: 'panel' }, el('h3', { text: 'Look and feel' }), el('div', { class: 'sgroup' }, ...rows));
+};
+
+// Computers: the page that has them, and which computer Hands-on uses.
+Settings.prototype.panel_engines = function panelEngines() {
+  const status = this.getStatus() || {};
+  const nodes = status.nodes || [];
+  return el('div', { class: 'panel' }, el('h3', { text: 'Computers and models' }), el('div', { class: 'sgroup' },
+    srow(this.local ? 'Your providers, and This computer in the desktop app' : nodes.length ? `${nodes.map((x) => x.name).join(', ')} online` : 'No computer online',
+      'Models, GPU, folders, Teknik Core on or off, logs, health and tuning for each computer, and your providers.',
+      el('button', { type: 'button', class: 'btn btn-primary btn-sm', 'data-action': 'open-computers', text: 'Open Computers and models', onclick: () => this.openComputers('/models') }))));
+};
+Settings.prototype.panel_handson = async function panelHandsOn() {
+  const s = await this.loadSettings();
+  const def = await this.defaultComputerRow(s);
+  const share = this.shareModelsRow(s);
+  if (!def && !share) return null;
+  return el('div', { class: 'panel' }, el('h3', { text: 'Hands-on' }), def, share);
+};
+
+// Notifications and the badge (desktop); the shortcut list and Quick ask; the editor.
+Settings.prototype.panel_notify = function panelNotify() {
+  if (!nativeOs()) {
+    return el('div', { class: 'panel' }, el('h3', { text: 'Desktop notifications' }), el('div', { class: 'sgroup' },
+      srow('In the Teknik desktop app', 'Approvals waiting, long answers ready and finished downloads, with Allow and Deny on the notification.', null)),
+      this.local ? null : el('p', { class: 'hint', text: 'Phone and browser notifications are under Tools and connections.' }));
+  }
+  return desktopPanel({ toast: this.toast, parts: ['notifications', 'badge'], title: 'Desktop notifications' });
+};
+Settings.prototype.panel_quickask = function panelQuickAsk() {
+  if (!nativeOs()) return null;
+  return desktopPanel({ toast: this.toast, parts: ['quickAsk'], title: 'Quick ask' });
+};
+Settings.prototype.panel_keys_list = function panelKeysList() {
+  const list = commands.list ? commands.list().filter((c) => c.keys) : [];
+  const rows = list.map((c) => srow(c.title, c.hint || null, el('kbd', { class: 'skbd', text: commands.keyLabel(c.keys) })));
+  return el('div', { class: 'panel' }, el('h3', { text: 'Keyboard shortcuts' }),
+    el('p', { class: 'lead', text: 'Every command is also in Search everything (Ctrl+K, or Cmd+K on a Mac).' }), el('div', { class: 'sgroup' }, ...rows));
+};
+Settings.prototype.panel_editor = function panelEditor() {
+  const n = window.teknikNative;
+  const code = n && n.apiVersion >= 2 && n.features && n.features.code;
+  return el('div', { class: 'panel' }, el('h3', { text: 'Editor' }), el('div', { class: 'sgroup' },
+    srow('Font, tabs, autosave and language servers', code ? 'These are kept with the editor: open a project, then its gear.' : 'The editor is in the Teknik desktop app.',
+      code && typeof n.openCode === 'function' ? el('button', { type: 'button', class: 'btn btn-sm', text: 'Open the editor', onclick: () => n.openCode() }) : null)));
+};
+
+// Data and backups: the Teknik Core this app uses, as a plain field (Change server).
+Settings.prototype.panel_server = function panelServer() {
+  const n = window.teknikNative;
+  const desktop = n && n.apiVersion >= 2 && typeof n.changeServer === 'function';
+  const where = this.local ? 'Your own AI, no server' : (/^https?:$/.test(location.protocol) ? location.host : 'Teknik Core');
+  return el('div', { class: 'panel' }, el('h3', { text: 'Teknik Core' }), el('div', { class: 'sgroup' },
+    srow('Server', desktop ? 'The Teknik Core this app uses. Changing it keeps everything on the old one.' : 'The Teknik Core this page comes from.',
+      el('div', { class: 'srow-c2' }, el('code', { class: 'server-addr', text: where }),
+        desktop ? el('button', { type: 'button', class: 'btn btn-sm', id: 'set-change-server', text: 'Change server', onclick: () => n.changeServer() }) : null))));
+};
 
 // Security tab (two-step sign-in, passkeys, devices) lives in security.js.
 Settings.prototype.panel_security = function panelSecurity() { return securityPanel(this); };
 // Connections tab (email, calendar, notifications) lives in connections.js.
 Settings.prototype.panel_connections = function panelConnections() { return connectionsPanel(this); };
 Settings.prototype.panel_activity = function panelActivity() { return auditPanel(this); };
-Settings.prototype.panel_engines = function panelEngines() { return enginesPanel(this); };
 // Sync and backup (own-AI mode) and Backups (Core) live in cloud-panel.js.
 Settings.prototype.panel_cloud = function panelCloud() { return cloudPanel(this); };
 Settings.prototype.panel_backups = function panelBackups() { return backupsPanel(this); };
 
-// Settings > General, below the saved settings: light or dark (kept in this browser or app), and in the desktop
-// app the server it uses ("Change server" left the app menu in RD1; it lives here and in the palette).
-function appearanceFields() {
-  const theme = el('select', { id: 'set-theme', 'aria-label': 'Appearance' },
-    el('option', { value: 'system', text: 'Match the system' }), el('option', { value: 'light', text: 'Light' }), el('option', { value: 'dark', text: 'Dark' }));
-  theme.value = themeChoice();
-  theme.addEventListener('change', () => setTheme(theme.value));
-  const n = window.teknikNative;
-  const desktop = n && n.apiVersion >= 2 && typeof n.changeServer === 'function';
-  const where = /^https?:$/.test(location.protocol) ? location.host : 'Your own AI, no server';
-  return el('div', { class: 'panel-group' },
-    el('h3', { text: 'Appearance' }),
-    el('label', { class: 'field' }, el('span', { text: 'Light or dark' }), theme,
-      el('span', { class: 'hint', text: 'The accent follows your system accent colour in the desktop app, else Teknik teal.' })),
-    desktop ? el('div', { class: 'field' }, el('span', { text: 'Server' }),
-      el('div', { class: 'row' }, el('code', { text: where }),
-        el('button', { type: 'button', class: 'btn btn-sm', id: 'set-change-server', text: 'Change server', onclick: () => n.changeServer() }))) : null);
-}

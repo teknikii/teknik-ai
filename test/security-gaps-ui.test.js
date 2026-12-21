@@ -11,7 +11,7 @@ const CHROME = process.env.CHROMIUM || '/usr/bin/chromium';
 const have = fs.existsSync(PW) && fs.existsSync(CHROME);
 
 const envFile = fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8');
-process.env.DATABASE_URL = envFile.match(/DATABASE_URL=(.*)/)[1].replace(/\/teknik_ai$/, '/teknik_ai_test_sec2');
+process.env.DATABASE_URL = envFile.match(/DATABASE_URL=(.*)/)[1].replace(/\/teknik_ai$/, `/${process.env.TEKNIK_TEST_DB || 'teknik_ai_test_sec2'}`);
 process.env.NODE_ENV = 'test';
 process.env.TEKNIK_FILES_DIR = path.join(require('os').tmpdir(), `teknik-sec2ui-files-${process.pid}`);
 

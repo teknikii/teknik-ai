@@ -28,7 +28,7 @@ use tauri::{AppHandle, Manager, WindowEvent, Wry};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
 /// Sections of This computer (contract section 28, `openComputer(section)`).
-pub const SECTIONS: [&str; 9] = ["home", "models", "context", "extras", "connections", "memory", "health", "logs", "settings"];
+pub const SECTIONS: [&str; 10] = ["home", "models", "context", "extras", "folders", "connections", "memory", "health", "logs", "settings"];
 
 /* ------------------------------------------------------------------ settings ----------------------------------- */
 

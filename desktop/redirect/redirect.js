@@ -4,7 +4,7 @@
 // go on to the same place in the app.
 (function () {
   'use strict';
-  var SECTIONS = ['home', 'models', 'context', 'extras', 'connections', 'memory', 'health', 'logs', 'settings'];
+  var SECTIONS = ['home', 'models', 'context', 'extras', 'folders', 'connections', 'memory', 'health', 'logs', 'settings'];
   var inComputer = /\/computer\/(index\.html)?$/.test(location.pathname);
   var base = inComputer ? '../index.html' : 'index.html';
   var to = base;

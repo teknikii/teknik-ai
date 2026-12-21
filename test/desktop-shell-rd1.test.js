@@ -37,9 +37,9 @@ test('one look: tokens on every bundled page, no old accent colours', () => {
   const OLD = /#4fc3ad|#1b9a83|#63d4be|#1f9c86|rgba\(\s*79,\s*195,\s*173|rgba\(\s*27,\s*154,\s*131|rgba\(\s*31,\s*156,\s*134/i;
   const bad = files.filter((f) => OLD.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(ROOT, f));
   assert.deepEqual(bad, [], 'the brand accent comes from tokens.css (var(--accent))');
-  const pages = { 'app/index.html': '/tokens.css', 'desktop/code/index.html': 'tokens.css', 'desktop/computer/index.html': '../tokens.css', 'desktop/quick/index.html': '../tokens.css', 'desktop/connect/connect.html': 'tokens.css' };
+  const pages = { 'app/index.html': '/tokens.css', 'desktop/code/index.html': 'tokens.css', 'desktop/computer/index.html': '../tokens.css', 'desktop/quick/index.html': '../tokens.css' };
   for (const [page, href] of Object.entries(pages)) assert.ok(read(page).includes(`href="${href}"`), `${page} links ${href}`);
-  for (const page of ['desktop/code/index.html', 'desktop/computer/index.html', 'desktop/connect/connect.html']) {
+  for (const page of ['desktop/code/index.html', 'desktop/computer/index.html']) {
     assert.match(read(page), /frame\.js/, `${page} loads the window frame`);
     assert.match(read(page), /data-teknik-titlebar/, `${page} marks its title bar`);
   }
