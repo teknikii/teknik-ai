@@ -108,7 +108,7 @@ test('Android setup: folding never restarts the activity, resizable, Share to Te
   for (const a of ['android.intent.action.SEND', 'android.intent.action.SEND_MULTIPLE']) assert.ok(inside.includes(`<action android:name="${a}" />`), a);
   assert.match(inside, /<data android:mimeType="text\/\*" \/>/); assert.match(inside, /<data android:mimeType="image\/\*" \/>/);
   assert.match(inside, /android.intent.category.LAUNCHER/, 'the launcher entry stays');
-  for (const p of ['RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS']) assert.match(xml, new RegExp(`android.permission.${p}`));
+  for (const p of ['RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS', 'POST_NOTIFICATIONS']) assert.match(xml, new RegExp(`android.permission.${p}`));
 
   const kts = 'android {\n}\ndependencies {\n    implementation("androidx.webkit:webkit:1.14.0")\n}\n';
   const k2 = s.gradle(kts);
@@ -126,6 +126,11 @@ test('Android setup: folding never restarts the activity, resizable, Share to Te
   assert.match(kt, /if \(isMainFrame\)/, 'only the top frame talks to the activity');
   assert.doesNotMatch(kt, /addJavascriptInterface|evaluateJavascript/, 'no object for every frame, no script into the page');
   assert.match(kt, /Intent\.ACTION_SEND_MULTIPLE/);
+  // Notifications: only when the app is not in front and allowed; a tap opens a path inside the app, nothing else.
+  assert.match(kt, /if \(inFront \|\| notifyState\(\) != "granted"\) return/);
+  assert.match(kt, /Manifest\.permission\.POST_NOTIFICATIONS/);
+  assert.match(kt, /PendingIntent\.FLAG_IMMUTABLE/);
+  assert.equal((kt.match(/startsWith\("\/"\) && !it\.startsWith\("\/\/"\)|!path\.startsWith\("\/"\) \|\| path\.startsWith\("\/\/"\)/g) || []).length, 2, 'paths only, on the way in and on the way out');
   assert.match(kt, /10L \* 1024 \* 1024/); assert.match(kt, /512L \* 1024/);
   assert.doesNotMatch(kt, /recreate\(\)/);
   assert.match(JSON.parse(read('desktop', 'package.json')).scripts['android:init'], /node scripts\/android-setup\.mjs/);
@@ -134,6 +139,37 @@ test('Android setup: folding never restarts the activity, resizable, Share to Te
   for (const f of ['code.json', 'computer.json', 'notify.json', 'quick.json']) {
     assert.deepEqual(JSON.parse(read('desktop', 'src-tauri', 'capabilities', f)).platforms.sort(), ['linux', 'macOS', 'windows'], f);
   }
+});
+
+test('Android app notifications: Settings asks Android, a hidden page hands them to the app, a tap opens the place', { skip: !have && 'playwright-core or chromium missing', timeout: 90000 }, async (t) => {
+  const env = await startCore(t);
+  const { ctx, page, errors } = await phone(env, { width: 412, height: 915, init: FAKES });
+  await page.evaluate(() => window.__fromApp({ notify: 'default' }));
+  await page.evaluate(() => { history.pushState({}, '', '/settings/notifications'); dispatchEvent(new PopStateEvent('popstate')); });
+  const sw = page.locator('input[data-web-notify="1"]');
+  await sw.waitFor({ state: 'attached' });
+  assert.match(await page.textContent('[data-section-id="notify"]'), /Android asks once/);
+  assert.doesNotMatch(await page.textContent('[data-section-id="notify"]'), /Count on the app icon|This browser cannot show/);
+  await page.evaluate(() => { window.__sent.length = 0; document.querySelector('input[data-web-notify="1"]').click(); });
+  await page.waitForFunction(() => window.__sent.includes(JSON.stringify({ notifyPermission: true })));
+  await page.evaluate(() => window.__fromApp({ notifyPermission: 'granted' }));
+  await page.waitForFunction(() => localStorage.getItem('teknik.web.notify') === '1');
+  assert.equal(await sw.isChecked(), true);
+  // In the background the notification goes to the app (it shows it only when the app is not in front).
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); });
+  const shown = await page.evaluate(async () => (await import('/js/web-os.js')).webNotify('approval', 'Allow pc_shell on my-pc?', '/c/abc'));
+  assert.equal(shown, true);
+  const msg = await page.evaluate(() => window.__sent.map((m) => { try { return JSON.parse(m); } catch { return null; } }).find((m) => m && m.notify));
+  assert.deepEqual(msg.notify, { kind: 'approval', title: 'Teknik is waiting for you', body: 'Allow pc_shell on my-pc?', url: '/c/abc' });
+  // A tap: the app tells the page where to go; it moves there without a reload.
+  await page.evaluate(() => { window.__keep = 1; window.__fromApp({ open: '/settings/general' }); });
+  await page.waitForFunction(() => location.pathname === '/settings/general');
+  assert.equal(await page.evaluate(() => window.__keep), 1, 'no reload');
+  await page.evaluate(() => window.__fromApp({ open: '//evil.example/x' }));
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => location.pathname), '/settings/general', 'only paths in the app');
+  assert.deepEqual(errors, []);
+  await ctx.close();
 });
 
 // v0.10.1 opened to a black screen on Android and then died: the main window's navigation handler asked the webview

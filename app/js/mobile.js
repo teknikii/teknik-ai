@@ -203,7 +203,7 @@ export function keepScroll(scroller, list) {
   return remember;
 }
 
-/* ---------- the Android app: hinge and Share to Teknik ---------- */
+/* ---------- the Android app: hinge, Share to Teknik, notifications ---------- */
 let shareHandler = null;
 let shareWaiting = false;
 function bridge() { const b = window.teknikAndroid; return b && typeof b.postMessage === 'function' ? b : null; }
@@ -213,6 +213,15 @@ function onNative(data) {
   if ('fold' in m) { nativeFold = m.fold && typeof m.fold === 'object' ? m.fold : null; applyFold(); }
   if (m.share === true) { shareWaiting = true; askShare(); }
   if (m.shared && typeof m.shared === 'object' && shareHandler) shareHandler(m.shared);
+  // Notifications (web-os.js uses the app for them): whether it may notify, and the answer to asking.
+  for (const k of ['notify', 'notifyPermission']) {
+    if (typeof m[k] === 'string') { window.teknikAndroidNotify = m[k]; window.dispatchEvent(new CustomEvent('teknik-android-notify', { detail: m[k] })); }
+  }
+  // A tapped notification: open its path in the app, without reloading the page.
+  if (typeof m.open === 'string' && m.open.startsWith('/') && !m.open.startsWith('//')) {
+    if (location.pathname + location.search !== m.open) history.pushState({}, '', m.open);
+    window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+  }
 }
 function askShare() { const b = bridge(); if (b && shareWaiting && shareHandler) { shareWaiting = false; b.postMessage('share'); } }
 

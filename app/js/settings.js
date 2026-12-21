@@ -656,18 +656,21 @@ Settings.prototype.panel_notify = function panelNotify() {
 // app's icon. Allow and Deny on a notification need the desktop app; a click opens the page that waits.
 Settings.prototype.webNotifyPanel = function webNotifyPanel() {
   const rows = [];
+  const phoneApp = typeof window.teknikAndroidNotify === 'string'; // the Android app shows them (MainActivity.kt)
   if (webOs.canNotify()) {
-    const blocked = typeof Notification !== 'undefined' && Notification.permission === 'denied';
+    const blocked = webOs.notifyPermission() === 'denied';
     const sw = toggle(webOs.notifyOn() && !blocked, async (on, input) => {
       const now = await webOs.setNotify(on);
       input.checked = now;
-      if (on && !now) this.toast('The browser did not allow notifications. Allow them for this site in the browser\'s site settings.', 'error');
-    }, 'Notifications from this page');
+      if (on && !now) this.toast(phoneApp ? 'Android did not allow notifications. Allow them for Teknik in Android\'s settings, under Apps.' : 'The browser did not allow notifications. Allow them for this site in the browser\'s site settings.', 'error');
+    }, phoneApp ? 'Notifications' : 'Notifications from this page');
     sw.querySelector('input').dataset.webNotify = '1';
-    rows.push(srow('Notifications from this page', blocked ? 'The browser blocks notifications for this site. Allow them in its site settings, then turn this on.'
+    if (phoneApp) rows.push(srow('Notifications', blocked ? 'Android blocks notifications for Teknik. Allow them in Android\'s settings (Apps, Teknik, Notifications), then turn this on.'
+      : 'Approvals waiting and long answers ready, while Teknik is open in the background. Android asks once. After a while in the background Android may pause Teknik, and then nothing arrives until you open it again.', sw));
+    else rows.push(srow('Notifications from this page', blocked ? 'The browser blocks notifications for this site. Allow them in its site settings, then turn this on.'
       : 'Approvals waiting and long answers ready, while Teknik is open in the background. The browser asks once.', sw));
   } else rows.push(srow('Notifications', 'This browser cannot show notifications from a page.', null));
-  rows.push(srow('Count on the app icon', webOs.canBadge() ? 'When Teknik is installed from the browser, its icon shows how many things wait for you.' : 'This browser cannot put a count on the app icon.', null));
+  if (!phoneApp) rows.push(srow('Count on the app icon', webOs.canBadge() ? 'When Teknik is installed from the browser, its icon shows how many things wait for you.' : 'This browser cannot put a count on the app icon.', null));
   rows.push(srow('In the Teknik desktop app', 'Allow and Deny right on the notification, and finished downloads.', null));
   return el('div', { class: 'panel', 'data-section-id': 'notify' }, el('h3', { text: 'Notifications' }), el('div', { class: 'sgroup' }, ...rows),
     this.local ? null : el('p', { class: 'hint', text: 'Notifications on your phone, even with Teknik closed, are under Tools and connections.' }));

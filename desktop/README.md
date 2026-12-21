@@ -113,8 +113,11 @@ Common: Node 20+, Rust stable (`rustup`), then in `desktop/`: `npm install`, `np
 - **Android:** Android Studio (SDK + NDK), Java 17, `export NDK_HOME=$ANDROID_HOME/ndk/<version>`,
   `rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`,
   then `npm run android:init` (once) and `npm run android:build`. `android:init` runs `scripts/android-setup.mjs`, which
-  makes the generated project Teknik's: microphone permissions, no restart on fold, unfold, split screen or rotation,
-  Share to Teknik, and `mobile/android/MainActivity.kt` (safe areas, the hinge for the page, shared items).
+  makes the generated project Teknik's: microphone and notification permissions, no restart on fold, unfold, split
+  screen or rotation, Share to Teknik, and `mobile/android/MainActivity.kt` (safe areas, the hinge for the page, shared
+  items, notifications). Notifications (Settings, Notifications; off until turned on, Android asks once) come from the
+  app itself while it runs in the background: there is no push service, so after Android pauses Teknik nothing
+  arrives until it is opened again. A tap opens the conversation or page that waits.
 - **iOS (a Mac with Xcode):** `rustup target add aarch64-apple-ios`, `brew install xcodegen`, then `npm run ios:init`
   (once) and `npm run ios:unsigned` for an unsigned `.ipa` (see [IOS.md](IOS.md)).
 - **Core pack** (to test "Run Teknik Core on this computer" against your own feed):

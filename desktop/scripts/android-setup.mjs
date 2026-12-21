@@ -19,7 +19,9 @@ export const CONFIG_CHANGES = ['orientation', 'keyboardHidden', 'keyboard', 'scr
 export const WINDOW_LIBS = ['androidx.window:window:1.4.0', 'androidx.window:window-java:1.4.0'];
 
 export function manifest(xml) {
-  for (const p of ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS']) {
+  // POST_NOTIFICATIONS: Android 13 and later ask before an app may notify; Teknik asks only when the person turns
+  // notifications on in Settings (MainActivity.kt).
+  for (const p of ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.POST_NOTIFICATIONS']) {
     if (!xml.includes(p)) xml = xml.replace(/<application/, `<uses-permission android:name="${p}" />\n    <application`);
   }
   const act = xml.match(/<activity\b[^>]*android:name="\.MainActivity"[^>]*>/) || xml.match(/<activity\b[^>]*>/);

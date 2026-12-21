@@ -10,11 +10,22 @@ package __PACKAGE__
 //   {fold: {orientation, state, separating, x, y, width, height}} in CSS pixels of the page, or {fold: null}.
 // - Share to Teknik: text, pictures and text files shared from another app start a new conversation with them in
 //   the composer (nothing is sent until the person sends it).
+// - Notifications while Teknik is in the background (no push service: Android may pause the app after a while):
+//   the page sends {"notify": {kind, title, body, url}} and the activity shows it only when it is not in front.
+//   Tapping one opens Teknik at `url` (a path in the app). Android 13 and later ask first, only when the person turns
+//   notifications on in Settings ({"notifyPermission": true}).
 // Pages talk to it through one message channel, `teknikAndroid` (androidx.webkit WebMessageListener), in the top
-// frame only. A page posts "hello" when it loads (it gets the fold state and whether something was shared) and
-// "share" when its composer is ready (it gets the shared items, once). Nothing else is offered.
+// frame only. A page posts "hello" when it loads (it gets the fold state, whether something was shared, whether it
+// may notify and a tapped notification's path) and "share" when its composer is ready (it gets the shared items,
+// once). Nothing else is offered.
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
@@ -24,6 +35,9 @@ import android.util.Base64
 import android.view.View
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.util.Consumer
@@ -47,6 +61,8 @@ class MainActivity : TauriActivity() {
   private var shared: JSONObject? = null
   private var layout: WindowLayoutInfo? = null
   private var tracker: WindowInfoTrackerCallbackAdapter? = null
+  private var inFront = false
+  private var openPath: String? = null // a tapped notification's path, until the page takes it
   private val onLayout = Consumer<WindowLayoutInfo> { info ->
     layout = info
     send(JSONObject().put("fold", foldJson()))
@@ -64,12 +80,23 @@ class MainActivity : TauriActivity() {
       v.post { send(JSONObject().put("fold", foldJson())) } // the page moved inside the window
       WindowInsetsCompat.CONSUMED
     }
-    if (savedInstanceState == null) readShare(intent)
+    if (savedInstanceState == null) { readShare(intent); readOpen(intent) }
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     readShare(intent)
+    readOpen(intent)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    inFront = true
+  }
+
+  override fun onPause() {
+    inFront = false
+    super.onPause()
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {
@@ -101,23 +128,109 @@ class MainActivity : TauriActivity() {
     WebViewCompat.addWebMessageListener(webView, "teknikAndroid", setOf("*")) { _, message, _, isMainFrame, reply ->
       if (isMainFrame) {
         page = reply
-        when (message.data) {
-          "hello" -> send(JSONObject().put("fold", foldJson()).put("share", shared != null))
-          "share" -> shared?.let { s ->
+        val data = message.data ?: ""
+        when {
+          data == "hello" -> {
+            val hello = JSONObject().put("fold", foldJson()).put("share", shared != null).put("notify", notifyState())
+            openPath?.let { hello.put("open", it) }
+            if (send(hello)) openPath = null
+          }
+          data == "share" -> shared?.let { s ->
             shared = null
             send(JSONObject().put("shared", s))
+          }
+          data.startsWith("{") -> try {
+            val m = JSONObject(data)
+            m.optJSONObject("notify")?.let { notify(it) }
+            if (m.optBoolean("notifyPermission")) askNotify()
+          } catch (e: Exception) {
+            // not a message for us
           }
         }
       }
     }
   }
 
-  private fun send(msg: JSONObject) {
-    try {
-      page?.postMessage(msg.toString())
+  private fun send(msg: JSONObject): Boolean {
+    val p = page ?: return false
+    return try {
+      p.postMessage(msg.toString())
+      true
     } catch (e: Exception) {
-      // the page that asked has gone; the next page says hello again
+      false // the page that asked has gone; the next page says hello again
     }
+  }
+
+  // ---------- notifications ----------
+  // "granted", "default" (not asked yet) or "denied" (asked and refused, or turned off in Android's settings).
+  private fun notifyState(): String {
+    if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+      return if (getPreferences(MODE_PRIVATE).getBoolean("notifyAsked", false)) "denied" else "default"
+    }
+    return if (NotificationManagerCompat.from(this).areNotificationsEnabled()) "granted" else "denied"
+  }
+
+  private fun askNotify() {
+    if (Build.VERSION.SDK_INT < 33 || notifyState() == "granted") {
+      send(JSONObject().put("notifyPermission", notifyState()))
+      return
+    }
+    getPreferences(MODE_PRIVATE).edit().putBoolean("notifyAsked", true).apply()
+    ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFY_REQUEST)
+  }
+
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode == NOTIFY_REQUEST) send(JSONObject().put("notifyPermission", notifyState()))
+  }
+
+  private fun notify(n: JSONObject) {
+    if (inFront || notifyState() != "granted") return // the page is on screen: it shows things itself
+    val mgr = getSystemService(NotificationManager::class.java)
+    if (Build.VERSION.SDK_INT >= 26 && mgr.getNotificationChannel(CHANNEL) == null) {
+      mgr.createNotificationChannel(NotificationChannel(CHANNEL, "Waiting for you", NotificationManager.IMPORTANCE_HIGH).apply {
+        description = "Approvals waiting and answers ready while Teknik is in the background"
+      })
+    }
+    val path = n.optString("url", "/").let { if (it.startsWith("/") && !it.startsWith("//")) it.take(300) else "/" }
+    val title = n.optString("title", "Teknik").take(80)
+    val body = n.optString("body", "").take(240)
+    val tap = Intent(this, MainActivity::class.java).apply {
+      flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      putExtra(OPEN_EXTRA, path)
+    }
+    val pending = PendingIntent.getActivity(this, path.hashCode(), tap, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val built = NotificationCompat.Builder(this, CHANNEL)
+      .setSmallIcon(applicationInfo.icon)
+      .setContentTitle(title)
+      .setContentText(body)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+      .setContentIntent(pending)
+      .setAutoCancel(true)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+      .build()
+    try {
+      NotificationManagerCompat.from(this).notify(path.hashCode(), built)
+    } catch (e: SecurityException) {
+      // the permission was taken away a moment ago
+    }
+  }
+
+  // A tapped notification: the page opens its path (now, or when it says hello).
+  private fun readOpen(intent: Intent?) {
+    if (intent == null) return
+    val path = intent.getStringExtra(OPEN_EXTRA) ?: return
+    intent.removeExtra(OPEN_EXTRA)
+    if (!path.startsWith("/") || path.startsWith("//")) return
+    openPath = path
+    if (send(JSONObject().put("open", path))) openPath = null
+  }
+
+  companion object {
+    private const val CHANNEL = "teknik-waiting"
+    private const val OPEN_EXTRA = "sh.teknik.app.OPEN"
+    private const val NOTIFY_REQUEST = 7301
   }
 
   // The colour behind the status and navigation bars: the app's own background (app/tokens.css).
