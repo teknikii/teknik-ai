@@ -41,7 +41,7 @@ export function applyTheme() {
   const media = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   root.dataset.theme = choice === 'light' || choice === 'dark' ? choice : (os === 'light' || os === 'dark' ? os : media);
   const meta = [...document.querySelectorAll('meta[name="theme-color"]')];
-  meta.forEach((m) => m.setAttribute('content', root.dataset.theme === 'dark' ? '#0d1f1c' : '#f4f7f6'));
+  meta.forEach((m) => m.setAttribute('content', root.dataset.theme === 'dark' ? '#1e1e1f' : '#fbfbfb'));
   applyLook();
 }
 
@@ -51,7 +51,7 @@ const LOOK_KEY = 'teknik.look';
 const ACCENTS = ['system', 'teal', 'blue', 'violet', 'orange', 'slate'];
 export function lookChoice() {
   let v = {}; try { v = JSON.parse(localStorage.getItem(LOOK_KEY) || '{}') || {}; } catch { v = {}; }
-  return { accent: ACCENTS.includes(v.accent) ? v.accent : 'system', solidSidebar: v.solidSidebar === true, density: v.density === 'comfortable' ? 'comfortable' : 'compact' };
+  return { accent: ACCENTS.includes(v.accent) ? v.accent : 'teal', solidSidebar: v.solidSidebar === true, density: v.density === 'comfortable' ? 'comfortable' : 'compact' };
 }
 export function setLook(patch) {
   const next = { ...lookChoice(), ...patch };
@@ -60,7 +60,7 @@ export function setLook(patch) {
 }
 export function applyLook() {
   const root = document.documentElement; const l = lookChoice();
-  if (l.accent === 'system') delete root.dataset.accentPick; else root.dataset.accentPick = l.accent;
+  root.dataset.accentPick = l.accent;
   if (l.solidSidebar) root.dataset.solidSide = ''; else delete root.dataset.solidSide;
   if (l.density === 'comfortable') root.dataset.density = 'comfortable'; else delete root.dataset.density;
 }

@@ -45,7 +45,10 @@ test('one look: tokens on every bundled page, no old accent colours', () => {
   }
   assert.match(read('app/index.html'), /data-teknik-titlebar/);
   const tokens = read('app/tokens.css');
-  assert.match(tokens, /--accent: var\(--os-accent, #13806d\)/, 'teal unless the OS has an accent');
+  assert.match(tokens, /--accent: #13806d;/, 'teal is the accent');
+  assert.match(tokens, /\[data-accent="system"\]\[data-accent-pick="system"\] \{ --accent: var\(--os-accent\)/, 'the OS accent only when picked');
+  assert.doesNotMatch(tokens, /--pane: #0d1f1c|--surface-2: #f2f6f5/, 'surfaces are neutral greys, not teal-tinted');
+  assert.match(tokens, /\[data-vibrancy="mica"\] \{ --layer:/, 'Windows 11: content on a layer over Mica');
   assert.match(tokens, /url\(fonts\/onest-latin\.woff2\)/, 'Onest is bundled');
   assert.ok(fs.existsSync(path.join(ROOT, 'app', 'fonts', 'onest-latin.woff2')));
   assert.doesNotMatch(tokens, /https?:\/\//, 'no font host');

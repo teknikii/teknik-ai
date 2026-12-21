@@ -91,9 +91,9 @@ button.srow { width: 100%; text-align: left; font: inherit; color: inherit; back
 .tc-preview i:nth-child(1) { width: 34%; }
 .tc-preview i:nth-child(2) { flex: 1; }
 .tc-preview i:nth-child(3) { display: none; }
-.t-light .tc-preview i:nth-child(1) { background: #edf2f0; } .t-light .tc-preview i:nth-child(2) { background: #fbfcfc; }
-.t-dark .tc-preview i:nth-child(1) { background: #0a1917; } .t-dark .tc-preview i:nth-child(2) { background: #0d1f1c; }
-.t-system .tc-preview { background: linear-gradient(135deg, #fbfcfc 50%, #0d1f1c 50%); }
+.t-light .tc-preview i:nth-child(1) { background: #f0f0f2; } .t-light .tc-preview i:nth-child(2) { background: #fbfbfb; }
+.t-dark .tc-preview i:nth-child(1) { background: #19191a; } .t-dark .tc-preview i:nth-child(2) { background: #1e1e1f; }
+.t-system .tc-preview { background: linear-gradient(135deg, #fbfbfb 50%, #1e1e1f 50%); }
 .t-system .tc-preview i { background: transparent; }
 .tc-label { display: flex; align-items: center; gap: 6px; padding: 7px 10px; font-size: var(--fs-sm); border-top: 1px solid var(--line-soft); }
 .tc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }

@@ -14,6 +14,10 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
+/* See-through windows (tokens.css): the sidebar shows the OS material, the rest stays the page's own. */
+:root[data-vibrancy] body { background: transparent; }
+:root[data-vibrancy] .pmain { background: var(--bg); }
+:root[data-vibrancy="mica"] .pmain { background: var(--layer); border-top-left-radius: 8px; box-shadow: inset 1px 1px 0 var(--layer-line); }
 body { background: var(--bg); color: var(--text); font: var(--fs-md)/var(--lh) var(--sans); display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); grid-template-rows: 100%; overflow: hidden; }
 button { font: inherit; color: inherit; }
 [hidden] { display: none !important; }

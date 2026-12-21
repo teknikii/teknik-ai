@@ -1,8 +1,8 @@
 /* This computer (Teknik Core on this computer). Colours, type and radius come from tokens.css; these are its own
    aliases. The fallbacks (--fb-*) are for the old Teknik Core tray app (core-app/, farewell build), which shows this
    page without tokens.css. */
-:root { --fb-bg: #0d1f1c; --fb-panel: #122824; --fb-panel-2: #16302b; --fb-border: #24433d; --fb-text: #e3eeeb; --fb-muted: #9db3ad; --fb-accent: #3fb59c; --fb-on: #05201b; --fb-warn: #e3ab52; --fb-bad: #f0857a; }
-@media (prefers-color-scheme: light) { :root { --fb-bg: #fbfcfc; --fb-panel: #ffffff; --fb-panel-2: #f2f6f5; --fb-border: #d3dedb; --fb-text: #0f2e2a; --fb-muted: #4f6963; --fb-accent: #13806d; --fb-on: #ffffff; --fb-warn: #9a5b06; --fb-bad: #b3372e; } }
+:root { --fb-bg: #1e1e1f; --fb-panel: #262627; --fb-panel-2: #2d2d2e; --fb-border: #3d3d3f; --fb-text: #ececec; --fb-muted: #a6a6a8; --fb-accent: #3fb59c; --fb-on: #05201b; --fb-warn: #e3ab52; --fb-bad: #f0857a; }
+@media (prefers-color-scheme: light) { :root { --fb-bg: #fbfbfb; --fb-panel: #ffffff; --fb-panel-2: #f3f3f4; --fb-border: #d9d9dc; --fb-text: #1d1d1f; --fb-muted: #57575c; --fb-accent: #13806d; --fb-on: #ffffff; --fb-warn: #9a5b06; --fb-bad: #b3372e; } }
 :root { --bg: var(--pane, var(--fb-bg)); --panel: var(--surface, var(--fb-panel)); --panel-2: var(--surface-2, var(--fb-panel-2)); --border: var(--line, var(--fb-border)); --text: var(--ink, var(--fb-text)); --muted: var(--ink-2, var(--fb-muted)); --accent-2: var(--accent-hover, var(--fb-accent)); --bad: var(--danger, var(--fb-bad)); --mono: var(--font-mono, ui-monospace, monospace); }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: var(--fs-lg, 15px)/1.5 var(--font-ui, system-ui, -apple-system, "Segoe UI", sans-serif); }
