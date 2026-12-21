@@ -151,7 +151,7 @@ export function createComputers(ctx) {
         rows.push(el('div', { class: 'cm-row cm-browser', 'data-kind': 'browser', 'data-id': String(b.id) },
           el('span', { class: 'cm-ico', html: ICONS.globe }),
           el('span', { class: 'cm-txt' }, el('span', { class: 'cm-t' }, el('span', { class: 'cm-name', text: b.name })),
-            el('span', { class: 'cm-sub' }, b.connected ? el('span', { class: 'cm-dot on' }) : null, el('span', { text: b.connected ? 'Connected, for Hands-on chats set to your browser' : 'Not connected' }))),
+            el('span', { class: 'cm-sub' }, b.connected ? el('span', { class: 'cm-dot on' }) : null, el('span', { text: b.connected ? 'Connected' : 'Not connected' }))),
           forget));
       }
     }

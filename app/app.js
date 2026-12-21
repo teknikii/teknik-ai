@@ -295,12 +295,12 @@ function renderBrowserPick() {
   });
 }
 // The owner's browsers paired through the extension (GET /api/browser/endpoints); null when this Core has none.
-let endpointsAt = 0;
-async function loadBrowserEndpoints() {
-  if (Date.now() - endpointsAt < 30000) return;
+let endpointsAt = 0; let endpointsP = null;
+function loadBrowserEndpoints() {
+  if (endpointsP && Date.now() - endpointsAt < 30000) return endpointsP;
   endpointsAt = Date.now();
-  try { const r = await api.get('/api/browser/endpoints'); state.browserEndpoints = (r && Array.isArray(r.data)) ? r.data : []; }
-  catch { state.browserEndpoints = null; }
+  endpointsP = api.get('/api/browser/endpoints').then((r) => { state.browserEndpoints = (r && Array.isArray(r.data)) ? r.data : []; }, () => { state.browserEndpoints = null; });
+  return endpointsP;
 }
 document.getElementById('cowork-browser')?.addEventListener('change', async (e) => {
   const v = e.target.value;

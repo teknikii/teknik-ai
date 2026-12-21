@@ -26,9 +26,16 @@ test('browsing in a Hands-on chat: reasons on the approval card, passwords maske
   t.after(async () => { await browser.close(); core.kill(); });
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1 })).newPage();
   const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('pageerror', (e) => { errors.push(e.message); if (process.env.DEBUG_STACK) console.log(e.stack); });
   const patches = [];
   page.on('request', (r) => { if (r.method() === 'PATCH' && /\/api\/conversations\//.test(r.url())) patches.push(r.postDataJSON()); });
+  // Browsers paired through the Teknik extension (core/browser-endpoint.js on wp/extension-v3).
+  const unpaired = [];
+  await page.route('**/api/browser/endpoints**', async (route) => {
+    const req = route.request();
+    if (req.method() === 'DELETE') { unpaired.push(req.url().split('/').pop()); return route.fulfill({ json: { ok: true } }); }
+    return route.fulfill({ json: { data: [{ id: 7, name: 'Chrome on laptop', connected: true }, { id: 8, name: 'Firefox on desk', connected: false }] } });
+  });
 
   await page.goto(`http://127.0.0.1:${port}/`);
   await page.waitForSelector('#login:not([hidden])');
@@ -39,7 +46,8 @@ test('browsing in a Hands-on chat: reasons on the approval card, passwords maske
   await page.waitForSelector('#cowork-banner:not([hidden])');
   // The chat's browser: the AI's own on the computer by default, or yours through the extension.
   await page.waitForSelector('#cowork-browser-pick:not([hidden])');
-  assert.deepEqual(await page.locator('#cowork-browser option').allTextContents(), ['Its own, on the computer', 'Yours (Teknik extension)']);
+  await page.waitForFunction(() => /Chrome on laptop/.test(document.querySelector('#cowork-browser option[value="your-browser"]').textContent));
+  assert.deepEqual(await page.locator('#cowork-browser option').allTextContents(), ['Its own, on the computer', 'Yours: Chrome on laptop'], 'only connected browsers are named');
   assert.equal(await page.inputValue('#cowork-browser'), 'computer');
 
   await page.fill('#input', 'browse the shop, no vision');
@@ -115,6 +123,15 @@ test('browsing in a Hands-on chat: reasons on the approval card, passwords maske
   for (let i = 0; i < 40 && !posted.length; i++) await page.waitForTimeout(50);
   assert.match(dialog, /Download Chromium headless shell .* \(120 MB\) to my-computer\? The files are checked against pinned checksums/);
   assert.deepEqual(posted[0], { confirm: true, action: 'install' });
+  // Settings > Computers lists the paired browsers, connected or not, with Unpair.
+  const rows = page.locator('.cm-row.cm-browser');
+  assert.deepEqual(await rows.locator('.cm-name').allTextContents(), ['Chrome on laptop', 'Firefox on desk']);
+  assert.match(await rows.nth(1).textContent(), /Not connected/);
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'browser-settings.png') });
+  page.once('dialog', (d) => { dialog = d.message(); d.accept(); });
+  await rows.nth(1).locator('.cm-forget').click();
+  for (let i = 0; i < 40 && !unpaired.length; i++) await page.waitForTimeout(50);
+  assert.match(dialog, /Unpair Firefox on desk\?/);
+  assert.deepEqual(unpaired, ['8']);
   assert.deepEqual(errors, []);
 });
