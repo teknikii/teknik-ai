@@ -181,13 +181,16 @@ pub fn ensure_control_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// Options every ssh run gets. BatchMode: the app cannot show a password or host key prompt, so ssh fails with a
-/// message instead of hanging. Connection sharing only on POSIX (Windows OpenSSH has no ControlMaster).
-pub fn base_opts(control: Option<&Path>) -> Vec<String> {
-    let mut v: Vec<String> = ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+/// Options every ssh run gets. `batch`: BatchMode, so ssh fails with a message instead of asking (used only when
+/// the askpass program is missing; normally the app answers ssh's questions through askpass, see `askpass.rs`).
+/// Connection sharing only on POSIX (Windows OpenSSH has no ControlMaster): after one sign-in, the terminal and
+/// later windows for the same host reuse the connection, so a password is asked once per session.
+pub fn opts(control: Option<&Path>, batch: bool) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    if batch {
+        v.extend(["-o".to_string(), "BatchMode=yes".to_string()]);
+    }
+    v.extend(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"].iter().map(|s| s.to_string()));
     if let Some(dir) = control {
         v.extend([
             "-o".into(),
@@ -199,6 +202,11 @@ pub fn base_opts(control: Option<&Path>) -> Vec<String> {
         ]);
     }
     v
+}
+
+/// Options for a run that may ask (through askpass, or in the terminal's own PTY).
+pub fn interactive_opts(control: Option<&Path>) -> Vec<String> {
+    opts(control, false)
 }
 
 /// One word for POSIX sh: `'...'` with `'` written as `'\''`.
@@ -215,9 +223,10 @@ pub fn remote_cmd(args: &[&str]) -> String {
 }
 
 /// argv (after the program) for the JSON-RPC helper: `ssh -T [opts] -- <dest> "<remote cmd> remote --stdio"`.
-pub fn rpc_args(t: &Target, control: Option<&Path>) -> Vec<String> {
+/// `batch` only when there is no askpass program to answer ssh's questions.
+pub fn rpc_args(t: &Target, control: Option<&Path>, batch: bool) -> Vec<String> {
     let mut v = vec!["-T".to_string()];
-    v.extend(base_opts(control));
+    v.extend(opts(control, batch));
     v.push("--".into());
     v.push(t.dest.clone());
     v.push(remote_cmd(&["remote", "--stdio"]));
@@ -225,10 +234,11 @@ pub fn rpc_args(t: &Target, control: Option<&Path>) -> Vec<String> {
 }
 
 /// argv for a terminal in the remote folder: `ssh -t [opts] -- <dest> "cd '<cwd>' && exec \"${SHELL:-sh}\" -l"`,
-/// run in a local PTY so resize, colours and job control go through ssh's own window-change handling.
+/// run in a local PTY so resize, colours and job control go through ssh's own window-change handling. No BatchMode:
+/// the terminal is a real terminal, so ssh asks there (password, host key) when the connection is not shared yet.
 pub fn pty_args(t: &Target, control: Option<&Path>, cwd: &str) -> Vec<String> {
     let mut v = vec!["-t".to_string()];
-    v.extend(base_opts(control));
+    v.extend(interactive_opts(control));
     v.push("--".into());
     v.push(t.dest.clone());
     let cd = match cwd {
@@ -332,11 +342,12 @@ mod tests {
     }
 
     #[test]
-    fn rpc_argv_is_batch_mode_with_the_target_after_dashdash() {
+    fn rpc_argv_asks_through_askpass_with_the_target_after_dashdash() {
         let dir = PathBuf::from("/home/me/.local/share/teknik/run/ssh");
-        let a = rpc_args(&t("me@vps:2222"), Some(&dir));
+        let a = rpc_args(&t("me@vps:2222"), Some(&dir), false);
         assert_eq!(a[0], "-T");
-        assert!(a.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
+        assert!(!a.iter().any(|x| x.contains("BatchMode")), "questions go to the window through askpass");
+        assert!(rpc_args(&t("vps"), None, true).windows(2).any(|w| w == ["-o", "BatchMode=yes"]), "BatchMode only without askpass");
         assert!(a.windows(2).any(|w| w == ["-o", "ServerAliveInterval=15"]));
         assert!(a.windows(2).any(|w| w == ["-o", "ServerAliveCountMax=3"]));
         assert!(a.windows(2).any(|w| w == ["-o", "ControlMaster=auto"]));
@@ -352,9 +363,8 @@ mod tests {
             assert_ne!(x, "-i", "never picks a key");
         }
         // No ControlMaster without a control folder (Windows).
-        let w = rpc_args(&t("vps"), None);
+        let w = rpc_args(&t("vps"), None, false);
         assert!(!w.iter().any(|x| x.contains("Control")));
-        assert!(w.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
     }
 
     #[test]
@@ -406,7 +416,7 @@ mod tests {
     fn terminal_argv() {
         let a = pty_args(&t("me@vps"), None, "/srv/my app's");
         assert_eq!(a[0], "-t");
-        assert!(a.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
+        assert!(!a.iter().any(|x| x.contains("BatchMode")), "the terminal asks in the terminal");
         let dd = a.iter().position(|x| x == "--").unwrap();
         assert_eq!(a[dd + 1], "me@vps");
         assert_eq!(a[dd + 2], r#"cd '/srv/my app'\''s' && exec "${SHELL:-sh}" -l"#);
