@@ -1,12 +1,12 @@
 // Teknik service worker: caches the app shell only. Never touches /api, /v1, /install or /node.
-const VERSION = 'teknik-shell-v28';
+const VERSION = 'teknik-shell-v29';
 const SHELL = [
   '/', '/index.html', '/styles.css', '/phase4.css', '/crew.css', '/app.js', '/js/crew.js', '/js/crew-faces.js',
   '/js/api.js', '/js/render.js', '/js/settings.js', '/js/voice.js', '/js/backend-core.js', '/js/backend-local.js', '/js/local-core/index.js',
   '/js/local/store.js', '/js/local/config.js', '/js/providers/index.js', '/js/local/provider-form.js',
   '/js/projects.js', '/js/studio.js', '/studio.css', '/js/link.js', '/link.css', '/js/live.js', '/live.css', '/js/computer-files.js', '/computer.css', '/js/native-os.js', '/js/approval-card.js', '/js/permission-picker.js', '/js/permissions.js', '/components.css', '/js/waiting.js', '/js/open-project.js', '/js/web-projects.js', '/js/web-os.js', '/js/prompts.js', '/settings.css', '/js/computers.js', '/js/models-ui.js', '/js/here.js', '/js/setup-sheet.js', '/js/connect.js', '/connect-form.js', '/js/tools-panel.js', '/js/security.js', '/js/engines.js', '/js/audit.js', '/js/connections.js', '/js/cloud-panel.js', '/js/cloud-sync.js', '/js/cloud-servers.js', '/js/cloud/index.js', '/vendor/qrcode.js',
   '/js/mobile.js', '/mobile.css', '/js/model-count.js', '/js/this-computer.js',
-  '/js/phone-link.js', '/js/phone-link-ui.js', '/js/link-transport.js', '/js/link-media.js', '/js/link-vault.js', '/phone-link.css',
+  '/js/phone-link.js', '/js/phone-link-ui.js', '/js/link-transport.js', '/js/link-media.js', '/js/link-vault.js', '/phone-link.css', '/js/android-core.js',
   '/vendor/marked.js', '/vendor/purify.js', '/vendor/highlight.js', '/vendor/hl-dark.css', '/vendor/hl-light.css',
   '/manifest.webmanifest', '/icons/favicon.svg', '/icons/logo.svg', '/icons/favicon-32.png', '/icons/icon-192.png', '/icons/icon-512.png',
 ];

@@ -24,9 +24,10 @@ Node 18 is enough: the whole test suite already runs on Node 18.20.8 on this ser
 - **Same runtime as the desktop.** `packages/core-runtime/main.js --data <files>/core --resources <files>/teknik
   --bin <native library dir>`: the engine takes llama-server and llama-swap from `--bin` (`binDir`, the `lib*.so`
   names on Android) instead of downloading them.
-- **The page** reaches the runtime's control API at 127.0.0.1 with the token, both handed over on the `teknikAndroid`
-  channel (`{core: {state, control, token}}`), and the local Teknik Core the runtime starts, exactly as the desktop
-  app's "This computer" pages do.
+- **The page** reaches the runtime's control API at 127.0.0.1 with the token, both handed over on a channel of its own,
+  `teknikCore` (`{do: status}` -> `{state, control, token}`; offered to the app's own page only, so a Core page or a
+  remote page never sees the token), and the local Teknik Core the runtime starts, exactly as the desktop app's
+  "This computer" pages do. Contracts section 47 has the messages and files.
 
 ## Phone specifics
 
@@ -52,3 +53,39 @@ Node 18 is enough: the whole test suite already runs on Node 18.20.8 on this ser
 4. **AC4 on the owner's phone.** A real model end to end on arm64, speed measured, defaults tuned.
 
 Release when AC1 to AC3 pass the smoke test; AC4 needs the owner's phone.
+
+## Status
+
+2026-12-21, built on `wp/android-core` (AC1 to AC3; AC4 waits for the owner's phone). No Android SDK, Kotlin or Gradle
+on the server: the Kotlin and C++ are checked by static tests here, and compiled and run for the first time by CI.
+
+- **AC1 build.** `desktop/scripts/android-core.mjs` pins nodejs-mobile v18.20.4 (sha256 bd7321ea...), llama.cpp
+  b13584 android-arm64 (sha256 4eb6bf2d...) and llama-swap v285 (commit 8b453f32...); `fetch` checks each download,
+  copies libnode.so and its headers, renames llama-server and its libraries to `lib*.so` (checking every program's
+  DT_NEEDED closure), strips them with the NDK, and zips the Core bundle (`prepare-core-pack.mjs buildBundle`) into
+  `assets/teknik-core.zip` + `teknik-core.json`. `check-apk` fails a build that misses a piece. `android-setup.mjs`
+  adds the service, permissions, the 127.0.0.1-only cleartext config, CMake (`desktop/mobile/android/core/`:
+  `teknik_core.cpp` calls `node::Start`), `useLegacyPackaging` and `BuildConfig.TEKNIK_SMOKE`. CI (`apps.yml`):
+  the release job builds llama-swap with Go for android/arm64 and checks the APK; the smoke job builds x86_64 with
+  Node and Core only.
+- **Size.** Measured pieces (stripped): llama.cpp set 32 MB (14.6 MB packed), libnode arm64 49.5 MB (about 15 MB
+  packed), Core bundle zip 10.5 MB, llama-swap about 10 MB. The arm64 APK grows by about 41 MB to roughly 55 to
+  60 MB. `check-apk` prints the real numbers in CI.
+- **AC2 runtime.** `CoreService.kt` (process `:core`, foreground service `specialUse`, notification with Stop,
+  unpack on sha256 change with a zip-slip check, Node on a 16 MB-stack thread, state file, Stop by `POST /quit`),
+  `CoreBridge.kt` (the `teknikCore` channel and `window.teknikAndroidCore`), runtime `--bin`, `--ready-file`,
+  `--no-stdin`, `POST /quit`, the phone in hardware detection. Smoke: scenario `core-ready` in `android-smoke.sh`
+  starts the smoke build with `sh.teknik.app.SMOKE=core`; the page starts Teknik Core, sets it up and opens its
+  chats; the report needs `state: ready` and the page on `http://127.0.0.1:<port>/` with `/api/me` 200 (read through
+  DevTools, which only the smoke build turns on). The six theme and fold scenarios are unchanged.
+- **AC3 pages.** Setup offers "On this phone" (no lending, name only, no autostart, no keys); the models step shows
+  "This phone: X memory, Y for the AI, Z kept free for Android and your apps"; phone defaults are Qwen3 4B (12 GB+),
+  Qwen3 1.7B (8 GB, new in the curated list), Qwen3 0.6B (6 GB), nothing on 4 GB. This phone pages reuse This
+  computer's in a phone's words. iPhone: "On this phone" is shown as unavailable with the reason and a link to
+  linking a computer. Tests: `android-core-runtime` (6), `android-core-build` (11), `android-core-pages` (5,
+  Chromium with a fake bridge at 390 wide and a foldable's inner screen).
+- **Open, needs CI:** the first Gradle build (CMake against libnode, Kotlin, R8 keeping `startNode`, no duplicate
+  `libc++_shared.so`), the Go build of llama-swap for Android, `check-apk`, the emulator reaching `core-ready`. The
+  Android jobs skip `wp/` branches, so this is proven on the first push to main.
+- **Open, needs the owner's phone (AC4):** a real model end to end on arm64, tokens per second, the notification and
+  Stop, Android ending the service under memory pressure, whether the defaults feel right.

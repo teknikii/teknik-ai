@@ -10,6 +10,8 @@
 //     Usable is the rest, or less when apps already use more (0.9 x available now, never below half of it so one busy
 //     moment does not hide every model). A model "fits easily" when its weights, image reader and context take at most
 //     60 percent of usable (and the runtime's own ~1 GB still fits); "tight" when it fits in usable at all.
+//   - A phone (Teknik Core on Android): the same, but max(4 GB, 40 percent) is kept free, because Android ends apps
+//     that take too much. A 12 GB phone gets about 7 GB for the AI.
 //   - A discrete GPU: models live in GPU memory. About 1 GB of it is kept free; the rest is usable. "Fits easily" when
 //     everything is on the GPU; "tight" when it needs a spill into RAM, which only happens when the person picks it and
 //     confirms, and only into RAM beyond max(4 GB, 25 percent) kept free for the computer; anything more is too big.
@@ -21,11 +23,16 @@ const curated = require('./curated');
 const GB = 1e9;
 const OVERHEAD = 1.0 * GB;
 const RESERVE_MIN = 4 * GB; const RESERVE_SHARE = 0.25; // kept free for the OS and apps: max(4 GB, 25 percent)
+const PHONE_RESERVE_SHARE = 0.40; // a phone (Android ends apps that take too much): max(4 GB, 40 percent)
+const PHONE_MIN_CTX = 8192; // a phone's preselected model fits easily with at least this much context
 const RESERVE_FLOOR = 2 * GB; const RESERVE_FLOOR_SHARE = 0.10; // the advanced setting never goes below max(2 GB, 10 percent)
 const VRAM_RESERVE = 1 * GB; // discrete GPU: kept free for the desktop
 const COMFORT = 0.60; // "fits easily": weights + context at or under this share of usable
 const SPILL = 0.50; // discrete GPU, opted in only: at most this share of the RAM left after the reserve
 const LABEL = { easy: 'Fits easily', tight: 'Tight, may slow your computer', no: 'Too big for this computer', over: 'Too big with your other picks' };
+const PHONE_LABEL = { ...LABEL, tight: 'Tight, may slow your phone', no: 'Too big for this phone' };
+// A phone: Teknik Core on Android (hardware.detect sets phone), or a caller that says so.
+const isPhone = (hw = {}) => hw.phone === true || hw.platform === 'android';
 const RANK = { easy: 0, tight: 1, no: 2 };
 // Memory the extras take while loaded (not their download size): Whisper large-v3-turbo q5 and Kokoro run on the CPU
 // and stay loaded; the image makers swap with the chat models (their GPU memory from extras.js).
@@ -35,8 +42,8 @@ const EXTRA_MEMORY = { voice: 1.0 * GB, speech: 0.5 * GB, zimage: 8 * GB, chroma
 // common.hardware() ({vramBytes, ramBytes, unified?}) or a mix; availableBytes is optional (measured free memory).
 // The gap kept free for the operating system and apps on `total` bytes of shared memory; `wanted` is the advanced
 // setting (bytes), clamped to at least max(2 GB, 10 percent) and to at most total minus 1 GB.
-function reserveOf(total, wanted) {
-  const def = Math.max(RESERVE_MIN, total * RESERVE_SHARE);
+function reserveOf(total, wanted, { phone = false } = {}) {
+  const def = Math.max(RESERVE_MIN, total * (phone ? PHONE_RESERVE_SHARE : RESERVE_SHARE));
   if (!Number.isFinite(wanted) || wanted <= 0) return Math.min(def, total);
   const floor = Math.max(RESERVE_FLOOR, total * RESERVE_FLOOR_SHARE);
   return Math.min(Math.max(wanted, floor), Math.max(floor, total - GB));
@@ -48,13 +55,14 @@ function memoryOf(hw = {}) {
   const unified = hw.unified === true || (hw.unified !== false && ((gpuObj && gpuObj.vendor === 'apple') || hw.backend === 'metal'));
   const vram = unified ? 0 : hw.vramBytes != null ? hw.vramBytes : gpuObj && hw.backend !== 'cpu' ? gpuObj.vramTotal || 0 : 0;
   const avail = Number.isFinite(hw.availableBytes) && hw.availableBytes > 0 ? hw.availableBytes : null;
+  const phone = isPhone(hw);
   const shared = (total, kind) => {
-    const reserve = reserveOf(total, hw.reserveBytes);
+    const reserve = reserveOf(total, hw.reserveBytes, { phone });
     const base = Math.max(0, total - reserve);
     const usable = avail == null ? base : Math.max(base * 0.5, Math.min(base, avail * 0.9));
-    return { kind, total, ram, vram: 0, reserve, usable, comfortable: usable * COMFORT, spill: 0, available: avail };
+    return { kind, total, ram, vram: 0, reserve, usable, comfortable: usable * COMFORT, spill: 0, available: avail, ...(phone ? { phone: true } : {}) };
   };
-  if (unified) return shared(ram, 'unified');
+  if (unified || phone) return shared(ram, phone ? 'cpu' : 'unified');
   if (vram > 0) {
     const reserve = Math.min(VRAM_RESERVE, vram * 0.25);
     const usable = Math.max(0, vram - reserve);
@@ -109,7 +117,7 @@ function fitFor(desc, hw, opts = {}) {
     if (!best || RANK[fit] < RANK[best.fit]) best = { fit, ctx, loaded, need };
     if (fit === 'easy') break;
   }
-  return { ...best, label: LABEL[best.fit], usable: m.usable, comfortable: m.comfortable, kind: m.kind };
+  return { ...best, label: (m.phone ? PHONE_LABEL : LABEL)[best.fit], usable: m.usable, comfortable: m.comfortable, kind: m.kind };
 }
 
 const descOfCurated = (c) => curated.descOf(c);
@@ -162,11 +170,13 @@ function budgetFor(role, picks, hw) {
 // ---------- defaults ----------
 // One Main model that fits easily, shared by Coder and Quick (one download, nothing to swap); the person can give
 // Coder or Quick their own model. Extras are never picked. On a computer without a GPU the small, fast ones come first.
+// A phone: Qwen3 4B when it fits easily (about 12 GB and up), else 1.7B, else 0.6B.
 // -> {main, coder, fast} curated ids or null (nothing fits easily: nothing is preselected).
 function safeDefaults(hw) {
   const m = memoryOf(hw);
-  const easy = (id) => { const f = fitCurated(id, hw); return f && f.fit === 'easy'; };
-  const order = m.kind === 'cpu' ? ['qwen3-4b', 'qwen3-0.6b'] : ['qwen3-vl-30b', 'qwen3-vl-8b', 'qwen3-8b', 'qwen3-4b', 'qwen3-0.6b'];
+  // A phone default must fit easily with a usable context (8K), not only at the smallest one.
+  const easy = (id) => { const f = fitCurated(id, hw, m.phone ? { ctx: PHONE_MIN_CTX } : undefined); return f && f.fit === 'easy'; };
+  const order = m.phone ? ['qwen3-4b', 'qwen3-1.7b', 'qwen3-0.6b'] : m.kind === 'cpu' ? ['qwen3-4b', 'qwen3-0.6b'] : ['qwen3-vl-30b', 'qwen3-vl-8b', 'qwen3-8b', 'qwen3-4b', 'qwen3-0.6b'];
   const main = order.find(easy) || null;
   return { main, coder: main, fast: main, shared: { coder: !!main, fast: !!main } };
 }
@@ -184,10 +194,10 @@ function linuxAvailable(text) { const k = Number((String(text).match(/MemAvailab
 // Best effort on this computer; null when unknown (Windows, or the probe failed).
 function availableNow(platform = process.platform) {
   try {
-    if (platform === 'linux') return linuxAvailable(require('fs').readFileSync('/proc/meminfo', 'utf8'));
+    if (platform === 'linux' || platform === 'android') return linuxAvailable(require('fs').readFileSync('/proc/meminfo', 'utf8'));
     if (platform === 'darwin') return macAvailable(require('child_process').execFileSync('vm_stat', { encoding: 'utf8', timeout: 3000 }));
   } catch { /* unknown */ }
   return null;
 }
 
-module.exports = { reserveOf, memoryOf, fitFor, fitCurated, memoryNeed, budgetOf, budgetFor, safeDefaults, macAvailable, linuxAvailable, availableNow, LABEL, EXTRA_MEMORY, OVERHEAD, RESERVE_MIN, RESERVE_SHARE, RESERVE_FLOOR, RESERVE_FLOOR_SHARE, VRAM_RESERVE, COMFORT, SPILL };
+module.exports = { isPhone, PHONE_LABEL, PHONE_RESERVE_SHARE, reserveOf, memoryOf, fitFor, fitCurated, memoryNeed, budgetOf, budgetFor, safeDefaults, macAvailable, linuxAvailable, availableNow, LABEL, EXTRA_MEMORY, OVERHEAD, RESERVE_MIN, RESERVE_SHARE, RESERVE_FLOOR, RESERVE_FLOOR_SHARE, VRAM_RESERVE, COMFORT, SPILL };

@@ -191,6 +191,26 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run icons
       - run: npm run android:init
+      # Teknik Core on the phone (docs/plans/android-core.md, contracts section 47): the model switcher, llama-swap,
+      # built for Android at the commit pinned in scripts/android-core.mjs (LLAMA_SWAP; a test keeps them equal).
+      - name: Get llama-swap (pinned commit)
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/llama-swap"
+          git -C "$RUNNER_TEMP/llama-swap" fetch -q --depth 1 https://github.com/mostlygeek/llama-swap 8b453f3228aee98896e46feeb5b5e4f0230e43c5
+          git -C "$RUNNER_TEMP/llama-swap" checkout -q FETCH_HEAD
+      - uses: actions/setup-go@v5
+        with: { go-version-file: '${{ runner.temp }}/llama-swap/go.mod', cache: false }
+      - name: Build llama-swap for Android (arm64)
+        working-directory: ${{ runner.temp }}/llama-swap
+        run: |
+          set -euo pipefail
+          CC="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" CGO_ENABLED=1 GOOS=android GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/libllama-swap.so" .
+          ls -la "$RUNNER_TEMP/libllama-swap.so"
+      # Node.js (nodejs-mobile), the model server (llama.cpp's android-arm64 release) and Teknik Core into the
+      # project, every download checked against its pinned sha256.
+      - name: Put Teknik Core into the Android project
+        run: node scripts/android-core.mjs fetch --abis arm64-v8a --swap "$RUNNER_TEMP/libllama-swap.so" --cache "$RUNNER_TEMP/android-core-cache"
       # Release build for arm64 only (every phone from the last ~8 years): optimized and stripped.
       - name: Build the release APK (errors shown as annotations)
         run: |
@@ -216,6 +236,8 @@ jobs:
           "$BT/apksigner" verify --print-certs "$OUT" | head -3
           rm -f "$RUNNER_TEMP/teknik.jks"
           ls -la out
+      - name: The APK carries Teknik Core, Node and the model server
+        run: node scripts/android-core.mjs check-apk out/*.apk --abi arm64-v8a
       - uses: actions/upload-artifact@v4
         with:
           name: teknik-android
@@ -248,7 +270,14 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run icons
       - run: npm run android:init
+      # Teknik Core on the phone: Node and Core only (the model server is arm64; the emulator is x86_64).
+      - name: Put Teknik Core into the Android project (x86_64)
+        run: node scripts/android-core.mjs fetch --abis x86_64 --cache "$RUNNER_TEMP/android-core-cache"
       - name: Release build for the emulator (x86_64)
+        env:
+          # The smoke build: started with sh.teknik.app.SMOKE=core it sets up Teknik Core on the phone by itself, and
+          # its WebView can be read through DevTools (scenario core-ready). The release APK never has this.
+          ORG_GRADLE_PROJECT_teknikSmoke: 'true'
         run: |
           set -o pipefail
           npm run prepare-app
@@ -264,6 +293,8 @@ jobs:
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/smoke.jks" --ks-pass pass:smokesmoke --key-pass pass:smokesmoke --ks-key-alias smoke --out "$RUNNER_TEMP/teknik-x86_64.apk" "$RUNNER_TEMP/aligned.apk"
           echo "SMOKE_APK=$RUNNER_TEMP/teknik-x86_64.apk" >> "$GITHUB_ENV"
           echo "::notice title=smoke APK::$(basename "$UNSIGNED"), $(du -h "$RUNNER_TEMP/teknik-x86_64.apk" | cut -f1)"
+      - name: The smoke APK carries Teknik Core and Node
+        run: node scripts/android-core.mjs check-apk "$SMOKE_APK" --abi x86_64 --no-engine
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -307,6 +338,9 @@ jobs:
       - name: 'Report: unfolded, cold start'
         if: always()
         run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" unfolded-cold --logs
+      - name: 'Report: Teknik Core on the phone'
+        if: always()
+        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" core-ready --logs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -319,7 +353,7 @@ jobs:
         if: always()
         run: |
           [ -d "$GITHUB_WORKSPACE/smoke-retry" ] || exit 0
-          for sc in dark-cold light-live unfolded-live folded-live light-cold unfolded-cold; do
+          for sc in dark-cold light-live unfolded-live folded-live light-cold unfolded-cold core-ready; do
             node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke-retry" "$sc"
           done
       - name: The app draws its page in every scenario

@@ -124,4 +124,44 @@ unfold > /dev/null
 start_cold unfolded-cold yes
 fold > /dev/null
 adb shell cmd uimode night no > /dev/null
+# 5. Teknik Core on the phone (contracts section 47): the smoke build (-PteknikSmoke=true) started with the extra
+# sh.teknik.app.SMOKE=core does what "On this phone" does: starts Teknik Core in its own process (:core), sets it up
+# for this phone and opens its chats. It passes when the runtime says ready and the page is Teknik Core's own
+# (http://127.0.0.1:<port>/), signed in (GET /api/me answers 200). The x86_64 build has Node and Core, no model server.
+core_ready() {
+  local d="$OUT/core-ready"
+  mkdir -p "$d"
+  adb shell am force-stop "$PKG"
+  adb shell cmd uimode night yes > /dev/null
+  sleep 2
+  adb logcat -c
+  adb shell am start -W -n "$ACT" --es sh.teknik.app.SMOKE core > "$OUT/start-core-ready.txt" 2>&1 || true
+  # The first start unpacks Teknik Core and sets up its database: up to 5 minutes on a slow emulator.
+  local t=0 st=""
+  while [ $t -lt 60 ]; do
+    st="$(adb logcat -d -s TeknikCore:I 2>/dev/null | tr -d '\r' | grep -o 'state: [a-z]*' | tail -1)"
+    case "$st" in "state: ready"|"state: failed"|"state: off") break ;; esac
+    t=$((t + 1)); sleep 5
+  done
+  echo "${st:-state: none} after $((t * 5)) s" > "$d/core-state.txt"
+  # The page: through DevTools (the smoke build only), up to 2 minutes for it to reach Teknik Core's signed-in page.
+  local pid tries=0
+  pid="$(adb shell pidof "$PKG" | tr -d '\r' | awk '{ print $1 }')"
+  echo "${pid:-none}" > "$d/core-app-pid.txt"
+  adb shell ps -A -o PID,NAME 2>/dev/null | tr -d '\r' | grep -E "$PKG(:core)?$" > "$d/core-processes.txt" || true
+  if [ -n "$pid" ]; then
+    adb forward tcp:9333 "localabstract:webview_devtools_remote_$pid" > /dev/null 2>&1 || true
+    while [ $tries -lt 12 ]; do
+      node --experimental-websocket "$(dirname "$0")/android-smoke-page.mjs" http://127.0.0.1:9333 > "$d/page.json" 2> "$d/page-err.txt" || true
+      grep -q '"ok":true' "$d/page.json" && break
+      tries=$((tries + 1)); sleep 10
+    done
+    adb forward --remove tcp:9333 > /dev/null 2>&1 || true
+  fi
+  adb shell dumpsys activity services "$PKG" 2>/dev/null | tr -d '\r' | grep -E "ServiceRecord|isForeground|foregroundId|app=" | head -12 > "$d/service.txt" || true
+  adb logcat -d -v brief -s TeknikCore:V > "$d/core-log.txt" 2>&1 || true
+  capture core-ready
+}
+core_ready
+adb shell cmd uimode night no > /dev/null
 exit 0

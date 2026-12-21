@@ -18,6 +18,9 @@ const { ModelManager } = require('../../../node/engine/model-manager');
 
 const LOG_MAX = 2000;
 const exe = (n) => (process.platform === 'win32' ? `${n}.exe` : n);
+// Android runs programs only from the app's native library folder, where every file is named lib<name>.so
+// (desktop/scripts/android-core.mjs puts llama-server and llama-swap there as libllama-server.so, libllama-swap.so).
+const binName = (n, platform = process.platform) => (platform === 'android' ? `lib${n}.so` : exe(n));
 
 function findFile(dir, name) {
   if (!fs.existsSync(dir)) return null;
@@ -102,13 +105,20 @@ class Engine extends EventEmitter {
 
   // ---------- engine binaries ----------
   binaries() {
-    if (this.o.binDir) return { server: findFile(this.o.binDir, exe('llama-server')), swap: findFile(this.o.binDir, exe('llama-swap')) };
+    if (this.o.binDir) {
+      // A given folder (Android's native library folder, or a test's): only its own files, never a download.
+      const plat = (this.o.hw && this.o.hw.platform) || process.platform;
+      const at = (n) => { const f = path.join(this.o.binDir, binName(n, plat)); try { return fs.statSync(f).isFile() ? f : null; } catch { return null; } };
+      return { server: at('llama-server') || findFile(this.o.binDir, exe('llama-server')), swap: at('llama-swap') || findFile(this.o.binDir, exe('llama-swap')) };
+    }
     return { server: findFile(path.join(this.dir, 'llama.cpp'), exe('llama-server')), swap: findFile(path.join(this.dir, 'llama-swap'), exe('llama-swap')) };
   }
   engineInstalled() { const b = this.binaries(); return !!(b.server && b.swap); }
 
   async installEngine() {
     const hw = this.o.hw;
+    // Programs that come with the app (Android) are never downloaded: a build without them has no model server.
+    if (this.o.binDir) throw Object.assign(new Error(`the model server is not part of this build (${hw.platform}/${hw.arch})`), { code: 'ENGINE_NOT_BUNDLED' });
     const backend = this.o.settings().engine.backend || hw.backend;
     this.log(`installing the AI engine for ${hw.platform}/${hw.arch} (${backend})`);
     const lc = await this.rel.llamaCpp(hw.platform, hw.arch, backend);
@@ -420,4 +430,4 @@ class Engine extends EventEmitter {
   }
 }
 
-module.exports = { OUT_OF_MEMORY, Engine, findFile, extract };
+module.exports = { OUT_OF_MEMORY, Engine, findFile, extract, binName };

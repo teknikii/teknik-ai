@@ -5,10 +5,15 @@
 //   "Share to Teknik" for text, pictures and text files.
 // - MainActivity.kt: desktop/mobile/android/MainActivity.kt (safe areas, fold awareness, shared items).
 // - app/build.gradle.kts: Jetpack WindowManager, which MainActivity uses to see the hinge.
+// - Teknik Core on the phone (docs/plans/android-core.md, contracts section 47), in blocks of its own (coreManifest,
+//   coreGradle, coreFiles): the :core foreground service, its permissions, plain http to 127.0.0.1 only, the JNI shim
+//   (CMake, desktop/mobile/android/core), CoreService.kt and CoreBridge.kt. scripts/android-core.mjs fetch then puts
+//   Node, the model server and the Core bundle in place.
 // Run with --check <dir> to apply it to a copy of a generated project (test/android-setup.test.js).
-import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { jniName } from './android-core.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const at = process.argv[2] === '--check' ? process.argv[3] : join(here, '..', 'src-tauri', 'gen', 'android');
@@ -84,6 +89,72 @@ export function gradle(kts) {
   return kts.replace(/dependencies\s*\{/, (m) => `${m}\n${add}`);
 }
 
+// ---------- Teknik Core on the phone ----------
+export const CORE_PERMISSIONS = ['android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_SPECIAL_USE'];
+export const CORE_SERVICE = `
+        <service android:name=".CoreService" android:process=":core" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Runs the owner's own AI (Teknik Core) on this phone while they ask it to" />
+        </service>`;
+export const CORE_GRADLE_MARK = '// Teknik Core on the phone (desktop/scripts/android-setup.mjs coreGradle)';
+export const CORE_LIBS = ['androidx.core:core-ktx:1.13.1'];
+
+export function coreManifest(xml) {
+  for (const p of CORE_PERMISSIONS) {
+    if (!xml.includes(`"${p}"`)) xml = xml.replace(/<application/, `<uses-permission android:name="${p}" />\n    <application`);
+  }
+  const app = xml.match(/<application\b[^>]*>/)[0];
+  if (!/android:networkSecurityConfig=/.test(app)) xml = xml.replace(app, app.replace(/<application\b/, '<application android:networkSecurityConfig="@xml/network_security_config"'));
+  if (!xml.includes('android:name=".CoreService"')) xml = xml.replace(/<\/application>/, `${CORE_SERVICE.trimStart()}\n    </application>`);
+  return xml;
+}
+
+// Its own android { } block at the end (Gradle merges it with Tauri's): the JNI shim's CMake build with the shared
+// C++ library libnode.so needs, the native libraries extracted at install (Android runs llama-server and llama-swap
+// only from there: extractNativeLibs), one copy of libnode.so and libc++_shared.so, and BuildConfig.TEKNIK_SMOKE
+// (true only with -PteknikSmoke=true, the emulator smoke test's build).
+export function coreGradle(kts) {
+  if (kts.includes(CORE_GRADLE_MARK)) return kts;
+  const libs = CORE_LIBS.filter((l) => !kts.includes(l)).map((l) => `    implementation("${l}")`).join('\n');
+  if (libs) {
+    if (!/dependencies\s*\{/.test(kts)) throw new Error('app/build.gradle.kts: no dependencies block');
+    kts = kts.replace(/dependencies\s*\{/, (m) => `${m}\n${libs}`);
+  }
+  return `${kts.replace(/\s*$/, '')}
+
+${CORE_GRADLE_MARK}
+android {
+    defaultConfig {
+        externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared") } }
+        buildConfigField("boolean", "TEKNIK_SMOKE", if (project.findProperty("teknikSmoke") == "true") "true" else "false")
+    }
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            pickFirsts += listOf("**/libnode.so", "**/libc++_shared.so")
+        }
+    }
+    buildFeatures { buildConfig = true }
+}
+`;
+}
+
+/** The JNI name of CoreService.startNode for the app's package. */
+export const jniStart = (pkg) => jniName(pkg.replace(/`/g, ''), 'CoreService', 'startNode');
+
+/** {relative path under app/: text} for the Core's own files, for the app's package. */
+export function coreFiles(pkg, javaDir) {
+  const src = (f) => readFileSync(join(here, '..', 'mobile', 'android', 'core', f), 'utf8');
+  return {
+    [join(javaDir, 'CoreService.kt')]: src('CoreService.kt').replace('__PACKAGE__', pkg),
+    [join(javaDir, 'CoreBridge.kt')]: src('CoreBridge.kt').replace('__PACKAGE__', pkg),
+    [join('src', 'main', 'cpp', 'CMakeLists.txt')]: src('CMakeLists.txt'),
+    [join('src', 'main', 'cpp', 'teknik_core.cpp')]: src('teknik_core.cpp').replaceAll('__JNI_START__', jniStart(pkg)),
+    [join('src', 'main', 'res', 'xml', 'network_security_config.xml')]: src('network_security_config.xml'),
+    ['teknik-core.pro']: src('teknik-core.pro'),
+  };
+}
+
 function find(dir, name) {
   for (const e of readdirSync(dir)) {
     const p = join(dir, e);
@@ -105,6 +176,16 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   writeFileSync(gk, gradle(readFileSync(gk, 'utf8')));
   const ma = find(join(main, 'java'), 'MainActivity.kt');
   if (!ma) throw new Error('MainActivity.kt not found under app/src/main/java');
-  writeFileSync(ma, activity(readFileSync(ma, 'utf8')));
-  console.log(`Android project set up: permissions, configChanges, share, WindowManager, ${ma.slice(at.length + 1)}`);
+  const generated = readFileSync(ma, 'utf8');
+  writeFileSync(ma, activity(generated));
+  // Teknik Core on the phone
+  writeFileSync(mf, coreManifest(readFileSync(mf, 'utf8')));
+  writeFileSync(gk, coreGradle(readFileSync(gk, 'utf8')));
+  const pkg = (generated.match(/^package\s+([\w.`]+)/m) || [])[1];
+  for (const [rel, text] of Object.entries(coreFiles(pkg, dirname(ma).slice(join(at, 'app').length + 1)))) {
+    const to = join(at, 'app', rel);
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, text);
+  }
+  console.log(`Android project set up: permissions, configChanges, share, WindowManager, ${ma.slice(at.length + 1)}, Teknik Core (service, shim, network)`);
 }

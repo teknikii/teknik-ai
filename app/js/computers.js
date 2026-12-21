@@ -11,6 +11,7 @@ import { el, ICONS, copyText } from './render.js';
 import * as localCfg from './local/config.js';
 import { providerForm } from './local/provider-form.js';
 import { hereAvailable, hereStatus, mountHere, sectionOf } from './here.js';
+import { phoneText, phoneComputer, phoneCoreHere } from './android-core.js';
 import { computerModels, modelsText } from './model-count.js';
 import { isThisComputer } from './this-computer.js';
 import { listEngines, engineDetail } from './engines.js';
@@ -118,7 +119,7 @@ export function createComputers(ctx) {
     const on = view && view.kind === kind && (kind === 'this' || String(view.id) === String(id));
     const a = el('a', { class: `cm-row${on ? ' on' : ''}`, href: pathOf({ kind, id }), 'aria-current': on ? 'page' : null, 'data-kind': kind, 'data-id': id || '' },
       el('span', { class: 'cm-ico', html: icon }),
-      el('span', { class: 'cm-txt' }, el('span', { class: 'cm-t' }, el('span', { class: 'cm-name', text: title }), here ? el('span', { class: 'cm-here', text: 'this computer' }) : null, badge ? el('span', { class: 'cm-badge', text: badge }) : null),
+      el('span', { class: 'cm-txt' }, el('span', { class: 'cm-t' }, el('span', { class: 'cm-name', text: title }), here ? el('span', { class: 'cm-here', text: phoneText('this computer') }) : null, badge ? el('span', { class: 'cm-badge', text: badge }) : null),
         el('span', { class: 'cm-sub' }, state ? el('span', { class: `cm-dot ${state}` }) : null, el('span', { text: sub || '' }))));
     a.addEventListener('click', (e) => { e.preventDefault(); select({ kind, id, sub: kind === 'this' ? 'home' : kind === 'pc' ? 'overview' : undefined }); });
     return a;
@@ -133,7 +134,7 @@ export function createComputers(ctx) {
       const sub = s ? (s.mode === 'attach' ? `Lends its GPU${n != null ? `, ${n} ${n === 1 ? 'model' : 'models'}` : ''}` : s.mode ? `Teknik Core, ${n} ${n === 1 ? 'model' : 'models'}` : 'Setting up')
         : st ? (st.on ? (st.phase === 'downloading' ? 'Downloading Teknik Core' : 'Teknik Core') : st.supported === false ? 'Cannot run Teknik Core' : 'Teknik Core is off') : 'Teknik Core';
       const state = s ? (s.engine.status === 'running' ? 'on' : s.engine.status === 'error' ? 'bad' : '') : st && st.on ? 'on' : '';
-      rows.push(row({ kind: 'this', title: 'This computer', badge: null, sub, state, icon: ICONS.pc }));
+      rows.push(row({ kind: 'this', title: phoneText('This computer'), badge: null, sub, state, icon: ICONS.pc }));
     }
     else if (nativeHere()) {
       // A Teknik Core page in the desktop app: This computer opens in the app's own page (it alone may control it).
@@ -141,6 +142,14 @@ export function createComputers(ctx) {
         el('span', { class: 'cm-ico', html: ICONS.pc }),
         el('span', { class: 'cm-txt' }, el('span', { class: 'cm-t' }, el('span', { class: 'cm-name', text: 'This computer' })), el('span', { class: 'cm-sub' }, el('span', { text: 'Teknik Core on this computer' }))));
       a.addEventListener('click', (e) => { e.preventDefault(); window.teknikNative.openComputer('home'); });
+      rows.push(a);
+    }
+    else if (phoneComputer()) {
+      // A Teknik Core page in the Android app, with Teknik Core on the phone: This phone is in the app's own page.
+      const a = el('a', { class: 'cm-row', href: '#', 'data-kind': 'this-native', 'data-id': '' },
+        el('span', { class: 'cm-ico', html: ICONS.pc }),
+        el('span', { class: 'cm-txt' }, el('span', { class: 'cm-t' }, el('span', { class: 'cm-name', text: 'This phone' })), el('span', { class: 'cm-sub' }, el('span', { text: 'Teknik Core on this phone' }))));
+      a.addEventListener('click', (e) => { e.preventDefault(); phoneComputer().openComputer('home'); });
       rows.push(a);
     }
     for (const e of engines) {
@@ -352,8 +361,8 @@ export function createComputers(ctx) {
     }
     // This computer, when it is not set up yet.
     if (hereAvailable() && !(hereState && hereState.state && hereState.state.mode)) {
-      parts.push(el('section', { class: 'cm-add-part' }, el('h3', { text: 'Run Teknik Core on this computer' }),
-        el('p', { class: 'mmuted', text: 'This computer keeps your conversations and runs the models you pick. About 60 MB, then the models.' }),
+      parts.push(el('section', { class: 'cm-add-part' }, el('h3', { text: phoneText('Run Teknik Core on this computer') }),
+        el('p', { class: 'mmuted', text: phoneCoreHere() ? 'This phone keeps your conversations and runs the models you pick. Teknik Core is already in the app, so only the models download.' : 'This computer keeps your conversations and runs the models you pick. About 60 MB, then the models.' }),
         el('div', { class: 'mrow' }, el('button', { type: 'button', class: 'btn', text: 'Set it up', onclick: () => { s.close(); if (ctx.openSetup) ctx.openSetup('here'); else select({ kind: 'this', sub: 'home' }); } }))));
     }
     parts.push(el('section', { class: 'cm-add-part' }, el('h3', { text: 'Add a provider' }),

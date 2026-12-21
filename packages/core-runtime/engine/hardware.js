@@ -54,6 +54,10 @@ function windowsGpus(sys) {
 // -> {platform, arch, backend, gpu:{vendor,name,vramTotal}, ramTotal, cpuCores, note}
 function detect(sys = realSys) {
   const base = { platform: sys.platform, arch: sys.arch, ramTotal: sys.totalmem(), cpuCores: sys.cpus().length, gpu: null, backend: 'cpu', note: '' };
+  // A phone (Teknik Core on Android, docs/plans/android-core.md): memory is shared with the GPU and Android ends apps
+  // that take too much, so the fit rule keeps more free (packages/hf-models/fit.js, phone). CPU first; the GPU
+  // (Vulkan, OpenCL on Snapdragon) is a later step.
+  if (sys.platform === 'android') return { ...base, phone: true, note: 'A phone shares its memory with everything it runs. Models run on the CPU.' };
   if (sys.platform === 'darwin') {
     if (sys.arch === 'arm64') return { ...base, backend: 'metal', gpu: { vendor: 'apple', name: 'Apple Silicon', vramTotal: Math.round(sys.totalmem() * 0.7) }, note: 'Apple Silicon shares memory between CPU and GPU; about 70% is usable for models.' };
     return { ...base, note: 'Intel Macs run models on the CPU.' };
