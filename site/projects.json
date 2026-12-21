@@ -297,6 +297,11 @@
       "target": "brand/teknik-logo.svg"
     },
     {
+      "path": "desktop/quick/logo.svg",
+      "project": "brand",
+      "target": "brand/teknik-logo.svg"
+    },
+    {
       "path": "desktop/code/assets/favicon.svg",
       "project": "brand",
       "target": "brand/teknik-favicon.svg"
