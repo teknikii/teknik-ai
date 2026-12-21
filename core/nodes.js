@@ -12,6 +12,7 @@ const { WebSocketServer } = require('ws');
 const { ChunkQueue } = require('./queue');
 const auth = require('./auth');
 const config = require('./config');
+const { COMPUTER_NAME, safeComputerName } = require('./computer-name');
 
 const nodes = new Map(); // nodeKey -> node
 let wss = null;
@@ -39,6 +40,7 @@ function attach(server) {
   auth.startRevokeListener();
   auth.onRevoke('node', (tokenId) => revokeToken(tokenId, 'token revoked'));
   auth.startKeyExpirySweep(); // keys that end by themselves, e.g. a computer session's (contracts section 36)
+  fixTokenNames().catch((e) => console.error('[nodes] computer names', e.message));
   const recheck = setInterval(() => recheckTokens().catch((e) => console.error('[nodes] token recheck', e.message)), 60000);
   recheck.unref();
 }
@@ -66,7 +68,7 @@ function onConnect(ws, tok, req) {
   const old = nodes.get(key);
   if (old) { console.log(`[nodes] ${old.name} reconnected, closing old socket`); old.ws.close(4000, 'replaced'); dropNode(old, 'replaced'); }
   const node = {
-    key, tokenId: Number(tok.id), name: tok.name, userId: tok.user_id == null ? null : String(tok.user_id), ws, alive: true, version: null,
+    key, tokenId: Number(tok.id), name: safeComputerName(tok.name), userId: tok.user_id == null ? null : String(tok.user_id), ws, alive: true, version: null,
     models: [], capabilities: { tools: [] }, connectedAt: new Date(), remote: req.headers['x-forwarded-for'] || req.socket.remoteAddress,
     inflight: new Map(), tools: new Map(), admin: new Map(), mcp: new Set(), files: new Map(), sessions: new Map(),
   };
@@ -102,7 +104,9 @@ function onMessage(node, msg) {
   switch (msg.t) {
     case 'hello':
       node.version = msg.version || null;
-      node.name = msg.name || node.name;
+      // Older Engines (and the desktop app before 0.10.4) named themselves "<host> (this computer)", which no route
+      // accepts as a computer: keep a safe form of the name instead.
+      if (msg.name) node.name = safeComputerName(msg.name, node.name);
       node.models = Array.isArray(msg.models) ? msg.models : [];
       node.capabilities = sanitizeCaps(msg.capabilities);
       return;
@@ -129,6 +133,7 @@ function onMessage(node, msg) {
     }
     case 'models':
       node.models = Array.isArray(msg.models) ? msg.models : [];
+      if (msg.installed !== undefined) node.capabilities.installed = sanitizeInstalled(msg.installed);
       return;
     case 'session_started': // section 36
     case 'session_failed': {
@@ -218,12 +223,46 @@ function sanitizeCaps(c) {
   const ver = (v) => (typeof v === 'string' && v ? v.slice(0, 40) : null);
   out.session_info = { on: !!(ses && ses.on === true), opencode: ses ? ver(ses.opencode) : null, teknik: ses ? ver(ses.teknik) : null };
   out.sessions = out.tools.length > 0 && out.session_info.on && !!out.session_info.opencode && !!out.session_info.teknik;
+  // The model files the computer has (its model store), and how many are loaded now. Not the model server's ids:
+  // those also hold the roles (main, quick, coder, vision) and service models, so they are never a count of models.
+  out.installed = sanitizeInstalled(c.installed);
+  // The computer Teknik Core itself runs on (the desktop app's own models). The app may call it "this computer".
+  out.local = c.local === true;
   // Outcome of the Engine's last self-update (reported on every hello; see node/engine/update.js).
   if (c.update && typeof c.update === 'object') {
     const u = c.update; const str = (v, n = 40) => (typeof v === 'string' ? v.slice(0, n) : null);
     out.update = { phase: str(u.phase, 20), from: str(u.from), to: str(u.to), error: str(u.error, 400), at: str(u.at, 40), kind: str(u.kind, 20) };
   }
   return out;
+}
+
+// {count, names, loaded} or null (an Engine too old to say).
+function sanitizeInstalled(v) {
+  if (!v || typeof v !== 'object') return null;
+  const names = Array.isArray(v.names) ? v.names.filter((x) => typeof x === 'string').map((x) => x.slice(0, 200)).slice(0, 100) : [];
+  const count = Number.isInteger(v.count) && v.count >= 0 ? Math.min(v.count, 10000) : names.length;
+  const loaded = Number.isInteger(v.loaded) && v.loaded >= 0 ? Math.min(v.loaded, count) : null;
+  // The context each model runs with, by model server id and role target (main, coder, fast): context-fit.js.
+  const ctx = {};
+  if (v.ctx && typeof v.ctx === 'object') {
+    for (const [k, n] of Object.entries(v.ctx).slice(0, 200)) if (/^[\w.:@-]{1,120}$/.test(k) && Number.isInteger(n) && n >= 256 && n <= 10_000_000) ctx[k] = n;
+  }
+  return { count, names, loaded, ctx };
+}
+
+// Saved computer names that no route accepts (the desktop app named its own computer "<host> (this computer)"
+// before 0.10.4; pairing kept names with spaces): rename them once, at start, to their safe form.
+async function fixTokenNames() {
+  const db = require('./db');
+  const r = await db.query('SELECT id, name FROM node_tokens');
+  let n = 0;
+  for (const t of r.rows) {
+    if (COMPUTER_NAME.test(t.name || '')) continue;
+    await db.query('UPDATE node_tokens SET name = $2 WHERE id = $1', [t.id, safeComputerName(t.name)]);
+    n++;
+  }
+  if (n) console.log(`[nodes] renamed ${n} computer${n === 1 ? '' : 's'} to a name the app accepts`);
+  return n;
 }
 
 // Run a tool on a node. Resolves {ok, result, error?}; never rejects.
@@ -300,7 +339,6 @@ const byKey = (key) => nodes.get(key) || null;
 const byName = (name, { userId } = {}) => forUser(userId).find((n) => n.name === name) || null;
 
 // ---- which computer Hands-on uses (contracts section 31) ----
-const COMPUTER_NAME = /^[\w.@-]{1,80}$/;
 const hasTools = (n) => !!(n && n.capabilities && n.capabilities.tools && n.capabilities.tools.length);
 // The connected computers of one user. userId undefined means every computer (the public /health count); null or a
 // user without computers means none. Which computers serve a user's models: upstream.modelNodes.
@@ -344,7 +382,7 @@ function send(node, msg) {
 function list({ userId } = {}) {
   return forUser(userId).map((n) => ({
     name: n.name, version: n.version, models: n.models, capabilities: n.capabilities, connected_at: n.connectedAt.toISOString(),
-    busy: n.inflight.size,
+    busy: n.inflight.size, installed: n.capabilities.installed || null, local: n.capabilities.local === true,
   }));
 }
 
@@ -361,5 +399,5 @@ function pickNode(model, candidates = []) {
 
 function closeAll() { for (const n of nodes.values()) n.ws.close(1001, 'core shutting down'); if (wss) wss.close(); auth.stopRevokeListener().catch(() => {}); auth.stopKeyExpirySweep(); }
 
-module.exports = { attach, request, list, pickNode, tool, admin, files, byName, pickToolNode, resolveTarget, forUser, hasTools, COMPUTER_NAME, pickMcpNode, mcpStart, closeAll, revokeToken, recheckTokens,
+module.exports = { safeComputerName, sanitizeCaps, sanitizeInstalled, fixTokenNames, onMessage, attach, request, list, pickNode, tool, admin, files, byName, pickToolNode, resolveTarget, forUser, hasTools, COMPUTER_NAME, pickMcpNode, mcpStart, closeAll, revokeToken, recheckTokens,
   sessionStart, sessionStop, onSession, byKey };

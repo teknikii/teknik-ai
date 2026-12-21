@@ -52,7 +52,7 @@ function loadConfig() {
     core: String(process.env.TEKNIK_CORE || fileCfg.core || '').trim().replace(/\/$/, ''),
     token: process.env.TEKNIK_ENGINE_TOKEN || process.env.TEKNIK_NODE_TOKEN || fileCfg.token,
     backend: (process.env.TEKNIK_BACKEND || fileCfg.backend || 'http://127.0.0.1:8080').replace(/\/$/, ''),
-    name: process.env.TEKNIK_ENGINE_NAME || process.env.TEKNIK_NODE_NAME || fileCfg.name || os.hostname(),
+    name: safeComputerName(process.env.TEKNIK_ENGINE_NAME || process.env.TEKNIK_NODE_NAME || fileCfg.name || os.hostname(), safeComputerName(os.hostname())),
     workspace: path.resolve(expandHome(process.env.TEKNIK_WORKSPACE || fileCfg.workspace || '~/TeknikWork')),
     tools: toolsEnv !== undefined ? !/^(0|false|no|off)$/i.test(toolsEnv) : fileCfg.tools !== false,
     sandbox: process.env.TEKNIK_SANDBOX || fileCfg.sandbox || 'auto', // auto | bwrap | none
@@ -65,6 +65,16 @@ function loadConfig() {
     folders: Array.isArray(fileCfg.folders) ? fileCfg.folders : [],
   };
 }
+
+// A computer name Teknik Core accepts (contracts section 31): 1 to 80 letters, numbers, . _ @ -. The same rule as
+// core/computer-name.js (an Engine is installed without core/; test/computer-name.test.js keeps the two equal).
+function safeComputerName(raw, fallback = 'computer') {
+  let s = String(raw == null ? '' : raw).replace(/\s*\(this computer\)\s*$/i, '');
+  s = s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  s = s.replace(/[^\w.@-]+/g, '-').replace(/-{2,}/g, '-').replace(/^[-.]+/, '').slice(0, 80).replace(/[-.]+$/, '');
+  return /^[\w.@-]{1,80}$/.test(s) ? s : fallback;
+}
+const isLoopback = (u) => { try { return ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(new URL(u).hostname); } catch { return false; } };
 
 // ---------- stdio MCP servers (Phase 4) ----------
 // Core sends {t:'mcp_start', id, command, args, env}; we spawn it (no shell) in the workspace folder and relay
@@ -331,6 +341,7 @@ async function runTool(state, name, args) {
 function startNode(cfg, opts = {}) {
   const WebSocket = require('ws');
   const onStatus = typeof opts.onStatus === 'function' ? opts.onStatus : () => {};
+  cfg = { ...cfg, name: safeComputerName(cfg.name, safeComputerName(os.hostname())) };
   const st = { connected: false, core: cfg.core, name: cfg.name, models: [], lastError: null, since: null };
   const adminCtx = opts.admin && typeof opts.admin.run === 'function' && typeof opts.admin.list === 'function' ? opts.admin : null;
   const setSt = (patch) => { Object.assign(st, patch); try { onStatus({ ...st }); } catch { /* listener error */ } };
@@ -360,6 +371,9 @@ function startNode(cfg, opts = {}) {
     models_admin: cfg.admin !== false,
     admin_ops: cfg.admin !== false ? (adminCtx ? adminCtx.list().map((o) => o.name) : adminOps()) : [],
     sessions: sessions.capability(),
+    // The computer Teknik Core runs on (the desktop app's own models, or an Engine next to its Core).
+    local: cfg.local !== undefined ? cfg.local === true : isLoopback(cfg.core),
+    installed: null,
   };
   log(`teknik-core ${VERSION}: workspace ${wsReal}, tools ${cfg.tools ? 'on' : 'off'}, sandbox ${state.sandbox.kind}`);
   try { require('./engine/lifecycle').setLink(() => ({ ...st })); } catch { /* lifecycle module missing in very old installs */ }
@@ -369,6 +383,36 @@ function startNode(cfg, opts = {}) {
   let mcpSandbox = null;
   const mcpHost = createMcpHost((m) => send(m), wsReal, () => (cfg.tools ? state.sandbox : (mcpSandbox = mcpSandbox || detectSandbox(cfg.sandbox, wsReal))));
   const active = new Map(); // id -> AbortController
+
+  // The model files this computer has (its model store) and how many are loaded now: the one count of models. The
+  // model server's ids (localModels) also hold the roles and service models, so they are never counted.
+  async function installedInfo() {
+    try {
+      const list = typeof opts.installed === 'function' ? opts.installed() : require('./engine/common').store().list();
+      const ids = new Set(); const names = []; const ctx = {};
+      for (const e of list || []) {
+        if (!e || e.present === false || ids.has(e.id)) continue;
+        ids.add(e.id); names.push(String(e.name || e.id));
+        // The context it runs with (its tuning), by id and by role: Teknik Core fits each request to it.
+        const n = e.tuning && Number(e.tuning.ctx);
+        if (Number.isInteger(n) && n > 0) { ctx[e.id] = n; for (const r of e.roles || []) ctx[r] = n; }
+      }
+      let loaded = null;
+      try {
+        const running = typeof opts.loaded === 'function' ? await opts.loaded() : await loadedNow();
+        if (Array.isArray(running)) {
+          const roles = (list || []).reduce((m, e) => { for (const r of e.roles || []) m[r] = e.id; return m; }, {});
+          loaded = new Set(running.filter((x) => !(x && typeof x === 'object' && x.state && x.state !== 'ready')).map((x) => (x && typeof x === 'object' ? x.model : x)).map((m) => roles[m] || m).filter((m) => ids.has(m))).size;
+        }
+      } catch { /* unknown */ }
+      return { count: ids.size, names: names.slice(0, 100), loaded, ctx };
+    } catch { return null; }
+  }
+  async function loadedNow() {
+    const r = await fetch(`${cfg.backend}/running`, { signal: AbortSignal.timeout(2000) });
+    return (await r.json()).running || [];
+  }
+  const modelsFrame = async () => { const models = await localModels(); capabilities.installed = await installedInfo(); return { t: 'models', models, installed: capabilities.installed }; };
 
   async function localModels() {
     try {
@@ -441,7 +485,7 @@ function startNode(cfg, opts = {}) {
       const result = adminCtx ? await adminCtx.run(op, args) : await require('./engine/admin').run(op, args);
       log(`admin ${msg.op} ok`);
       send({ t: 'engine_admin_result', id: msg.id, ok: true, result });
-      if (/^models\.(assign|swap|delete|edit)|^engine\./.test(msg.op)) setTimeout(() => localModels().then((models) => send({ t: 'models', models })), 1500);
+      if (/^models\.(assign|swap|delete|edit)|^engine\./.test(msg.op)) setTimeout(() => modelsFrame().then(send), 1500);
     } catch (e) {
       log(`admin ${msg.op} failed: ${e.message}`);
       send({ t: 'engine_admin_result', id: msg.id, ok: false, error: e.message, code: e.code || null });
@@ -461,12 +505,13 @@ function startNode(cfg, opts = {}) {
       if (upd) { capabilities.update = { phase: upd.phase, from: upd.from, to: upd.to, error: upd.error || null, at: upd.finished_at || upd.at || null, kind: upd.kind || 'engine' }; if (upd.phase === 'healthy' || upd.phase === 'rolled_back') log(`update ${upd.from} -> ${upd.to}: ${upd.phase}${upd.error ? ` (${upd.error})` : ''}`); }
       if (cfg.tools) capabilities.roots = files.roots();
       capabilities.sessions = sessions.capability();
+      capabilities.installed = await installedInfo();
       send({ t: 'hello', name: cfg.name, version: VERSION, models, capabilities });
       // The teknik and OpenCode versions take a moment to look up; hello again once they are known (section 36).
       sessions.refresh().then((ses) => { if (JSON.stringify(ses) !== JSON.stringify(capabilities.sessions)) { capabilities.sessions = ses; send({ t: 'hello', name: cfg.name, version: VERSION, models, capabilities }); } }).catch(() => {});
       clearInterval(modelTimer);
       modelTimer = setInterval(async () => {
-        send({ t: 'models', models: await localModels() });
+        send(await modelsFrame());
         // A folder added or removed on this computer: announce the new list (hello again replaces the old one).
         // So does turning coding sessions on or off here (section 36).
         if (cfg.tools) {
@@ -508,7 +553,7 @@ function startNode(cfg, opts = {}) {
   connect();
   return {
     status: () => ({ ...st, sandbox: capabilities.sandbox, workspace: wsReal }),
-    refreshModels: async () => { const models = await localModels(); setSt({ models }); send({ t: 'models', models }); return models; },
+    refreshModels: async () => { const f = await modelsFrame(); setSt({ models: f.models }); send(f); return f.models; },
     // The folders list changed on this computer: announce the new roots now (hello again replaces the old list).
     refreshRoots: async () => {
       if (!cfg.tools) return [];
@@ -561,4 +606,4 @@ function standalone(cfg) {
 }
 
 if (require.main === module) main();
-module.exports = { main, standalone, startNode, startEngine: startNode, loadConfig, resolveInside, bwrapArgs, detectSandbox, runTool, looksBinary, createMcpHost, mcpSpawnArgs, ALLOWED, VERSION };
+module.exports = { safeComputerName, main, standalone, startNode, startEngine: startNode, loadConfig, resolveInside, bwrapArgs, detectSandbox, runTool, looksBinary, createMcpHost, mcpSpawnArgs, ALLOWED, VERSION };
