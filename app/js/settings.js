@@ -102,7 +102,8 @@ export class Settings {
     if (!this.groups().some((g) => g.id === group)) group = 'general';
     const section = GROUPS.find((g) => g.id === target) ? null : target;
     this.setDrawer(false);
-    if (!this.isOpen() || !this.page || !this.page.isConnected) {
+    const entering = !this.isOpen() || !this.page || !this.page.isConnected;
+    if (entering) {
       this.onEnter();
       document.body.classList.add('settings-view');
       this.page = el('div', { class: 'sp-page' });
@@ -111,7 +112,9 @@ export class Settings {
       gone.observe(this.thread, { childList: true });
     }
     const path = `/settings/${group}`;
-    if (location.pathname !== path) { if (push) history.pushState({ settings: group }, '', path); else history.replaceState({ settings: group }, '', path); }
+    // One history entry for Settings: moving between groups replaces it, so Back leaves Settings.
+    if (entering) this.pushedEntry = push && location.pathname !== path;
+    if (location.pathname !== path) { if (push && entering) history.pushState({ settings: group }, '', path); else history.replaceState({ settings: group }, '', path); }
     this.show(group, section);
     return true;
   }
@@ -142,7 +145,11 @@ export class Settings {
     };
     const list = this.groups().filter(match);
     const back = el('button', { type: 'button', class: 'sn-back', 'aria-label': 'Back', title: 'Back', html: ICONS.back || '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>' });
-    back.addEventListener('click', () => { if (history.length > 1) history.back(); });
+    back.addEventListener('click', () => {
+      if (this.pushedEntry) { history.back(); return; }
+      // Opened straight at /settings: back to the start.
+      history.pushState({}, '', '/'); window.dispatchEvent(new PopStateEvent('popstate'));
+    });
     nav.replaceChildren(el('div', { class: 'sn-head' }, back, el('span', { class: 'sn-title', text: 'Settings' })), search,
       el('div', { class: 'sn-list' }, ...list.filter((g) => !g.you).map(item), list.some((g) => g.you) ? el('div', { class: 'sn-sh', text: 'You' }) : null, ...list.filter((g) => g.you).map(item),
         list.length ? null : el('p', { class: 'sn-none', text: 'No setting matches.' })));

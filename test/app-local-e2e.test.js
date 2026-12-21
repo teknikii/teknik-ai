@@ -64,14 +64,20 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
   const { ctx, page } = await newPage();
   await page.goto(`http://127.0.0.1:${H}/`);
 
-  await t.test('static host with no core opens the setup screen', async () => {
-    await page.waitForSelector('#setup:not([hidden])');
-    assert.equal(await page.isVisible('#setup-core'), false, 'no core here, so no sign-in card');
+  await t.test('static host with no core opens the setup sheet', async () => {
+    await page.waitForSelector('#setup-sheet .setup-sheet');
+    assert.equal(await page.locator('#choice-signin').count(), 0, 'no core here, so no sign-in choice');
     assert.equal(await page.isVisible('#login'), false);
+    // In a browser Teknik Core cannot run: that choice says so and cannot be picked to go on.
+    await page.click('#choice-here');
+    assert.match(await page.textContent('#here-no'), /desktop app/);
+    assert.equal(await page.isDisabled('#setup-next'), true);
     await shot(page, 'setup-desktop');
   });
 
   await t.test('add an OpenAI-compatible provider', async () => {
+    await page.click('#choice-provider');
+    await page.click('#setup-next');
     await page.selectOption('#setup-form select', 'custom');
     await page.fill('#setup-form input[placeholder^="https://example"]', `http://127.0.0.1:${P}/v1`);
     await page.fill('#setup-form input[placeholder="Name shown in the app"]', 'My llama');
@@ -79,7 +85,10 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
     await page.waitForSelector('.form-msg.ok');
     assert.match(await page.textContent('.form-msg'), /2 models found/);
     assert.equal(await page.inputValue('#setup-form input[list]'), 'mock-llama');
-    await page.click('#setup-form button:has-text("Start chatting")');
+    await page.click('#setup-form button:has-text("Continue")');
+    await page.click('#setup-next'); // Your folders
+    await page.click('#setup-next'); // Shortcuts: Finish
+    await page.waitForSelector('#setup-sheet', { state: 'detached' });
     await page.waitForSelector('#shell:not([hidden])');
     assert.ok(await page.evaluate(() => document.body.classList.contains('local-mode')));
     assert.equal(await page.isVisible('#place'), false, 'no Hands-on mode in local mode (RD1: the composer place chip)');
@@ -123,12 +132,14 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
     const chat = (await requests()).filter((r) => r.path === '/v1/chat/completions').at(-1);
     assert.equal(chat.body.messages.at(-1).role, 'tool');
     assert.equal(chat.body.messages.at(-2).tool_calls[0].function.name, 'remember');
+    // RD2: Settings is one page; Memory is a part of AI and models.
     await page.click('#open-settings');
-    await page.click('[role="tab"][data-tab="memory"]');
-    await page.waitForSelector('.panel .row');
+    await page.click('#settings-nav .sn-item[data-group="ai"]');
+    await page.waitForSelector('[data-section="memory"] .panel .row');
     assert.match(await page.textContent('#settings-panels'), /The user likes teal\./);
+    assert.match(new URL(page.url()).pathname, /^\/settings\/ai$/);
     // the next chat gets it in the system prompt
-    await page.click('#settings [data-close]');
+    await page.click('#settings-nav .sn-back');
   });
 
   await t.test('reload keeps the history', async () => {
@@ -153,20 +164,25 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
   });
 
   await t.test('Anthropic provider: thinking, tool_use round trip, browser header', async () => {
+    // RD2: Settings > AI and models lists the providers; adding one opens Computers and models.
     await page.click('#open-settings');
-    await page.click('[role="tab"][data-tab="providers"]');
-    assert.equal(await page.isVisible('[role="tab"][data-tab="schedules"]'), false, 'core-only tabs hidden');
-    await page.click('#settings-panels button:has-text("Add provider")');
-    await page.selectOption('#settings-panels .provider-form select', 'anthropic');
-    await page.fill('#settings-panels input[placeholder^="https://example"]', `http://127.0.0.1:${P}/anthropic/v1`);
-    await page.fill('#settings-panels input[type=password]', 'sk-ant-test');
-    await page.click('#settings-panels button:has-text("Load models")');
-    await page.waitForSelector('#settings-panels .form-msg.ok');
+    await page.click('#settings-nav .sn-item[data-group="ai"]');
+    await page.waitForSelector('[data-section="providers"]');
+    assert.equal(await page.locator('[data-section="schedules"]').count(), 0, 'core-only parts hidden');
+    await page.click('[data-section="providers"] [data-action="add-provider"]');
+    await page.waitForSelector('.cm-page .provider-form');
+    assert.equal(new URL(page.url()).pathname, '/models/provider/new');
+    const pane = page.locator('.cm-detail');
+    await pane.locator('.provider-form select').selectOption('anthropic');
+    await pane.locator('input[placeholder^="https://example"]').fill(`http://127.0.0.1:${P}/anthropic/v1`);
+    await pane.locator('input[type=password]').fill('sk-ant-test');
+    await pane.locator('button:has-text("Load models")').click();
+    await pane.locator('.form-msg.ok').waitFor();
     await shot(page, 'provider-settings-desktop');
-    await page.click('#settings-panels button:has-text("Save provider")');
-    await page.waitForSelector('#settings-panels .provider-row >> nth=1');
-    await page.click('#settings-panels .provider-row:has-text("Anthropic") button:has-text("Use")');
-    await page.click('#settings [data-close]');
+    await pane.locator('button:has-text("Add provider")').click();
+    await page.waitForSelector('.cm-row[data-kind="provider"] >> nth=1');
+    await pane.locator('button:has-text("Use for new conversations")').click();
+    await pane.locator('.badge:has-text("Default")').waitFor();
     await page.click('#new-chat');
     await page.waitForFunction(() => [...document.querySelectorAll('#model-select option')].some((o) => o.selected && o.textContent.startsWith('claude-mock')));
     await sendText(page, 'please remember my dog');
@@ -220,7 +236,7 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
 
   await t.test('Sync and backup: nothing preselected; file backup (plain and encrypted), wipe, restore', async () => {
     await page.click('#open-settings');
-    await page.click('[role="tab"][data-tab="cloud"]');
+    await page.click('#settings-nav .sn-item[data-group="data"]');
     await page.waitForSelector('[data-choices="target"]');
     assert.equal(await page.$$eval('[data-choices="target"] input[type=radio]', (r) => r.length), 3, 'three equal choices');
     assert.equal(await page.$$eval('#settings-panels input[type=radio]:checked', (r) => r.length), 0, 'no target is preselected');
@@ -241,10 +257,11 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
     const encBytes = fs.readFileSync(encFile);
     assert.equal(encBytes.subarray(0, 4).toString(), 'TKP1');
     assert.ok(!encBytes.includes(data.conversations[0].title), 'the encrypted file holds no plain text');
+    await page.click('#settings-nav .sn-back');
     await page.evaluate(async () => { const { store } = await import('/js/local/store.js'); await store.clearAll(); });
     await page.reload(); await page.waitForSelector('#shell:not([hidden])');
     await page.waitForSelector('.conv-empty');
-    await page.click('#open-settings'); await page.click('[role="tab"][data-tab="cloud"]');
+    await page.click('#open-settings'); await page.click('#settings-nav .sn-item[data-group="data"]');
     await page.check('#target-file');
     // An encrypted file without its passphrase is refused; with it, it restores.
     await page.setInputFiles('#bk-file-input', encFile);
@@ -253,19 +270,21 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
     await page.fill('#file-restore-phrase', 'file passphrase 1');
     await page.setInputFiles('#bk-file-input', encFile);
     await page.waitForSelector('.toast:has-text("Restored")');
-    await page.click('#settings [data-close]');
+    await page.click('#settings-nav .sn-back');
     await page.waitForFunction((k) => document.querySelectorAll('.conv-item').length === k, n);
   });
 
   await t.test('phone layout', async () => {
     const { ctx: pctx, page: phone } = await newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await phone.goto(`http://127.0.0.1:${H}/`);
-    await phone.waitForSelector('#setup:not([hidden])');
+    await phone.waitForSelector('#setup-sheet .setup-sheet');
     await shot(phone, 'setup-phone');
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no horizontal scroll');
+    await phone.tap('#choice-provider'); await phone.tap('#setup-next');
     await phone.selectOption('#setup-form select', 'custom');
     await phone.fill('#setup-form input[placeholder^="https://example"]', `http://127.0.0.1:${P}/v1`);
-    await phone.click('#setup-form button:has-text("Start chatting")');
+    await phone.tap('#setup-form button:has-text("Continue")');
+    await phone.tap('#setup-next'); await phone.tap('#setup-next');
     await phone.waitForSelector('#shell:not([hidden])');
     await phone.fill('#input', 'Hello from my phone');
     await phone.tap('#send-btn');
@@ -289,18 +308,19 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
     await waitIdle(cp);
     assert.ok((await lastTurn(cp).innerText()).length > 20);
     await cp.click('#open-settings');
-    assert.ok(await cp.isVisible('[role="tab"][data-tab="schedules"]'));
-    assert.ok(await cp.isVisible('[role="tab"][data-tab="providers"]'), 'Core mode has Providers too (v0.3)');
-    await cp.click('[role="tab"][data-tab="account"]');
+    // Core-only groups show (Tools and connections: tools, connections, schedules); AI and models has Providers too (v0.3).
+    await cp.waitForSelector('#settings-nav .sn-item[data-group="tools"]');
+    assert.ok(await cp.isVisible('#settings-nav .sn-item[data-group="ai"]'));
+    await cp.click('#settings-nav .sn-item[data-group="account"]');
     await cp.click('#settings-panels button:has-text("Sign out")');
     await cp.waitForSelector('#login:not([hidden])');
     await cp.click('#use-local');
-    await cp.waitForSelector('#setup:not([hidden])');
-    assert.ok(await cp.isVisible('#setup-core'), 'core host offers sign-in from setup');
+    await cp.waitForSelector('#setup-sheet .setup-sheet');
+    assert.ok(await cp.isVisible('#choice-signin'), 'core host offers sign-in from the setup sheet');
     await shot(cp, 'mode-chooser-desktop');
     await cp.reload();
-    await cp.waitForSelector('#setup:not([hidden])');
-    await cp.click('#use-core');
+    await cp.waitForSelector('#setup-sheet .setup-sheet');
+    await cp.click('#choice-signin'); await cp.click('#setup-next');
     await cp.waitForSelector('#login:not([hidden])');
     await cctx.close();
   });

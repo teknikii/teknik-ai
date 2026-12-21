@@ -79,19 +79,21 @@ async function open(phone = false) {
   await p.goto(base);
   await p.locator('#login-password').fill('lifecycle-test-pass'); await p.locator('#login-password').press('Enter');
   await p.locator('#open-settings').waitFor({ state: 'attached' });
+  // RD2: Computers and models is its own page (Settings > Computers opens it); each computer is a row of its list.
   await p.evaluate(() => document.querySelector('#open-settings').click());
-  await p.locator('[role="tab"][data-tab="engines"]').click();
-  await p.locator('.eng-card', { hasText: 'old-pc' }).waitFor();
+  await p.locator('#settings-nav .sn-item[data-group="computers"]').evaluate((a) => a.click());
+  await p.locator('[data-action="open-computers"]').click();
+  await p.locator('.cm-row[data-kind="pc"][data-id="old-pc"]').waitFor();
   return { p, errors };
 }
 const shot = async (p, n) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await p.screenshot({ path: path.join(SHOTS, `${n}.png`) }); } };
-const card = (p, name) => p.locator('.eng-card', { has: p.locator('h4', { hasText: name }) });
+const row = (p, name) => p.locator(`.cm-row[data-kind="pc"][data-id="${name}"]`);
 
 test('an Engine from before engine.update shows the run-once banner with the install command', { skip }, async () => {
   const { p, errors } = await open();
-  await card(p, 'home-pc').getByText(`Update available: ${LATEST}`).waitFor();
+  await row(p, 'home-pc').getByText('update available').waitFor();
   await shot(p, 'engines-list');
-  await card(p, 'old-pc').getByRole('button', { name: 'Open', exact: true }).click();
+  await row(p, 'old-pc').click();
   await p.getByText('Teknik Core on old-pc is too old to update from here: run this once on that computer').waitFor();
   const cmd = await p.locator('.eng-banner code').innerText();
   assert.equal(cmd, `curl -fsSL ${base}/install/core.sh | bash`);
@@ -102,37 +104,37 @@ test('an Engine from before engine.update shows the run-once banner with the ins
   await shot(p, 'too-old-banner');
   const r = await fetch(`${base}/api/engines/old-pc/update`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'x-teknik-app': '1' }, body: '{"confirm":true}' });
   assert.equal(r.status, 409); assert.equal((await r.json()).error.type, 'too_old');
-  assert.doesNotMatch(await p.locator('.panel').first().innerText(), /\bnull\b|\bundefined\b/);
+  assert.doesNotMatch(await p.locator('.cm-detail').innerText(), /\bnull\b|\bundefined\b/);
   assert.deepEqual(errors, []);
 });
 
 test('Overview, Health, Logs, Speed and the bug report on home-pc', { skip }, async () => {
   const { p, errors } = await open();
-  await card(p, 'home-pc').getByRole('button', { name: 'Open', exact: true }).click();
+  await row(p, 'home-pc').click();
   await p.getByRole('button', { name: `Update Teknik Core to ${LATEST}` }).waitFor();
   await p.getByText('Starts with the computer').waitFor();
   await p.getByText('answering').waitFor();
-  assert.doesNotMatch(await p.locator('.panel').first().innerText(), /\bnull\b|\bundefined\b|too old/);
+  assert.doesNotMatch(await p.locator('.cm-detail').innerText(), /\bnull\b|\bundefined\b|too old/);
   await shot(p, 'overview');
   const [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Bug report' }).click()]);
   assert.match(dl.suggestedFilename(), /^teknik-bugreport-.*\.tar\.gz$/);
   const saved = path.join(tmp, dl.suggestedFilename()); await dl.saveAs(saved);
   assert.ok(!execFileSync('sh', ['-c', `tar -xzOf "${saved}"`], { encoding: 'utf8' }).includes(tokens['home-pc'].slice(4)), 'token in the bug report');
 
-  await p.getByRole('button', { name: 'Health' }).click();
+  await p.getByRole('tab', { name: 'Health' }).click();
   await p.getByText('Something needs fixing').waitFor();
   await p.locator('.eng-check', { hasText: 'Graphics card' }).getByText('software device', { exact: false }).waitFor();
   await p.locator('.eng-check', { hasText: 'Sandbox for Hands-on mode' }).getByText('Problem').waitFor();
   await shot(p, 'health');
 
-  await p.getByRole('button', { name: 'Logs' }).click();
+  await p.getByRole('tab', { name: 'Logs' }).click();
   await p.locator('.eng-log', { hasText: 'serving main' }).waitFor();
   assert.ok(!(await p.locator('.eng-log').innerText()).includes(tokens['home-pc'].slice(4)));
   await p.getByRole('button', { name: 'Model server' }).click();
   await p.locator('.eng-log', { hasText: 'loaded main' }).waitFor();
   await shot(p, 'logs');
 
-  await p.getByRole('button', { name: 'Speed' }).click();
+  await p.getByRole('tab', { name: 'Speed' }).click();
   await p.getByRole('button', { name: 'Run speed test' }).click();
   await p.getByText('47.3 tok/s').first().waitFor({ timeout: 20000 });
   await shot(p, 'speed');
@@ -141,7 +143,7 @@ test('Overview, Health, Logs, Speed and the bug report on home-pc', { skip }, as
 
 test('Update Engine from the app: restarting, then updated and healthy', { skip }, async () => {
   const { p, errors } = await open();
-  await card(p, 'home-pc').getByRole('button', { name: 'Open', exact: true }).click();
+  await row(p, 'home-pc').click();
   await p.getByRole('button', { name: `Update Teknik Core to ${LATEST}` }).click();
   await p.getByText(`Updating 0.0.1 to ${LATEST}: restarting...`).first().waitFor();
   await shot(p, 'update-restarting');
@@ -154,12 +156,12 @@ test('Update Engine from the app: restarting, then updated and healthy', { skip 
 
 test('phone: the Engine overview fits without sideways scroll', { skip }, async () => {
   const { p, errors } = await open(true);
-  await card(p, 'home-pc').getByRole('button', { name: 'Open', exact: true }).click();
+  await row(p, 'home-pc').click();
   await p.getByText('Starts with the computer').waitFor();
   const sw = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.ok(sw <= 0, `sideways scroll ${sw}px`);
   await shot(p, 'phone-overview');
-  await p.getByRole('button', { name: 'Health' }).click();
+  await p.getByRole('tab', { name: 'Health' }).click();
   await p.getByText('Something needs fixing').waitFor();
   assert.ok(await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) <= 0);
   await shot(p, 'phone-health');

@@ -98,9 +98,9 @@ test('Hands-on picks the computer in the app: picker, chips, approvals, default,
     for (let i = 0; i < 50 && (await api('GET', `/api/conversations/${convs[0].id}`)).json.meta.computer !== 'laptop'; i++) await new Promise((r) => setTimeout(r, 50));
     assert.equal((await api('GET', `/api/conversations/${convs[0].id}`)).json.meta.computer, 'laptop');
 
-    // Settings > Permissions: the default computer row.
+    // Settings > Computers (RD2; was Permissions): the default computer row.
     await page.evaluate(() => document.querySelector('[data-open-settings], #settings-btn, .settings-btn, button[aria-label="Settings"]').click());
-    await page.locator('[role="tab"][data-tab="permissions"]').click();
+    if (await page.locator('.sp-pick').isVisible()) await page.selectOption('.sp-pick', 'computers'); else await page.locator('#settings-nav .sn-item[data-group="computers"]').click();
     await page.waitForSelector('#set-default-computer');
     assert.deepEqual(await page.locator('#set-default-computer option').allInnerTexts(), ['None: ask in each chat', 'laptop', 'vps']);
     await page.selectOption('#set-default-computer', 'laptop');

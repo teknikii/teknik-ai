@@ -1,15 +1,18 @@
 'use strict';
-// First run of the desktop app (desktop/connect, plan section 4.6): three equal choices with nothing preselected,
-// each one leading where it should, the choice remembered for the next start, and the same page changing it later
-// (Teknik menu > Change server, ?change=1). "Run Teknik Core on this computer" hands over to Rust through the
-// internal addresses __native/core-here?use=local|attach and ?open=1 (Rust cancels them; here a stand-in server
-// records them). Also packages/connect on its own: address rules and the device link client.
+// First run of the desktop app (plan section 4.6; RD2: a four-step sheet in the main window, app/js/setup-sheet.js,
+// replacing desktop/connect): equal choices with nothing preselected, each one leading where it should, the choice
+// remembered for the next start, and the same sheet changing it later (Teknik menu > Change server: the old
+// connect.html?change=1 redirects to index.html#/setup/change). "On this computer" turns Teknik Core on through
+// core_here_enable (the bundled page alone may call it); opening it on a later start goes through the internal
+// address __native/core-here?open=1 (Rust cancels it; here a stand-in server records it). Also packages/connect on
+// its own: address rules and the device link client.
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const TC = require('../packages/connect');
+const { serveBundle, shim } = require('./desktop-bundle-helper');
 
 const CHROME = process.env.CHROME || '/usr/lib/chromium/chromium';
 const PUPPETEER = process.env.PUPPETEER_CORE || '/srv/apps/luna/node_modules/puppeteer-core';
@@ -17,103 +20,138 @@ let puppeteer = null;
 try { puppeteer = require(PUPPETEER); } catch { /* skip */ }
 const skip = !(puppeteer && fs.existsSync(CHROME)) && 'no chromium/puppeteer-core';
 const ROOT = path.join(__dirname, '..');
-const CONNECT = path.join(ROOT, 'desktop', 'connect');
 const FORM = path.join(ROOT, 'packages', 'connect', 'index.js');
 
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 
-// Stand-in for the bundled origin: the start page, a stub chat app (index.html) and the __native addresses.
-function bundle(seen) {
+// The desktop app's bridge as the bundled page sees it, recording the commands asked for. Teknik Core here is off.
+const bridge = (coreHere) => `window.__calls = []; window.__TAURI__ = { core: { invoke: async (cmd, args) => { window.__calls.push(cmd);
+  if (cmd === 'core_here_status') return { supported: ${coreHere}, on: false, phase: 'off' };
+  if (cmd === 'core_here_info') throw 'off';
+  if (cmd === 'core_here_get_autostart') return false;
+  return null; } } };`;
+// A model server for "With a provider": an OpenAI-compatible /v1/models.
+function modelServer() {
   return http.createServer((req, res) => {
-    const u = new URL(req.url, 'http://x');
-    const name = u.pathname.replace(/^\//, '') || 'connect.html';
-    if (name.startsWith('__native/')) { seen.push(name + u.search); res.writeHead(204); return res.end(); }
-    if (name === 'index.html') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><title>chat</title><h1 id="chat">own AI chat</h1>'); }
-    const file = name === 'connect-form.js' ? FORM : path.join(CONNECT, path.basename(name));
-    if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { 'content-type': name.endsWith('.js') ? 'text/javascript' : name.endsWith('.svg') ? 'image/svg+xml' : 'text/html' });
-    fs.createReadStream(file).pipe(res);
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' });
+    res.end(req.method === 'OPTIONS' ? '' : JSON.stringify({ object: 'list', data: [{ id: 'mock-llama', object: 'model' }] }));
   });
 }
 
-// The v2 marker (docs/contracts.md section 28) as the desktop app injects it; coreHere false is a phone.
-const shim = (coreHere) => `Object.defineProperty(window, 'teknikNative', { value: Object.freeze({ app: 'teknik', apiVersion: 2, version: '0.8.0', platform: 'linux',
-  features: Object.freeze({ code: ${coreHere}, coreHere: ${coreHere}, coreHereOn: false }), recentFolders: [], changeServer() {}, openCode() {}, openRecent() {}, openComputer() {} }) });`;
-
-let browser; let srv; let port; const seen = [];
+let browser; let srv; let port; let models; let mPort; const seen = [];
 test.before(async () => {
   if (skip) return;
-  srv = bundle(seen); port = await listen(srv);
+  srv = serveBundle(seen); port = await listen(srv);
+  models = modelServer(); mPort = await listen(models);
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] });
 });
-test.after(async () => { if (browser) await browser.close(); if (srv) srv.close(); });
+test.after(async () => { if (browser) await browser.close(); if (srv) srv.close(); if (models) models.close(); });
 
 async function fresh(opts = {}) {
   const ctx = await browser.createBrowserContext(); // own localStorage: a first launch
-  const page = await ctx.newPage();
-  await page.evaluateOnNewDocument(shim(opts.coreHere !== false));
-  const errors = []; page.on('pageerror', (e) => errors.push(e.message));
-  const asked = []; page.on('request', (r) => { if (r.url().includes('/__native/')) asked.push(r.url()); }); // with #fragment
-  return { page, errors, ctx, asked };
+  const open = async () => {
+    const page = await ctx.newPage(); // a new page is a new start of the app (its own sessionStorage)
+    const coreHere = opts.coreHere !== false;
+    await page.evaluateOnNewDocument(shim({ features: { code: coreHere, coreHere, coreHereOn: false } }));
+    await page.evaluateOnNewDocument(bridge(coreHere));
+    page.on('pageerror', (e) => errors.push(e.message));
+    return page;
+  };
+  const errors = [];
+  const page = await open();
+  return { page, errors, ctx, open };
 }
 const base = () => `http://127.0.0.1:${port}`;
-const pressed = (page) => page.$$eval('.choice', (bs) => bs.map((b) => b.getAttribute('aria-pressed')));
-const panelsShown = (page) => page.$$eval('.panel', (ps) => ps.filter((p) => !p.hidden).map((p) => p.id));
-const waitSeen = async (want) => { for (let i = 0; i < 100 && !seen.includes(want); i++) await new Promise((r) => setTimeout(r, 30)); assert.ok(seen.includes(want), `${want} in ${JSON.stringify(seen)}`); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const pressed = (page) => page.$$eval('#setup-sheet .setup-radio', (bs) => bs.map((b) => b.getAttribute('aria-checked')));
+const calls = (page) => page.evaluate(() => window.__calls.slice());
+const waitSeen = async (want) => { for (let i = 0; i < 100 && !seen.includes(want); i++) await sleep(30); assert.ok(seen.includes(want), `${want} in ${JSON.stringify(seen)}`); };
+const sheet = (page) => page.waitForSelector('#setup-sheet .setup-sheet');
 
-test('first run: three equal choices, nothing preselected, no panel open, nothing happens on its own', { skip }, async () => {
+test('first run: equal choices, nothing preselected, no part open, nothing happens on its own', { skip }, async () => {
   const { page, errors, ctx } = await fresh();
-  await page.goto(`${base()}/connect.html`);
-  await new Promise((r) => setTimeout(r, 300));
-  assert.equal(new URL(page.url()).pathname, '/connect.html', 'stays on the start page');
-  const titles = await page.$$eval('.choice strong', (s) => s.map((x) => x.textContent));
-  assert.deepEqual(titles, ['Just chat', 'Connect to a Teknik Core', 'Run Teknik Core on this computer']);
-  assert.deepEqual(titles, TC.CHOICES.map((c) => c.title), 'titles match the shared list');
-  assert.deepEqual(await pressed(page), ['false', 'false', 'false'], 'no choice is preselected');
-  assert.deepEqual(await panelsShown(page), [], 'no choice is opened');
-  assert.equal(await page.$$eval('.choice', (bs) => bs.filter((b) => b.disabled).length), 0, 'all three can be picked');
-  const blurbs = await page.$$eval('.choice .blurb', (s) => s.map((x) => x.textContent));
-  assert.ok(blurbs.every(Boolean), 'each choice explains itself');
-  assert.equal(await page.$('.now'), null, 'no "Now" badge on a first run');
-  assert.deepEqual(seen, [], 'nothing native was asked');
-  assert.equal(await page.evaluate(() => localStorage.getItem('teknik.coreUrl')), null, 'nothing saved');
-  // Picking one opens only its panel; picking another moves the selection.
-  await page.click('#choice-here');
-  assert.deepEqual(await pressed(page), ['false', 'false', 'true']);
-  assert.deepEqual(await panelsShown(page), ['panel-here']);
-  await page.click('#choice-chat');
-  assert.deepEqual(await pressed(page), ['true', 'false', 'false']);
-  assert.deepEqual(await panelsShown(page), ['panel-chat']);
-  assert.deepEqual(errors, []);
-  await ctx.close();
-});
-
-test('Just chat opens the bundled app in own-AI mode and is remembered', { skip }, async () => {
-  const { page, errors, ctx } = await fresh();
-  await page.goto(`${base()}/connect.html`);
-  await page.click('#choice-chat');
-  await Promise.all([page.waitForNavigation(), page.click('#local')]);
+  await page.goto(`${base()}/connect.html`); // the old start page address lands in the app
+  await sheet(page);
+  await sleep(300);
   assert.equal(new URL(page.url()).pathname, '/index.html');
-  assert.equal(await page.evaluate(() => localStorage.getItem('teknik.coreUrl')), 'local');
-  await Promise.all([page.waitForNavigation(), page.goto(`${base()}/connect.html`)]).catch(() => {});
-  if (new URL(page.url()).pathname !== '/index.html') await page.waitForNavigation();
-  assert.equal(new URL(page.url()).pathname, '/index.html', 'next start goes straight to chat');
+  const titles = await page.$$eval('#setup-sheet .setup-choice-t strong', (s) => s.map((x) => x.textContent));
+  assert.deepEqual(titles, ['On this computer', 'On another computer that runs Teknik Core', 'With a provider or model server you already use']);
+  assert.deepEqual(await pressed(page), ['false', 'false', 'false'], 'no choice is preselected');
+  assert.equal(await page.$('#here-ok'), null, 'no choice is opened');
+  assert.equal(await page.$('#setup-url'), null);
+  assert.equal(await page.$eval('#setup-next', (b) => b.disabled), true, 'Continue waits for a choice');
+  const blurbs = await page.$$eval('#setup-sheet .blurb', (s) => s.map((x) => x.textContent));
+  assert.equal(blurbs.length, 3); assert.ok(blurbs.every(Boolean), 'each choice explains itself');
+  assert.equal(await page.$('#setup-sheet .now'), null, 'no "Current" badge on a first run');
+  assert.deepEqual(await page.$$eval('#setup-sheet .setup-steps li', (l) => l.map((x) => x.textContent.replace(/^\d/, ''))), ['Where your AI runs', 'Models', 'Your folders', 'Shortcuts']);
+  assert.equal(await page.$eval('#setup-sheet .setup-count', (x) => x.textContent), 'Step 1 of 4');
+  assert.deepEqual(seen, [], 'nothing native was asked');
+  assert.ok(!(await calls(page)).includes('core_here_enable'), 'Teknik Core is not turned on');
+  assert.equal(await page.evaluate(() => localStorage.getItem('teknik.coreUrl')), null, 'nothing saved');
+  // Picking one opens only its part; picking another moves the selection.
+  await page.click('#choice-here');
+  assert.deepEqual(await pressed(page), ['true', 'false', 'false']);
+  assert.ok(await page.$('#here-ok'));
+  await page.click('#choice-core');
+  assert.deepEqual(await pressed(page), ['false', 'true', 'false']);
+  assert.equal(await page.$('#here-ok'), null);
+  assert.equal(await page.$eval('#setup-url', (el) => el.value), '', 'no address is filled in for the user');
   assert.deepEqual(errors, []);
   await ctx.close();
 });
 
-test('Run Teknik Core on this computer hands over to Rust (local or attach), and next start opens it', { skip }, async () => {
-  for (const [btn, use] of [['#here-local', 'local'], ['#here-attach', 'attach']]) {
-    const { page, ctx } = await fresh();
-    await page.goto(`${base()}/connect.html`);
+test('With a provider: its form, then folders and shortcuts, then the app in own-AI mode, remembered', { skip }, async () => {
+  const { page, errors, ctx, open } = await fresh();
+  await page.goto(`${base()}/`);
+  await sheet(page);
+  await page.click('#choice-provider');
+  await page.click('#setup-next');
+  await page.waitForSelector('#setup-form select');
+  await page.select('#setup-form select', 'custom');
+  await page.$eval('#setup-form input[placeholder^="https://example"]', (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, `http://127.0.0.1:${mPort}/v1`);
+  const button = async (text) => { const h = await page.evaluateHandle((t) => [...document.querySelectorAll('#setup-sheet button')].find((b) => b.textContent.trim() === t), text); await h.asElement().click(); };
+  await button('Load models');
+  await page.waitForSelector('.form-msg.ok');
+  await button('Continue');
+  await page.waitForSelector('[data-step-index="2"]');
+  await page.click('#setup-next');
+  await page.waitForSelector('[data-step-index="3"]');
+  assert.equal(await page.$eval('#setup-next', (b) => b.textContent), 'Finish');
+  await page.click('#setup-next');
+  await page.waitForSelector('#setup-sheet', { hidden: true });
+  assert.equal(await page.evaluate(() => localStorage.getItem('teknik.coreUrl')), 'local');
+  assert.ok(!(await calls(page)).includes('core_here_enable'));
+  // Next start goes straight to the conversations.
+  const next = await open();
+  await next.goto(`${base()}/connect.html`);
+  await next.waitForSelector('#shell:not([hidden])');
+  await sleep(300);
+  assert.equal(await next.$('#setup-sheet'), null, 'no sheet on the next start');
+  assert.deepEqual(seen, []);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('On this computer: says what downloads, turns Teknik Core on (only now), and the next start opens it', { skip }, async () => {
+  for (const sub of ['local', 'attach']) {
+    const { page, ctx, open } = await fresh();
+    await page.goto(`${base()}/`);
+    await sheet(page);
+    assert.match(await page.$eval('#choice-here', (el) => el.innerText), /About 60 MB/);
     await page.click('#choice-here');
-    const text = await page.$eval('#panel-here', (el) => el.innerText);
-    assert.match(text, /about 60 MB/); assert.match(text, /only the models you pick/); assert.match(text, /only if you tick/);
-    await page.click(btn);
-    await waitSeen(`__native/core-here?use=${use}`);
+    const text = await page.$eval('#here-ok', (el) => el.innerText);
+    assert.match(text, /Nothing downloads until you finish/); assert.match(text, /Only the models you pick/); assert.match(text, /only if you tick/);
+    assert.equal(await page.$eval('#here-local', (r) => r.checked), true, 'keeping the conversations here is the plain case');
+    await page.click(`#here-${sub}`);
+    assert.ok(!(await calls(page)).includes('core_here_enable'));
+    await page.click('#setup-next');
+    for (let i = 0; i < 100 && !(await calls(page)).includes('core_here_enable'); i++) await sleep(30);
+    assert.ok((await calls(page)).includes('core_here_enable'), 'turned on after Continue');
+    assert.equal(await page.$eval('#pill-text', (x) => x.textContent), 'Setting up');
     assert.equal(await page.evaluate(() => localStorage.getItem('teknik.coreUrl')), 'here');
     seen.length = 0;
-    await page.goto(`${base()}/connect.html`).catch(() => {});
+    const next = await open();
+    await next.goto(`${base()}/connect.html`).catch(() => {});
     await waitSeen('__native/core-here?open=1');
     seen.length = 0;
     await ctx.close();
@@ -122,57 +160,64 @@ test('Run Teknik Core on this computer hands over to Rust (local or attach), and
 
 test('where Teknik Core cannot run here (phone build), that choice says why and cannot start', { skip }, async () => {
   const { page, errors, ctx } = await fresh({ coreHere: false });
-  await page.goto(`${base()}/connect.html`);
+  await page.goto(`${base()}/`);
+  await sheet(page);
   assert.deepEqual(await pressed(page), ['false', 'false', 'false']);
   await page.click('#choice-here');
-  assert.equal(await page.$eval('#here-ok', (el) => el.hidden), true);
+  assert.equal(await page.$('#here-ok'), null);
   assert.match(await page.$eval('#here-no', (el) => el.textContent), /Windows, macOS or Linux/);
+  assert.equal(await page.$eval('#setup-next', (b) => b.disabled), true);
   assert.deepEqual(seen, []);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
 
-test('changing later: same three choices, none pressed, the current one marked, keep what I have', { skip }, async () => {
-  const { page, errors, ctx, asked } = await fresh();
-  await page.goto(`${base()}/connect.html?change=1`);
+test('changing later: same choices, none pressed, the current one marked, keep what I have', { skip }, async () => {
+  const { page, errors, ctx } = await fresh();
+  await page.goto(`${base()}/index.html#/setup/change`);
   await page.evaluate(() => localStorage.setItem('teknik.coreUrl', 'here'));
-  await page.goto(`${base()}/connect.html?change=1`);
-  await new Promise((r) => setTimeout(r, 200));
-  assert.deepEqual(seen, [], 'change=1 does not open anything by itself');
+  await page.goto(`${base()}/connect.html?change=1`); // Teknik menu > Change server (older builds) lands here too
+  await sheet(page);
+  await sleep(200);
+  assert.deepEqual(seen, [], 'changing does not open anything by itself');
   assert.deepEqual(await pressed(page), ['false', 'false', 'false'], 'still nothing preselected');
   assert.equal(await page.$eval('#choice-here .now', (el) => el.textContent), 'Current');
-  // Moving away from Core here says it keeps running and links to its settings.
-  await page.click('#choice-chat');
-  assert.equal(await page.$eval('#here-still', (el) => el.hidden), false);
+  // Moving away from Core here says it keeps running and links to where it is turned off.
+  await page.click('#choice-provider');
+  assert.ok(await page.$('#here-still'));
   await page.click('#open-computer');
-  await waitSeen('__native/computer');
-  assert.ok(asked.some((u) => u.endsWith('/__native/computer#settings')), JSON.stringify(asked));
-  seen.length = 0;
-  // Opened for one choice on purpose (Teknik menu > This computer... while it is off).
-  await page.goto(`${base()}/connect.html?change=1&choice=here`);
-  assert.deepEqual(await panelsShown(page), ['panel-here']);
+  await page.waitForSelector('#setup-sheet', { hidden: true });
+  await page.waitForFunction(() => location.pathname === '/models/this/settings');
   // Keep what I have: back to the normal start, which opens Core here again.
+  await page.goto(`${base()}/index.html#/setup/change`);
+  await sheet(page);
   await page.click('#keep-link');
   await waitSeen('__native/core-here?open=1');
   seen.length = 0;
+  // Opened for This computer on purpose (Teknik menu > This computer... in older builds): its page.
+  await page.goto(`${base()}/connect.html?change=1&choice=here`);
+  await page.waitForFunction(() => location.pathname === '/models/this');
   assert.deepEqual(errors, []);
   await ctx.close();
 });
 
 test('signed in to a Teknik Core: lending this GPU to it comes first, names it, and keeps the chat on it', { skip }, async () => {
-  const { page, errors, ctx, asked } = await fresh();
-  await page.goto(`${base()}/connect.html?change=1`);
-  await page.evaluate(() => localStorage.setItem('teknik.coreUrl', 'https://core.example.com'));
-  await page.goto(`${base()}/connect.html?change=1&choice=here`);
-  const order = await page.$$eval('#here-ok button', (bs) => bs.map((b) => [b.id, b.className, b.textContent]));
-  assert.deepEqual(order[0], ['here-attach', 'go', "Use this computer's GPU for core.example.com"]);
+  const { page: first, errors, ctx, open } = await fresh();
+  await first.goto(`${base()}/index.html#/setup/change`);
+  await first.evaluate(() => localStorage.setItem('teknik.coreUrl', 'https://core.example.com'));
+  const page = await open();
+  await page.goto(`${base()}/index.html#/setup/change`);
+  await sheet(page);
+  assert.equal(await page.$eval('#choice-core .now', (el) => el.textContent), 'Current');
+  await page.click('#choice-here');
+  const order = await page.$$eval('#here-ok .setup-subopt', (ls) => ls.map((l) => [l.querySelector('input').id, l.querySelector('b').textContent]));
+  assert.deepEqual(order[0], ['here-attach', "Use this computer's GPU for core.example.com"]);
   assert.equal(order[1][0], 'here-local');
-  assert.match(order[1][1], /secondary/);
-  await page.click('#here-attach');
-  await waitSeen('__native/core-here?use=attach');
+  assert.equal(await page.$eval('#here-attach', (r) => r.checked), true);
+  await page.click('#setup-next');
+  for (let i = 0; i < 100 && !(await calls(page)).includes('core_here_enable'); i++) await sleep(30);
+  assert.ok((await calls(page)).includes('core_here_enable'));
   assert.equal(await page.evaluate(() => localStorage.getItem('teknik.coreUrl')), 'https://core.example.com', 'the chat stays on that Core');
-  assert.ok(asked.some((u) => u.endsWith('/__native/core-here?use=attach')), JSON.stringify(asked));
-  seen.length = 0;
   assert.deepEqual(errors, []);
   await ctx.close();
 });
@@ -188,6 +233,7 @@ test('address rules: https anywhere, http only on your own network, no default a
   assert.match(TC.normalizeAddress('http://example.com').error, /https/);
   assert.match(TC.normalizeAddress('ftp://example.com').error, /https/);
   assert.match(TC.normalizeAddress('https://exa mple.com').error, /not a valid/);
+  // The shared list (the Code view and the extension use it; the app's sheet words its own choices).
   assert.deepEqual(TC.choices({ desktop: false }).map((c) => c.id), ['chat', 'core'], 'only desktop offers Core here');
   assert.deepEqual(TC.choices({ desktop: true }).map((c) => c.id), ['chat', 'core', 'here']);
   assert.doesNotMatch(fs.readFileSync(FORM, 'utf8'), /teknik\.sh/, 'no hosted address');

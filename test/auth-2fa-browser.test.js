@@ -52,8 +52,9 @@ test('two-step sign-in in the browser: app code, passkey, phone', { skip, timeou
     await page.fill('#login-password', PW);
     await page.click('#login-form button[type=submit]');
     await page.waitForSelector('#shell:not([hidden])');
-    await page.evaluate(() => document.querySelector('[data-tab="security"]').closest('dialog').showModal());
-    await page.click('[data-tab="security"]');
+    // RD2: two-step sign-in is a part of Settings > Account and sign-in.
+    await page.click('#open-settings');
+    await page.click('#settings-nav .sn-item[data-group="account"]');
     await page.waitForSelector('text=Authenticator app');
     const card = page.locator('.sec-card', { hasText: 'Authenticator app' });
     await card.locator('input[type=password]').fill(PW);

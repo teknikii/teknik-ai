@@ -50,21 +50,24 @@ async function open(phone = false) {
   p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/401/.test(m.text())) errors.push(m.text()); });
   await p.goto(base);
   await p.locator('#login-password').fill('engines-test-pass'); await p.locator('#login-password').press('Enter');
+  // RD2: Computers and models is its own page (the "where your AI runs" strip, or Settings > Computers).
   await p.locator('#open-settings').waitFor({ state: 'attached' });
   await p.evaluate(() => document.querySelector('#open-settings').click());
-  await p.locator('[role="tab"][data-tab="engines"]').click();
-  await p.getByText('Manage models').waitFor();
+  await p.locator('#settings-nav .sn-item[data-group="computers"]').evaluate((a) => a.click());
+  await p.locator('[data-action="open-computers"]').click();
+  await p.locator('.cm-row[data-kind="pc"][data-id="home-pc"]').click();
+  await p.locator('.eng-tabs').waitFor();
   return { p, errors };
 }
 const shot = async (p, n) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await p.screenshot({ path: path.join(SHOTS, `${n}.png`) }); } };
 
-test('Engines tab: manage models on home-pc, swap Quick with a chip, edit tuning', { skip }, async () => {
+test('Computers and models: manage models on home-pc, swap Quick with a chip, edit tuning', { skip }, async () => {
   const { p, errors } = await open();
   await shot(p, 'app-engines');
-  await p.getByRole('button', { name: 'Manage models' }).click();
+  await p.getByRole('tab', { name: 'Models' }).click();
   await p.locator('.eng-card', { hasText: 'gpt-oss 20B' }).waitFor();
   await shot(p, 'app-engine-models');
-  assert.doesNotMatch(await p.locator('.panel').first().innerText(), /\bnull\b/, 'no stray null text');
+  assert.doesNotMatch(await p.locator('.cm-detail').innerText(), /\bnull\b/, 'no stray null text');
   const vl = p.locator('.eng-card', { hasText: 'Qwen3 VL 30B' });
   await vl.getByRole('button', { name: 'Quick' }).click();
   await p.getByText('Main: qwen3-vl-30b, Coder: none, Quick: qwen3-vl-30b').waitFor();
@@ -78,9 +81,9 @@ test('Engines tab: manage models on home-pc, swap Quick with a chip, edit tuning
   assert.deepEqual(errors, []);
 });
 
-test('phone: the Engines tab fits without sideways scroll', { skip }, async () => {
+test('phone: Computers and models fits without sideways scroll', { skip }, async () => {
   const { p, errors } = await open(true);
-  await p.getByRole('button', { name: 'Manage models' }).click();
+  await p.getByRole('tab', { name: 'Models' }).click();
   await p.locator('.eng-card').first().waitFor();
   const sw = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.ok(sw <= 0, `sideways scroll ${sw}px`);

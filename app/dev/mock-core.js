@@ -160,6 +160,8 @@ async function api(req, res, url) {
 
   if (p === '/api/auth/logout') { sessions.delete(cookie(req)); return send(res, 200, { ok: true }, { 'set-cookie': 'tk_session=; Path=/; Max-Age=0' }); }
   if (p === '/api/me') return send(res, 200, { user: 'owner', via: 'session' });
+  // Settings > Account and sign-in (RD2 shows Security beside Account): nothing turned on.
+  if (p === '/api/security' && m === 'GET') return send(res, 200, { two_factor: false, totp: { enabled: false, enabled_at: null }, recovery_codes_left: 0, passkeys: [], sessions: [{ id: 1, created_at: now(), last_seen_at: now(), user_agent: 'mock', current: true }], webauthn: { rp_id: '127.0.0.1' } });
   if (p === '/api/status') return send(res, 200, status(!process.env.OFFLINE));
   // Which computer Hands-on uses (contracts section 31).
   if (p === '/api/computers' && m === 'GET') return send(res, 200, { default: db.settings.default_computer || null, data: status(!process.env.OFFLINE).nodes.map((n) => ({ name: n.name, online: true, version: n.version, workspace: n.capabilities.workspace, sandbox: n.capabilities.sandbox, tools: true, files: true, roots: MOCK_ROOTS, sessions: false, connected_at: n.connected_at })) });
@@ -235,6 +237,8 @@ async function api(req, res, url) {
 
 function serveStatic(req, res, url) {
   let p = decodeURIComponent(url.pathname);
+  // Like core/static.js: the shared address checks (packages/connect) at /connect-form.js.
+  if (p === '/connect-form.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-cache' }); return fs.createReadStream(path.join(ROOT, '..', 'packages', 'connect', 'index.js')).pipe(res); }
   if (p === '/') p = '/index.html';
   const file = path.join(ROOT, path.normalize(p).replace(/^(\.\.[/\\])+/, ''));
   if (file.startsWith(ROOT) && !file.includes(`${path.sep}dev${path.sep}`) && fs.existsSync(file) && fs.statSync(file).isFile()) {

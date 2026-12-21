@@ -63,7 +63,8 @@ test('sandbox warning and key scopes in the app', { skip: !have && 'playwright-c
 
     // Settings > API keys: create a chat-only key
     await page.evaluate(() => document.querySelector('[data-open-settings], #settings-btn, .settings-btn, button[aria-label="Settings"]').click());
-    await page.locator('button, [role="tab"]', { hasText: /^API keys$/ }).first().click();
+    // RD2: Settings is one page of groups; API keys are under Keys, SSH and devices.
+    await page.click('#settings-nav .sn-item[data-group="keys"]');
     await page.locator('.scope-picker input[type=checkbox]').first().uncheck();
     await page.locator('.scope-picker input[value="chat"]').check();
     await page.fill('input[aria-label="Key name"]', 'ui-chat-only');
