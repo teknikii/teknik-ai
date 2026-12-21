@@ -811,7 +811,7 @@
     {
       "id": "code.ai-panel",
       "ref": "E9",
-      "name": "AI panel: chat about the open file, apply code block",
+      "name": "AI panel: a coding agent (OpenCode, as in teknik code) that edits files and runs commands, or a simple chat about the open file",
       "lives": [
         "code",
         "chat"
@@ -820,7 +820,7 @@
         "status": "has",
         "command": "teknik code",
         "today": "OpenCode",
-        "note": "Code conversations are saved in Teknik history (source editor)."
+        "note": "Same engine in both: the Code view runs opencode serve for the folder. Code conversations are saved in Teknik history (source editor)."
       }
     },
     {

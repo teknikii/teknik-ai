@@ -14,6 +14,8 @@
 #     API reaches OpenCode (permission.reply) so the tool runs and the reply streams back
 #   - headless sessions (WP-R6): `teknik code --headless --share=full` (what a linked computer runs when the app starts a
 #     session) starts `opencode serve --stdio`, prints the live id, its first message runs, and SIGTERM stops it
+#   - the Code view's coding agent (WP-U3, test/code-agent-opencode.test.js): `opencode serve` with the desktop app's
+#     config writes a file, asks before a command, runs it, and a follow-up edits the file in the same session
 # On a scheduled failure it opens (or comments on) one GitHub issue labeled "opencode-compat"; a later pass closes it.
 # Also runs on pushes to wp/** work branches that touch the plugin or `teknik code`.
 name: OpenCode nightly
@@ -32,6 +34,8 @@ on:
       - 'test/cli-plugin.test.js'
       - 'test/cli-subagent.test.js'
       - 'test/cli-mock-model.js'
+      - 'test/code-agent-opencode.test.js'
+      - 'desktop/code/src/agent/**'
       - 'core/live.js'
       - 'core/api/live.js'
       - 'node/engine/sessions.js'
@@ -99,6 +103,11 @@ jobs:
           node --test test/cli-plugin.test.js
           node --test test/cli-subagent.test.js
           node --test test/teknik-cli-code.test.js
+
+      - name: The Code view's coding agent against this OpenCode (WP-U3)
+        run: |
+          npm install --prefix desktop --no-audit --no-fund
+          node --test test/code-agent-opencode.test.js
 
       - name: Start Teknik Core, the mock model and a fake search
         run: |

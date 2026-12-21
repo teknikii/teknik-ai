@@ -93,6 +93,7 @@ pub fn run() {
         builder = builder
             .manage(code::pty::Ptys::default())
             .manage(code::lsp::Lsps::default())
+            .manage(code::agent::Agents::default())
             .manage(remote::Remotes::default())
             .invoke_handler(gate(tauri::generate_handler![
                 code::fs::list_dir,
@@ -111,6 +112,12 @@ pub fn run() {
                 code::lsp::lsp_send,
                 code::lsp::lsp_stop,
                 code::git::git_run,
+                code::agent::agent_opencode_find,
+                code::agent::agent_opencode_plan,
+                code::agent::agent_opencode_install,
+                code::agent::agent_start,
+                code::agent::agent_stop,
+                code::agent::agent_log,
                 code::credentials::code_credentials_get,
                 code::credentials::code_credentials_set,
                 code::credentials::code_credentials_clear,

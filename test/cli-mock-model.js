@@ -6,11 +6,15 @@
 //   "please run <command>" asks for pc_shell (whether or not a computer offers it), "please write <path>" for pc_write_file,
 //   "please think" streams reasoning first, "please list schedules" calls teknik_schedule (an outward tool OpenCode asks
 //   about first: the live-session nightly check answers that from the API), and text is streamed in small pieces.
+//   With OpenCode's own tools (the Code view agent, test/code-agent-opencode.test.js): "create <file> with <text> and
+//   run <command>" writes the file, then runs the command, then says so; "change <a> to <b> in <file>" edits it.
 const http = require('http');
 const text = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => p.text || '').join(' ') : '');
 function reply(b) {
   const msgs = b.messages || []; const last = msgs[msgs.length - 1] || {};
   const names = (b.tools || []).map((t) => t.function && t.function.name);
+  const own = agentReply(msgs, names);
+  if (own) return own;
   if (last.role === 'tool') return { text: 'Done: ' + text(last.content).slice(0, 80) };
   const u = [...msgs].reverse().find((m) => m.role === 'user');
   const t = text(u && u.content);
@@ -22,6 +26,25 @@ function reply(b) {
   const images = (u && Array.isArray(u.content) ? u.content.filter((p) => p.type === 'image_url').length : 0);
   return { text: `Hello from the Teknik mock model. You said: ${t.slice(0, 80)}${images ? ` [${images} image]` : ''}`, reasoning: /please think/i.test(t) ? 'Thinking it over.' : '' };
 }
+// One step of the Code view agent's scripted turns: which step it is comes from the tool results since the last user
+// message.
+function agentReply(msgs, names) {
+  if (!names.includes('write') || !names.includes('shell')) return null;
+  let i = msgs.length - 1; let done = 0;
+  while (i >= 0 && msgs[i].role !== 'user') { if (msgs[i].role === 'tool') done++; i--; }
+  const t = text(msgs[i] && msgs[i].content); let m;
+  if ((m = t.match(/create (\S+) with (.+?) and run (.+)$/im))) {
+    if (done === 0) return { tool: { name: 'write', args: { path: m[1], content: `${m[2]}\n` } } };
+    if (done === 1) return { tool: { name: 'shell', args: { command: m[3].trim(), description: `Run ${m[3].trim()}` } } };
+    return { text: `Created ${m[1]} and ran ${m[3].trim()}.` };
+  }
+  if ((m = t.match(/change (\S+) to (\S+) in (\S+)/i))) {
+    if (done === 0) return { tool: { name: 'edit', args: { path: m[3], oldString: m[1], newString: m[2] } } };
+    return { text: `Changed ${m[1]} to ${m[2]} in ${m[3]}.` };
+  }
+  return null;
+}
+
 let calls = 0;
 const handler = (seen) => (req, res) => {
   if (req.url === '/v1/models') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ object: 'list', data: [{ id: 'mock-coder' }] })); }

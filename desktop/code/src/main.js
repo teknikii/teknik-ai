@@ -6,7 +6,7 @@ import { openRemoteDialog, browseRemoteFolder, remoteProblem } from './remote-di
 import { EditorManager } from './editor.js';
 import { FileTree, SearchPanel } from './tree.js';
 import { TerminalPanel } from './terminal.js';
-import { AiPanel } from './ai.js';
+import { createAiPanel } from './agent/index.js';
 import { LspManager } from './lsp.js';
 import { loadSettings, saveSettings, openSettings, providerFrom, aiConfigured, initAi, followApp } from './settings.js';
 import { session } from './core-link.js';
@@ -61,7 +61,7 @@ async function openDiff(path, f) {
 }
 const search = new SearchPanel({ host: $('search'), adapter, getRoot: () => root, onOpen: (p, line, col) => openFile(p, line, col) });
 let terminal = null;
-const ai = new AiPanel({ host: $('ai'), editor, adapter, getSettings: () => settings, getRoot: () => root, openSettings: () => showSettings(),
+const ai = createAiPanel({ host: $('ai'), editor, adapter, getSettings: () => settings, getRoot: () => root, openSettings: () => showSettings(),
   openFile: (p) => openFile(p), onFilesChanged: () => { tree.render(); gitRefreshSoon(); } });
 
 for (const [id, name] of [['btn-palette', 'command'], ['btn-open', 'open'], ['btn-terminal', 'terminal'], ['btn-ai', 'ai'], ['btn-settings', 'gear'], ['tree-new-file', 'plus'], ['tree-new-folder', 'newfolder'], ['tree-refresh', 'refresh'], ['term-close', 'x']]) $(id).append(icon(name));
@@ -107,6 +107,7 @@ async function openFolder(path) {
   git.refresh();
   if (terminal) await terminal.restart();
   updateStatus();
+  if (!$('ai').hidden && ai.activate) ai.activate(); // the coding agent starts for this folder
 }
 
 // In the desktop app each Code window shows one folder (label code-<hash of its path>), so opening another folder
@@ -194,7 +195,7 @@ async function toggleTerminal(force) {
   panel.hidden = !show;
   if (show) { if (!terminal) terminal = new TerminalPanel({ host: $('terminal'), adapter, getCwd: () => root }); await terminal.start(); terminal.fit(); terminal.focus(); }
 }
-function toggleAi(force) { const p = $('ai'); p.hidden = force !== undefined ? !force : !p.hidden; document.body.classList.toggle('ai-open', !p.hidden); }
+function toggleAi(force) { const p = $('ai'); p.hidden = force !== undefined ? !force : !p.hidden; document.body.classList.toggle('ai-open', !p.hidden); if (!p.hidden && ai.activate) ai.activate(); }
 
 document.querySelectorAll('.side-tab').forEach((b) => b.addEventListener('click', () => showSide(b.dataset.side)));
 $('btn-open').addEventListener('click', pickFolder);

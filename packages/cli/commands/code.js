@@ -48,12 +48,8 @@ const CLI_ROOT = path.join(__dirname, '..');
 // The home folder of the env a run was given (tests and children pass their own HOME), else the user's.
 const homeOf = (env = process.env) => (WIN ? env.USERPROFILE : env.HOME) || os.homedir();
 
-const model = (name, input, context, output) => ({ name, capabilities: { tools: true, input, output: ['text'] }, limit: { context, output } });
-const CORE_MODELS = {
-  coder: model('Coder (coding model)', ['text'], 65536, 16384),
-  main: model('Main (everyday model, sees images)', ['text', 'image'], 32768, 8192),
-  quick: model('Quick (fast replies)', ['text'], 32768, 8192),
-};
+// The provider entries are shared with the desktop app's Code view agent (packages/cli/opencode-providers.js).
+const { CORE_MODELS, coreProvider } = require('../opencode-providers');
 
 // ---------- arguments ----------
 
@@ -209,15 +205,6 @@ function fileRef(file, env = process.env) {
   return `{file:${file}}`;
 }
 
-function coreProvider(core, keyRef) {
-  return {
-    name: 'Teknik',
-    env: ['TEKNIK_API_KEY'],
-    package: '@opencode/ai/providers/openai-compatible',
-    settings: { baseURL: `${cleanUrl(core)}/v1`, apiKey: keyRef, headerTimeout: 600000 },
-    models: JSON.parse(JSON.stringify(CORE_MODELS)),
-  };
-}
 
 // Pure merge. plugin: 'add' (write the entry), 'keep' (update it only when there is one), 'remove'.
 // providerId: 'teknik' (a Core) or 'teknik-own' (own AI, packages/cli/local/opencode.js). The other one's entry stays,
@@ -340,6 +327,8 @@ function opencodeCandidates(env = process.env) {
   const home = homeOf(env);
   return [
     path.join(home, '.opencode', 'bin', WIN ? 'opencode.exe' : 'opencode'),
+    // the copy the desktop app's Code view installs (desktop/src-tauri/src/code/agent.rs)
+    path.join(dirs(env).data, 'opencode', 'bin', WIN ? 'opencode.exe' : 'opencode'),
     path.join(dirs(env).data, 'opencode', 'node_modules', '.bin', WIN ? 'opencode.cmd' : 'opencode'),
   ];
 }

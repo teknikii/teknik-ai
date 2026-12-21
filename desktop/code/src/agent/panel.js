@@ -1,0 +1,469 @@
+// The Code view's AI panel as a real coding agent: OpenCode (`opencode serve`, the engine `teknik code` runs) works
+// in the project folder. The panel shows the conversation and each step as a compact card: files read, files written
+// or edited (with the diff), commands run (with their output as it comes), and the agent's requests for permission
+// (Allow once, Always allow, Refuse). Follow-ups continue the same session; Stop interrupts it. Sessions are kept per
+// project by OpenCode and saved to Teknik's chat history (history.js, source "editor").
+//
+// Build mode is OpenCode's build agent (edits files, asks before every command); Ask mode is its read-only plan agent.
+// When OpenCode is missing the panel says what it would download and installs it only after a yes. The simple
+// assistant (ai.js) stays one click away and is what remote folders and the browser demo use.
+import { marked } from 'marked';
+import DOMPurify from 'dompurify';
+import { el, icon, toast, relPath } from '../ui.js';
+import { CodeHistory, newConversationId } from '../history.js';
+import { session as coreSession, normCore } from '../core-link.js';
+import { providerFrom } from '../settings.js';
+import { aiSetup, setupLabel } from './setup.js';
+import { AGENTS } from './config.js';
+import { AgentRunner, OPENCODE_VERSION } from './runner.js';
+import { emptyState, applyEvent, fromMessages, describeTool, toolDiffs, changedFiles, historyMessages } from './model.js';
+
+const DIFF_LINES = 40;
+const LS = { session: (folder) => `teknik.code.agent.session:${folder}`, conv: (sid) => `teknik.code.agent.conv:${sid}`, mode: 'teknik.code.agent.mode' };
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* storage off */ } };
+
+export const mb = (n) => (typeof n === 'number' && n > 0 ? `${Math.max(1, Math.round(n / 1048576))} MB` : null);
+
+export class AgentPanel {
+  // Same options as AiPanel (ai.js), plus makeSimple: () => an AiPanel in the same host, for "Use the simple assistant".
+  constructor(opts) {
+    const { host, editor, getSettings, getRoot, openSettings, adapter, openFile, onFilesChanged, makeSimple } = opts;
+    Object.assign(this, { host, editor, getSettings, getRoot, openSettings, adapter, openFile, makeSimple });
+    this.onFilesChanged = onFilesChanged || (() => {});
+    this.mode = lsGet(LS.mode) === 'ask' ? 'ask' : 'build';
+    this.state = null; this.sessions = []; this.nodes = new Map(); this.done = new Set(); this.polls = new Map();
+    this.events = null; this.simple = null;
+    this.runner = new AgentRunner({ agent: adapter.agent, getRoot, getSetup: () => aiSetup(getSettings()), onChange: () => this.renderStatus() });
+    this.history = new CodeHistory({ target: () => this.historyTarget(), folder: () => this.getRoot(), remote: () => null,
+      onError: (e) => toast(`This conversation could not be saved to your Teknik history: ${e.message || e}`, 'bad') });
+
+    this.label = el('span', { class: 'ai-provider' });
+    this.picker = el('select', { class: 'agent-sessions', 'aria-label': 'Conversation', onchange: () => this.pick(this.picker.value) });
+    this.list = el('div', { class: 'ai-messages agent-log', 'aria-live': 'polite' });
+    this.statusBox = el('div', { class: 'agent-status' });
+    this.input = el('textarea', { class: 'ai-input', rows: '3', 'aria-label': 'Message' });
+    this.sendBtn = el('button', { class: 'btn primary icon-btn', title: 'Send', 'aria-label': 'Send', onclick: () => (this.busy() ? this.stop() : this.send()) }, icon('send'));
+    this.buildBtn = el('button', { type: 'button', class: 'seg', text: 'Build', title: 'The agent changes files and runs commands (it asks before each command)', onclick: () => this.setMode('build') });
+    this.askBtn = el('button', { type: 'button', class: 'seg', text: 'Ask', title: 'The agent only reads and explains; it changes nothing', onclick: () => this.setMode('ask') });
+    this.input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!this.busy()) this.send(); } });
+    this.input.addEventListener('focus', () => this.activate());
+    this.root = el('div', { class: 'agent-panel' },
+      el('div', { class: 'panel-head' }, el('span', { class: 'panel-title', text: 'AI' }), this.label,
+        el('button', { class: 'icon-btn ghost', title: 'New conversation', 'aria-label': 'New conversation', onclick: () => this.newSession() }, icon('plus')),
+        el('button', { class: 'icon-btn ghost', title: 'AI settings', 'aria-label': 'AI settings', onclick: () => this.openSettings() }, icon('gear'))),
+      el('div', { class: 'agent-bar' }, this.picker),
+      this.statusBox, this.list,
+      el('div', { class: 'ai-composer' }, el('div', { class: 'segs small' }, this.buildBtn, this.askBtn), el('div', { class: 'ai-row' }, this.input, this.sendBtn)));
+    host.append(this.root);
+    this.setMode(this.mode);
+    this.refresh();
+  }
+
+  /* ---------- the workbench's hooks (same as AiPanel) ---------- */
+
+  // Settings changed: new label, and a restart when the AI setup changed (ensure() compares).
+  refresh() {
+    if (this.simple) return this.simple.refresh();
+    this.label.textContent = setupLabel(aiSetup(this.getSettings()));
+    if (this.runner.status !== 'idle' || this.started) this.activate();
+    else this.renderStatus();
+    return undefined;
+  }
+  onReviewChange() { if (this.simple) this.simple.onReviewChange(); }
+  setMode(m) {
+    if (this.simple) return this.simple.setMode(m);
+    this.mode = m === 'ask' ? 'ask' : 'build';
+    lsSet(LS.mode, this.mode);
+    this.buildBtn.setAttribute('aria-pressed', String(this.mode === 'build'));
+    this.askBtn.setAttribute('aria-pressed', String(this.mode === 'ask'));
+    this.input.placeholder = this.mode === 'build' ? 'Ask the agent to build, change, fix or run anything in this project' : 'Ask about the project (the agent reads, it changes nothing)';
+    return undefined;
+  }
+  clear() { return this.newSession(); }
+
+  // The panel was opened (or the input focused): start the agent for this folder.
+  async activate() {
+    if (this.simple) return null;
+    this.started = true;
+    const client = await this.runner.ensure();
+    if (client && client !== this.client) await this.attach(client);
+    return client;
+  }
+
+  busy() { return !!(this.state && this.state.busy); }
+
+  /* ---------- server and session ---------- */
+
+  async attach(client) {
+    this.client = client;
+    if (this.events) this.events.abort();
+    this.events = new AbortController();
+    client.events({ signal: this.events.signal, onEvent: (ev) => this.onEvent(ev), onReconnect: () => this.reload() });
+    await this.loadSessions();
+    const want = lsGet(LS.session(this.getRoot()));
+    if (want && this.sessions.some((s) => s.id === want)) await this.open(want);
+    else this.show(emptyState(null));
+  }
+
+  async loadSessions() {
+    const folder = this.getRoot();
+    try { this.sessions = (await this.client.sessions()).filter((s) => !s.location || !s.location.directory || s.location.directory === folder); } catch { this.sessions = []; }
+    this.renderPicker();
+  }
+
+  renderPicker() {
+    const cur = this.state && this.state.sessionID;
+    const opts = [el('option', { value: '', text: 'New conversation', selected: !cur })];
+    for (const s of this.sessions) opts.push(el('option', { value: s.id, text: s.title || 'Untitled conversation', selected: s.id === cur }));
+    this.picker.replaceChildren(...opts);
+    this.picker.hidden = !this.client;
+  }
+
+  async pick(id) { if (!id) return this.newSession(); return this.open(id); }
+
+  async open(id) {
+    if (!this.client) return;
+    try {
+      const st = fromMessages(id, await this.client.messages(id));
+      for (const p of await this.client.permissions(id).catch(() => [])) applyEvent(st, { type: 'permission.asked', data: p });
+      const meta = this.sessions.find((s) => s.id === id);
+      st.title = meta && meta.title; st.busy = !!(meta && meta.time && meta.time.busy && (!meta.time.idle || meta.time.busy > meta.time.idle));
+      for (const it of st.items) if (it.kind === 'tool') this.done.add(it.id);
+      this.show(st);
+      lsSet(LS.session(this.getRoot()), id);
+      this.bindHistory(id);
+    } catch (e) { toast(`Could not open that conversation: ${e.message || e}`, 'bad'); }
+  }
+
+  async newSession() {
+    if (this.simple) return this.simple.clear();
+    if (this.busy()) await this.stop();
+    lsSet(LS.session(this.getRoot()), null);
+    this.show(emptyState(null));
+    this.history.reset();
+    return undefined;
+  }
+
+  // Events can be missed while the stream reconnects: read the session again.
+  async reload() { if (this.state && this.state.sessionID) await this.open(this.state.sessionID); }
+
+  show(st) {
+    this.state = st;
+    this.nodes.clear();
+    this.list.replaceChildren();
+    for (const t of this.polls.values()) clearInterval(t);
+    this.polls.clear();
+    this.renderPicker();
+    this.render();
+  }
+
+  onEvent(ev) {
+    // Before the first message there is no session yet, so nothing to follow.
+    if (!this.state || !this.state.sessionID) return;
+    const wasBusy = this.state.busy;
+    if (!applyEvent(this.state, ev)) return;
+    if (ev.type === 'session.renamed') { const s = this.sessions.find((x) => x.id === this.state.sessionID); if (s) { s.title = this.state.title; this.renderPicker(); } }
+    this.scheduleRender();
+    if (wasBusy && !this.state.busy) this.turnEnded();
+  }
+
+  scheduleRender() {
+    if (this.raf) return;
+    const run = () => { this.raf = null; this.render(); };
+    this.raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : setTimeout(run, 16);
+  }
+
+  /* ---------- sending ---------- */
+
+  async send() {
+    const text = this.input.value.trim(); if (!text) return;
+    if (!aiSetup(this.getSettings())) { this.openSettings(); return; }
+    if (!this.getRoot()) { toast('Open a folder first', 'bad'); return; }
+    const client = await this.activate();
+    if (!client) { toast(this.runner.status === 'missing' ? 'Install OpenCode first (see above)' : 'The coding agent is not running', 'bad'); return; }
+    const agent = AGENTS[this.mode];
+    try {
+      if (!this.state.sessionID) {
+        const s = await client.createSession({ agent });
+        this.state.sessionID = s.id; this.state.agent = agent;
+        this.sessions.unshift({ id: s.id, title: null, location: s.location });
+        lsSet(LS.session(this.getRoot()), s.id);
+        this.bindHistory(s.id);
+        this.renderPicker();
+      } else if (this.state.agent !== agent) {
+        await client.switchAgent(this.state.sessionID, agent);
+        this.state.agent = agent;
+      }
+      this.input.value = '';
+      this.state.busy = true; this.render();
+      await client.prompt(this.state.sessionID, text);
+    } catch (e) {
+      this.state.busy = false;
+      this.state.items.push({ kind: 'error', id: `send${Date.now()}`, text: `Could not send: ${e.message || e}` });
+      this.render();
+    }
+  }
+
+  async stop() {
+    if (!this.client || !this.state || !this.state.sessionID) return;
+    try { await this.client.interrupt(this.state.sessionID); } catch (e) { toast(e.message || String(e), 'bad'); }
+  }
+
+  async decide(item, decision) {
+    try { await this.client.reply(this.state.sessionID, item.id, decision); }
+    catch (e) { toast(`Could not answer: ${e.message || e}`, 'bad'); }
+  }
+
+  turnEnded() {
+    this.saveHistory();
+    this.onFilesChanged(); // commands may have added or removed files
+    this.loadSessions();
+  }
+
+  /* ---------- history (Teknik's chat list) ---------- */
+
+  historyTarget() {
+    const ai = this.getSettings().ai;
+    if (ai.mode === 'core') {
+      const key = coreSession.keyFor(ai.coreUrl);
+      return key ? { mode: 'core', core: normCore(ai.coreUrl), key, model: ai.coreModel || 'coder' } : null;
+    }
+    const own = providerFrom(ai);
+    return own.provider && own.modelRef ? { mode: 'own', modelRef: own.modelRef } : null;
+  }
+
+  // One Teknik conversation per OpenCode session; how much of it is saved is remembered too.
+  bindHistory(sessionID) {
+    this.history.reset();
+    let m = null; try { m = JSON.parse(lsGet(LS.conv(sessionID)) || 'null'); } catch { m = null; }
+    if (!m || !m.id) { m = { id: newConversationId(), saved: 0 }; lsSet(LS.conv(sessionID), JSON.stringify(m)); }
+    this.history.id = m.id; this.history.saved = m.saved || 0; this.historySession = sessionID;
+  }
+
+  saveHistory() {
+    const sid = this.state && this.state.sessionID; if (!sid || sid !== this.historySession) return;
+    const msgs = historyMessages(this.state);
+    // One save at a time, so a quick follow-up never saves the same messages twice.
+    this.historyChain = (this.historyChain || Promise.resolve()).then(() => this.history.sync(msgs))
+      .then(() => { lsSet(LS.conv(sid), JSON.stringify({ id: this.history.id, saved: this.history.saved })); }).catch(() => {});
+  }
+
+  /* ---------- files the agent changed ---------- */
+
+  absPath(file) {
+    if (/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(file)) return file;
+    const root = this.getRoot() || '';
+    const sep = root.includes('\\') && !root.includes('/') ? '\\' : '/';
+    return `${root.replace(/[\\/]+$/, '')}${sep}${file.replace(/^\.[\\/]/, '').replace(/[\\/]/g, sep)}`;
+  }
+
+  async filesChanged(tool) {
+    for (const f of changedFiles(tool)) {
+      const abs = this.absPath(f);
+      const tab = this.editor.tabs.find((t) => t.path === abs);
+      if (!tab) continue;
+      const cur = tab.path === this.editor.active ? { ...tab, state: this.editor.view.state } : tab;
+      if (this.editor.isDirty(cur)) { toast(`${relPath(this.getRoot(), abs)} was changed by the agent; your unsaved edits are still in the editor`, 'bad'); continue; }
+      try { this.editor.externalWrite(abs, await this.adapter.readFile(abs)); } catch { /* removed */ }
+    }
+    this.onFilesChanged();
+  }
+
+  /* ---------- rendering ---------- */
+
+  renderStatus() {
+    const r = this.runner; const box = this.statusBox;
+    this.label.textContent = setupLabel(aiSetup(this.getSettings()));
+    const busy = this.busy();
+    this.sendBtn.replaceChildren(icon(busy ? 'stop' : 'send'));
+    this.sendBtn.title = busy ? 'Stop' : 'Send'; this.sendBtn.setAttribute('aria-label', busy ? 'Stop' : 'Send');
+    const simpleLink = () => el('button', { class: 'btn small ghost', text: 'Use the simple assistant', onclick: () => this.useSimple() });
+    let body = null;
+    if (!aiSetup(this.getSettings())) {
+      body = el('div', { class: 'ai-empty' }, el('p', { text: 'Connect your own AI (OpenAI, Anthropic, OpenRouter, Ollama, llama.cpp, LM Studio) or a Teknik Core to use the coding agent.' }),
+        el('button', { class: 'btn primary', text: 'Set up AI', onclick: () => this.openSettings() }));
+    } else if (r.status === 'missing' || r.status === 'installing') {
+      const p = r.plan || {};
+      const size = mb(p.size); const disk = mb(p.unpacked);
+      const what = size ? `It downloads ${size}${disk ? ` (${disk} on disk)` : ''} from the npm registry.` : p.error ? `Its size could not be checked: ${p.error}` : 'Checking the download size.';
+      const bar = r.status === 'installing' ? el('div', { class: 'agent-progress', role: 'progressbar', 'aria-label': 'Downloading OpenCode',
+        'aria-valuemin': '0', 'aria-valuemax': String((r.progress && r.progress.total) || 100), 'aria-valuenow': String((r.progress && r.progress.done) || 0) },
+      el('span', { style: `width:${r.progress && r.progress.total ? Math.min(100, Math.round((r.progress.done / r.progress.total) * 100)) : 5}%` })) : null;
+      body = el('div', { class: 'agent-card setup' },
+        el('strong', { text: 'Install the coding agent' }),
+        el('p', { text: `The agent uses OpenCode ${OPENCODE_VERSION}, the same engine as the teknik code command, so it can read and change files and run commands in this folder. ${what}` }),
+        r.error ? el('p', { class: 'bad', text: r.error }) : null,
+        bar,
+        el('div', { class: 'agent-actions' },
+          el('button', { class: 'btn primary small', text: r.status === 'installing' ? 'Installing' : 'Install OpenCode', disabled: r.status === 'installing', onclick: () => this.install() }),
+          r.status === 'installing' ? null : simpleLink()));
+    } else if (r.status === 'starting') {
+      body = el('div', { class: 'agent-note', text: 'Starting the coding agent' });
+    } else if (r.status === 'error') {
+      body = el('div', { class: 'agent-card bad' }, el('strong', { text: 'The coding agent is not running' }), el('p', { text: r.error || '' }),
+        r.log ? el('details', {}, el('summary', { text: 'Details' }), el('pre', { text: r.log })) : null,
+        el('div', { class: 'agent-actions' }, el('button', { class: 'btn small primary', text: 'Try again', onclick: () => this.activate() }), simpleLink()));
+    }
+    box.replaceChildren(...(body ? [body] : []));
+    box.hidden = !body;
+    this.picker.hidden = !this.client;
+  }
+
+  async install() { const client = await this.runner.install(); if (client) await this.attach(client); }
+
+  useSimple() {
+    if (this.simple || !this.makeSimple) return;
+    this.root.hidden = true;
+    this.simple = this.makeSimple();
+    this.input = this.simple.input;
+  }
+
+  render() {
+    this.renderStatus();
+    const st = this.state; if (!st) return;
+    const atBottom = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 40;
+    if (!st.items.length && !this.list.querySelector('.agent-hint')) {
+      this.list.replaceChildren(el('div', { class: 'agent-hint' },
+        el('p', { text: 'The agent works in this folder: it reads and edits files, creates new ones and runs commands, and asks before each command.' }),
+        el('p', { text: 'Try: "add a test for the login page and run it".' })));
+    } else if (st.items.length) this.list.querySelector('.agent-hint')?.remove();
+    for (const it of st.items) {
+      const sig = this.sig(it);
+      const have = this.nodes.get(it.kind + it.id);
+      if (have && have.sig === sig) continue;
+      const node = this.renderItem(it);
+      if (have) have.node.replaceWith(node); else this.list.append(node);
+      this.nodes.set(it.kind + it.id, { node, sig });
+      if (it.kind === 'tool') this.afterTool(it);
+    }
+    if (atBottom) this.list.scrollTop = this.list.scrollHeight;
+  }
+
+  sig(it) {
+    if (it.kind === 'form') return it.state;
+    if (it.kind === 'tool') return `${it.status}|${this.waitingOn(it) ? 1 : 0}|${it.input ? JSON.stringify(it.input).length : 0}|${(it.live || '').length}|${it.output.length}|${it.shellRunning ? 1 : 0}|${it.open ? 1 : 0}`;
+    if (it.kind === 'permission') return String(it.decision);
+    return `${(it.text || '').length}|${it.done ? 1 : 0}`;
+  }
+
+  waitingOn(it) { return this.state.items.some((p) => p.kind === 'permission' && p.callID === it.id && !p.decision); }
+
+  afterTool(it) {
+    if (it.status === 'ok' && !this.done.has(it.id)) { this.done.add(it.id); if (changedFiles(it).length) this.filesChanged(it); }
+    if (it.shellID && it.shellRunning && !this.polls.has(it.id)) this.pollShell(it);
+  }
+
+  // A running command's output, read as it comes (GET /api/shell/:id/output).
+  pollShell(it) {
+    let cursor = 0; let busy = false;
+    const t = setInterval(async () => {
+      if (busy) return; busy = true;
+      try {
+        const o = await this.client.shellOutput(it.shellID, cursor);
+        if (o && o.output) { it.live = (it.live || '') + o.output; cursor = o.cursor; this.scheduleRender(); }
+      } catch { /* finished and removed */ }
+      busy = false;
+      if (!it.shellRunning) { clearInterval(t); this.polls.delete(it.id); }
+    }, 400);
+    this.polls.set(it.id, t);
+  }
+
+  renderItem(it) {
+    switch (it.kind) {
+      case 'user': return el('div', { class: 'ai-msg user', text: it.text });
+      case 'text': {
+        const b = el('div', { class: `ai-msg assistant${it.done ? '' : ' streaming'}` });
+        b.innerHTML = DOMPurify.sanitize(marked.parse(it.text || ''));
+        return b;
+      }
+      case 'reasoning': return el('details', { class: 'agent-reasoning' }, el('summary', { text: it.done ? 'Thought it over' : 'Thinking' }), el('div', { text: it.text }));
+      case 'tool': return this.renderTool(it);
+      case 'permission': return this.renderPermission(it);
+      case 'form': return this.renderForm(it);
+      case 'error': return el('div', { class: 'agent-card bad', role: 'alert', text: it.text });
+      default: return el('div');
+    }
+  }
+
+  renderTool(it) {
+    const d = describeTool(it);
+    const root = this.getRoot();
+    const target = d.kind === 'shell' ? d.target : relPath(root, d.target);
+    const asking = this.waitingOn(it);
+    const state = it.status === 'ok' ? '' : it.status === 'error' ? (it.error || 'failed') : asking ? 'waiting for your answer' : 'working';
+    const card = el('div', { class: `agent-tool ${d.kind} ${it.status}`, dataset: { tool: it.name || '' } });
+    const head = el('div', { class: 'agent-tool-head' },
+      el('span', { class: 'agent-tool-verb', text: d.verb }),
+      target ? el('code', { class: 'agent-tool-target', text: target, title: target }) : null,
+      state ? el('span', { class: `agent-tool-state ${it.status}`, text: state }) : null);
+    card.append(head);
+    if (d.kind === 'write' || d.kind === 'edit') {
+      const diffs = it.status === 'ok' || it.name === 'write' ? toolDiffs(it) : [];
+      for (const f of diffs) {
+        const rel = relPath(root, this.absPath(f.file || ''));
+        head.append(el('span', { class: 'agent-stats' }, f.status === 'added' ? el('span', { class: 'prop-new', text: 'new' }) : null,
+          el('span', { class: 'add', text: `+${f.additions}` }), ' ', el('span', { class: 'del', text: `-${f.deletions}` })));
+        const lines = it.open ? f.lines : f.lines.slice(0, DIFF_LINES);
+        card.append(el('pre', { class: 'agent-diff', 'aria-label': `Changes to ${rel}` }, ...lines.map((l) => el('div', { class: `dl ${l.type}`, text: `${l.type === 'add' ? '+' : l.type === 'del' ? '-' : l.type === 'hunk' ? '' : ' '}${l.text}` }))));
+        const actions = el('div', { class: 'agent-actions' });
+        if (f.lines.length > DIFF_LINES && !it.open) actions.append(el('button', { class: 'btn small ghost', text: `Show all ${f.lines.length} lines`, onclick: () => { it.open = true; this.render(); } }));
+        if (it.status === 'ok') actions.append(el('button', { class: 'btn small', text: 'Open file', onclick: () => this.openFile(this.absPath(f.file)) }));
+        if (actions.childElementCount) card.append(actions);
+      }
+    } else if (d.kind === 'shell') {
+      const out = it.status === 'ok' || it.status === 'error' ? (it.output || it.live || '') : (it.live || '');
+      if (out || it.status !== 'pending') card.append(el('pre', { class: 'agent-output', 'aria-label': 'Command output', text: out.length > 20000 ? `...${out.slice(-20000)}` : out }));
+      if (typeof it.exit === 'number' && it.exit !== 0) card.append(el('div', { class: 'agent-exit', text: `Exited with code ${it.exit}` }));
+    } else if (it.status === 'error' && it.output) {
+      card.append(el('pre', { class: 'agent-output', text: it.output.slice(0, 4000) }));
+    }
+    return card;
+  }
+
+  renderPermission(it) {
+    const what = it.action === 'shell' ? 'The agent wants to run a command' : it.action === 'edit' ? 'The agent wants to change a file'
+      : it.action === 'external_directory' ? 'The agent wants to use a folder outside this project' : `The agent wants to use ${it.action}`;
+    const card = el('div', { class: `agent-card permission${it.decision ? ' answered' : ''}`, role: 'group', 'aria-label': what },
+      el('strong', { text: what }),
+      ...(it.resources || []).map((r) => el('code', { class: 'agent-resource', text: r })));
+    if (!it.decision) {
+      const always = it.save && it.save.length ? `Always allow ${it.save.join(', ')}` : 'Always allow';
+      card.append(el('div', { class: 'agent-actions' },
+        el('button', { class: 'btn small primary', text: 'Allow once', onclick: () => this.decide(it, 'once') }),
+        el('button', { class: 'btn small', text: 'Always allow', title: `${always} in this project`, onclick: () => this.decide(it, 'always') }),
+        el('button', { class: 'btn small', text: 'Refuse', onclick: () => this.decide(it, 'reject') })));
+    } else {
+      const said = { once: 'Allowed once', always: 'Always allowed', reject: 'Refused', expired: 'Not answered' }[it.decision] || 'Answered';
+      card.append(el('span', { class: 'agent-decision', text: said }));
+    }
+    return card;
+  }
+
+  renderForm(it) {
+    const card = el('div', { class: 'agent-card form' }, el('strong', { text: it.title || 'The agent has a question' }));
+    if (it.state !== 'pending') { card.append(el('span', { class: 'agent-decision', text: it.state === 'answered' ? 'Answered' : 'Skipped' })); return card; }
+    const inputs = [];
+    for (const f of it.fields || []) {
+      const label = f.title || f.key; const hint = f.description ? el('span', { class: 'field-hint', text: f.description }) : null;
+      if (f.type === 'boolean') { const c = el('input', { type: 'checkbox' }); inputs.push([f, () => c.checked]); card.append(el('label', { class: 'agent-field check' }, c, ` ${label}`, hint)); }
+      else if (f.type === 'multiselect') {
+        const boxes = (f.options || []).map((o) => { const c = el('input', { type: 'checkbox', value: o.value }); return [c, el('label', { class: 'agent-field check' }, c, ` ${o.label}`)]; });
+        inputs.push([f, () => boxes.filter(([c]) => c.checked).map(([c]) => c.value)]);
+        card.append(el('div', { class: 'agent-field' }, el('span', { text: label }), ...boxes.map(([, l]) => l), hint));
+      } else if (f.type === 'external') card.append(el('p', { text: `${label}: ${f.url}` }));
+      else {
+        const i = el('input', { type: f.type === 'string' ? 'text' : 'number', placeholder: f.placeholder || '' });
+        inputs.push([f, () => (f.type === 'string' ? i.value : Number(i.value))]);
+        card.append(el('label', { class: 'agent-field' }, el('span', { text: label }), i, hint));
+      }
+    }
+    card.append(el('div', { class: 'agent-actions' },
+      el('button', { class: 'btn small primary', text: 'Answer', onclick: () => {
+        const answer = {}; for (const [f, get] of inputs) { const v = get(); if (v !== '' && !(typeof v === 'number' && Number.isNaN(v))) answer[f.key] = v; }
+        this.client.formReply(this.state.sessionID, it.id, answer).catch((e) => toast(e.message || String(e), 'bad'));
+      } }),
+      el('button', { class: 'btn small', text: 'Skip', onclick: () => this.client.formCancel(this.state.sessionID, it.id).catch((e) => toast(e.message || String(e), 'bad')) })));
+    return card;
+  }
+}

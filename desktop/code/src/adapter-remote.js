@@ -95,6 +95,12 @@ export function createRemoteAdapter({ T, target, browse }) {
       stop: (id) => call('lsp.stop', { id }),
       onMessage: (cb) => on('remote-lsp-message', (p) => cb(p.id, p.message)),
     },
+    // The coding agent does not run on a remote folder yet (agent/index.js shows the simple assistant there). Running
+    // OpenCode on the remote through the `teknik code --ssh` tunnel, with the AI key kept here, is the next step.
+    agent: (() => {
+      const no = async () => { throw new Error('The coding agent works on folders on this computer for now. Remote folders use the simple assistant.'); };
+      return { find: async () => null, plan: no, install: no, start: no, stop: async () => {}, log: async () => '', onInstallProgress: () => () => {}, onExit: () => () => {} };
+    })(),
     // The language server runs on the remote, so it sees the remote path.
     fileUri: (path) => `file://${encodeURI(String(path))}`,
   };
