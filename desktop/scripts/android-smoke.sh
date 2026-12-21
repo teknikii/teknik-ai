@@ -73,8 +73,10 @@ capture() { # <scenario>
   local pid
   pid="$(adb shell pidof "$PKG" | tr -d '\r')"
   echo "pid: ${pid:-none}" > "$d/pid.txt"
+  # Why the process last ended, as Android recorded it (crash, ANR, low memory, killed by the system...).
+  adb shell dumpsys activity exit-info "$PKG" 2>/dev/null | tr -d '\r' | grep -E "ApplicationExitInfo|reason=|description=|importance=|timestamp=" | head -24 > "$d/exit.txt" || true
   adb logcat -d -v brief > "$d/logcat-all.txt" 2>&1 || true
-  grep -E "chromium|Console|Tauri|AndroidRuntime|WebView|RustStdoutStderr|wry|$PKG|FATAL|libc  |DEBUG   :|cr_|ActivityTaskManager.*teknik" "$d/logcat-all.txt" \
+  grep -E "chromium|Console|Tauri|AndroidRuntime|WebView|RustStdoutStderr|wry|$PKG|FATAL|lowmemorykiller|ActivityManager.*(Kill|died|teknik)|libc  |DEBUG   :|cr_|ActivityTaskManager.*teknik" "$d/logcat-all.txt" \
     | grep -vE "^./(GnssHAL|Gnss|cmd|BluetoothAdapter)" > "$d/log.txt" || true
   if [ -n "$pid" ]; then grep -E "\( *$pid\)" "$d/logcat-all.txt" >> "$d/log.txt" || true; fi
 }

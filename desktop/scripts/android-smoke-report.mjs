@@ -85,6 +85,8 @@ if (outDir && which === '--assert') {
   note(r.ok ? 'notice' : 'error', `smoke ${which}: ${r.ok ? 'draws' : 'BROKEN'}`,
     `${r.problems.join('; ') || 'ok'}\npid ${r.pid}; screen ${s.size}; black ${s.black} (below status bar ${s.black_below_status}); app dark bg ${s.app_dark_bg}; app light bg ${s.app_light_bg}; ${s.distinct_colours} colours; top ${s.top}${s.error ? '; ' + s.error : ''}; display ${s.display}; screens: ${s.screens}\nuiautomator: ${read(join(dir, 'ui-dump.txt')).trim().slice(0, 300)}\nWebView: ${r.ui.webview}; texts (${r.ui.texts.length}): ${r.ui.texts.slice(0, 15).join(' | ')}`);
   note('notice', `smoke ${which}: views`, viewsOf(read(join(dir, 'top.txt'))));
+  const exit = read(join(dir, 'exit.txt')).trim();
+  if (!r.ok && exit) note('warning', `smoke ${which}: how the app last ended`, exit.slice(0, 3000));
   const anr = read(join(dir, 'anr.txt')).trim();
   if (anr) note('warning', `smoke ${which}: slow start`, `the log has an "isn't responding" report for the app (common on a slow emulator; check on a phone if it repeats): ${anr.slice(0, 600)}`);
   if (flag === '--logs') {

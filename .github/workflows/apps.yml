@@ -274,19 +274,19 @@ jobs:
         run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" dark-cold --logs
       - name: 'Report: light theme while running'
         if: always()
-        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" light-live
+        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" light-live --logs
       - name: 'Report: unfolded while running'
         if: always()
         run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" unfolded-live --logs
       - name: 'Report: folded again while running'
         if: always()
-        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" folded-live
+        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" folded-live --logs
       - name: 'Report: light theme, cold start'
         if: always()
-        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" light-cold
+        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" light-cold --logs
       - name: 'Report: unfolded, cold start'
         if: always()
-        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" unfolded-cold
+        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" unfolded-cold --logs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
