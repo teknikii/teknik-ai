@@ -8,8 +8,23 @@
 //! The shim (desktop/shim/teknik-native.js) carries a placeholder that is replaced with the real app version, the
 //! feature flags and the recent folder names. The same data is pushed again when a page finishes loading and when
 //! the main window gets focus, so the list stays current after a Code window opens.
+//!
+//! One window (WP-U1): the Code view (`code/index.html`) and the "This computer" pages (`computer/index.html`) open
+//! in the main window, in place of the chat. Those bundled pages may call app commands; nothing else may:
+//! - `command_allowed` is checked for every app command (the invoke gate in lib.rs): the calling page must be on the
+//!   bundled origin, and the command must belong to that page (`core_here_*`: the This computer page in the main
+//!   window; Code commands: a Code page). A remote Teknik Core page, or the bundled chat, gets nothing.
+//! - The main window opens a bundled Code or This computer page only when Rust put it there (`show_bundled` sets a
+//!   one-time pass) or as a reload or section change of the page it already shows. A remote page cannot send the
+//!   window to `code/index.html?folder=<anything>`, so it cannot pick a folder for the person.
+//! - Leaving a page ends the terminals, language servers and ssh connections it started.
+//! - `__native/chat` goes back to the last chat page the window showed (a Teknik Core or the bundled own-AI app).
+//! - The Code view uses the same AI as the chat: Rust adds `ai=own` or `ai=core&core=<origin of that chat page>` to
+//!   its address, and `link=<device code>` when the chat page has just approved a Code sign-in for it.
+use std::sync::Mutex;
+
 use serde::Serialize;
-use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
 /// Replaced in the shim by the JSON from `init_json`.
 pub const PLACEHOLDER: &str = "/*TEKNIK_NATIVE_INIT*/null";
@@ -42,6 +57,10 @@ pub struct Init {
     pub features: Features,
     #[serde(rename = "recentFolders")]
     pub recent_folders: Vec<RecentName>,
+    /// The Teknik Core (origin only) the Code view is signed in to, if any. The chat page signs the Code view in to
+    /// its own Core when this is another one.
+    #[serde(rename = "codeCore")]
+    pub code_core: Option<String>,
 }
 
 /// What a `__native/*` address asks for. Anything else is `None` (and is still cancelled when it is `__native`).
@@ -49,10 +68,13 @@ pub struct Init {
 pub enum Action {
     /// Folder picker, starting in this folder when given.
     Pick(Option<String>),
-    /// Open the recent folder at this index (Rust's own list).
-    Recent(usize),
-    /// "This computer" window at a section.
+    /// Open the recent folder at this index (Rust's own list); `true`: in a window of its own (the person chose
+    /// "Open in new window"), else in the main window.
+    Recent(usize, bool),
+    /// "This computer" page at a section (in the main window).
     Computer(&'static str),
+    /// Back to the chat the main window showed last: `Some(id)` that conversation, `new`: a new chat.
+    Chat { conversation: Option<String>, new: bool },
     /// `core-here?...`: Teknik Core on this computer (core_here::parse_native reads it, WP-D6b).
     CoreHere(tauri::Url),
     /// A `__native` address that means nothing: cancel and do nothing.
@@ -80,7 +102,7 @@ pub fn parse(url: &tauri::Url) -> Option<Action> {
         "code" => {
             if let Some(i) = query("recent") {
                 match i.parse::<usize>() {
-                    Ok(n) if i.bytes().all(|b| b.is_ascii_digit()) => Action::Recent(n),
+                    Ok(n) if i.bytes().all(|b| b.is_ascii_digit()) => Action::Recent(n, query("window").as_deref() == Some("new")),
                     _ => Action::Nothing,
                 }
             } else {
@@ -92,8 +114,167 @@ pub fn parse(url: &tauri::Url) -> Option<Action> {
             Action::Computer(SECTIONS.iter().copied().find(|x| *x == s).unwrap_or("home"))
         }
         "core-here" => Action::CoreHere(url.clone()),
+        "chat" => Action::Chat {
+            conversation: query("c").filter(|c| valid_conversation(c)),
+            new: query("new").as_deref() == Some("1"),
+        },
         _ => Action::Nothing,
     })
+}
+
+/// A conversation id from a page: letters, digits, `-` and `_`, at most 80.
+fn valid_conversation(c: &str) -> bool {
+    !c.is_empty() && c.len() <= 80 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// `link=<device code>` on a `__native/code` address: the chat page approved a Code sign-in for its Core.
+pub fn code_link(url: &tauri::Url) -> Option<String> {
+    if !is_local(url) || url.path() != "/__native/code" {
+        return None;
+    }
+    let l = url.query_pairs().find(|(k, _)| k == "link").map(|(_, v)| v.into_owned())?;
+    (l.starts_with("tkd_") && l.len() <= 120 && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then_some(l)
+}
+
+/* ------------------------------------------------------------------ one window: pages and gates ---------------- */
+
+/// What a main-window address is, for the gates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    /// Bundled `code/...`: the Code view.
+    Code,
+    /// Bundled `computer/...`: This computer (Teknik Core on this computer).
+    Computer,
+    /// Anything else: the start page, the bundled chat, a Teknik Core.
+    Other,
+}
+
+pub fn page_kind(url: &tauri::Url) -> Page {
+    if !is_local(url) {
+        return Page::Other;
+    }
+    let path = url.path();
+    if path.starts_with("/code/") {
+        Page::Code
+    } else if path.starts_with("/computer/") {
+        Page::Computer
+    } else {
+        Page::Other
+    }
+}
+
+/// The invoke gate: may the page at `url` in the webview `label` call the app command `cmd`?
+/// Plugin commands (the folder picker) are not app commands; the capabilities alone cover them.
+pub fn command_allowed(cmd: &str, label: &str, url: &tauri::Url) -> bool {
+    let page = page_kind(url);
+    let ours = label == "main" || label.starts_with("code-");
+    if cmd.starts_with("core_here_") {
+        return label == "main" && page == Page::Computer;
+    }
+    match cmd {
+        "check_updates" | "get_auto_updates" | "set_auto_updates" => ours && page != Page::Other,
+        _ => ours && page == Page::Code,
+    }
+}
+
+fn without_fragment(url: &tauri::Url) -> String {
+    let mut u = url.clone();
+    u.set_fragment(None);
+    u.to_string()
+}
+
+/// May the main window go to `url`? Bundled Code and This computer pages only with the one-time pass Rust set
+/// (`pending`) or as a reload or section change of the page it already shows (`current`). Anything else as before.
+pub fn main_may_navigate(url: &tauri::Url, current: Option<&tauri::Url>, pending: Option<&str>) -> bool {
+    if page_kind(url) == Page::Other {
+        return true;
+    }
+    let want = without_fragment(url);
+    pending == Some(want.as_str()) || current.map_or(false, |c| without_fragment(c) == want)
+}
+
+/// A page the chat can come back to: the bundled own-AI app or a Teknik Core page (any http or https address).
+pub fn is_chat_page(url: &tauri::Url) -> bool {
+    if is_local(url) {
+        return matches!(url.path(), "/" | "/index.html");
+    }
+    matches!(url.scheme(), "http" | "https")
+}
+
+/// The main window's navigation state: the one-time pass for a bundled page, the last chat page and a Code sign-in
+/// the chat page just approved.
+#[derive(Default)]
+pub struct MainNav {
+    pending: Mutex<Option<String>>,
+    chat: Mutex<Option<tauri::Url>>,
+    link: Mutex<Option<String>>,
+}
+
+/// Shows a bundled page (`code/index.html?...` or `computer/index.html...`) in the main window, in place of the
+/// chat. The chat page is remembered, so `__native/chat` goes back to it.
+pub fn show_bundled<R: Runtime>(app: &AppHandle<R>, path: &str) {
+    let Ok(url) = format!("{}{}", local_base(), path).parse::<tauri::Url>() else { return };
+    let Some(main) = app.get_webview_window("main") else { return };
+    if let Some(nav) = app.try_state::<MainNav>() {
+        *nav.pending.lock().unwrap() = Some(without_fragment(&url));
+    }
+    let _ = main.navigate(url);
+    let _ = main.unminimize();
+    let _ = main.show();
+    let _ = main.set_focus();
+}
+
+/// The AI the chat uses, for the Code view's address: `&ai=own`, `&ai=core&core=<origin>` or nothing (no chat
+/// page yet), plus `&link=<device code>` once.
+pub fn code_ai_query(last_chat: Option<&tauri::Url>, link: Option<&str>) -> String {
+    let mut q = tauri::Url::parse("http://x/").expect("static url");
+    {
+        let mut p = q.query_pairs_mut();
+        match last_chat {
+            Some(u) if is_local(u) => {
+                p.append_pair("ai", "own");
+            }
+            Some(u) => {
+                p.append_pair("ai", "core").append_pair("core", &u.origin().ascii_serialization());
+                if let Some(l) = link {
+                    p.append_pair("link", l);
+                }
+            }
+            None => {}
+        }
+    }
+    q.query().filter(|s| !s.is_empty()).map(|s| format!("&{s}")).unwrap_or_default()
+}
+
+/// The `code_ai_query` for the main window right now (the link is used once).
+pub fn code_ai_now<R: Runtime>(app: &AppHandle<R>) -> String {
+    let Some(nav) = app.try_state::<MainNav>() else { return String::new() };
+    let chat = nav.chat.lock().unwrap().clone();
+    let link = nav.link.lock().unwrap().take();
+    code_ai_query(chat.as_ref(), link.as_deref())
+}
+
+/// Where `__native/chat` goes: the conversation on the chat page shown last, that page, or the start page.
+pub fn chat_target(last: Option<&tauri::Url>, conversation: Option<&str>, new: bool) -> String {
+    let Some(last) = last else { return format!("{}connect.html", local_base()) };
+    let local = is_local(last);
+    let base = if local { format!("{}index.html", local_base()) } else { format!("{}/", last.origin().ascii_serialization()) };
+    match conversation {
+        Some(id) if local => format!("{base}#/c/{id}"),
+        Some(id) => format!("{base}c/{id}"),
+        None if new => base,
+        None => last.to_string(),
+    }
+}
+
+fn back_to_chat<R: Runtime>(app: &AppHandle<R>, conversation: Option<String>, new: bool) {
+    let Some(main) = app.get_webview_window("main") else { return };
+    let last = app.try_state::<MainNav>().and_then(|n| n.chat.lock().unwrap().clone());
+    if let Ok(url) = chat_target(last.as_ref(), conversation.as_deref(), new).parse::<tauri::Url>() {
+        let _ = main.navigate(url);
+    }
+    let _ = main.show();
+    let _ = main.set_focus();
 }
 
 /// A folder suggestion from a page: absolute-looking, not too long, no control characters. It is only ever the
@@ -132,6 +313,17 @@ fn core_here_on<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.try_state::<CoreHereOn>().map(|s| s.0.load(std::sync::atomic::Ordering::SeqCst)).unwrap_or(false)
 }
 
+/// The Core origin in the Code view's credentials (never the key).
+#[allow(unused_variables)]
+fn code_core<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    #[cfg(desktop)]
+    {
+        return crate::code::credentials::signed_in_core(app);
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
 /// The data for the shim right now.
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> Init {
     #[cfg(desktop)]
@@ -142,6 +334,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> Init {
         version: app.package_info().version.to_string(),
         features: Features { code: cfg!(desktop), core_here: cfg!(desktop), core_here_on: core_here_on(app) },
         recent_folders: recent,
+        code_core: code_core(app),
     }
 }
 
@@ -157,15 +350,31 @@ pub fn sync<R: Runtime>(w: &WebviewWindow<R>) {
 /// Give the main window builder the v2 shim and the `__native/*` navigation handler.
 pub fn main_window<'a, R: Runtime, M: Manager<R>>(
     app: &AppHandle<R>,
-    builder: WebviewWindowBuilder<'a, R, M>,
-) -> WebviewWindowBuilder<'a, R, M> {
+    builder: tauri::WebviewWindowBuilder<'a, R, M>,
+) -> tauri::WebviewWindowBuilder<'a, R, M> {
     let script = shim_with(&init(app));
+    app.manage(MainNav::default());
     let handle = app.clone();
     builder
         .initialization_script(&script)
         .on_navigation(move |url| match parse(url) {
-            None => true,
+            None => {
+                if page_kind(url) == Page::Other {
+                    return true;
+                }
+                let current = handle.get_webview_window("main").and_then(|w| w.url().ok());
+                let Some(nav) = handle.try_state::<MainNav>() else { return false };
+                let mut pending = nav.pending.lock().unwrap();
+                let ok = main_may_navigate(url, current.as_ref(), pending.as_deref());
+                if ok && pending.as_deref() == Some(without_fragment(url).as_str()) {
+                    *pending = None; // one use
+                }
+                ok
+            }
             Some(action) => {
+                if let (Some(l), Some(nav)) = (code_link(url), handle.try_state::<MainNav>()) {
+                    *nav.link.lock().unwrap() = Some(l);
+                }
                 let h = handle.clone();
                 // Run after this callback returns (a dialog or a new window from inside it can deadlock).
                 let _ = handle.run_on_main_thread(move || run(&h, action));
@@ -173,7 +382,17 @@ pub fn main_window<'a, R: Runtime, M: Manager<R>>(
             }
         })
         .on_page_load(|w, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                // The page that started terminals, language servers or ssh connections is gone.
+                #[cfg(desktop)]
+                crate::code::release_owned_by(w.app_handle(), "main");
+            }
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                if is_chat_page(payload.url()) {
+                    if let Some(nav) = w.app_handle().try_state::<MainNav>() {
+                        *nav.chat.lock().unwrap() = Some(payload.url().clone());
+                    }
+                }
                 sync(&w);
                 #[cfg(desktop)]
                 crate::migrate::on_page_load(&w); // old Teknik Code settings, once (WP-D7)
@@ -197,17 +416,24 @@ fn run<R: Runtime>(app: &AppHandle<R>, action: Action) {
         #[cfg(desktop)]
         Action::Pick(folder) => crate::code::pick_and_open(app, folder.map(std::path::PathBuf::from)),
         #[cfg(desktop)]
-        Action::Recent(i) => {
+        Action::Recent(i, new_window) => {
             if let Some(r) = crate::code::recent(app).get(i) {
-                crate::code::open_window(app, std::path::Path::new(&r.path));
+                let path = std::path::Path::new(&r.path);
+                if new_window {
+                    crate::code::open_new_window(app, path);
+                } else {
+                    crate::code::open_window(app, path);
+                }
             }
         }
-        // One opener for the computer window (core_here), same rule: on, the window; off, the first-run choice.
+        // One opener for This computer (core_here), same rule: on, the page; off, the first-run choice.
         #[cfg(desktop)]
-        Action::Computer(section) => match crate::core_here::wry(app) {
-            Some(app) => crate::core_here::open_computer_or_offer(app, Some(section)),
-            None => open_computer(app, section),
-        },
+        Action::Computer(section) => {
+            if let Some(app) = crate::core_here::wry(app) {
+                crate::core_here::open_computer_or_offer(app, Some(section));
+            }
+        }
+        Action::Chat { conversation, new } => back_to_chat(app, conversation, new),
         // `use=` is honoured only while the main window shows the bundled connect.html (checked in core_here).
         #[cfg(desktop)]
         Action::CoreHere(url) => {
@@ -221,44 +447,8 @@ fn run<R: Runtime>(app: &AppHandle<R>, action: Action) {
 }
 
 /// Bundled origin for this platform.
-#[allow(dead_code)]
-fn local_base() -> &'static str {
+pub fn local_base() -> &'static str {
     if cfg!(any(windows, target_os = "android")) { "http://tauri.localhost/" } else { "tauri://localhost/" }
-}
-
-/// Focus or open the "This computer" window when Teknik Core runs here; otherwise show the first-run choice to
-/// run it on this computer.
-#[cfg(desktop)]
-fn open_computer<R: Runtime>(app: &AppHandle<R>, section: &'static str) {
-    if !core_here_on(app) {
-        if let Some(main) = app.get_webview_window("main") {
-            if let Ok(url) = format!("{}connect.html?change=1&choice=here", local_base()).parse::<tauri::Url>() {
-                let _ = main.navigate(url);
-            }
-            let _ = main.set_focus();
-        }
-        return;
-    }
-    if let Some(w) = app.get_webview_window("computer") {
-        let _ = w.eval(&format!("location.hash='{section}'"));
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-        return;
-    }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let url = tauri::WebviewUrl::App(format!("computer/index.html#{section}").into());
-        let built = WebviewWindowBuilder::new(&app, "computer", url)
-            .title("This computer - Teknik")
-            .inner_size(1000.0, 720.0)
-            .min_inner_size(600.0, 480.0)
-            .on_navigation(|url| is_local(url) || url.as_str() == "about:blank")
-            .build();
-        if let Err(e) = built {
-            eprintln!("Teknik: could not open the computer window: {e}");
-        }
-    });
 }
 
 #[cfg(test)]
@@ -274,7 +464,11 @@ mod tests {
         for base in ["tauri://localhost/", "http://tauri.localhost/", "https://tauri.localhost/"] {
             assert_eq!(p(&format!("{base}__native/code")), Some(Action::Pick(None)));
             assert_eq!(p(&format!("{base}__native/code?folder=%2Fhome%2Fme%2Fmy%20site")), Some(Action::Pick(Some("/home/me/my site".into()))));
-            assert_eq!(p(&format!("{base}__native/code?recent=3")), Some(Action::Recent(3)));
+            assert_eq!(p(&format!("{base}__native/code?recent=3")), Some(Action::Recent(3, false)));
+            assert_eq!(p(&format!("{base}__native/code?recent=3&window=new")), Some(Action::Recent(3, true)));
+            assert_eq!(p(&format!("{base}__native/chat")), Some(Action::Chat { conversation: None, new: false }));
+            assert_eq!(p(&format!("{base}__native/chat?c=ab-12_C")), Some(Action::Chat { conversation: Some("ab-12_C".into()), new: false }));
+            assert_eq!(p(&format!("{base}__native/chat?c=..%2Fx&new=1")), Some(Action::Chat { conversation: None, new: true }));
             assert_eq!(p(&format!("{base}__native/computer#models")), Some(Action::Computer("models")));
         }
     }
@@ -325,6 +519,7 @@ mod tests {
             version: "1.2.3".into(),
             features: Features { code: true, core_here: true, core_here_on: false },
             recent_folders: names(vec![("/a/<b>".to_string(), "t".to_string())]),
+            code_core: Some("https://core.example.com".into()),
         };
         let s = shim_with(&init);
         assert!(!s.contains(PLACEHOLDER));
@@ -332,5 +527,66 @@ mod tests {
         assert!(s.contains(r#""features":{"code":true,"coreHere":true,"coreHereOn":false}"#));
         assert!(s.contains(r#""recentFolders":[{"name":"\u003cb>","opened_at":"t"}]"#));
         assert!(!s.contains("/a/"), "no full path in the page");
+        assert!(s.contains(r#""codeCore":"https://core.example.com""#));
+    }
+
+    fn u(s: &str) -> tauri::Url {
+        tauri::Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn pages_and_the_invoke_gate() {
+        assert_eq!(page_kind(&u("tauri://localhost/code/index.html?folder=%2Fa")), Page::Code);
+        assert_eq!(page_kind(&u("http://tauri.localhost/computer/index.html#models")), Page::Computer);
+        assert_eq!(page_kind(&u("tauri://localhost/index.html")), Page::Other);
+        assert_eq!(page_kind(&u("https://core.example.com/code/index.html")), Page::Other, "a remote page is never ours");
+        let code = u("tauri://localhost/code/index.html?folder=%2Fa");
+        let comp = u("tauri://localhost/computer/index.html#home");
+        let chat = u("tauri://localhost/index.html");
+        let remote = u("https://core.example.com/computer/index.html");
+        assert!(command_allowed("read_file", "main", &code));
+        assert!(command_allowed("pty_spawn", "code-1a2b3c4d", &code));
+        assert!(!command_allowed("read_file", "main", &comp), "This computer cannot read files");
+        assert!(!command_allowed("read_file", "main", &chat), "the bundled chat gets nothing");
+        assert!(!command_allowed("read_file", "main", &remote));
+        assert!(command_allowed("core_here_info", "main", &comp));
+        assert!(!command_allowed("core_here_info", "main", &code), "the Code view cannot run Core here");
+        assert!(!command_allowed("core_here_enable", "main", &remote), "a remote page never");
+        assert!(!command_allowed("core_here_enable", "code-1a2b3c4d", &comp), "only the main window");
+        assert!(!command_allowed("read_file", "other", &code), "unknown webviews get nothing");
+        assert!(command_allowed("check_updates", "main", &comp) && command_allowed("check_updates", "main", &code));
+        assert!(!command_allowed("check_updates", "main", &chat));
+    }
+
+    #[test]
+    fn the_main_window_opens_our_pages_only_when_rust_sends_it() {
+        let code = u("tauri://localhost/code/index.html?folder=%2Fhome%2Fme%2F.ssh");
+        assert!(!main_may_navigate(&code, Some(&u("https://core.example.com/c/1")), None), "a remote page cannot pick a folder");
+        assert!(!main_may_navigate(&code, None, Some("tauri://localhost/code/index.html?folder=%2Fother")));
+        assert!(main_may_navigate(&code, None, Some(code.as_str())), "the pass Rust set");
+        assert!(main_may_navigate(&code, Some(&code), None), "a reload");
+        let comp = u("tauri://localhost/computer/index.html#models");
+        assert!(main_may_navigate(&comp, Some(&u("tauri://localhost/computer/index.html#home")), None), "another section");
+        assert!(main_may_navigate(&u("https://core.example.com/"), None, None), "everything else as before");
+        assert!(main_may_navigate(&u("tauri://localhost/connect.html?change=1"), None, None));
+    }
+
+    #[test]
+    fn back_to_chat_and_the_code_view_uses_the_same_ai() {
+        let core = u("https://core.example.com/c/9?x=1");
+        let own = u("tauri://localhost/index.html#/c/2");
+        assert!(is_chat_page(&core) && is_chat_page(&own) && is_chat_page(&u("http://127.0.0.1:47320/")));
+        assert!(!is_chat_page(&u("tauri://localhost/connect.html")) && !is_chat_page(&u("tauri://localhost/code/index.html")));
+        assert_eq!(chat_target(Some(&core), Some("7"), false), "https://core.example.com/c/7");
+        assert_eq!(chat_target(Some(&core), None, true), "https://core.example.com/");
+        assert_eq!(chat_target(Some(&core), None, false), core.as_str());
+        assert!(chat_target(Some(&own), Some("7"), false).ends_with("index.html#/c/7"));
+        assert!(chat_target(None, None, false).ends_with("connect.html"));
+        assert_eq!(code_ai_query(Some(&core), Some("tkd_abc")), "&ai=core&core=https%3A%2F%2Fcore.example.com&link=tkd_abc");
+        assert_eq!(code_ai_query(Some(&own), Some("tkd_abc")), "&ai=own", "no link for own AI");
+        assert_eq!(code_ai_query(None, None), "");
+        assert_eq!(code_link(&u("tauri://localhost/__native/code?recent=0&link=tkd_Ab-9")), Some("tkd_Ab-9".into()));
+        assert_eq!(code_link(&u("tauri://localhost/__native/code?link=evil%26x")), None);
+        assert_eq!(code_link(&u("https://core.example.com/__native/code?link=tkd_a")), None);
     }
 }
