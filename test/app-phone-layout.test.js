@@ -133,6 +133,29 @@ test('Android setup: folding never restarts the activity, resizable, Share to Te
   }
 });
 
+// v0.10.1 opened to a black screen on Android and then died: the main window's navigation handler asked the webview
+// for its address (url()) on the UI thread, where wry answers it, so it waited 10 s and then panicked
+// (wry main_pipe.rs `SendError`). The handler and everything the phones run on the UI thread must not ask.
+test('Android and iOS: the navigation handler never asks the webview for its address', () => {
+  const rs = read('desktop', 'src-tauri', 'src', 'native.rs');
+  const nav = rs.slice(rs.indexOf('.on_navigation('), rs.indexOf('.on_page_load('));
+  assert.ok(nav.length > 100, 'found the handler');
+  const calls = [...nav.matchAll(/^(.*)\.url\(\)/gm)];
+  assert.ok(calls.length >= 1, 'the desktop still checks the page it shows');
+  for (const c of calls) {
+    const before = nav.slice(0, c.index).trimEnd().split('\n').pop().trim();
+    assert.equal(before, '#[cfg(desktop)]', `url() in the navigation handler is desktop only: ${c[0].trim()}`);
+  }
+  assert.match(nav, /if page_kind\(url\) != Page::Code \{\s*return true;/, 'only Code pages reach the gate');
+  const page = rs.slice(rs.indexOf('.on_page_load('), rs.indexOf('.on_page_load(') + 2500);
+  for (const line of page.split('\n').filter((l) => /\.url\(\)/.test(l) && !/payload\.url\(\)/.test(l))) assert.fail(`url() in on_page_load: ${line.trim()}`);
+  // The emulator smoke test (apps.yml android-smoke) starts the APK and must pass before a release.
+  const yml = read('.github', 'workflows', 'apps.yml');
+  assert.match(yml, /\n  android-smoke:\n/);
+  assert.match(yml, /needs: \[[^\]]*\bandroid-smoke\b[^\]]*\]/);
+  assert.match(yml, /android-smoke-report\.mjs "\$GITHUB_WORKSPACE\/smoke" --assert/);
+});
+
 /* ------------------------------ the app in Chromium ------------------------------ */
 
 async function startCore(t) {
