@@ -16,6 +16,10 @@ import { pendingLinksSection } from './link.js';
 import { nativeOs, desktopPanel, comboLabel } from './native-os.js';
 import * as commands from './commands.js';
 import * as webOs from './web-os.js'; // WP-W1: notifications and the badge in a browser
+import { hereAvailable, hereStatus, packUpdate, packUpdateText, restartCore, cmpVersion } from './here.js';
+import { coreIsHere } from './this-computer.js';
+import { countModels, modelsText } from './model-count.js';
+import { computerLabel } from './this-computer.js';
 
 // This Core's own address, as the browser sees it (install commands and API base URLs use it).
 const ORIGIN = location.origin;
@@ -363,9 +367,10 @@ export class Settings {
       } catch (err) { this.toast(err.message, 'error'); }
     });
     await load();
-    // Devices waiting for approval (device link) come first; approving one adds a key to the list below.
+    // Two sections, one heading each: Link a device (programs waiting for approval come first; approving one adds a
+    // key to the list below), then API keys.
     const waiting = await pendingLinksSection({ toast: (m, k) => this.toast(m, k), onChanged: () => load() });
-    return el('div', { class: 'panel' }, el('h3', { text: 'API keys' }), waiting,
+    return el('div', { class: 'panel', 'data-keys': '' }, waiting, el('h3', { text: 'API keys' }),
       el('p', { class: 'lead', text: 'Keys let other Teknik apps and OpenAI-compatible tools use your account. Use base URL ' + ORIGIN + '/v1 with model teknik.' }),
       form, scopes.node, reveal, list);
   }
@@ -497,8 +502,9 @@ export class Settings {
     } else {
       const status = this.getStatus() || {};
       const nodes = status.nodes || [];
-      const ready = (status.models || []).filter((m) => m.available && !m.deprecated && !m.group).length;
-      if (nodes.length) rows.push(srow(`Teknik Core on ${nodes[0].name}${nodes.length > 1 ? ` and ${nodes.length - 1} more` : ''}`, `${ready} ${ready === 1 ? 'model' : 'models'} on your computers`, el('button', { type: 'button', class: 'btn btn-sm', text: 'Manage models', onclick: open(`/models/pc/${encodeURIComponent(nodes[0].name)}/models`) })));
+      // The same count as the sidebar and Computers and models: model files, not roles (js/model-count.js).
+      const mine = countModels(nodes);
+      if (nodes.length) rows.push(srow(`Teknik Core on ${computerLabel(nodes[0])}${nodes.length > 1 ? ` and ${nodes.length - 1} more` : ''}`, `${modelsText(mine)} on your computers`.replace(/^No models yet on your computers$/, 'No models on your computers yet'), el('button', { type: 'button', class: 'btn btn-sm', text: 'Manage models', onclick: open(`/models/pc/${encodeURIComponent(nodes[0].name)}/models`) })));
       const r = await api.get('/api/providers').catch(() => ({ data: [] }));
       for (const p of r.data) rows.push(srow(p.name, `${p.default_model || 'no model'}${p.has_key ? `, your key ending ${p.key_last4}` : ''}${p.enabled === false ? ', off' : ''}`, el('button', { type: 'button', class: 'btn btn-sm', text: 'Edit', onclick: open(`/models/provider/${p.id}`) })));
     }
@@ -547,14 +553,23 @@ Settings.prototype.panel_desktop = function panelDesktop() {
       srow('Start when I sign in, the tray and Open in Teknik', 'Need the Teknik desktop app.', null)));
   }
   const parts = [];
-  // Start with my computer: Teknik's own login item, asked through the bundled page (core_here_*_autostart).
+  // Start with my computer: Teknik's own login item, asked through the bundled page (core_here_*_autostart). A Teknik
+  // Core's page in the app cannot ask (native.rs allows core_here_* on the bundled page only): it says where to change
+  // it instead of showing nothing (or "null").
   const inv = window.__TAURI__ && window.__TAURI__.core;
-  if (inv) {
+  const n = window.teknikNative;
+  const LEAD = 'Teknik opens in the tray, so Quick ask and Teknik Core on this computer are ready.';
+  if (inv && hereAvailable()) {
     const box = el('input', { type: 'checkbox', 'aria-label': 'Start Teknik when I sign in', 'data-autostart': '1' });
-    inv.invoke('core_here_get_autostart').then((on) => { box.checked = !!on; }).catch(() => { row.hidden = true; });
+    const row = srow('Start Teknik when I sign in', LEAD, el('label', { class: 'switch' }, box, el('span')));
+    inv.invoke('core_here_get_autostart').then((on) => { box.checked = !!on; })
+      .catch(() => row.replaceWith(srow('Start Teknik when I sign in', 'Not available on this computer right now.', null)));
     box.addEventListener('change', () => inv.invoke('core_here_set_autostart', { enabled: box.checked }).catch((e) => { box.checked = !box.checked; this.toast(String(e), 'error'); }));
-    const row = srow('Start Teknik when I sign in', 'Teknik opens in the tray, so Quick ask and Teknik Core on this computer are ready.', el('label', { class: 'switch' }, box, el('span')));
     parts.push(row);
+  } else if (n && n.apiVersion >= 2 && typeof n.openComputer === 'function' && n.features && n.features.coreHere !== false) {
+    parts.push(srow('Start Teknik when I sign in', 'Set in This computer, under Settings.', el('button', { type: 'button', class: 'btn btn-sm', 'data-autostart-open': '1', text: 'Open', onclick: () => n.openComputer('settings') })));
+  } else {
+    parts.push(srow('Start Teknik when I sign in', 'Not available in this version of Teknik.', null));
   }
   const os = nativeOs() ? desktopPanel({ toast: this.toast, parts: ['openWith'] }) : null;
   if (!parts.length && !os) return null;
@@ -581,12 +596,35 @@ Settings.prototype.panel_updates = function panelUpdates() {
     srow('Check for updates automatically', 'Teknik only checks. It always asks before downloading or installing anything.', auto),
     srow(`Teknik ${n.version || ''}`.trim(), 'Look for a newer version now.', el('button', { type: 'button', class: 'btn btn-sm', text: 'Check for updates', onclick: () => { n.checkUpdates(); this.toast('Checking for updates'); } }))));
 };
+// About > Teknik Core: say when a newer Teknik Core comes with this app (docs/desktop.md, Updates). In the bundled
+// page: the pack that runs, the one that downloads or is ready, and Restart. On Teknik Core's own page in the app
+// (it runs on this computer, older than the app): where to update it.
+function coreUpdateRow(row, status, n, toast) {
+  const sub = row.querySelector('small');
+  const set = (text, control, state) => { if (sub) sub.textContent = text; row.dataset.coreUpdate = state; if (control) row.append(el('div', { class: 'srow-c' }, control)); };
+  if (hereAvailable()) {
+    hereStatus().then((st) => {
+      const u = packUpdate(st); if (!u) return;
+      set(packUpdateText(u), el('button', { type: 'button', class: 'btn btn-sm', text: 'Restart Teknik Core', onclick: () => restartCore().then(() => toast('Restarting Teknik Core')).catch((e) => toast(String(e), 'error')) }), u.ready ? 'ready' : 'downloading');
+    });
+    return;
+  }
+  if (n && n.version && status.version && coreIsHere() && cmpVersion(status.version, n.version) < 0 && typeof n.openComputer === 'function') {
+    set(`Version ${status.version}. Teknik ${n.version} comes with a newer Teknik Core: open This computer to restart it with the new version.`,
+      el('button', { type: 'button', class: 'btn btn-sm', text: 'Open This computer', onclick: () => n.openComputer('home') }), 'older');
+  }
+}
+
 Settings.prototype.panel_about = function panelAbout() {
   const status = this.getStatus() || {};
   const n = window.teknikNative;
   const rows = [];
   if (n && n.version) rows.push(srow('Teknik', `Version ${n.version}`, null));
-  if (!this.local) rows.push(srow('Teknik Core', `Version ${status.version || 'unknown'}`, null));
+  if (!this.local) {
+    const core = srow('Teknik Core', `Version ${status.version || 'unknown'}`, null);
+    rows.push(core);
+    coreUpdateRow(core, status, n, this.toast);
+  }
   rows.push(srow('Help and source', 'Teknik is open source. Your data stays on the computers and providers you pick.', null));
   return el('div', { class: 'panel' }, el('h3', { text: 'About' }), el('div', { class: 'sgroup' }, ...rows));
 };

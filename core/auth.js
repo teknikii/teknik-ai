@@ -84,6 +84,7 @@ const ownerName = () => process.env.TEKNIK_OWNER || 'owner';
 // A token for a computer that joins this Core. userId: whose computer it is (contracts section 31); the owner when
 // not given (the command line, this computer in the desktop Core).
 async function createNodeToken(name, userId = null) {
+  name = require('./computer-name').safeComputerName(name); // contracts section 31: every route checks the name
   const secret = newSecret('tn');
   const uid = userId || (await ensureUser(ownerName())).id;
   await db.query('INSERT INTO node_tokens (name, prefix, hash, user_id) VALUES ($1,$2,$3,$4)',

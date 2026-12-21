@@ -23,7 +23,9 @@ import { setupShell, setTheme, themeChoice, native as nativeDesktop } from './js
 import { setupMobile, ready as mobileReady, shareParts } from './js/mobile.js'; // WP-M1: phones and foldables
 import { createComputers } from './js/computers.js'; // RD2: Computers and models
 import { createSetup } from './js/setup-sheet.js'; // RD2: first run as a sheet in this window
-import { hereAvailable } from './js/here.js';
+import { hereAvailable, setServedByCore } from './js/here.js';
+import { countModels, modelsText, providerModels } from './js/model-count.js';
+import { computerLabel } from './js/this-computer.js';
 import { isBundled, savedChoice, currentChoice, nativeGo, connectCore } from './js/connect.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -164,7 +166,11 @@ function renderStatus() {
   {
   const node = (s.nodes || [])[0];
   if (s.offlineCore) { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'Server unreachable'; }
-  else if (node) { ui.pill.dataset.state = 'online'; ui.pill.querySelector('.label').textContent = `${node.name} online`; ui.pill.title = `Teknik Core on ${node.name}. Models: ${(node.models || []).join(', ')}`; }
+  else if (node) {
+    const inst = node.installed || (node.capabilities && node.capabilities.installed);
+    ui.pill.dataset.state = 'online'; ui.pill.querySelector('.label').textContent = `${node.name} online`;
+    ui.pill.title = `Teknik Core on ${computerLabel(node)}.${inst && inst.names && inst.names.length ? ` Models: ${inst.names.join(', ')}` : ''}`;
+  }
   else if ((s.models || []).some((m) => m.available)) {
     // No computer connected, but a cloud or self-hosted provider in Core can answer.
     const provs = (s.providers || []).filter((p) => p.enabled !== false).map((p) => p.name).filter(Boolean);
@@ -186,10 +192,13 @@ function renderStatus() {
 function statusSub(s) {
   if (backendKind() === 'local') return (s.providers || []).length ? 'Your own AI, from this browser' : 'Set up your AI';
   if (s.offlineCore) return 'Check the address in Settings';
+  // Models = model files on your computers (js/model-count.js), never the roles that point at them.
   const nodes = s.nodes || [];
-  const ready = (s.models || []).filter((m) => m.available && !m.deprecated).length;
-  if (nodes.length > 1) return `and ${nodes.length - 1} more, ${ready} ${ready === 1 ? 'model' : 'models'}`;
-  if (nodes.length || ready) return `${ready} ${ready === 1 ? 'model' : 'models'} ready`;
+  const mine = countModels(nodes);
+  if (nodes.length > 1) return `and ${nodes.length - 1} more, ${modelsText(mine).replace(/^No models yet$/, 'no models yet')}`;
+  if (nodes.length) return modelsText(mine);
+  const prov = providerModels(s);
+  if (prov) return `${prov} ${prov === 1 ? 'model' : 'models'} ready`;
   return nativeComputer() ? 'Run models here or add a provider' : 'Add a provider in Settings';
 }
 
@@ -319,7 +328,7 @@ function renderComputerPick(target) {
   const names = [...new Set([...list.map((c) => c.name), ...(chosenComputer() ? [chosenComputer()] : [])])].sort();
   sel.parentElement.hidden = !names.length;
   sel.replaceChildren(el('option', { value: '', text: def ? `Default (${def})` : (target.reason === 'ambiguous' ? 'Pick a computer' : 'Default') }),
-    ...names.map((n) => { const c = list.find((x) => x.name === n); return el('option', { value: n, text: c && c.online ? (c.tools ? n : `${n} (computer tools off)`) : `${n} (offline)` }); }));
+    ...names.map((n) => { const c = list.find((x) => x.name === n); return el('option', { value: n, text: c && c.online ? (c.tools ? computerLabel(c) : `${n} (computer tools off)`) : `${n} (offline)` }); }));
   sel.value = chosenComputer() || '';
 }
 
@@ -384,15 +393,20 @@ function renderBanner() {
     browse.setAttribute('href', computerPath(node.name));
     browse.setAttribute('aria-label', `Browse the folders on ${node.name}`);
   } else if (browse) browse.remove();
-  // The computer reports sandbox 'none' when bubblewrap is missing or blocked: commands then run with the user's full access.
+  // The computer reports sandbox 'none' when bubblewrap is missing or blocked (and always on macOS and Windows):
+  // commands then run with the user's full access. One short flag on the same line; the sentence is its tooltip.
+  // The strip stays one line: the folder shortens with an ellipsis (full path on hover).
   const unsandboxed = !!node && node.sandbox === 'none';
-  ui.banner.classList.toggle('offline', !node || unsandboxed);
+  ui.banner.classList.toggle('offline', !node);
   ui.banner.toggleAttribute('data-unsandboxed', unsandboxed);
+  ui.bannerText.title = ws ? `Hands-on works in ${ws}` : ui.bannerText.textContent;
+  let flag = ui.banner.querySelector('.sandbox-flag');
   if (unsandboxed) {
-    ui.bannerText.style.whiteSpace = 'normal';
-    ui.bannerText.append(el('span', { class: 'sandbox-warning', text: '. No sandbox: commands run with your full user access. ' }),
-      el('a', { href: 'https://github.com/teknikii/teknik-ai/blob/main/docs/security.md#pc-sandbox', target: '_blank', rel: 'noopener', text: 'Turn the sandbox on' }));
-  } else ui.bannerText.style.whiteSpace = '';
+    if (!flag) flag = el('a', { class: 'sandbox-flag', href: 'https://github.com/teknikii/teknik-ai/blob/main/docs/security.md#pc-sandbox', target: '_blank', rel: 'noopener', text: 'No sandbox' });
+    flag.title = `No sandbox on ${node.name}: commands run with your full user access. Click to read how to turn one on.`;
+    flag.setAttribute('aria-label', flag.title);
+    ui.bannerText.after(flag);
+  } else if (flag) flag.remove();
 }
 
 if (ui.bannerPick) ui.bannerPick.addEventListener('change', async () => {
@@ -1396,6 +1410,7 @@ async function boot() {
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
   const det = await detect();
   state.coreAvailable = det.core;
+  setServedByCore(det.core); // a Teknik Core's own page never runs This computer itself (here.js)
   if (isBundled(det.core)) { saveMode('local'); await launch(); return; }
   // A Teknik Core serves this page: its sign-in is the default, unless this browser chose its own AI.
   // /link (approving a device) always needs the Core sign-in, even in a browser that chose its own AI.

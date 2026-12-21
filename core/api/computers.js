@@ -22,12 +22,12 @@ function view(n) {
   const roots = Array.isArray(c.roots) ? c.roots.filter((r) => r && typeof r.id === 'string').map((r) => ({ id: r.id, label: String(r.label || r.id), write: r.write !== false })) : [];
   return {
     name: n.name, online: true, version: n.version || null, workspace: c.workspace || null, sandbox: c.sandbox || null,
-    tools: nodes.hasTools(n), files: c.files === true, roots, sessions: c.sessions === true,
+    tools: nodes.hasTools(n), files: c.files === true, roots, sessions: c.sessions === true, local: c.local === true, installed: c.installed || null,
     browser: c.browser || null, computer_use: c.computer_use || null, // Phase 18
     connected_at: n.connectedAt ? n.connectedAt.toISOString() : null,
   };
 }
-const offline = (name) => ({ name, online: false, version: null, workspace: null, sandbox: null, tools: false, files: false, roots: [], sessions: false, browser: null, computer_use: null, connected_at: null });
+const offline = (name) => ({ name, online: false, version: null, workspace: null, sandbox: null, tools: false, files: false, roots: [], sessions: false, local: false, installed: null, browser: null, computer_use: null, connected_at: null });
 
 // The user's computers for the picker: connected ones (one row per name, the one with tools first) plus the default.
 function computersOf(userId, def) {

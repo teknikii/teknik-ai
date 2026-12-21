@@ -1311,6 +1311,22 @@ NULL REFERENCES users(id) ON DELETE CASCADE`; existing rows get the owner (`TEKN
 `auth.checkNodeToken` returns `{id, name, user_id}`. `nodes.list({userId})` and every target choice see only that
 user's computers; `/api/status` `nodes` is filtered the same way. A user who owns no computer gets no `pc_*` tools.
 
+**Names (0.10.4).** Every computer name matches `/^[\w.@-]{1,80}$/` (`core/computer-name.js`). `safeComputerName`
+turns anything else into one: an old `"<host> (this computer)"` loses the suffix, accents are dropped, other runs of
+characters become `-` ("Gaming PC" is `Gaming-PC`), empty falls back to `computer`. It is applied by
+`auth.createNodeToken`, pairing, the hello frame (`nodes.js`, for Engines and desktop apps from before 0.10.4), the
+desktop app's own Core (`packages/core-runtime`) and the Engine; `nodes.fixTokenNames()` renames saved token rows once
+at start. "this computer" is a label the app shows beside the name (`app/js/this-computer.js`) when the computer's
+`capabilities.local` is true and the page talks to a Core on loopback; it is never part of the name.
+
+**Model count (0.10.4).** `capabilities.installed` in hello and in every `models` frame:
+`{count, names[<=100], loaded|null, ctx:{<id or role>: tokens}}`, the model files in the Engine's model store (never
+the model server's ids, which also hold the roles and services). `/api/engines` and `/api/computers` carry it as
+`installed`, plus `local`. The app (`app/js/model-count.js`) and `teknik` (`packages/cli/lib/model-count.js`) count from
+it everywhere: "1 model, loaded", "3 models, 1 loaded". `ctx` is what `core/context-fit.js` fits each chat request to
+(oldest whole turns first, long tool results shortened; the system prompt, the latest user turn and pending tool calls
+stay); a model server's own "exceeds the available context size" refusal teaches Core the size for one retry.
+
 **Choice.**
 - `conversations.meta.computer` (section 27): string matching `/^[\w.@-]{1,80}$/`, or null.
 - `settings.default_computer`: same rule, or null. `PATCH /api/settings` validates it (400 `invalid_request`). A name

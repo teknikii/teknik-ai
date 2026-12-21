@@ -48,7 +48,9 @@ test('sandbox warning and key scopes in the app', { skip: !have && 'playwright-c
     await page.waitForSelector('#cowork-banner:not([hidden])');
     await page.waitForFunction(() => document.querySelector('#cowork-banner').textContent.includes('No sandbox'), null, { timeout: 25000 });
     const banner = await page.locator('#cowork-banner').innerText();
-    assert.match(banner, /No sandbox: commands run with your full user access/);
+    // 0.10.4: a short "No sandbox" chip keeps the strip on one line; the full warning is its tooltip.
+    assert.match(banner, /No sandbox/);
+    assert.match(await page.locator('#cowork-banner .sandbox-flag').getAttribute('title'), /No sandbox on \S+: commands run with your full user access/);
     assert.equal(await page.locator('#cowork-banner a[href*="security.md#pc-sandbox"]').count(), 1);
     if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, 'cowork-unsandboxed.png') });
 

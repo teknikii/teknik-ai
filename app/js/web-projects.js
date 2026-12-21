@@ -9,7 +9,15 @@
 // Kept in localStorage (names and where they are, never file contents); a browser folder's handle is in IndexedDB.
 const RECENT = 'teknik.web.projects';
 export function recentProjects() {
-  try { const v = JSON.parse(localStorage.getItem(RECENT) || '[]'); return Array.isArray(v) ? v.filter((p) => p && (p.kind === 'computer' || p.kind === 'browser')).slice(0, 10) : []; } catch { return []; }
+  try { const v = JSON.parse(localStorage.getItem(RECENT) || '[]'); return Array.isArray(v) ? v.filter((p) => p && (p.kind === 'computer' || p.kind === 'browser')).map(renamed).slice(0, 10) : []; } catch { return []; }
+}
+// The desktop app before 0.10.4 named its own computer "<host> (this computer)"; Teknik Core now calls it by a name
+// every route accepts (core/computer-name.js). A project saved under the old name opens on the renamed computer.
+function renamed(p) {
+  if (p.kind !== 'computer' || typeof p.computer !== 'string' || /^[\w.@-]{1,80}$/.test(p.computer)) return p;
+  const name = p.computer.replace(/\s*\(this computer\)\s*$/i, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\w.@-]+/g, '-').replace(/-{2,}/g, '-').replace(/^[-.]+/, '').slice(0, 80).replace(/[-.]+$/, '');
+  return name ? { ...p, computer: name } : p;
 }
 export function rememberProject(p) {
   const same = (x) => x.kind === p.kind && (p.kind === 'browser' ? x.id === p.id : x.computer === p.computer && x.root === p.root && (x.path || '') === (p.path || ''));

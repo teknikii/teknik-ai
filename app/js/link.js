@@ -197,7 +197,7 @@ export async function pendingLinksSection({ toast, onChanged }) {
           el('small', { text: [clientLabel(l.client), l.host, l.ip, scopesLabel(l.scopes), ago(l.created_at)].filter(Boolean).join(', ') })),
         el('div', { class: 'row-actions' }, review, ok, no));
     });
-    box.replaceChildren(el('h4', { text: 'Link a device' }),
+    box.replaceChildren(el('h3', { text: 'Link a device' }),
       rows.length ? el('div', { class: 'row-list' }, ...rows)
         : el('p', { class: 'muted', text: 'Sign a program in without copying a key: run teknik login, or sign in from the Code view or the browser extension, then approve it here.' }));
   };

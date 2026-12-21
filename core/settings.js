@@ -9,7 +9,7 @@ const DEFAULTS = { instructions: '', auto_approve: [], default_model: 'main', al
 const OLD_ROLE = { teknik: 'main', 'teknik-code': 'coder', 'teknik-fast': 'quick' };
 const APPROVABLE = ['pc_shell', 'pc_write_file'];
 // A computer name (contracts section 31): conversations.meta.computer, settings.default_computer, `<tool>@<name>`.
-const COMPUTER_NAME = /^[\w.@-]{1,80}$/;
+const { COMPUTER_NAME } = require('./computer-name');
 // An auto_approve entry: `pc_shell` (every computer) or `pc_shell@vps` (only that computer).
 function approvable(entry) {
   if (typeof entry !== 'string') return false;

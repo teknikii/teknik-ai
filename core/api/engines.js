@@ -7,7 +7,7 @@ const audit = require('../audit');
 const { json, error, readJson } = require('../http');
 
 const OWNER = () => process.env.TEKNIK_OWNER || 'owner';
-const NAME_RE = /^[\w.@-]{1,80}$/;
+const { COMPUTER_NAME: NAME_RE } = require('../computer-name');
 
 function engineOr404(req, res, name) {
   if (!req.user || req.user.userName !== OWNER()) { error(res, 403, 'only the owner can manage computers', 'forbidden'); return null; }
@@ -47,7 +47,7 @@ function engineView(n) {
   if (p && reported && ((reported.to === p.to && reported.phase !== 'swapped') || Date.parse(reported.at || reported.finished_at || 0) > p.t)) pending.delete(n.name);
   const live = pending.get(n.name);
   const lastUpdate = live && Date.now() - live.t < 5 * 60 * 1000 ? { phase: live.phase, to: live.to, from: live.from, at: live.at } : reported;
-  return { name: n.name, version: n.version, connected_at: n.connected_at, models: n.models, busy: n.busy,
+  return { name: n.name, version: n.version, connected_at: n.connected_at, models: n.models, busy: n.busy, installed: caps.installed || null, local: caps.local === true,
     sandbox: caps.sandbox, models_admin: !!caps.models_admin, ops,
     latest_version: latest, update_available: !!(latest && n.version && cmpVersion(latest, n.version) > 0),
     can_update: ops.includes('engine.update'), last_update: lastUpdate };

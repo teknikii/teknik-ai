@@ -84,7 +84,7 @@ test('local mode: Core runs on PGlite, the engine starts, this computer is its n
 test('shared folders: the This computer list reaches the node\'s hello roots; nothing from the Core can add one', async () => {
   const os = require('os');
   const cookie = await signIn(app1);
-  const name = `${os.hostname()} (this computer)`;
+  const name = require('../core/computer-name').safeComputerName(os.hostname()); // never "<host> (this computer)": the API refuses that name
   const roots = async () => { const r = await fetch(`${app1.coreUrl}/api/computers/${encodeURIComponent(name)}/roots`, { headers: { cookie, 'x-teknik-app': '1' } }); assert.equal(r.status, 200); return (await r.json()).data; };
   assert.deepEqual(await roots(), [{ id: 'workspace', label: 'Workspace', write: true }]);
   const empty = await api('GET', '/shared-folders');
@@ -135,7 +135,7 @@ test('Teknik web app: one-time sign-in link, then a chat answered by this comput
   const conv = await (await fetch(`${base}/api/conversations`, { method: 'POST', headers: H, body: '{}' })).json();
   const r = await (await fetch(`${base}/api/conversations/${conv.id}/messages`, { method: 'POST', headers: H, body: JSON.stringify({ content: 'hi', stream: false }) })).json();
   assert.equal(r.content, 'fake reply from qwen3-8b', 'teknik maps to the default model (first installed: qwen3-8b)');
-  assert.match(r.via, /this computer/);
+  assert.equal(r.via, require('../core/computer-name').safeComputerName(require('os').hostname()), 'this computer, by the name every route accepts');
   const s = await api('GET', '/state');
   assert.equal(s.speed.lastTps, 42.4); assert.ok(s.speed.requests >= 1);
 });

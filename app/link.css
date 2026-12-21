@@ -22,6 +22,5 @@ body.link-view .composer-wrap, body.link-view .topbar-controls, body.link-view #
 .link-done { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); padding: 18px; }
 .link-done h3 { margin: 0 0 6px; }
 .link-done.approved h3 { color: var(--accent); }
-.link-waiting { margin: 0 0 18px; }
-.link-waiting h4 { margin: 0 0 6px; font-size: 15px; }
+.link-waiting { margin: 0 0 var(--sp-7, 24px); }
 .link-waiting a.btn { text-decoration: none; }

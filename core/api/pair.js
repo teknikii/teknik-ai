@@ -7,6 +7,7 @@ const db = require('../db');
 const auth = require('../auth');
 const config = require('../config');
 const { json, error, readJson } = require('../http');
+const { safeComputerName } = require('../computer-name');
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I
 const TTL_MIN = 10;
@@ -31,7 +32,7 @@ function throttled(ip) {
 function register(router) {
   router.add('POST', '/api/nodes/pair-codes', async (req, res) => {
     const b = await readJson(req);
-    const name = b.name ? String(b.name).trim().slice(0, 60) : null;
+    const name = b.name ? safeComputerName(String(b.name).trim().slice(0, 60)) : null;
     // At most 5 live codes per user; older unused ones are dropped.
     await db.query(`DELETE FROM node_pair_codes WHERE user_id = $1 AND (expires_at < now() OR used_at IS NOT NULL)`, [req.user.userId]);
     const live = await db.query('SELECT count(*)::int AS n FROM node_pair_codes WHERE user_id = $1', [req.user.userId]);
@@ -49,13 +50,13 @@ function register(router) {
     const b = await readJson(req);
     const code = normalize(b.code);
     if (code.length !== 8) { fails.get(ip).push(Date.now()); return error(res, 400, 'the code has 8 letters and numbers', 'invalid_request'); }
-    const name = String(b.name || '').trim().slice(0, 60) || 'computer';
+    const name = safeComputerName(String(b.name || '').trim().slice(0, 60));
     // Claim the code atomically: single use, not expired.
     const claim = await db.query(
       `UPDATE node_pair_codes SET used_at = now() WHERE hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING id, name, user_id`,
       [hashCode(code)]);
     if (!claim.rowCount) { fails.get(ip).push(Date.now()); return error(res, 401, 'that code is wrong, used or expired', 'unauthorized'); }
-    const nodeName = claim.rows[0].name || name;
+    const nodeName = safeComputerName(claim.rows[0].name || name);
     const token = await auth.createNodeToken(nodeName, claim.rows[0].user_id); // the computer belongs to whoever made the code
     const t = await db.query('SELECT id FROM node_tokens WHERE hash = $1', [auth.sha256(token)]);
     await db.query('UPDATE node_pair_codes SET node_token_id = $2 WHERE id = $1', [claim.rows[0].id, t.rows[0].id]);

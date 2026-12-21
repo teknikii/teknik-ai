@@ -61,6 +61,13 @@ class App extends EventEmitter {
 
   log(m) { this.engine.log(m); }
 
+  // This computer's name in Teknik Core: the name picked in setup, else the hostname, in the form every route accepts
+  // (1 to 80 letters, numbers, . _ @ -). Never "<host> (this computer)": the app shows "this computer" itself.
+  computerName(name) {
+    const { safeComputerName } = require(path.join(this.res, 'core', 'computer-name.js'));
+    return safeComputerName(name !== undefined ? name : this.settings.get().attach.name || os.hostname(), safeComputerName(os.hostname()));
+  }
+
   async init() {
     this.gpuSampler.start();
     this.internalPort = await this.proxy.listenInternal();
@@ -110,7 +117,11 @@ class App extends EventEmitter {
     // This computer is the Core's node: reuse a saved token, or make one.
     let tok = s.localNodeToken;
     const valid = tok && (await db.query('SELECT 1 FROM node_tokens WHERE hash = $1 AND revoked_at IS NULL', [auth.sha256(tok)])).rowCount;
-    if (!valid) { tok = await auth.createNodeToken(`${os.hostname()} (this computer)`); this.settings.patch({ localNodeToken: tok }); }
+    const name = this.computerName();
+    if (!valid) { tok = await auth.createNodeToken(name); this.settings.patch({ localNodeToken: tok }); }
+    // Installs from before 0.10.4 named it "<host> (this computer)", which no route accepts; a renamed computer
+    // keeps its token. Either way the saved name follows.
+    else await db.query('UPDATE node_tokens SET name = $2 WHERE hash = $1 AND name <> $2', [auth.sha256(tok), name]);
     this.startNodeLink(this.coreUrl, tok);
   }
 
@@ -130,8 +141,11 @@ class App extends EventEmitter {
     if (this.node) this.node.stop();
     const { startNode } = require(path.join(this.res, 'node', 'teknik-engine.js'));
     const s = this.settings.get();
-    this.node = startNode({ core: core.replace(/\/$/, ''), token, backend: `http://127.0.0.1:${this.internalPort}`, name: s.mode === 'attach' ? s.attach.name : `${os.hostname()} (this computer)`,
-      workspace: this.workspace, tools: true, sandbox: 'auto', mcp: true }, { onStatus: () => this.pushStatus(), admin: this.adminOps(), folders: () => this.settings.get().sharedFolders || [] });
+    // local: the Core this computer links to runs here too (the app may label it "this computer"). installed: the model
+    // files in this app's store, the one count of "models" everywhere (the model server's ids also hold the roles).
+    this.node = startNode({ core: core.replace(/\/$/, ''), token, backend: `http://127.0.0.1:${this.internalPort}`, name: this.computerName(), local: s.mode !== 'attach',
+      workspace: this.workspace, tools: true, sandbox: 'auto', mcp: true }, { onStatus: () => this.pushStatus(), admin: this.adminOps(), folders: () => this.settings.get().sharedFolders || [],
+      installed: () => this.engine.store.list(), loaded: () => this.engine.refreshRunning() });
   }
 
   // ---------- shared folders (contracts section 34) ----------
@@ -212,7 +226,7 @@ class App extends EventEmitter {
   async setupApply(b = {}) {
     const e = this.engine;
     if (b.modelsDir && require('path').resolve(b.modelsDir) !== require('path').resolve(e.modelsDir)) e.setModelsDir(b.modelsDir);
-    if (b.name) this.settings.patch({ attach: { ...this.settings.get().attach, name: String(b.name).slice(0, 60) } });
+    if (b.name) this.settings.patch({ attach: { ...this.settings.get().attach, name: this.computerName(String(b.name).slice(0, 60)) } });
     const jobs = [];
     for (const [role, p] of Object.entries(b.roles || {})) {
       if (!['main', 'coder', 'fast'].includes(role) || !p) continue;
@@ -297,7 +311,7 @@ class App extends EventEmitter {
     let url;
     try { url = new URL(/^https?:\/\//.test(core || '') ? core : `https://${core}`); } catch { throw Object.assign(new Error('that server address is not valid'), { status: 400 }); }
     const base = url.origin;
-    const r = await fetch(`${base}/api/nodes/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: name || os.hostname() }), signal: AbortSignal.timeout(15000) })
+    const r = await fetch(`${base}/api/nodes/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: this.computerName(name || undefined) }), signal: AbortSignal.timeout(15000) })
       .catch((e) => { throw Object.assign(new Error(`could not reach ${base}: ${e.message}`), { status: 502 }); });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(j.error ? j.error.message : `pairing failed (HTTP ${r.status})`), { status: r.status === 401 ? 400 : r.status });
@@ -464,7 +478,7 @@ class App extends EventEmitter {
   }
   setCoreSettings(b) {
     const s = this.settings.get();
-    if (typeof b.name === 'string' && b.name.trim()) this.settings.patch({ attach: { ...this.settings.get().attach, name: b.name.trim().slice(0, 60) } });
+    if (typeof b.name === 'string' && b.name.trim()) this.settings.patch({ attach: { ...this.settings.get().attach, name: this.computerName(b.name.trim().slice(0, 60)) } });
     if (b.hfToken !== undefined) this.settings.patch({ hfToken: b.hfToken ? String(b.hfToken).trim() : null });
     if (b.coreApiKey !== undefined) this.settings.patch({ attach: { ...this.settings.get().attach, apiKey: b.coreApiKey ? String(b.coreApiKey).trim() : null } });
     if (b.publicUrl !== undefined) {

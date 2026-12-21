@@ -212,4 +212,17 @@ async function dispatch(r, path, payload, contentType, signal) {
   return { status: res.status, headers: Object.fromEntries(res.headers), body: res.body, via: b.name, requested: r.requested, target: r.target };
 }
 
-module.exports = { resolveModel, route, listModels, send, sendRaw, available, modelNodes, usableNodes };
+// The context size the model runs with, when the computer that serves it says (installed.ctx, keyed by the model
+// server's id and role target). null when unknown (a provider, an older Engine): then the model server's own refusal
+// tells the agent (context-fit.js parseOverflow).
+async function contextFor(model, userId) {
+  try {
+    const r = await route(model, userId);
+    if (!r || r.kind !== 'node') return null;
+    const ctx = r.node.capabilities && r.node.capabilities.installed && r.node.capabilities.installed.ctx;
+    const n = ctx && ctx[r.target];
+    return Number.isInteger(n) && n > 0 ? n : null;
+  } catch { return null; }
+}
+
+module.exports = { resolveModel, route, listModels, send, sendRaw, available, modelNodes, usableNodes, contextFor };
