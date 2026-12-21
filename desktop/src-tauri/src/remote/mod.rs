@@ -705,13 +705,15 @@ mod tests {
     #[test]
     fn the_connect_timeout_waits_while_a_question_is_open() {
         let a = Activity::default();
-        let start = Instant::now() - Duration::from_secs(120);
-        assert!(a.idle_since(start) >= Duration::from_secs(120));
+        let start = Instant::now();
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(a.idle_since(start) >= Duration::from_millis(30), "idle since the start");
         a.pending.fetch_add(1, Ordering::SeqCst);
         assert_eq!(a.idle_since(start), Duration::ZERO);
         a.pending.fetch_sub(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(30));
         *a.last.lock().unwrap() = Some(Instant::now());
-        assert!(a.idle_since(start) < Duration::from_secs(5), "answering restarts the clock");
+        assert!(a.idle_since(start) < Duration::from_millis(30), "answering restarts the clock");
     }
 
     #[test]

@@ -192,42 +192,6 @@ fn serve(mut s: TcpStream, token: &str, handler: &Handler) -> io::Result<()> {
 }
 
 #[cfg(test)]
-    pub fn token(&self) -> &str {
-        &self.token
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        // Wake the accept loop so it sees the stop flag.
-        let _ = TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], self.port)), Duration::from_millis(200));
-    }
-}
-
-/// Longest prompt passed on (ssh's are a few hundred bytes).
-const MAX_PROMPT: usize = 16 * 1024;
-
-fn serve(mut s: TcpStream, token: &str, handler: &Handler) -> io::Result<()> {
-    s.set_read_timeout(Some(Duration::from_secs(10)))?;
-    let line = wire::read_line(&mut s)?;
-    let reply = match wire::parse_request(&line) {
-        Ok(r) if wire::same(&r.token, token) && r.prompt.len() <= MAX_PROMPT => {
-            let kind = classify(&r.prompt, &r.hint);
-            shape_answer(kind, handler(Prompt { kind, text: r.prompt }))
-        }
-        _ => None,
-    };
-    s.write_all(wire::reply_line(reply.as_deref()).as_bytes())?;
-    s.flush()
-}
-
-/// The program path for messages ("Teknik could not find its password helper").
-pub fn describe(p: Option<&Path>) -> String {
-    p.map(|p| p.display().to_string()).unwrap_or_else(|| "teknik-askpass (not found next to the app)".into())
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Mutex;

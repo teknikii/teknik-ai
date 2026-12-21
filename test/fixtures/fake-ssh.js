@@ -9,7 +9,9 @@
 //   (FAKE_REMOTE_PATH) and the JSON object FAKE_REMOTE_ENV, nothing from this side;
 // - stdin, stdout and stderr pass through, and the exit code is the remote command's. Without -R, stdin is read
 //   first and anything under 64 KB is also logged (as `stdin`), so a test sees what was written on the remote even
-//   when the remote deletes it later (the tunnel ticket).
+//   when the remote deletes it later (the tunnel ticket);
+// - asks for a host key and a password first when FAKE_SSH_PROMPTS says so, through SSH_ASKPASS like OpenSSH
+//   (fake-ssh-auth.js).
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -33,6 +35,8 @@ const command = argv.slice(i + 1).join(' ');
 const remoteEnv = { HOME: process.env.FAKE_REMOTE_HOME, PATH: process.env.FAKE_REMOTE_PATH || '/usr/bin:/bin', ...JSON.parse(process.env.FAKE_REMOTE_ENV || '{}') };
 const log = (extra) => { if (process.env.FAKE_SSH_LOG) fs.appendFileSync(process.env.FAKE_SSH_LOG, JSON.stringify({ argv, target, command, env: remoteEnv, ...extra }) + '\n'); };
 if (!target || !process.env.FAKE_REMOTE_HOME) { log({}); process.stderr.write('fake-ssh: no target or FAKE_REMOTE_HOME\n'); process.exit(255); }
+// Sign-in questions (FAKE_SSH_PROMPTS): through SSH_ASKPASS, or a failure in BatchMode (fake-ssh-auth.js).
+require('./fake-ssh-auth').authenticate({ target, batch: opts.BatchMode === 'yes', remoteHome: process.env.FAKE_REMOTE_HOME });
 
 function failForward(port) {
   process.stderr.write(`Warning: remote port forwarding failed for listen port ${port}\n`);

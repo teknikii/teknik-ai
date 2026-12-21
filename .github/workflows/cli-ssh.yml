@@ -7,7 +7,7 @@ name: teknik code --ssh
 on:
   push:
     branches: [main, 'wp/**']
-    paths: ['packages/cli/**', 'packages/local-store/**', 'packages/providers/**', 'packages/opencode-plugin/lib.js', 'test/teknik-cli-ssh.test.js', 'test/fixtures/fake-ssh.js', '.github/workflows/cli-ssh.yml']
+    paths: ['packages/cli/**', 'packages/local-store/**', 'packages/providers/**', 'packages/opencode-plugin/lib.js', 'test/teknik-cli-ssh.test.js', 'test/fixtures/fake-ssh.js', 'test/fixtures/fake-ssh-auth.js', 'test/fixtures/fake-askpass.js', 'test/fixtures/fake-ssh-keygen.js', '.github/workflows/cli-ssh.yml']
   workflow_dispatch:
 
 permissions:

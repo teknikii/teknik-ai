@@ -183,7 +183,8 @@ mod tests {
         assert_eq!(a[dd + 1], "ssh://me@vps:2222");
         assert_eq!(a.len(), dd + 3);
         assert!(a[dd + 2].starts_with("sh -c '"));
-        assert!(a[dd + 2].contains(r"it'\''s mine"), "{}", a[dd + 2]);
+        assert!(install_script(KEY).contains(r"K='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq2 me@laptop it'\''s mine'"), "the key is one quoted word");
+        assert_eq!(a[dd + 2], format!("sh -c {}", ssh::sh_quote(&install_script(KEY))), "and the script one quoted word around it");
         let c = copy_id_args(&t("me@vps"), None, Path::new("/home/me/.ssh/id_ed25519.pub"));
         assert_eq!(&c[..2], ["-i", "/home/me/.ssh/id_ed25519.pub"]);
         assert_eq!(&c[c.len() - 2..], ["--", "me@vps"]);

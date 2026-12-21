@@ -41,10 +41,15 @@ function controlDir(env = process.env) {
   } catch { return null; }
 }
 
-// Options every ssh run gets. batch: no password or host key prompt (the probe; section 33 too).
+// The Teknik app runs `teknik remote install` with SSH_ASKPASS set and SSH_ASKPASS_REQUIRE=force: ssh's questions
+// (password, host key) then go to the app's window, so there is no reason to forbid them (contract section 33).
+const askpassActive = (env = process.env) => !!(env.SSH_ASKPASS && /^force$/i.test(String(env.SSH_ASKPASS_REQUIRE || '')));
+
+// Options every ssh run gets. batch: no password or host key prompt (the probe; section 33 too), unless an askpass
+// program answers them.
 function baseOptions({ env = process.env, platform = process.platform, batch = false, control } = {}) {
   const o = ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3'];
-  if (batch) o.push('-o', 'BatchMode=yes');
+  if (batch && !askpassActive(env)) o.push('-o', 'BatchMode=yes');
   if (platform !== 'win32') {
     const dir = control === undefined ? controlDir(env) : control;
     if (dir) o.push('-o', 'ControlMaster=auto', '-o', `ControlPath=${path.posix.join(dir.split(path.sep).join('/'), '%C')}`, '-o', 'ControlPersist=60');
@@ -82,22 +87,36 @@ function afterSentinel(text, kind) {
   return i < 0 ? null : String(text).slice(i + s.length);
 }
 
-// Runs ssh with captured output. input: a Buffer or string for stdin. Never throws for a failed command.
-function capture(target, { command, batch = true, input, env = process.env, timeoutMs = 120000, stderrTo = null } = {}) {
-  const bin = sshBin(env);
-  const argv = [...bin.pre, ...sshArgv(target, { batch, command, env })];
+// Runs a program with captured output; done once it exited and its stdout closed. Not on stderr's end: ssh's
+// ControlPersist master keeps the stderr pipe open in the background until it exits (up to a minute later).
+function captureProgram(file, argv, { input, env = process.env, timeoutMs = 120000, stderrTo = null } = {}) {
   return new Promise((resolve) => {
     let child;
-    try { child = spawn(bin.file, argv, { env, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { resolve({ code: -1, stdout: '', stderr: e.message }); return; }
-    const out = []; let err = '';
+    try { child = spawn(file, argv, { env, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { resolve({ code: -1, stdout: '', stderr: e.message }); return; }
+    const out = []; let err = ''; let exit = null; let outDone = false; let done = false;
     const t = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, timeoutMs);
+    const finish = () => {
+      if (done || exit === null || !outDone) return;
+      done = true; clearTimeout(t);
+      // The last stderr bytes arrive with or just after the exit.
+      setTimeout(() => { child.stderr.removeAllListeners('data'); child.stderr.destroy(); resolve({ code: exit, stdout: Buffer.concat(out).toString('utf8'), stderr: err }); }, 30);
+    };
     child.stdout.on('data', (d) => out.push(d));
+    child.stdout.on('end', () => { outDone = true; finish(); });
+    child.stdout.on('error', () => { outDone = true; finish(); });
     child.stderr.on('data', (d) => { err += d; if (stderrTo) stderrTo.write(d); });
-    child.on('error', (e) => { clearTimeout(t); resolve({ code: -1, stdout: '', stderr: e.code === 'ENOENT' ? `${bin.file}: not found` : e.message }); });
-    child.on('close', (code) => { clearTimeout(t); resolve({ code: code === null ? -1 : code, stdout: Buffer.concat(out).toString('utf8'), stderr: err }); });
+    child.stderr.on('error', () => { /* closed early */ });
+    child.on('error', (e) => { if (done) return; done = true; clearTimeout(t); resolve({ code: -1, stdout: '', stderr: e.code === 'ENOENT' ? `${file}: not found` : e.message }); });
+    child.on('exit', (code, signal) => { exit = code === null ? (signal ? pt.signalCode(signal) : -1) : code; finish(); });
     child.stdin.on('error', () => { /* the remote closed early; its exit code says why */ });
     if (input !== undefined) child.stdin.end(input); else child.stdin.end();
   });
+}
+
+// Runs ssh with captured output. input: a Buffer or string for stdin. Never throws for a failed command.
+function capture(target, { command, batch = true, input, env = process.env, timeoutMs = 120000, stderrTo = null } = {}) {
+  const bin = sshBin(env);
+  return captureProgram(bin.file, [...bin.pre, ...sshArgv(target, { batch, command, env })], { input, env, timeoutMs, stderrTo });
 }
 
 // Runs ssh on this terminal (stdin and stdout inherited) and watches stderr while still showing it.
@@ -121,11 +140,48 @@ function lastLine(stderr) {
   return lines.length ? lines[lines.length - 1].slice(0, 300) : '';
 }
 
-function sshFailed(target, r, what) {
-  const line = lastLine(r.stderr);
-  const hint = /Permission denied|Host key verification failed|BatchMode|passphrase/i.test(line)
-    ? ` Run \`ssh ${target.display}\` once in a terminal to accept the host key, and use a key or an ssh agent.` : '';
-  return new CliError(`${what} on ${target.display} failed${line ? `: ${line}` : ` (ssh exit ${r.code})`}.${hint}`, { type: 'ssh_failed', exit: EXIT.failed });
+// Plain words for what ssh said (the same reasons and wording as desktop/src-tauri/src/remote/explain.rs).
+// Returns {reason, message} or null. reason: host_key_changed, host_key, auth_key, auth, unreachable, askpass.
+function explainSsh(stderr, host, display = host) {
+  const all = String(stderr || '');
+  const low = all.toLowerCase();
+  if (low.includes('remote host identification has changed') || (low.includes('host key for') && low.includes('has changed'))) {
+    return { reason: 'host_key_changed', message: `The identity (host key) of ${host} has changed since you last connected, so Teknik did not connect. This happens when that computer was reinstalled, and also when someone is intercepting the connection. Ask whoever runs ${host} whether its key changed. Only if it did, remove the old key with \`ssh-keygen -R ${host}\` in a terminal, then try again and check the new fingerprint.` };
+  }
+  if (low.includes('host key verification failed') || low.includes('no matching host key')) {
+    return { reason: 'host_key', message: `The identity of ${host} was not confirmed, so Teknik did not connect. Try again and check the fingerprint ssh shows before you trust it.` };
+  }
+  if (low.includes('teknik-askpass') || (low.includes('ssh_askpass') && (low.includes('no such file') || low.includes('exec')))) {
+    return { reason: 'askpass', message: `ssh could not ask for your password through Teknik. Run \`ssh ${display}\` once in a terminal, or set up an SSH key for this computer.` };
+  }
+  const denied = all.split(/\r?\n/).reverse().find((l) => l.includes('Permission denied ('));
+  if (denied) {
+    const methods = denied.split('Permission denied (')[1].toLowerCase();
+    if (!methods.includes('password') && !methods.includes('keyboard-interactive')) {
+      return { reason: 'auth_key', message: `${host} only signs in with SSH keys, and none of the keys on this computer is allowed there. Run \`teknik remote key-setup ${display}\` to set one up, or add your public key to ~/.ssh/authorized_keys on ${host} another way.` };
+    }
+    return { reason: 'auth', message: `${host} did not accept the sign-in. Check the user name and password (or key passphrase) and try again, or run \`teknik remote key-setup ${display}\` to sign in with a key.` };
+  }
+  if (low.includes('too many authentication failures')) {
+    return { reason: 'auth', message: `${host} stopped the sign-in after too many tries (ssh offered too many keys). Set up one SSH key for this computer, or set IdentitiesOnly in your ssh config.` };
+  }
+  if (low.includes('could not resolve hostname') || low.includes('name or service not known') || low.includes('nodename nor servname')) {
+    return { reason: 'unreachable', message: `Could not find a computer called ${host}. Check the name, or add it to your ssh config.` };
+  }
+  if (low.includes('connection refused')) {
+    return { reason: 'unreachable', message: `${host} is reachable but does not accept ssh on that port. Check that its ssh server runs, and the port.` };
+  }
+  if (/timed out|no route to host|network is unreachable|connection reset|kex_exchange_identification/.test(low)) {
+    return { reason: 'unreachable', message: `Could not reach ${host}. Check that it is on and that this computer can reach it (network, VPN, firewall).` };
+  }
+  return null;
 }
 
-module.exports = { SENTINEL, shq, sshBin, controlDir, baseOptions, sshArgv, teknikCommand, shCommand, afterSentinel, capture, interactive, lastLine, sshFailed, CONTROL_DIR_MAX };
+function sshFailed(target, r, what) {
+  const known = r.code === 255 ? explainSsh(r.stderr, target.host || target.display, target.display) : null;
+  if (known) { const e = new CliError(`${what} on ${target.display} failed. ${known.message}`, { type: 'ssh_failed', exit: EXIT.failed }); e.reason = known.reason; return e; }
+  const line = lastLine(r.stderr);
+  return new CliError(`${what} on ${target.display} failed${line ? `: ${line}` : ` (ssh exit ${r.code})`}.`, { type: 'ssh_failed', exit: EXIT.failed });
+}
+
+module.exports = { SENTINEL, shq, sshBin, controlDir, baseOptions, sshArgv, teknikCommand, shCommand, afterSentinel, capture, captureProgram, interactive, lastLine, sshFailed, explainSsh, askpassActive, CONTROL_DIR_MAX };
