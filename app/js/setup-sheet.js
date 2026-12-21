@@ -16,6 +16,7 @@ import { phonePanel } from './phone-link-ui.js';
 import { phoneCoreHere, phoneCoreBlocked } from './android-core.js';
 
 const STEPS = ['Where your AI runs', 'Models', 'Your folders', 'Shortcuts'];
+const PHONE_STEPS = ['Where your AI runs', 'Models', 'Name', 'Review']; // On this phone: no folders, no keys
 // The Teknik app on a phone (Android, iPhone): linking to your computer comes first, with no address to type
 // (contracts section 46). Typing an address stays under Advanced.
 const onPhone = () => { const n = window.teknikNative; return !!(n && (n.platform === 'android' || n.platform === 'ios')); };
@@ -341,7 +342,7 @@ export function createSetup(ctx) {
     if (!phoneHere()) rows.push(el('div', { class: 'srow' }, el('div', { class: 'srow-t' }, el('b', { text: 'New conversation' }), el('small', { text: 'All shortcuts are in Settings, Shortcuts.' })), el('kbd', { class: 'skbd', text: /Mac/.test(navigator.platform) ? 'Cmd+N' : 'Ctrl+N' })));
     if (s.choice === 'here' && s.plan) {
       const line = (k, v) => el('div', { class: 'srow' }, el('div', { class: 'srow-t' }, el('b', { text: k })), el('div', { class: 'srow-c', text: v }));
-      const roleText = (o) => (!o || o.kind === 'none' ? 'none' : `${o.name} (${o.kind === 'installed' && !o.external ? 'installed' : o.found || o.external ? dv('on this computer, no download') : fmtBytes(o.size || 0)})`);
+      const roleText = (o) => (!o || o.kind === 'none' ? 'none' : o.shared === 'main' ? `${o.name} (same as Main)` : `${o.name} (${o.kind === 'installed' && !o.external ? 'installed' : o.found || o.external ? dv('on this computer, no download') : fmtBytes(o.size || 0)})`);
       rows.push(el('section', { 'data-step': 'review', class: 'sgroup setup-review' }, line('Main', roleText(s.sel.roles.main)), line('Coder', roleText(s.sel.roles.coder)), line('Quick', roleText(s.sel.roles.fast)),
         phoneHere() ? null : line('Folder', s.sel.modelsDir), line('Name', s.sel.name || '-'), line('Download', fmtBytes(total()))));
     }
@@ -446,7 +447,7 @@ export function createSetup(ctx) {
     if (!root) return;
     const step = Math.min(s.step, 3);
     const body = s.step === 0 ? stepWhere() : s.step === 1 ? stepModels() : s.step === 2 ? stepFolders() : s.step === 3 ? stepShortcuts() : stepDownloading();
-    const rail = el('ol', { class: 'setup-steps' }, STEPS.map((t, i) => el('li', { class: i === step ? 'on' : i < step ? 'done' : '', 'aria-current': i === step ? 'step' : null }, el('span', { class: 'n', text: String(i + 1) }), el('span', { text: t }))));
+    const rail = el('ol', { class: 'setup-steps' }, (phoneHere() && s.choice === 'here' ? PHONE_STEPS : STEPS).map((t, i) => el('li', { class: i === step ? 'on' : i < step ? 'done' : '', 'aria-current': i === step ? 'step' : null }, el('span', { class: 'n', text: String(i + 1) }), el('span', { text: t }))));
     const pill = settingUp() ? el('span', { class: 'hc-pill', 'data-state': 'starting', id: 'pill' }, el('span', { class: 'dot' }), el('span', { id: 'pill-text', text: 'Setting up' })) : null;
     const back = s.step > 0 && s.step < 4 ? el('button', { type: 'button', class: 'btn', id: 'setup-back', text: 'Back', onclick: () => { s.step -= 1; s.searchFor = null; render(); } }) : null;
     const cancel = el('button', { type: 'button', class: 'btn btn-ghost', id: 'setup-cancel', text: s.step >= 4 ? 'Close' : 'Cancel', onclick: () => requestClose() });

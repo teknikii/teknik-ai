@@ -123,6 +123,10 @@ test('first run on an 8 GB phone: On this phone can be picked, starts Teknik Cor
       assert.equal(await p.locator('[data-autostart]').count(), 0);
       assert.equal(await p.locator('kbd.skbd').count(), 0);
       assert.match(await p.locator('#setup-next').innerText(), /Download and set up/);
+      const review = await p.locator('[data-step="review"]').innerText();
+      assert.match(review, /Coder\s+Qwen3 1\.7B \(same as Main\)/, 'a shared role is not a second download');
+      assert.match(await p.locator('.setup-steps li.on').innerText(), /Review/);
+      assert.doesNotMatch(await p.locator('.setup-steps').innerText(), /Shortcuts|Your folders/);
       await shot(p, `ac3-${name}-review`);
       assert.deepEqual(errors, []);
       await ctx.close();
