@@ -271,7 +271,10 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
           working-directory: desktop
-          script: bash scripts/android-smoke.sh "$SMOKE_APK" "$GITHUB_WORKSPACE/smoke"
+          # A second full pass only when the first did not draw in every scenario: the CI emulator sometimes stalls
+          # (90 percent kernel time, an "isn't responding" kill at a fold) and that says nothing about the app. A
+          # broken app, like the 0.10.1 black screen, fails both passes and still stops the release.
+          script: bash scripts/android-smoke.sh "$SMOKE_APK" "$GITHUB_WORKSPACE/smoke" && (node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" --check || bash scripts/android-smoke.sh "$SMOKE_APK" "$GITHUB_WORKSPACE/smoke-retry")
       - name: 'Report: dark theme, cold start'
         if: always()
         run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" dark-cold --logs
@@ -294,10 +297,25 @@ jobs:
         if: always()
         with:
           name: android-smoke
-          path: smoke
+          path: |
+            smoke
+            smoke-retry
           if-no-files-found: warn
+      - name: 'Report: second pass'
+        if: always()
+        run: |
+          [ -d "$GITHUB_WORKSPACE/smoke-retry" ] || exit 0
+          for sc in dark-cold light-live unfolded-live folded-live light-cold unfolded-cold; do
+            node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke-retry" "$sc"
+          done
       - name: The app draws its page in every scenario
-        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" --assert
+        run: |
+          if node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" --check; then
+            node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" --assert
+          else
+            echo "::warning title=Android smoke test::the first pass did not draw in every scenario (reported above); the second pass decides"
+            node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke-retry" --assert
+          fi
 
   # iOS: an unsigned IPA for sideloading, made without an Apple Developer account (desktop/IOS.md). Nothing is signed
   # here: a sideloading tool (AltStore, SideStore, Sideloadly and the like) signs it on the person's own computer with

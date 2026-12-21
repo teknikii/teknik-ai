@@ -2,6 +2,7 @@
 // so they stay under the per-step limit and are readable from the public API without signing in).
 //   node android-smoke-report.mjs <out dir> <scenario> [--logs]   annotations for one scenario
 //   node android-smoke-report.mjs <out dir> --assert               fails unless every scenario drew the app
+//   node android-smoke-report.mjs <out dir> --check                the same, quiet (exit code only)
 // A scenario passes when the app process runs, its WebView shows page content (text in the accessibility tree) and
 // the screen below the status bar is not mostly pure black.
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
@@ -65,7 +66,10 @@ function note(kind, title, msg) {
 }
 
 const [outDir, which, flag] = process.argv.slice(2);
-if (outDir && which === '--assert') {
+if (outDir && which === '--check') {
+  // Quiet: exit 0 when every scenario drew the app, else 1 (the workflow decides on a second pass with it).
+  process.exit(SCENARIOS.every((sc) => judge(join(outDir, sc)).ok) ? 0 : 1);
+} else if (outDir && which === '--assert') {
   const failed = [];
   for (const sc of SCENARIOS) {
     const r = judge(join(outDir, sc));
