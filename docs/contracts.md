@@ -2160,3 +2160,58 @@ rebuilds them: drafts, open files and scroll positions stay.
 **Parity.** `packages/features/registry.json` features that live in the app, the Code view or This computer carry
 `web: {status: has, where}` or `web: {status: desktop-only, reason}`; `test/parity-web.test.js` checks them, that
 the browser adapters cover the desktop adapter (except the desktop-only list there, with reasons), and the shortcuts.
+
+## 44. Browser and computer control (2026-12-21, phase 18 B0, B1, B3)
+
+Plan: `docs/plans/browser-control.md`. Code: `core/browser.js` (the B0 contract), `core/tools.js` (routing),
+`node/engine/browser.js`, `node/engine/computer-use.js`.
+
+**Tools.** Hands-on chats get `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_select`,
+`browser_scroll`, `browser_back`, `browser_screenshot`, `browser_tabs`, and, when computer use is on at that computer,
+`computer_screenshot`, `computer_click`, `computer_type`, `computer_key`, `computer_scroll`, `computer_move`. Args as in
+the plan's table. Snapshots are text with refs like `[ref=e12]`, cut at 24,000 characters at a line end with a note.
+
+**Which browser.** `conversations.meta.browser`: `computer` (default, the AI's own browser on the Hands-on computer)
+or `your-browser` (the owner's browser through the extension, `core/browser-endpoint.js` when installed). `PATCH
+/api/conversations/:id` with `{meta: {browser}}`; any other value is 400. `computer_*` always run on the Hands-on
+computer.
+
+**Core to engine (WebSocket).**
+- `{t:'tool', id, name, args}` -> `{t:'tool_result', id, ok:true, result: JSON}` where the JSON is the raw result
+  `{ok, url?, title?, snapshot?: {text, refs}, tabs?, image?: {mime, data, width, height}, preview?, note?, error?,
+  code?}`. `args._install: true` (only after the owner approved the download) lets the engine fetch the browser first.
+- `{t:'tool_cancel', id}`: Stop in the chat. The engine ends that action; Core answers the call with
+  `{ok:false, code:'stopped'}` at once. Older engines ignore it.
+- `{t:'browser_admin', id, op, args}` -> `{t:'browser_admin_result', id, ok, result?, error?}`; `op` is `status`,
+  `install`, `clear`, `show_window` (`args.on`) or `computer_use_off`. There is no way to turn computer use on from Core.
+- `hello.capabilities.browser`: `{ready, engine, label, show_window, can_show_window, sandbox, download: {name, size}}`
+  or null when the browser is off. `hello.capabilities.computer_use`: `{on, ready, platform, method, problem, hotkey,
+  active}`. The engine sends a new hello when these change.
+
+**HTTP.**
+- `GET /api/computers/:name/browser` -> `{browser, computer_use}` (scope `computers`).
+- `POST /api/computers/:name/browser` `{action: 'install'|'clear'|'show_window'|'computer_use_off', on?, confirm: true}`;
+  without `confirm` it is 400. Logged as `browser.<action>`.
+- `GET /api/computers` items carry `browser` and `computer_use` (null when offline).
+- Settings: `browser_sites` (list of hosts, at most 500). A site there skips the new-site and submit questions for
+  that site; passwords and card numbers still ask.
+
+**Approvals.** `approval_required` adds `reason` (a phrase that follows "Teknik wants to", for example "go to a new
+site, shop.example"), `decisions` (`['once','refuse']` for passwords, card numbers and the browser download;
+`['once','always','refuse']` otherwise), `site` and `sensitive`. The approvals inbox items carry `reason` and the same
+`decisions`; "always" with a site adds it to `browser_sites`. "always" on a sensitive step is 400
+`always_not_available`. For `your-browser` the endpoint asks itself (its card puts the reason in `arguments.why`,
+which the app and the inbox read as the reason) and Core does not ask again.
+
+**Results in the chat.** `tool_result` may carry `file` (a saved screenshot) and `preview: true` (a small picture
+after an action, for the owner only). A screenshot the AI asked for also goes to the model as an image after the
+round's tool results. When the model's server refuses images, Core emits `notice {kind:'no_vision', message}` and
+retries without them.
+
+**Audit.** `browser.action` and `computer.action`: `{tool, where, computer, host, ref, chars, x, y, ok, approved}`.
+Typed text is never stored.
+
+**Engine settings** (`teknik-core settings set <name> on|off`, engine.json): `browser` (on by default), `browser-window`
+(show the window, off by default), `computer-use` (off by default; only at the computer). Environment:
+`TEKNIK_BROWSER_PATH` (a browser to use), `TEKNIK_PLAYWRIGHT_CORE` (a playwright-core to use), `TEKNIK_BROWSER_ARGS`
+(extra Chromium flags).

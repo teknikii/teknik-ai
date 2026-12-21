@@ -12,6 +12,13 @@ Each item says where and what. Secrets go into `/srv/apps/teknik-ai/.env` on the
   Paste any error to Claude. Then check https://ai.teknik.sh shows "computer online".
 - [ ] **Teknik Code CLI:** `curl -fsSL https://ai.teknik.sh/install/code.sh | bash`, then `teknik-code`.
 - [ ] **Try the apps on real devices:** Windows/Mac/Linux from https://teknik.sh/download, Android APK, the Teknik Code editor build, the Chrome and Firefox extensions. Note anything that looks off.
+- [ ] **Try browser and computer use (phase 18) on a real computer**, once it is merged and your computer runs the new
+  Teknik Core: in a Hands-on chat ask it to open a site and fill a form (Settings > Computers may offer to download the
+  browser first). Computer use is off until you run `teknik-core settings set computer-use on` at that computer; on a
+  Mac, allow Accessibility and Screen Recording for Teknik in System Settings > Privacy & Security; on Linux X11,
+  `sudo apt install xdotool imagemagick xinput`. Check the stop key (Ctrl+Alt+Shift+Esc, Mac Control+Option+Shift+Esc)
+  and the top-left corner both stop it. Windows and Mac computer use have not been run by Claude. See
+  `docs/browser-and-computer-use.md`.
 
 ## Accounts and keys
 - [ ] **Two-factor login:** ai.teknik.sh > Settings > Security: add an authenticator app and/or a passkey, save the recovery codes.

@@ -298,6 +298,7 @@ function renderBrowserPick() {
 let endpointsAt = 0; let endpointsP = null;
 function loadBrowserEndpoints() {
   if (endpointsP && Date.now() - endpointsAt < 30000) return endpointsP;
+  if (!(state.status && state.status.features && state.status.features.browser_endpoints)) { state.browserEndpoints = null; endpointsP = null; return Promise.resolve(); }
   endpointsAt = Date.now();
   endpointsP = api.get('/api/browser/endpoints').then((r) => { state.browserEndpoints = (r && Array.isArray(r.data)) ? r.data : []; }, () => { state.browserEndpoints = null; });
   return endpointsP;

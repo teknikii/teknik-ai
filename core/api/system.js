@@ -127,6 +127,7 @@ function register(router) {
     json(res, 200, { ok: true, service: 'teknik-core', version: pkg.version, nodes_online: nodes.list().length });
   }, { public: true });
 
+  const hasBrowserEndpoints = () => { try { return !!require('../browser').endpoint(); } catch { return false; } };
   router.add('GET', '/api/status', async (req, res) => {
     const models = await upstream.listModels(req.user.userId);
     const t = tools.availability({ userId: req.user.userId });
@@ -142,6 +143,8 @@ function register(router) {
       features: {
         voice_in: upstream.available('whisper', req.user.userId), voice_out: upstream.available('tts', req.user.userId), images: upstream.available('image', req.user.userId),
         pc_tools: t.pc_shell, web_search: t.web_search,
+        // The owner's own browser through the extension (core/browser-endpoint.js, phase 18 B2) is installed here.
+        browser_endpoints: hasBrowserEndpoints(),
       },
     });
   });

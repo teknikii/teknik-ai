@@ -92,17 +92,19 @@ export function newestWaiting(root = document) {
 }
 
 // What an inbox item (GET /api/approvals) will touch, in one line, and the question to ask about it.
-export function approvalPreview(args) {
+export function approvalPreview(args, tool) {
   if (!args || typeof args !== 'object') return '';
   if (args.truncated) return String(args.preview || '');
   if (typeof args.command === 'string') return args.command;
   if (typeof args.cmd === 'string') return args.cmd;
   if (typeof args.path === 'string') return args.path;
   // Browser and computer steps (Phase 18): the page, or the element and how much is typed (never what).
-  if (typeof args.url === 'string') return args.url;
-  if (typeof args.ref === 'string') return typeof args.text === 'string' ? `${args.ref}, ${args.text.length} characters` : args.ref;
-  if (typeof args.text === 'string') return `${args.text.length} characters`;
-  if (typeof args.keys === 'string') return args.keys;
+  if (/^(browser|computer)_/.test(String(tool || ''))) {
+    if (typeof args.url === 'string') return args.url;
+    if (typeof args.ref === 'string') return typeof args.text === 'string' ? `${args.ref}, ${args.text.length} characters` : args.ref;
+    if (typeof args.text === 'string') return `${args.text.length} characters`;
+    if (typeof args.keys === 'string') return args.keys;
+  }
   if (Array.isArray(args.resources)) return args.resources.join(', ');
   return '';
 }

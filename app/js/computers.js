@@ -85,7 +85,12 @@ export function createComputers(ctx) {
 
   async function load() {
     if (!local()) {
-      const [e, p, b] = await Promise.all([listEngines().catch(() => null), api.get('/api/providers').catch(() => null), api.get('/api/browser/endpoints').catch(() => null)]);
+      // Paired browsers only when this Core has the extension endpoint (status features.browser_endpoints).
+      const pairedBrowsers = async () => {
+        const st = ctx.getStatus() || await api.get('/api/status').catch(() => null);
+        return st && st.features && st.features.browser_endpoints ? api.get('/api/browser/endpoints').catch(() => null) : null;
+      };
+      const [e, p, b] = await Promise.all([listEngines().catch(() => null), api.get('/api/providers').catch(() => null), pairedBrowsers()]);
       // Browsers paired through the Teknik extension (core/browser-endpoint.js); null when this Core has none.
       browsers = b && Array.isArray(b.data) ? b.data : null;
       // Not the owner, or an older Core: the computers it reports in its status, still openable.

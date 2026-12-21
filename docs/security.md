@@ -228,6 +228,37 @@ It writes `data/health/status.json` (read by `GET /api/admin/health`, admin scop
 Install: `sudo install -m 755 ops/teknik-health.sh /usr/local/sbin/teknik-health.sh` and in `/etc/cron.d/teknik-health`:
 `*/5 * * * * root /usr/local/sbin/teknik-health.sh >/dev/null 2>&1`. Read: `journalctl -t teknik-health`.
 
+## 6b. The AI's browser and desktop computer use (phase 18 B0, B1, B3)
+
+What is at stake: the owner's accounts and money (a browser that can submit forms), the computer's files and apps
+(computer use acts as the signed-in user), and everything on the screen (screenshots go to the model provider).
+
+Threats and the controls for them:
+
+| Threat | Control | Where |
+|---|---|---|
+| A web page tells the AI what to do (prompt injection) | Page text comes back between two random markers (`<<<untrusted page content 3fa9...>>>`) with a note that it is data, not instructions; a page cannot close the block because markers inside the text are defused. Screenshots sent to the model carry the same warning. Approvals below still apply whatever the model decides. | `core/browser.js` `wrapUntrusted`, `core/agent.js` |
+| The AI goes somewhere new, or follows a link off the site | Going to a site not seen in this chat, and following a link to another site, ask the owner unless the site is in `browser_sites` ("Always allow here"). | `core/browser.js` `classify` |
+| The AI submits, sends, buys, posts, deletes or changes settings | A click or select on a control whose name matches those words, a submit button, Enter after typing (`submit: true`), and a control the AI has not seen in a snapshot all ask. | `classify`, the engine's `refFacts` (tag, type, autocomplete, in a form, submits) |
+| The AI types a password or card number | Password fields, card fields (`autocomplete` cc-*, names) and any text that passes a Luhn check always ask, only "Allow once" or "Refuse", even on an allowed site, even with computer use. The app hides typed text in the tool summary, the Input block and the approval card. The audit log keeps the length only. | `classify`, `app/js/render.js`, `core/tools.js` |
+| The owner cannot stop it | Stop in the chat aborts the turn and sends `tool_cancel`; the engine ends the action at once. Computer use also stops on the hotkey (Ctrl+Alt+Shift+Esc, macOS Control+Option+Shift+Esc), on the mouse in the top-left screen corner, and refuses actions for 5 s after a stop. The AI cannot press the stop combination. | `core/nodes.js`, `node/teknik-engine.js`, `node/engine/computer-use.js` |
+| Someone with Core turns on computer use remotely | Only someone at the computer can turn it on (`teknik-core settings set computer-use on`, which prints a warning); `browser_admin` from Core accepts `computer_use_off` only. | `node/engine/local.js`, `node/teknik-engine.js` |
+| The AI's browser leaks the owner's sign-ins | It runs in its own profile under the workspace, never the owner's browser profile; "Clear browser data" deletes it. Only http and https pages; other schemes and redirects to them are refused (two checks). File downloads are not accepted. | `node/engine/browser.js` |
+| A tampered browser download | The headless shell and playwright-core are pinned by version and checked against sha256 / sha512 and size before anything is extracted; a mismatch installs nothing. Nothing downloads until the owner says yes. | `node/engine/browser.js` `download` |
+| The browser escapes to the filesystem | With bubblewrap on (as for `pc_shell`) the browser runs read-only except its profile, with a private /tmp and its own process namespace; Chromium's own sandbox stays on (`--no-sandbox` only when the engine runs as root). | `bwrapWrapper` |
+| Screenshots reveal private things to the model provider | Only a screenshot the AI asked for goes to the model; previews after each action are shown to the owner only. Computer use is off by default and the Settings warning says it sees the whole screen. | `core/tools.js` `runHands` |
+| Nobody can tell later what happened | Every action is in the audit log (`browser.action`, `computer.action`: tool, where, computer, site, ref, text length, x/y, done or not, approved or not); downloads, clearing data and turning computer use off are logged too. | `core/tools.js`, `core/api/computers.js` |
+
+The owner's own browser (`your-browser`, B2) applies the same rules in `core/browser-endpoint.js`; Core does not ask a
+second time for that target.
+
+### What is not tested for real yet
+
+Linux X11 computer use runs in the tests against an Xvfb screen, but the stop hotkey (`xinput`) was not run. The
+Windows helper (PowerShell and C#) and the macOS path (JavaScript for Automation, permissions) have not been run on
+those systems. The bubblewrap wrapper for the browser and the real headless shell download are covered by unit
+tests only. Computer use cannot work on Wayland, and the app says so.
+
 ## 7. Known gaps and recommendations
 
 | # | Gap | Risk | Recommendation |

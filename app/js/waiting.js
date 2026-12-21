@@ -32,7 +32,7 @@ export function createWaiting(ctx) {
   }
 
   function item(a) {
-    const what = preview(a.arguments);
+    const what = preview(a.arguments, a.tool);
     const card = approvalCard({
       question: questionFor(a),
       resources: what ? [what] : [],

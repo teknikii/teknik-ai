@@ -48,7 +48,7 @@ const status = (online = true) => ({
     { id: 'quick', label: 'Quick', role: 'quick', available: online, description: 'Quick: fast replies' },
     { id: 'teknik', role: 'main', deprecated: true, available: online, description: 'Old name for main.' },
   ],
-  features: { voice_in: online, voice_out: online, images: online, pc_tools: online, web_search: true },
+  features: { voice_in: online, voice_out: online, images: online, pc_tools: online, web_search: true, browser_endpoints: true },
 });
 
 function send(res, code, obj, headers = {}) {
@@ -199,6 +199,8 @@ async function api(req, res, url) {
   if (p === '/api/security' && m === 'GET') return send(res, 200, { two_factor: false, totp: { enabled: false, enabled_at: null }, recovery_codes_left: 0, passkeys: [], sessions: [{ id: 1, created_at: now(), last_seen_at: now(), user_agent: 'mock', current: true }], webauthn: { rp_id: '127.0.0.1' } });
   if (p === '/api/status') return send(res, 200, status(!process.env.OFFLINE));
   // Which computer Hands-on uses (contracts section 31).
+  // Browsers paired through the extension (core/browser-endpoint.js): none in the mock; tests route their own.
+  if (p === '/api/browser/endpoints' && m === 'GET') return send(res, 200, { data: [] });
   if (p === '/api/computers' && m === 'GET') return send(res, 200, { default: db.settings.default_computer || null, data: status(!process.env.OFFLINE).nodes.map((n) => ({ name: n.name, online: true, version: n.version, workspace: n.capabilities.workspace, sandbox: n.capabilities.sandbox, tools: true, files: true, roots: MOCK_ROOTS, sessions: false, connected_at: n.connected_at })) });
   // A computer's folders (contracts section 34): a tiny in-memory tree on my-computer.
   const pcm = p.match(/^\/api\/computers\/([^/]+)\/(roots|files|file|search|git|git\/diff|run)$/);
