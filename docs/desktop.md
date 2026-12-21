@@ -29,6 +29,23 @@ Open a folder with File > Open folder... (Ctrl/Cmd+Shift+O) or from Code in the 
 its own window: file tree, tabs, search, terminal, git, language servers and an AI panel that shows each change for
 you to accept or reject. Details: [code-editor.md](code-editor.md).
 
+### Permission modes
+
+The chip in the message box (in Chat, in the Code view's AI panel and in `teknik chat`) says how much the AI may
+do without asking. Click it, or press Shift+Tab in the message box, to switch:
+
+- **Ask**: asks before it edits files or runs commands.
+- **Accept edits**: edits project files without asking, asks before commands.
+- **Auto**: does safe steps on its own, asks before risky ones. This is the default for new chats and projects.
+- **Plan**: reads and plans, changes nothing. When the plan is ready, pick the mode to build in and press
+  **Approve plan**.
+- **Bypass**: never asks, except before it types a password or card number or pays for something. You see a warning
+  the first time you choose it, and a "Bypass on" badge while it is on. Use it only in a project you can restore.
+
+A chat in a project uses the project's mode; a chat outside a project keeps its own. The mode for new chats and
+projects, and an optional check of unclear commands by the Quick model, are in Settings > Permissions. "Always allow
+here" on an approval card still works in every mode. Details: [plans/permission-modes.md](plans/permission-modes.md).
+
 ### Remote folders
 
 "Open remote folder" on the Code view's welcome page opens a folder on another computer over your own `ssh` (a target

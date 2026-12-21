@@ -2160,3 +2160,28 @@ rebuilds them: drafts, open files and scroll positions stay.
 **Parity.** `packages/features/registry.json` features that live in the app, the Code view or This computer carry
 `web: {status: has, where}` or `web: {status: desktop-only, reason}`; `test/parity-web.test.js` checks them, that
 the browser adapters cover the desktop adapter (except the desktop-only list there, with reasons), and the shortcuts.
+
+## 43. Permission modes (2026-12-21, docs/plans/permission-modes.md)
+
+One decision for every surface: `packages/permissions` `decide(mode, {tool, args}, ctx) -> 'allow'|'ask'|'deny'`
+(`explain()` adds `category`, `action`, `reason`). Modes: `ask`, `edits`, `auto` (default), `plan`, `bypass`.
+
+- **Where it lives.** A chat in a project uses `projects.permission_mode`; a chat outside one uses
+  `conversations.meta.permission_mode`; otherwise `settings.permissions.default_mode`. Migration 021 sets existing
+  projects and chats to `ask`.
+- **Settings.** `settings.permissions = {default_mode:'auto', model_check:false, bypass_ok:false}`; `PATCH
+  /api/settings {permissions:{...}}` validates the mode (400 otherwise).
+- **Conversations.** Responses carry `permission:{mode, source:'project'|'chat'|'default', project_id}`. `PUT
+  /api/conversations/:id/permission {mode}` -> 200 `permission` (sets it on the project for a chat in one; audit
+  `permission.mode`). `POST /api/conversations/:id/plan {mode?='auto'}` -> 200 `permission`; 409 `conflict` when
+  the chat is not in Plan, 400 when `mode` is `plan` (audit `permission.plan_approved`).
+- **Projects.** `permission_mode` on list, get, create and `PATCH` (null or a mode, otherwise 400).
+- **Stream.** `tool_call` events add `permission:{mode, decision, category, reason}`. A step refused in Plan returns
+  `ok:false` with the text of `PLAN_DENIED`; `approval_required` is only sent for `ask`.
+- **OpenCode.** The Code view runs OpenCode with `opencodeRules('auto')` and answers `permission.asked` itself:
+  allow -> `once`, deny -> `reject`, ask -> the approval card. Plan uses OpenCode's `plan` agent. `teknik code
+  --mode <m>` appends `opencodeRules(m, {answer:false})` to `OPENCODE_CONFIG_CONTENT` and adds `--agent plan` for
+  Plan.
+- **Browser and computer tools.** `browser_<verb>` and `computer_<verb>` names are classified by verb (read,
+  navigate, act, submit; look, act). `ctx.sensitive` (`password|card|payment`) and `ctx.submits` come from the side
+  that knows the page. Sensitive steps ask in every mode, Bypass included, and are refused in Plan.

@@ -9,6 +9,10 @@ Core, `teknik code` uses your own provider. `--desktop <dir>` opens the folder i
 app ([desktop.md](desktop.md)). Config files: contracts section 30. The design and as-built notes below still
 describe the plugin; where they say `code.sh` or `teknik-code`, `teknik code` now does the same.
 
+**Permission modes (2026-12-21).** `teknik code --mode ask|edits|auto|plan|bypass` runs OpenCode with that mode's
+rules. Plan starts OpenCode's plan agent; Tab in OpenCode switches back to build. In `teknik chat`, Shift+Tab and
+`/permissions` switch the mode. See [plans/permission-modes.md](plans/permission-modes.md).
+
 ## Remote work (2026-12-20)
 
 Coding on other computers with your own AI ([plans/remote.md](plans/remote.md), contracts sections 31 to 36). Every
