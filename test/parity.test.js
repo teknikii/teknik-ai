@@ -67,9 +67,13 @@ test('both show the same sections in the same order', () => {
 
 test('the installer picker and the desktop first-run wizard show the same setup steps, from the shared list', () => {
   const shared = ops.SETUP_STEPS.map((s) => s.id);
-  const wizard = JSON.parse(UI.match(/const WIZARD_STEPS_SHOWN = (\[[^\]]*\])/)[1].replace(/'/g, '"'));
+  const list = (name) => JSON.parse(UI.match(new RegExp(`const ${name} = (\\[[^\\]]*\\])`))[1].replace(/'/g, '"'));
+  // The desktop app offers the extras after the main model works (WP-U1: the first download is only the models
+  // picked); the steps before the download keep the shared order.
+  const wizard = list('WIZARD_STEPS_SHOWN'); const after = list('WIZARD_STEPS_AFTER');
   assert.deepEqual(picker.SETUP_STEPS_SHOWN, shared, 'installer picker');
-  assert.deepEqual(wizard, shared, 'desktop wizard');
+  assert.deepEqual(wizard, shared.filter((s) => !after.includes(s)), 'desktop wizard, in order');
+  assert.deepEqual([...wizard, ...after].sort(), [...shared].sort(), 'desktop wizard and after it: every step');
   for (const id of shared) assert.ok(UI.includes(`'data-step': '${id}'`), `the wizard draws step ${id}`);
   // Role sources come from the same list in both (titles shown as headings / option groups).
   assert.match(fs.readFileSync(path.join(ROOT, 'node', 'engine', 'picker.js'), 'utf8'), /requireCoreOps\(\)\.ROLE_SOURCES/);

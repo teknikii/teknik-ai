@@ -76,7 +76,8 @@
   // ---- Run Teknik Core on this computer ----
   function runHere(use) {
     if (!canRunHere) return;
-    save('here');
+    // Lending the GPU to a Teknik Core keeps the chat on that Core: its address stays the one this app opens.
+    if (use !== 'attach' || current !== 'core') save('here');
     $('here-msg').textContent = 'Getting Teknik Core ready...';
     nativeGo('core-here?use=' + use);
   }
@@ -96,10 +97,20 @@
     $('lead').textContent = 'Pick how this app should work from now on.';
     if (current) {
       var now = document.createElement('span');
-      now.className = 'now'; now.textContent = 'Now';
+      now.className = 'now'; now.textContent = 'Current';
       $('choice-' + current).querySelector('strong').appendChild(now);
       $('keep').hidden = false;
       $('keep-link').addEventListener('click', function (ev) { ev.preventDefault(); window.location.replace('connect.html'); });
+    }
+    // Signed in to a Teknik Core: lending this computer's GPU to it is the likely reason to be here, so it comes
+    // first and names that Core (the pairing form is filled in with its address).
+    if (current === 'core') {
+      var host = last; try { host = new URL(last).host; } catch (e) { /* keep the address */ }
+      $('here-attach').textContent = "Use this computer's GPU for " + host;
+      $('here-attach').className = 'go';
+      $('here-local').className = 'go secondary';
+      $('here-local').textContent = 'Set up a separate Teknik Core here';
+      $('here-ok').insertBefore($('here-attach'), $('here-local'));
     }
     // Opened on purpose for one choice (Teknik menu > This computer... while it is off).
     var asked = params.get('choice');

@@ -24,8 +24,16 @@ process.env.TEKNIK_NO_SHARED_FOLDERS = '1'; // only the folders this test sets u
 function serve(dir) {
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
   return http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    // Teknik's start page and sidebar sit next to computer/ in the app bundle (desktop/dist).
+    const beside = { '/connect.html': 'desktop/connect/connect.html', '/connect.js': 'desktop/connect/connect.js', '/connect-form.js': 'packages/connect/index.js', '/shell/rail.js': 'desktop/shell/rail.js', '/shell/rail.css': 'desktop/shell/rail.css' }[u.pathname];
+    // Rust's part of "Run Teknik Core on this computer": it cancels the internal address and shows This computer in
+    // the same window (core_here::on_native, native::show_bundled). Here a redirect does the same.
+    if (u.pathname.startsWith('/icons/')) { res.writeHead(204); return res.end(); } // the start page's favicon (made at build time)
+    if (u.pathname === '/__native/core-here') { res.writeHead(302, { location: `/computer/index.html?use=${encodeURIComponent(u.searchParams.get('use') || '')}` }); return res.end(); }
+    if (beside) { res.writeHead(200, { 'content-type': types[path.extname(beside)] || 'text/plain' }); return fs.createReadStream(path.join(ROOT, beside)).pipe(res); }
     // /index.html is how the old Teknik Core tray app loads it, /computer/index.html how Teknik's computer window does.
-    const f = path.join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+(computer\/)?/, '') || 'index.html');
+    const f = path.join(dir, decodeURIComponent(u.pathname).replace(/^\/+(computer\/)?/, '') || 'index.html');
     if (!f.startsWith(dir) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res);
   });
@@ -80,7 +88,7 @@ async function page(opts = {}) {
 }
 const shot = async (p, name) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await p.screenshot({ path: path.join(SHOTS, `${name}.png`) }); } };
 
-test('first run: the same choices as the installer (found models, roles, extras, folder, name), a review, and nothing downloads before it', { skip }, async () => {
+test('first run: the same choices as the installer (found models, roles, folder, name), a review, nothing downloads before it, add-ons only after', { skip }, async () => {
   const { p, errors } = await page();
   await p.getByText('Use this computer as your Teknik Core').waitFor();
   await shot(p, '01-welcome');
@@ -88,7 +96,9 @@ test('first run: the same choices as the installer (found models, roles, extras,
   await p.getByText('Choose your models').waitFor();
   const text = await p.locator('main').innerText();
   assert.match(text, /Radeon RX 6900 XT/);
-  for (const step of ['roles', 'extras', 'folder', 'name']) assert.equal(await p.locator(`[data-step="${step}"]`).count(), 1, `step ${step} is shown`);
+  for (const step of ['roles', 'folder', 'name']) assert.equal(await p.locator(`[data-step="${step}"]`).count(), 1, `step ${step} is shown`);
+  // Voice, spoken replies and images are not part of the first download (WP-U1): offered after the model works.
+  assert.equal(await p.locator('[data-step="extras"]').count(), 0, 'no add-ons while choosing the models');
   // Every role has its own choice, from the same sources as the installer.
   const main = p.getByLabel('Main model'); const coder = p.getByLabel('Coder model'); const quick = p.getByLabel('Quick model');
   assert.match(await main.locator('option:checked').innerText(), /Qwen3 VL 30B/);
@@ -99,30 +109,44 @@ test('first run: the same choices as the installer (found models, roles, extras,
   assert.ok(opts.some((o) => /Search Hugging Face/.test(o)) && opts.some((o) => /Uncensored/.test(o)) && opts.some((o) => /None for this role/.test(o)));
   await coder.selectOption({ label: (await coder.locator('option').allInnerTexts()).find((o) => /Qwen3 Coder/.test(o)) || opts[0] });
   await coder.selectOption('none');
-  // Extras with the image model radio, and a running total.
-  assert.match(text, /Voice: talk and listen/); assert.match(text, /Z-Image Turbo/); assert.match(text, /Chroma1-HD/);
-  const before = Number(await p.locator('[data-total]').first().getAttribute('data-total'));
-  await p.getByLabel(/Chroma1-HD/).check();
-  const after = Number(await p.locator('[data-total]').first().getAttribute('data-total'));
-  assert.ok(after > before, 'Chroma adds to the download total');
-  await p.getByLabel(/Images: make pictures/).uncheck();
+  assert.doesNotMatch(text, /Voice|Z-Image|Chroma/);
+  assert.ok(Number(await p.locator('[data-total]').first().getAttribute('data-total')) > 0, 'a running total');
   await shot(p, '02-pick-models');
   assert.deepEqual(hfCalls, [], 'nothing downloaded while choosing');
   await p.getByRole('button', { name: 'Review' }).click();
   await p.locator('[data-step="review"]').waitFor();
   const review = await p.locator('[data-step="review"]').innerText();
-  assert.match(review, /Main\s*Qwen3 VL 30B/); assert.match(review, /Coder\s*none/); assert.match(review, /Quick\s*gpt-oss 20B \(on this computer, no download\)/); assert.match(review, /Images\s*no/);
+  assert.match(review, /Main\s*Qwen3 VL 30B/); assert.match(review, /Coder\s*none/); assert.match(review, /Quick\s*gpt-oss 20B \(on this computer, no download\)/); assert.doesNotMatch(review, /Voice|Images/);
   await shot(p, '02b-review');
   assert.deepEqual(hfCalls, [], 'nothing downloaded before the review is confirmed');
   p.once('dialog', (d) => d.accept()); // this test machine may have less free disk than 19.6 GB: the app asks first
   await p.getByRole('button', { name: 'Download and set up' }).click();
+  // While it downloads: plain names for each part, never a tool name or a raw id, and the status is not "Stopped".
+  const seenNames = new Set(); const seenPill = new Set();
+  for (let i = 0; i < 300 && !(await p.getByRole('button', { name: 'Start my AI' }).count()); i++) {
+    for (const t of await p.locator('[data-download] .small').allInnerTexts()) seenNames.add(t);
+    seenPill.add(await p.locator('#pill-text').innerText());
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  for (const t of seenNames) assert.match(t, /^(Downloading [A-Z]|Getting )/, `plain step name: ${t}`);
+  assert.ok([...seenNames].every((t) => !/npm|engine:|extra:|\.gguf/.test(t)), [...seenNames].join(', '));
+  assert.ok([...seenNames].some((t) => /^Downloading Qwen3 VL 30B/.test(t)), `the model by name: ${[...seenNames].join(', ')}`);
+  assert.ok(!seenPill.has('Stopped'), `status while setting up: ${[...seenPill].join(', ')}`);
   await p.getByRole('button', { name: 'Start my AI' }).waitFor({ timeout: 30000 }).catch(async (e) => { throw new Error(`${e.message}\n${await p.locator('main').innerText()}\n${app.engine.logs.map((l) => l.line).join('\n')}\n${JSON.stringify(app.engine.store.roles())}`); });
   assert.ok(hfCalls.length > 0, 'Main downloaded');
   assert.ok(!hfCalls.includes('gpt-oss-20b-MXFP4.gguf'), 'gpt-oss was used from disk, not downloaded');
   const roles = app.engine.store.roles();
   assert.equal(roles.main, 'qwen3-vl-30b'); assert.equal(roles.fast, 'gpt-oss-20b'); assert.equal(roles.coder, null);
+  assert.ok(!hfCalls.some((f) => /whisper|kokoro|z.image|chroma/i.test(f)), `no add-on downloaded: ${hfCalls.join(', ')}`);
   const auto = p.getByText(/Open Teknik Core when I sign in/);
   assert.ok(await auto.isVisible(), 'asks about starting at login on first run');
+  assert.equal(await p.getByLabel(/Open Teknik Core when I sign in/).isChecked(), false, 'not ticked for the person');
+  await p.getByLabel(/Open Teknik Core when I sign in/).check();
+  // Add-ons now: each with its size, none ticked.
+  const addOns = p.locator('[data-step="extras"]');
+  assert.match(await addOns.innerText(), /Add-ons \(optional\)/);
+  assert.deepEqual(await addOns.locator('input[data-addon]').evaluateAll((b) => b.map((x) => [x.dataset.addon, x.checked])), [['voice', false], ['speech', false], ['images', false]]);
+  assert.match(await addOns.innerText(), /speech to text \(\d/i); assert.match(await addOns.innerText(), /Spoken replies \(\d/);
   await shot(p, '04-all-set');
   await p.getByRole('button', { name: 'Start my AI' }).click();
   await p.getByText('Your AI is running').waitFor({ timeout: 15000 });
@@ -313,6 +337,41 @@ test('in Teknik: ?use=local (the start page already asked) skips the welcome and
     await a.p.getByText('Use this computer as your Teknik Core').waitFor();
     assert.deepEqual(a.errors, []);
   } finally { ctl2.server.close(); await app2.shutdown(); }
+});
+
+test('one window: first run, Run Teknik Core here, its download, then This computer, all in the same page', { skip }, async () => {
+  const app3 = new App({ data: await dataDir(), resources: ROOT, hw: HW, binDir: BIN, releases: { llamaCpp: () => { throw new Error('preinstalled'); }, llamaSwap: () => { throw new Error('preinstalled'); } }, workspace: workspace() });
+  const ctl3 = createControl(app3);
+  const control3 = `http://127.0.0.1:${await ctl3.listen(0)}`;
+  await app3.init();
+  app3.setupLocal = async () => { app3.settings.patch({ mode: 'local' }); app3.emit('changed'); return app3.snapshot(); };
+  const SHIM = fs.readFileSync(path.join(ROOT, 'desktop', 'shim', 'teknik-native.js'), 'utf8').replace('/*TEKNIK_NATIVE_INIT*/null', JSON.stringify({ version: '0.9.0', features: { code: true, coreHere: true, coreHereOn: false }, recentFolders: [] }));
+  let on = false; let t0 = 0;
+  try {
+    const { p, errors, ctx } = await page({ path: '/connect.html', control: { control: control3, token: ctl3.token }, invoke: (cmd, args, normal) => {
+      const downloading = on && Date.now() - t0 < 1500;
+      if (cmd === 'core_here_status') return { supported: true, on, phase: !on ? 'off' : downloading ? 'downloading' : 'running', progress: downloading ? { done: 20e6, total: 60e6 } : null };
+      if (cmd === 'core_here_enable') { on = true; t0 = Date.now(); return { supported: true, on, phase: 'downloading' }; }
+      if (cmd === 'core_here_info' && (!on || downloading)) return { __error: 'starting' };
+      return normal(cmd, args);
+    } });
+    await ctx.addInitScript(SHIM);
+    await p.reload();
+    const pages = () => ctx.pages().length;
+    await p.click('#choice-here');
+    await p.click('#here-local');
+    // Same page: the Core pack download, then the models step, with the pill never saying Stopped.
+    await p.getByText('Downloading Teknik Core...').waitFor({ timeout: 5000 });
+    await p.getByText('Choose your models').waitFor({ timeout: 30000 });
+    assert.match(p.url(), /\/computer\/index\.html\?use=local$/);
+    assert.equal(await p.locator('#pill-text').innerText(), 'Setting up');
+    // The Teknik sidebar is there, with This computer as the current place.
+    await p.locator('#tk-rail .tk-item[aria-current="page"]', { hasText: 'This computer' }).waitFor();
+    await shot(p, '10-one-window-setup');
+    assert.equal(pages(), 1, 'no second window or tab');
+    assert.equal(app3.settings.get().mode, 'local');
+    assert.deepEqual(errors, []);
+  } finally { ctl3.server.close(); await app3.shutdown(); }
 });
 
 test('in Teknik: when Teknik Core is off the window offers Turn on; ?use= from the start page turns it on by itself', { skip }, async () => {
