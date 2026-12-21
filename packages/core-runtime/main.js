@@ -173,8 +173,10 @@ class App extends EventEmitter {
     return { steps: ops.SETUP_STEPS, sources: ops.ROLE_SOURCES, roles, picks, extras: this.engine.extrasState(), folders: this.engine.folders(), modelsDir: this.engine.modelsDir,
       name: this.settings.get().attach.name || os.hostname(), freeDisk: st.freeBytes() };
   }
-  // b: {roles:{main:{kind:'installed'|'curated'|'hf'|'none', id?, repo?, quant?}}, voice, images, imageModel, modelsDir, name}
-  // Called by the wizard's review step ("Download and set up"); starts the downloads in the background.
+  // b: {roles:{main:{kind:'installed'|'curated'|'hf'|'none', id?, repo?, quant?}}, voice?, speech?, images?, imageModel?, modelsDir, name}
+  // Called by the wizard's review step ("Download and set up"); starts the downloads in the background. Voice, spoken
+  // replies and images download only when asked for here (true); the desktop app offers them after the main model
+  // works (POST /extras), so its setup never sends them and nothing extra is fetched.
   async setupApply(b = {}) {
     const e = this.engine;
     if (b.modelsDir && require('path').resolve(b.modelsDir) !== require('path').resolve(e.modelsDir)) e.setModelsDir(b.modelsDir);
@@ -187,7 +189,7 @@ class App extends EventEmitter {
       if (p.kind === 'curated') jobs.push(e.downloadModel(p.id, { autoMain: false }).then(() => e.store.assign(p.id, role)));
       else if (p.kind === 'hf') jobs.push(e.addFromHf({ repo: p.repo, quant: p.quant, file: p.file, role, wait: true }));
     }
-    if (b.voice || b.images || (this.settings.get().extras && (this.settings.get().extras.voice || this.settings.get().extras.images))) jobs.push(e.installExtras({ voice: !!b.voice, images: !!b.images, imageModel: b.imageModel }));
+    if (b.voice === true || b.images === true || b.speech === true) jobs.push(e.installExtras({ voice: !!b.voice, speech: b.speech === undefined ? undefined : !!b.speech, images: !!b.images, imageModel: b.imageModel }));
     this.setupState = { running: true, errors: [] };
     Promise.allSettled(jobs).then((rs) => {
       for (const r of rs) if (r.status === 'rejected') { e.log(`setup: ${r.reason && r.reason.message}`); this.setupState.errors.push(String(r.reason && r.reason.message)); }

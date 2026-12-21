@@ -1,10 +1,13 @@
-//! The Code view: one window per project folder, on the bundled origin.
+//! The Code view, on the bundled origin, `code/index.html?folder=<path>` (built by desktop/scripts/build-code.mjs
+//! into dist/code).
 //!
-//! Window label `code-<first 8 hex of sha256(folder path)>`, URL `code/index.html?folder=<path>` (built by
-//! desktop/scripts/build-code.mjs into dist/code). The commands in the submodules keep the names and arguments
-//! they had in editor/src-tauri, so the web side (`adapter-tauri.js`) is unchanged. Only `code-*` windows may call
-//! them (capabilities/code.json and the app manifest in build.rs). The main window, which may show a remote Teknik
-//! Core page, gets none of them.
+//! It opens in the main window, in place of the chat, with the Teknik sidebar (WP-U1: one window). Only when the
+//! person picks "Open in new window" does a folder get a window of its own, label
+//! `code-<first 8 hex of sha256(folder path)>`. The commands in the submodules keep the names and arguments they had
+//! in editor/src-tauri, so the web side (`adapter-tauri.js`) is unchanged. Only a Code page may call them: the main
+//! window and `code-*` windows have the capability (capabilities/code.json, app manifest in build.rs), and the
+//! invoke gate in lib.rs (`native::command_allowed`) refuses every page but a bundled `code/` page. A remote Teknik
+//! Core page in the main window gets none of them.
 pub mod credentials;
 pub mod fs;
 pub mod git;
@@ -98,9 +101,8 @@ fn normalize(folder: &Path) -> Option<PathBuf> {
     Some(p)
 }
 
-/// Open a Code window for `folder`, or focus it when that folder is already open. Also records the folder in the
-/// recent list. Window creation runs on the async runtime: creating a webview from a menu, dialog or
-/// single-instance callback can deadlock on Windows.
+/// Open `folder` in the Code view in the main window (in place of the chat), or focus its own window when the
+/// person opened it in one. Also records the folder in the recent list.
 pub fn open_window<R: Runtime>(app: &AppHandle<R>, folder: &Path) {
     let Some(path) = normalize(folder) else {
         eprintln!("Code: {} is not a folder", folder.display());
@@ -108,27 +110,48 @@ pub fn open_window<R: Runtime>(app: &AppHandle<R>, folder: &Path) {
     };
     let path = path.to_string_lossy().into_owned();
     remember(app, &path);
-    let label = window_label(&path);
-    if let Some(w) = app.get_webview_window(&label) {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
+    if focus_existing(app, &window_label(&path)) {
         return;
     }
-    show_window(app, label, window_url(&path), format!("{} - Code", folder_name(&path)));
+    crate::native::show_bundled(app, &format!("{}{}", window_url(&path), crate::native::code_ai_now(app)));
 }
 
-/// Open (or focus) the Code window for `path` on the ssh target `target` (already checked by the caller,
-/// `remote::code_open_remote`). The window connects itself when it loads (`remote_connect`).
-pub fn open_remote_window<R: Runtime>(app: &AppHandle<R>, target: &str, host: &str, path: &str) {
-    let label = remote_window_label(target, path);
-    if let Some(w) = app.get_webview_window(&label) {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
+/// "Open in new window": `folder` in a Code window of its own (or that window focused). Window creation runs on the
+/// async runtime: creating a webview from a menu, dialog or single-instance callback can deadlock on Windows.
+pub fn open_new_window<R: Runtime>(app: &AppHandle<R>, folder: &Path) {
+    let Some(path) = normalize(folder) else { return };
+    let path = path.to_string_lossy().into_owned();
+    remember(app, &path);
+    let label = window_label(&path);
+    if focus_existing(app, &label) {
         return;
     }
-    show_window(app, label, remote_window_url(target, path), format!("{} on {} - Code", folder_name(path), host));
+    let url = format!("{}{}", window_url(&path), crate::native::code_ai_now(app));
+    show_window(app, label, url, format!("{} - Teknik", folder_name(&path)));
+}
+
+fn focus_existing<R: Runtime>(app: &AppHandle<R>, label: &str) -> bool {
+    let Some(w) = app.get_webview_window(label) else { return false };
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
+    true
+}
+
+/// Open the Code view for `path` on the ssh target `target` (already checked by the caller,
+/// `remote::code_open_remote`) in the main window, or in a window of its own when `new_window`. The page connects
+/// itself when it loads (`remote_connect`).
+pub fn open_remote_window<R: Runtime>(app: &AppHandle<R>, target: &str, host: &str, path: &str, new_window: bool) {
+    let label = remote_window_label(target, path);
+    if focus_existing(app, &label) {
+        return;
+    }
+    let url = format!("{}{}", remote_window_url(target, path), crate::native::code_ai_now(app));
+    if new_window {
+        show_window(app, label, url, format!("{} on {} - Teknik", folder_name(path), host));
+    } else {
+        crate::native::show_bundled(app, &url);
+    }
 }
 
 /// Build a Code window on the async runtime: creating a webview from a menu, dialog or single-instance callback
@@ -177,15 +200,19 @@ pub fn pick_and_open<R: Runtime>(app: &AppHandle<R>, start: Option<PathBuf>) {
     });
 }
 
-/// The Code view's own "Open folder" and its welcome list: the folder opens in its own window (one window per
-/// folder), so every window's label keeps matching its folder. `pick`: show the picker, starting in `folder`.
-/// Granted to `code-*` windows only (capabilities/code.json).
+/// The Code view's own "Open folder", its project list and its welcome list: the folder opens in the main window,
+/// or in a window of its own when `new_window` (the person chose "Open in new window"). `pick`: show the picker,
+/// starting in `folder`. Code pages only (capabilities/code.json and the invoke gate).
 #[tauri::command]
-pub fn code_open_folder(app: AppHandle, folder: Option<String>, pick: bool) {
+pub fn code_open_folder(app: AppHandle, folder: Option<String>, pick: bool, new_window: Option<bool>) {
     if pick {
         pick_and_open(&app, folder.map(PathBuf::from));
     } else if let Some(f) = folder.filter(|f| !f.trim().is_empty()) {
-        open_window(&app, Path::new(&f));
+        if new_window.unwrap_or(false) {
+            open_new_window(&app, Path::new(&f));
+        } else {
+            open_window(&app, Path::new(&f));
+        }
     }
 }
 
@@ -207,9 +234,14 @@ pub fn code_arg(args: &[String], cwd: &Path) -> Option<PathBuf> {
 
 /// A Code window closed: end the terminals and language servers it started.
 pub fn on_window_destroyed<R: Runtime>(app: &AppHandle<R>, label: &str) {
-    if !label.starts_with(LABEL_PREFIX) {
-        return;
+    if label.starts_with(LABEL_PREFIX) {
+        release_owned_by(app, label);
     }
+}
+
+/// End the terminals, language servers and ssh connections the webview `label` started (its page is gone: a Code
+/// window closed, or the main window left the Code view).
+pub fn release_owned_by<R: Runtime>(app: &AppHandle<R>, label: &str) {
     if let Some(p) = app.try_state::<pty::Ptys>() {
         p.kill_owned_by(label);
     }

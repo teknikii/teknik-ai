@@ -62,10 +62,28 @@ test('no capability covers remote URLs, and the config opens no remote IPC', () 
   assert.equal(conf.app.security.capabilities, undefined, 'every file in capabilities/ is active (none silently dropped)');
 });
 
-test('the main window gets core:default only, and no app command', () => {
+test('the main window: bundled pages only, and every app command goes through the page gate', () => {
+  // One window (WP-U1): the Code view and This computer open in the main window, so their capabilities name it.
+  // Capabilities apply to bundled pages only (no `remote`, checked above), and the invoke gate in lib.rs checks each
+  // call against the calling page: Code commands on a bundled code/ page, core_here_* on the bundled computer/ page.
   const main = caps.filter((c) => c.windows.some((w) => globMatch(w, 'main')));
-  assert.deepEqual(main.map((c) => c.identifier), ['default']);
+  assert.deepEqual(main.map((c) => c.identifier).sort(), ['code', 'computer', 'default']);
   assert.deepEqual(cap('default').permissions, ['core:default']);
+  const lib = read('src', 'lib.rs');
+  assert.match(lib, /\.invoke_handler\(gate\(tauri::generate_handler!\[/, 'every app command passes the gate');
+  assert.match(lib, /fn gate<R: tauri::Runtime>[\s\S]*?native::command_allowed\(invoke\.message\.command\(\), webview\.label\(\), &u\)[\s\S]*?invoke\.resolver\.reject/, 'the gate refuses before the command runs');
+  const native = read('src', 'native.rs');
+  assert.match(native, /pub fn command_allowed\(cmd: &str, label: &str, url: &tauri::Url\) -> bool \{\s*let page = page_kind\(url\);/);
+  assert.match(native, /if cmd\.starts_with\("core_here_"\) \{\s*return label == "main" && page == Page::Computer;/, 'core_here_* only on This computer in the main window');
+  assert.match(native, /_ => ours && page == Page::Code,/, 'every other command only on a Code page');
+  assert.match(native, /pub fn page_kind\(url: &tauri::Url\) -> Page \{\s*if !is_local\(url\) \{\s*return Page::Other;/, 'a remote page is never a Code or This computer page');
+  // A remote page cannot send the main window to a bundled tool page (and so cannot pick a folder): Rust's pass only.
+  assert.match(native, /let ok = main_may_navigate\(url, current\.as_ref\(\), pending\.as_deref\(\)\);/);
+  assert.match(native, /crate::code::release_owned_by\(w\.app_handle\(\), "main"\)/, 'leaving the Code view ends its terminals and ssh');
+  // No second OS window for This computer any more.
+  const coreHere = read('src', 'core_here', 'mod.rs');
+  assert.doesNotMatch(coreHere, /WebviewWindowBuilder/, 'This computer opens in the main window');
+  assert.doesNotMatch(native, /WebviewWindowBuilder::new/, 'the shim opens no windows');
 });
 
 test('app commands are under the ACL: build.rs manifest matches the registered commands', () => {
@@ -81,7 +99,7 @@ const isCoreHere = (c) => c.startsWith('core_here_');
 test('Code commands are granted to code-* windows only', () => {
   const code = cap('code');
   assert.ok(code, 'capabilities/code.json exists');
-  assert.deepEqual(code.windows, ['code-*']);
+  assert.deepEqual(code.windows.sort(), ['code-*', 'main'], 'the main window (in place of the chat) and Open in new window');
   for (const other of ['main', 'computer', 'connect']) assert.ok(!globMatch('code-*', other), other);
   assert.ok(globMatch('code-1a2b3c4d', 'code-1a2b3c4d') && globMatch('code-*', 'code-1a2b3c4d'));
   assert.deepEqual(code.platforms.sort(), ['linux', 'macOS', 'windows'], 'no Code view on Android or iOS');
@@ -92,14 +110,14 @@ test('Code commands are granted to code-* windows only', () => {
   for (const c of caps) {
     if (c.identifier === 'code' || c.identifier === 'computer') continue;
     const granted = c.permissions.filter((p) => typeof p === 'string' ? !p.includes(':') : true);
-    assert.deepEqual(granted, [], `${c.file} grants app commands outside code-* and computer windows`);
+    assert.deepEqual(granted, [], `${c.file} grants app commands outside code.json and computer.json`);
   }
 });
 
-test('Teknik Core on this computer: core_here_* commands go to the computer window only', () => {
+test('Teknik Core on this computer: core_here_* commands go to the main window only (This computer page, gated)', () => {
   const comp = cap('computer');
   assert.ok(comp, 'capabilities/computer.json exists');
-  assert.deepEqual(comp.windows, ['computer'], 'one window, exact label');
+  assert.deepEqual(comp.windows, ['main'], 'no second window: the page opens in the main window');
   assert.deepEqual(comp.platforms.sort(), ['linux', 'macOS', 'windows'], 'desktop only');
   const coreHere = registeredCommands().filter(isCoreHere).sort();
   assert.ok(coreHere.length >= 9, 'status, enable, disable, info, log, engine, open, autostart get/set');
@@ -111,7 +129,7 @@ test('Teknik Core on this computer: core_here_* commands go to the computer wind
   assert.ok(!caps.some((c) => c.permissions.some((p) => String(p).startsWith('autostart:'))), 'pages cannot switch the login entry directly');
 });
 
-test('Code windows: label scheme, URL and desktop-only module', () => {
+test('Code view: in the main window by default, code-* windows on request, desktop-only module', () => {
   const lib = read('src', 'lib.rs');
   assert.match(lib, /#\[cfg\(desktop\)\]\s*mod code;/, 'the Code module is left out of Android builds');
   const mod = read('src', 'code', 'mod.rs');

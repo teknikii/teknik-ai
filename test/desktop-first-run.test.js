@@ -140,7 +140,7 @@ test('changing later: same three choices, none pressed, the current one marked, 
   await new Promise((r) => setTimeout(r, 200));
   assert.deepEqual(seen, [], 'change=1 does not open anything by itself');
   assert.deepEqual(await pressed(page), ['false', 'false', 'false'], 'still nothing preselected');
-  assert.equal(await page.$eval('#choice-here .now', (el) => el.textContent), 'Now');
+  assert.equal(await page.$eval('#choice-here .now', (el) => el.textContent), 'Current');
   // Moving away from Core here says it keeps running and links to its settings.
   await page.click('#choice-chat');
   assert.equal(await page.$eval('#here-still', (el) => el.hidden), false);
@@ -154,6 +154,24 @@ test('changing later: same three choices, none pressed, the current one marked, 
   // Keep what I have: back to the normal start, which opens Core here again.
   await page.click('#keep-link');
   await waitSeen('__native/core-here?open=1');
+  seen.length = 0;
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('signed in to a Teknik Core: lending this GPU to it comes first, names it, and keeps the chat on it', { skip }, async () => {
+  const { page, errors, ctx, asked } = await fresh();
+  await page.goto(`${base()}/connect.html?change=1`);
+  await page.evaluate(() => localStorage.setItem('teknik.coreUrl', 'https://core.example.com'));
+  await page.goto(`${base()}/connect.html?change=1&choice=here`);
+  const order = await page.$$eval('#here-ok button', (bs) => bs.map((b) => [b.id, b.className, b.textContent]));
+  assert.deepEqual(order[0], ['here-attach', 'go', "Use this computer's GPU for core.example.com"]);
+  assert.equal(order[1][0], 'here-local');
+  assert.match(order[1][1], /secondary/);
+  await page.click('#here-attach');
+  await waitSeen('__native/core-here?use=attach');
+  assert.equal(await page.evaluate(() => localStorage.getItem('teknik.coreUrl')), 'https://core.example.com', 'the chat stays on that Core');
+  assert.ok(asked.some((u) => u.endsWith('/__native/core-here?use=attach')), JSON.stringify(asked));
   seen.length = 0;
   assert.deepEqual(errors, []);
   await ctx.close();

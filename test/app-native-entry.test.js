@@ -204,13 +204,19 @@ test('app: Code entry points only with the v2 shim, and they only navigate', { s
 
   // The desktop app: Code item, recent folders, "Open in Code".
   {
-    const { page, nav, ctx } = await open(withInit(DATA));
+    // codeCore: the Code view is already signed in to this Core, so nothing else is asked for.
+    const { page, nav, ctx } = await open(withInit({ ...DATA, codeCore: base }));
     const codeNav = page.locator('#code-nav');
     await codeNav.waitFor({ state: 'visible' });
     assert.deepEqual(await codeNav.locator('.code-recent-name').allInnerTexts(), ['site', 'teknik-ai']);
-    await codeNav.locator('.code-nav-link').click(); await settle();
+    await codeNav.locator('.code-nav-link:not(.computer-nav-link)').click(); await settle();
     await codeNav.locator('.code-recent').nth(1).click(); await settle();
-    assert.deepEqual(nav, ['http://tauri.localhost/__native/code', 'http://tauri.localhost/__native/code?recent=1']);
+    // One window (WP-U1): This computer is in the sidebar too; a project opens in a new window only when asked.
+    await codeNav.locator('.computer-nav-link').click(); await settle();
+    await codeNav.locator('.code-recent').nth(0).click({ button: 'right' });
+    await page.locator('.code-recent-menu [role=menuitem]', { hasText: 'Open in new window' }).click(); await settle();
+    assert.deepEqual(nav, ['http://tauri.localhost/__native/code', 'http://tauri.localhost/__native/code?recent=1', 'http://tauri.localhost/__native/computer',
+      'http://tauri.localhost/__native/code?recent=0&window=new']);
     assert.equal(new URL(page.url()).origin, base, 'the page stays where it is');
 
     // Code view chat: header button and menu item ask for the picker starting in its folder.
@@ -241,8 +247,47 @@ test('app: Code entry points only with the v2 shim, and they only navigate', { s
       ret: [window.teknikNative.openCode('/x'), window.teknikNative.openRecent(0), window.teknikNative.openComputer('models')],
     }));
     assert.equal(seen.tauri, 'undefinedundefined');
-    assert.deepEqual(seen.keys, ['apiVersion', 'app', 'changeServer', 'features', 'openCode', 'openComputer', 'openRecent', 'platform', 'recentFolders', 'version']);
+    assert.deepEqual(seen.keys, ['apiVersion', 'app', 'changeServer', 'codeCore', 'features', 'openChat', 'openCode', 'openComputer', 'openRecent', 'platform', 'recentFolders', 'version']);
     assert.deepEqual(seen.ret, [null, null, null]);
+    await ctx.close();
+  }
+
+  // The Code view is not signed in to this Core yet: the chat (which has the session) approves a Code sign-in and
+  // hands the one-time device code over with the navigation, so the Code view needs no setup of its own.
+  {
+    const { page, nav, ctx } = await open(withInit(DATA));
+    const asked = [];
+    await page.route(/\/api\/device\//, (route) => {
+      const u = new URL(route.request().url()); asked.push(`${route.request().method()} ${u.pathname}${u.search}`);
+      if (u.pathname === '/api/device/start') return route.fulfill({ json: { device_code: 'tkd_test123', user_code: 'ABCD-EFGH', interval: 5, expires_in: 600 } });
+      if (u.pathname === '/api/device/pending') return route.fulfill({ json: { data: [{ id: 'lnk1', user_code: 'ABCD-EFGH', name: 'Teknik Code view', scopes: null }] } });
+      if (u.pathname === '/api/device/lnk1/approve') return route.fulfill({ json: { ok: true } });
+      return route.fulfill({ status: 404, json: {} });
+    });
+    await page.locator('#code-nav .code-recent').nth(0).click(); await settle();
+    assert.deepEqual(asked, ['POST /api/device/start', 'GET /api/device/pending?user_code=ABCD-EFGH', 'POST /api/device/lnk1/approve']);
+    assert.deepEqual(nav, ['http://tauri.localhost/__native/code?recent=0&link=tkd_test123']);
+    await ctx.close();
+  }
+
+  // (The recorded requests carry no #section: browsers never send it.)
+  // Signed in to a Core with nothing that can answer: the pill and the model menu say where models come from.
+  {
+    const ctxPage = await open(withInit({ ...DATA, codeCore: base }));
+    const { page, nav, ctx } = ctxPage;
+    await page.route(/\/api\/status$/, (route) => route.fulfill({ json: { nodes: [], models: [{ id: 'main', available: false }], features: {} } }));
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForFunction(() => document.querySelector('#status-pill .label').textContent === 'No computer online');
+    const help = await page.locator('#model-select optgroup[label="No model can answer yet"] option').allInnerTexts();
+    assert.deepEqual(help, ['Run models on this computer', 'Add a provider']);
+    nav.length = 0;
+    await page.selectOption('#model-select', { label: 'Run models on this computer' }); await settle();
+    assert.deepEqual(nav, ['http://tauri.localhost/__native/computer']);
+    assert.notEqual(await page.locator('#model-select').inputValue(), '__teknik_run_here', 'the menu goes back to the model');
+    await page.locator('#status-pill').click(); await settle();
+    assert.deepEqual(nav, ['http://tauri.localhost/__native/computer', 'http://tauri.localhost/__native/computer']);
+    await page.selectOption('#model-select', { label: 'Add a provider' });
+    await page.waitForSelector('dialog[open] [data-tab="providers"][aria-selected="true"]', { timeout: 5000 });
     await ctx.close();
   }
   assert.deepEqual(errors, []);

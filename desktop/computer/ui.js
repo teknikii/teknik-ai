@@ -516,7 +516,16 @@
   // The same steps and choices as the installer picker (packages/core-ops SETUP_STEPS): models per role
   // (Found on this computer, Recommended for you, Search Hugging Face, Uncensored, None), Voice and Images
   // with the image model, the models folder, a name, then a review. Nothing downloads before "Download and set up".
-  const WIZARD_STEPS_SHOWN = ['roles', 'extras', 'folder', 'name', 'review'];
+  // Voice, spoken replies and images are not part of the first download (WP-U1): they are offered, unticked and with
+  // their sizes, once the main model works (WIZARD_STEPS_AFTER), so the first run fetches only the models picked.
+  const WIZARD_STEPS_SHOWN = ['roles', 'folder', 'name', 'review'];
+  const WIZARD_STEPS_AFTER = ['extras'];
+  // In Teknik's main window (window.teknikNative v2) this page gets the Teknik sidebar (shell/rail.js), so it reads
+  // as part of the app; the standalone Teknik Core app has no shell/ folder and no sidebar.
+  if (window.teknikNative && window.teknikNative.apiVersion >= 2 && !document.getElementById('tk-rail-js')) {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = '../shell/rail.css'; document.head.append(css);
+    const js = document.createElement('script'); js.id = 'tk-rail-js'; js.src = '../shell/rail.js'; document.body.append(js);
+  }
   let wiz = { step: 0, choice: null, plan: null, sel: null, searchFor: null };
   async function loadPlan() {
     const plan = await api('GET', '/setup/plan');
@@ -524,17 +533,15 @@
     const roles = {};
     for (const r of ['main', 'coder', 'fast']) roles[r] = plan.picks[r] ? { ...plan.picks[r] } : { kind: 'none' };
     wiz.plan = plan;
-    wiz.sel = { roles, voice: !!(ex.voice || (ex.installed && ex.installed.voice)), images: !!(ex.images || (ex.installed && ex.installed.images)),
+    // Add-ons start unticked, even when their files are already on this computer: the person chooses.
+    wiz.sel = { roles, voice: false, speech: false, images: false,
       imageModel: ex.imageModel || (ex.installed && ex.installed.imageModel) || 'zimage', modelsDir: plan.modelsDir, name: plan.name };
   }
   const optKey = (o) => `${o.kind}:${o.id || o.repo || ''}`;
   function wizTotal() {
-    const sel = wiz.sel; const ex = wiz.plan.extras || {}; const inst = ex.installed || {};
+    const sel = wiz.sel;
     let t = 0;
     for (const o of Object.values(sel.roles)) if (o && (o.kind === 'curated' && !o.found || o.kind === 'hf')) t += o.size || 0;
-    const av = ex.available || { voice: { ok: true }, images: { ok: true } };
-    if (sel.voice && av.voice.ok && !inst.voice) t += (ex.sizes || {}).voice || 0;
-    if (sel.images && av.images.ok && !inst[sel.imageModel]) t += (ex.sizes || {})[sel.imageModel] || 0;
     return t;
   }
   function wizRole(r) {
@@ -584,26 +591,17 @@
         wiz.choice === 'attach' ? attachForm() : null];
     }
     if (!wiz.plan || !wiz.sel) { loadPlan().then(render).catch((e) => toast(e.message, true)); return [el('h1', { text: 'Checking this computer' }), steps, el('p', { class: 'muted', text: 'Looking for models already on this computer...' })]; }
-    const plan = wiz.plan; const sel = wiz.sel; const ex = plan.extras || {}; const inst = ex.installed || {};
-    const wav = ex.available || { voice: { ok: true }, images: { ok: true } };
+    const plan = wiz.plan; const sel = wiz.sel;
     const total = wizTotal(); const over = plan.freeDisk != null && total > plan.freeDisk;
     const totalLine = el('p', { class: over ? 'error' : 'muted', 'data-total': String(total), text: `Download: ${fmtBytes(total)}${plan.freeDisk != null ? `, free disk ${fmtBytes(plan.freeDisk)}` : ''}${over ? '. More than your free disk.' : ''}` });
     if (wiz.step === 1) {
       const hwText = `${state.hardware.gpu ? `${state.hardware.gpu.name}, ${fmtBytes(state.hardware.gpu.vramTotal)} GPU memory` : 'no usable GPU, models run on the CPU'}, ${fmtBytes(state.hardware.ramTotal)} RAM`;
       const folder = el('input', { value: sel.modelsDir, oninput: (ev) => { sel.modelsDir = ev.target.value.trim(); } });
       const name = el('input', { value: sel.name, oninput: (ev) => { sel.name = ev.target.value; } });
-      const imgRadio = (k, title, what) => el('label', { class: 'toggle' }, el('input', { type: 'radio', name: 'imgmodel', checked: sel.imageModel === k, onchange: () => { sel.imageModel = k; sel.images = true; render(); } }),
-        `${title} (${inst[k] ? 'installed' : fmtBytes((ex.sizes || {})[k] || 0)}): ${what}`);
       return [el('h1', { text: 'Choose your models' }), el('p', { class: 'muted', text: `This computer: ${hwText}.` }), steps,
         el('section', { 'data-step': 'roles', class: 'card' }, el('h3', { text: 'Models' }), el('p', { class: 'muted small', text: 'One model per role. Models already on this computer are used where they are, never downloaded again.' }),
           el('div', { class: 'grid' }, ['main', 'coder', 'fast'].map(wizRole))),
         wizSearch(), sheetView(),
-        el('section', { 'data-step': 'extras', class: 'card' }, el('h3', { text: 'Extras' }),
-          el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: sel.voice && wav.voice.ok, disabled: !wav.voice.ok, onchange: () => { sel.voice = !sel.voice; render(); } }), `Voice: talk and listen, runs on the CPU (${inst.voice ? 'installed' : fmtBytes((ex.sizes || {}).voice || 0)})`),
-          wav.voice.reason ? el('p', { class: 'muted small', text: wav.voice.reason }) : null,
-          el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: sel.images && wav.images.ok, disabled: !wav.images.ok, onchange: () => { sel.images = !sel.images; render(); } }), wav.images.ok ? 'Images: make pictures' : 'Images: not available on this computer'),
-          wav.images.reason ? el('p', { class: 'muted small', text: wav.images.reason }) : null,
-          wav.images.ok ? el('div', { class: 'indent' }, imgRadio('zimage', 'Z-Image Turbo', 'fast, about 8 GB of GPU memory'), imgRadio('chroma', 'Chroma1-HD', 'uncensored, better people, slower, about 10 GB')) : null),
         el('section', { 'data-step': 'folder', class: 'card' }, el('h3', { text: 'Models folder' }), el('p', { class: 'muted small', text: 'Where new models are downloaded (a big disk like /mnt/Storage2TB/models is fine). Models in other known folders stay where they are.' }), folder,
           (plan.folders || []).length ? el('p', { class: 'muted small', text: `Also looking in: ${plan.folders.filter((f) => !f.primary).map((f) => f.path).join(', ') || 'no other folders'}` }) : null),
         el('section', { 'data-step': 'name', class: 'card' }, el('h3', { text: 'Name' }), el('label', { class: 'field' }, el('span', { class: 'small muted', text: 'Name for this computer in Teknik' }), name)),
@@ -617,14 +615,12 @@
       return [el('h1', { text: 'Review' }), steps,
         el('section', { 'data-step': 'review', class: 'card' },
           line('Main', roleText(sel.roles.main)), line('Coder', roleText(sel.roles.coder)), line('Quick', roleText(sel.roles.fast)),
-          line('Voice', sel.voice ? (inst.voice ? 'yes (installed)' : 'yes') : 'no'),
-          line('Images', sel.images ? `${sel.imageModel === 'chroma' ? 'Chroma1-HD' : 'Z-Image Turbo'}${inst[sel.imageModel] ? ' (installed)' : ''}` : 'no'),
           line('Folder', sel.modelsDir), line('Name', sel.name || '-'), totalLine,
           el('div', { class: 'row' },
             el('button', { class: 'btn primary', onclick: act(async () => {
               if (over && !confirm('That is more than your free disk. Continue anyway?')) return;
               const roles = Object.fromEntries(Object.entries(sel.roles).map(([r, o]) => [r, !o || o.kind === 'none' ? { kind: 'none' } : o.kind === 'hf' ? { kind: 'hf', repo: o.repo, quant: o.quant } : { kind: o.kind, id: o.id }]));
-              await api('POST', '/setup/apply', { roles, voice: sel.voice, images: sel.images, imageModel: sel.imageModel, modelsDir: sel.modelsDir, name: sel.name });
+              await api('POST', '/setup/apply', { roles, modelsDir: sel.modelsDir, name: sel.name });
               wiz.step = 3;
             }) }, 'Download and set up'),
             el('button', { class: 'btn', onclick: () => { wiz.step = 1; render(); } }, 'Back')))];
@@ -632,13 +628,15 @@
     const active = Object.entries(progress).filter(([, p]) => p && !p.finished && !p.error && p.total);
     const done = state.models.installed.length > 0 && !active.length && !(state.setup && state.setup.running);
     return [el('h1', { text: done ? 'All set' : 'Downloading' }), steps,
-      active.length ? el('div', { class: 'card' }, active.map(([id, p]) => el('div', {}, el('div', { class: 'small', text: id.replace(/^extra:/, '') }), el('div', { class: 'meter' }, el('span', { style: `width:${pct(p.done, p.total)}%` })), el('div', { class: 'progress', text: `${fmtBytes(p.done || 0)} of ${fmtBytes(p.total || 0)}${p.bps ? `, ${fmtBytes(p.bps)}/s` : ''}` }))),
+      !done && !active.length ? el('p', { class: 'muted', 'data-setup': 'preparing', text: 'Getting ready to download...' }) : null,
+      active.length ? el('div', { class: 'card' }, active.map(([id, p]) => el('div', { 'data-download': id }, el('div', { class: 'small', text: stepName(id) }), el('div', { class: 'meter' }, el('span', { style: `width:${pct(p.done, p.total)}%` })), el('div', { class: 'progress', text: `${fmtBytes(p.done || 0)} of ${fmtBytes(p.total || 0)}${p.bps ? `, ${fmtBytes(p.bps)}/s` : ''}` }))),
         el('p', { class: 'muted small', text: 'You can close this window; the downloads keep going in the tray.' })) : null,
       done && tauri && !state.settings.autostartAsked ? (() => {
-        const box = el('input', { type: 'checkbox', checked: true });
+        const box = el('input', { type: 'checkbox', checked: false });
         wiz.autostartBox = box;
         return el('label', { class: 'toggle' }, box, inTeknik ? 'Start with my computer, so your AI is always ready' : 'Open Teknik Core when I sign in to this computer (recommended, so your AI is always ready)');
       })() : null,
+      done ? addOnsCard() : null,
       done ? el('div', { class: 'row' }, el('button', { class: 'btn primary', onclick: act(async () => {
         if (wiz.autostartBox) { await native('setAutostart', { enabled: wiz.autostartBox.checked }).catch(() => {}); await api('POST', '/settings', { autostartAsked: true }); }
         await api('POST', '/engine/start'); wiz.step = 4; page = 'home';
@@ -646,8 +644,38 @@
         if (inTeknik && tauri && state.mode === 'local') await openTeknik().catch(() => {});
       }) }, 'Start my AI')) : null];
   }
+  // Plain names for what is downloading (never a tool name like npm).
+  function stepName(id) {
+    if (id === 'engine' || id.startsWith('engine:')) return 'Getting the model runner';
+    if (id === 'extra:voice server') return 'Getting speech to text';
+    if (id === 'extra:image server') return 'Getting the image maker';
+    if (id === 'extra:npm' || id === 'extra:kokoro' || id === 'extra:tts') return 'Getting spoken replies';
+    if (id.startsWith('extra:')) return `Downloading ${id.slice(6)}`;
+    const m = ((models && models.data) || []).find((x) => x.id === id) || ((wiz.plan && Object.values(wiz.plan.picks || {})) || []).find((x) => x && x.id === id);
+    return `Downloading ${(m && m.name) || id}`;
+  }
+  // Add-ons, offered once the main model is there: each unticked, with its size; nothing downloads unless ticked.
+  function addOnsCard() {
+    const ex = (wiz.plan && wiz.plan.extras) || {}; const inst = ex.installed || {}; const sizes = ex.sizes || {};
+    const av = ex.available || { voice: { ok: true }, images: { ok: true }, tts: { ok: true } };
+    const sel = wiz.addOns || (wiz.addOns = { voice: false, speech: false, images: false, imageModel: (wiz.sel && wiz.sel.imageModel) || 'zimage' });
+    const size = (b, have) => (have ? 'on this computer, no download' : fmtBytes(b || 0));
+    const box = (k, text, ok) => el('label', { class: 'toggle' }, el('input', { type: 'checkbox', 'data-addon': k, checked: sel[k], disabled: !ok, onchange: (ev) => { sel[k] = ev.target.checked; } }), text);
+    const ttsOk = !av.tts || av.tts.ok;
+    return el('section', { 'data-step': 'extras', class: 'card' }, el('h3', { text: 'Add-ons (optional)' }),
+      el('p', { class: 'muted small', text: 'Your AI works without these. Tick only what you want; you can add them later under Models.' }),
+      box('voice', `Talk to your AI: speech to text (${size(sizes.listen || sizes.voice, inst.complete ? inst.complete.voice : inst.voice)})`, !!((av.whisper || av.voice) && (av.whisper || av.voice).ok)),
+      box('speech', `Spoken replies (${size(sizes.speech, (ex.bins || {}).tts)})`, ttsOk),
+      box('images', `Make pictures with ${sel.imageModel === 'chroma' ? 'Chroma1-HD' : 'Z-Image Turbo'} (${size(sizes[sel.imageModel], inst[sel.imageModel])})`, !!(av.images && av.images.ok)),
+      el('button', { class: 'btn', 'data-action': 'extras.set', onclick: act(async () => {
+        if (!sel.voice && !sel.speech && !sel.images) return;
+        await api('POST', '/extras', { voice: sel.voice, speech: sel.speech, images: sel.images, imageModel: sel.imageModel });
+      }, 'Adding. They download in the background.') }, 'Add the ticked ones'));
+  }
   function attachForm() {
-    const core = el('input', { placeholder: 'https://ai.example.com', autocomplete: 'url' });
+    // Prefilled with the Teknik Core this app was last signed in to (the start page keeps it), when there is one.
+    let saved = ''; try { saved = localStorage.getItem('teknik.coreUrl') || ''; } catch { /* none */ }
+    const core = el('input', { placeholder: 'https://ai.example.com', autocomplete: 'url', value: /^https?:\/\//.test(saved) ? saved : '' });
     const code = el('input', { placeholder: 'ABCD-EFGH', autocomplete: 'one-time-code' });
     return el('div', { class: 'card', style: 'margin-top:14px' }, el('h3', { text: 'Join your Teknik Core' }),
       el('p', { class: 'muted small', text: 'In Teknik (connected to your Core): Settings, Install, Make a pairing code.' }),
@@ -659,8 +687,11 @@
   // ---------- render loop ----------
   function render() {
     const main = $('#main'); const nav = $('#nav');
-    $('#pill').dataset.state = state.engine.status;
-    $('#pill-text').textContent = { running: 'Running', starting: 'Starting', error: 'Error', stopped: 'Stopped' }[state.engine.status] || state.engine.status;
+    // Honest status: while the first run downloads, the AI is not "stopped", it is being set up.
+    const settingUp = !state.mode || (wiz.step > 0 && wiz.step < 4) || (state.setup && state.setup.running);
+    const shown = settingUp && state.engine.status === 'stopped' ? 'setup' : state.engine.status;
+    $('#pill').dataset.state = shown === 'setup' ? 'starting' : state.engine.status;
+    $('#pill-text').textContent = { running: 'Running', starting: 'Starting', error: 'Error', stopped: 'Stopped', setup: 'Setting up' }[shown] || state.engine.status;
     const inWizard = !state.mode || (wiz.step > 0 && wiz.step < 4);
     nav.hidden = inWizard;
     for (const b of nav.querySelectorAll('button')) b.setAttribute('aria-current', b.dataset.page === page ? 'page' : 'false');

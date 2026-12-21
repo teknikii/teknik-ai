@@ -89,7 +89,7 @@ function createControl(app) {
     ['POST', /^\/shared-folders\/remove$/, async (m, b) => app.removeSharedFolder(b)],
     // Voice and Images, now or later (Models page).
     ['GET', /^\/extras$/, async () => app.engine.extrasState()],
-    ['POST', /^\/extras$/, async (m, b) => { app.engine.installExtras(b).catch((e) => app.engine.log(`extras: ${e.message}`)); return { started: true, extras: { voice: !!b.voice, images: !!b.images, imageModel: b.imageModel || 'zimage' } }; }],
+    ['POST', /^\/extras$/, async (m, b) => { app.engine.installExtras(b).catch((e) => app.engine.log(`extras: ${e.message}`)); return { started: true, extras: { voice: !!b.voice, speech: b.speech === undefined ? !!b.voice : !!b.speech, images: !!b.images, imageModel: b.imageModel || 'zimage' } }; }],
   ];
 
   const server = http.createServer(async (req, res) => {
