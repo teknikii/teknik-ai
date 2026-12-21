@@ -259,11 +259,14 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
-          target: google_apis
+          # The plain Android image (no Play Services): on google_apis the emulator's Play Services kept dying under
+          # load and Android ended every app holding its font provider (DEPENDENCY DIED), which says nothing about
+          # Teknik. A real phone keeps Play Services running.
+          target: default
           arch: x86_64
           # A foldable (cover screen and inner screen), so the run folds and unfolds the way the owner's phone does.
           profile: pixel_fold
-          ram-size: 4096M
+          ram-size: 6144M
           disk-size: 4G
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
