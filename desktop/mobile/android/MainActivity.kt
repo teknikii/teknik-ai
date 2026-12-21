@@ -17,6 +17,9 @@ package __PACKAGE__
 // - Phone link (contracts section 46): a teknik://link?... link (the code the computer shows, opened from the
 //   camera app or another app) is handed to the page as {link: "<the link>"}, so it links with no typing.
 // - The camera: Teknik's own scanner asks for it only when the person taps Scan the code (WebView permission).
+// - The phone link key (contracts section 46.8): {"vault": {id, op: put|get|delete, name, value}} keeps a small
+//   secret encrypted with an AES key that lives in the Android Keystore and never leaves it; the answer is
+//   {"vault": {id, ok, value?, error?}}. Only the app's own pages (http://tauri.localhost) may use it.
 // Pages talk to it through one message channel, `teknikAndroid` (androidx.webkit WebMessageListener), in the top
 // frame only. A page posts "hello" when it loads (it gets the fold state, whether something was shared, whether it
 // may notify and a tapped notification's path) and "share" when its composer is ready (it gets the shared items,
@@ -34,6 +37,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.view.View
 import android.webkit.WebView
@@ -55,6 +60,11 @@ import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowLayoutInfo
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -134,7 +144,7 @@ class MainActivity : TauriActivity() {
     webView.settings.builtInZoomControls = false
     webView.settings.displayZoomControls = false
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
-    WebViewCompat.addWebMessageListener(webView, "teknikAndroid", setOf("*")) { _, message, _, isMainFrame, reply ->
+    WebViewCompat.addWebMessageListener(webView, "teknikAndroid", setOf("*")) { _, message, sourceOrigin, isMainFrame, reply ->
       if (isMainFrame) {
         page = reply
         val data = message.data ?: ""
@@ -152,6 +162,7 @@ class MainActivity : TauriActivity() {
           data.startsWith("{") -> try {
             val m = JSONObject(data)
             m.optJSONObject("notify")?.let { notify(it) }
+            m.optJSONObject("vault")?.let { if (sourceOrigin.host == "tauri.localhost") vault(it) }
             if (m.optBoolean("notifyPermission")) askNotify()
           } catch (e: Exception) {
             // not a message for us
@@ -248,7 +259,61 @@ class MainActivity : TauriActivity() {
     if (send(JSONObject().put("link", text))) openLink = null
   }
 
+  // ---------- the phone link key (Android Keystore) ----------
+  private fun vault(v: JSONObject) {
+    val out = JSONObject().put("id", v.optString("id"))
+    try {
+      val name = v.optString("name")
+      require(Regex("^[A-Za-z0-9._-]{1,80}$").matches(name))
+      val prefs = getSharedPreferences(VAULT_PREFS, MODE_PRIVATE)
+      when (v.optString("op")) {
+        "put" -> {
+          val value = v.getString("value")
+          require(value.length <= 16384)
+          prefs.edit().putString(name, seal(value)).apply()
+        }
+        // A value this Keystore key cannot open (restored from a backup onto another phone) counts as missing.
+        "get" -> prefs.getString(name, null)?.let {
+          try { out.put("value", unseal(it)) } catch (e: java.security.GeneralSecurityException) { prefs.edit().remove(name).apply() }
+        }
+        "delete" -> prefs.edit().remove(name).apply()
+        else -> throw IllegalArgumentException("op")
+      }
+      out.put("ok", true)
+    } catch (e: Exception) {
+      out.put("ok", false).put("error", e.javaClass.simpleName)
+    }
+    send(JSONObject().put("vault", out))
+  }
+
+  private fun vaultKey(): SecretKey {
+    val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    (ks.getKey(VAULT_KEY, null) as? SecretKey)?.let { return it }
+    val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+    gen.init(KeyGenParameterSpec.Builder(VAULT_KEY, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+      .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+      .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+      .setKeySize(256)
+      .build())
+    return gen.generateKey()
+  }
+
+  private fun seal(text: String): String {
+    val c = Cipher.getInstance("AES/GCM/NoPadding")
+    c.init(Cipher.ENCRYPT_MODE, vaultKey())
+    return Base64.encodeToString(c.iv + c.doFinal(text.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+  }
+
+  private fun unseal(s: String): String {
+    val b = Base64.decode(s, Base64.NO_WRAP)
+    val c = Cipher.getInstance("AES/GCM/NoPadding")
+    c.init(Cipher.DECRYPT_MODE, vaultKey(), GCMParameterSpec(128, b, 0, 12))
+    return String(c.doFinal(b, 12, b.size - 12), Charsets.UTF_8)
+  }
+
   companion object {
+    private const val VAULT_KEY = "teknik-phone-link"
+    private const val VAULT_PREFS = "teknik-vault"
     private const val CHANNEL = "teknik-waiting"
     private const val OPEN_EXTRA = "sh.teknik.app.OPEN"
     private const val NOTIFY_REQUEST = 7301

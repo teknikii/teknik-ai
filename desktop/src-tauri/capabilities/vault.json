@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "vault",
+  "description": "Phones only: the bundled app and its Code view in the main window (never a remote URL) may keep the phone link key in the OS's secure storage (vault_put, vault_get, vault_delete; the iOS Keychain, src/vault.rs). The mobile invoke gate in lib.rs (gate_mobile) refuses them for a remote Teknik Core page.",
+  "windows": [
+    "main"
+  ],
+  "platforms": [
+    "iOS",
+    "android"
+  ],
+  "permissions": [
+    "allow-vault-put",
+    "allow-vault-get",
+    "allow-vault-delete"
+  ]
+}

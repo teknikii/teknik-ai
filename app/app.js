@@ -112,11 +112,13 @@ async function enterLinked(id, { conn = null } = {}) {
   try { await linkTransport.ensure(); } catch (e) {
     ui.boot.hidden = true;
     setTransport(null); stopLinkMedia(); setBackend('local'); document.body.classList.add('local-mode');
-    const why = e && e.code === 'unlinked' ? `${rec.name} unlinked this phone. Link it again.` : `Could not reach ${rec.name}. Check that it is on and Teknik is open on it, then try again.`;
+    const why = e && e.code === 'unlinked' ? `${rec.name} unlinked this phone. Link it again.` : e && e.code === 'key_missing' ? e.message : `Could not reach ${rec.name}. Check that it is on and Teknik is open on it, then try again.`;
     showSetup('change', { error: why, linkError: true });
     return;
   }
   ui.boot.hidden = true; ui.login.hidden = true;
+  // The private key into the phone's secure storage (Android Keystore, iOS Keychain), once; elsewhere it stays put.
+  linkTransport.secureRecord(linkTransport.record(id)).catch((err) => console.warn('[phone link] key stays in app storage:', err.message));
   await startApp();
 }
 function onPhoneLinked(record, conn) {

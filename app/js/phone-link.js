@@ -437,6 +437,8 @@ export class Connection {
     new Headers(init.headers || {}).forEach((v, k) => { headers[k] = v; });
     const bytes = await bodyBytes(init.body);
     const head = new Promise((resolve, reject) => this.pending.set(id, { resolve, reject, ctrl: null }));
+    // If sending fails below, nobody awaits head; keep its later rejection from going unhandled.
+    head.catch(() => {});
     const signal = init.signal;
     if (signal) {
       if (signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });

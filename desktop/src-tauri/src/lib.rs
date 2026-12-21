@@ -22,6 +22,8 @@ mod frame; // the main window's own title bar, backdrop and app menu (RD1)
 #[cfg(desktop)]
 mod migrate; // one-time import from the old Teknik Code and Teknik Core apps (WP-D7)
 mod native; // window.teknikNative v2 and the main window's __native/* navigation handler (WP-D3)
+#[cfg(mobile)]
+mod vault; // the phone link key in the iOS Keychain (contracts section 46.8); Android: MainActivity.kt
 #[cfg(desktop)]
 mod os_theme; // the OS accent, light or dark, font, text size, reduced motion for the app's pages (RD1)
 #[cfg(desktop)]
@@ -143,6 +145,24 @@ fn gate<R: tauri::Runtime>(
     }
 }
 
+/// The invoke gate on phones: the vault commands (the phone link key) only for the bundled app and its Code view,
+/// never a remote Teknik Core page.
+#[cfg(mobile)]
+fn gate_mobile<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke: tauri::ipc::Invoke<R>| {
+        let webview = invoke.message.webview();
+        let allowed = invoke.message.command().starts_with("vault_")
+            && webview.url().map_or(false, |u| native::page_kind(&u) != native::Page::Other);
+        if !allowed {
+            invoke.resolver.reject("This page cannot use that.");
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[allow(unused_mut)]
@@ -238,6 +258,12 @@ pub fn run() {
                     code::on_window_destroyed(window.app_handle(), window.label());
                 }
             });
+    }
+
+    // Phones: the phone link key in the OS's secure storage (iOS Keychain; Android answers through MainActivity.kt).
+    #[cfg(mobile)]
+    {
+        builder = builder.invoke_handler(gate_mobile(tauri::generate_handler![vault::vault_put, vault::vault_get, vault::vault_delete]));
     }
 
     builder

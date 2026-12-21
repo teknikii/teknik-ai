@@ -87,6 +87,23 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
     phone.on('pageerror', (e) => errors.push(`phone: ${e.message}`));
     if (process.env.PL_DEBUG) phone.on('console', (m) => console.log('phone console:', m.text()));
     await phone.addInitScript(shim({ platform: 'android', features: { code: false, coreHere: false, coreHereOn: false } }));
+    // The Android app's message channel, with the Keystore vault as MainActivity.kt answers it (kept here in a
+    // storage key of its own, standing in for the Keystore-encrypted preferences).
+    await phone.addInitScript(() => {
+      const ls = []; const KEY = '__test_keystore';
+      const box = () => JSON.parse(localStorage.getItem(KEY) || '{}');
+      window.teknikAndroid = {
+        addEventListener: (t, fn) => { if (t === 'message') ls.push(fn); },
+        postMessage(data) {
+          let m; try { m = JSON.parse(data); } catch { return; }
+          const v = m && m.vault; if (!v) return;
+          const b = box(); const out = { id: v.id, ok: true };
+          if (v.op === 'put') b[v.name] = v.value; else if (v.op === 'get') { if (v.name in b) out.value = b[v.name]; } else if (v.op === 'delete') delete b[v.name];
+          localStorage.setItem(KEY, JSON.stringify(b));
+          setTimeout(() => ls.forEach((fn) => fn({ data: JSON.stringify({ vault: out }) })), 5);
+        },
+      };
+    });
     await phone.goto(`${phoneUrl}/`);
     await phone.waitForSelector('#setup-sheet #choice-link');
     assert.equal(await phone.getAttribute('#choice-link', 'aria-checked'), 'true', 'on a phone, linking comes first');
@@ -110,6 +127,14 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
     assert.match(choice, /^link:/);
     const stored = await phone.evaluate(() => localStorage.getItem('teknik.phoneLink.v1'));
     assert.ok(!/tk_/.test(stored) && !stored.includes(PASSWORD), 'the phone keeps no API key and no password');
+    // The private half of the link key moves into the Keystore; the app's storage keeps the public half only.
+    await phone.waitForFunction(() => /"vault":true/.test(localStorage.getItem('teknik.phoneLink.v1') || ''), null, { timeout: 10000 });
+    const kept = await phone.evaluate(() => ({ rec: JSON.parse(localStorage.getItem('teknik.phoneLink.v1')), box: JSON.parse(localStorage.getItem('__test_keystore') || '{}') }));
+    const rec = Object.values(kept.rec.computers)[0];
+    assert.equal(rec.key.jwk, undefined, 'no private key in the app\'s storage');
+    assert.ok(rec.key.pub);
+    const boxed = JSON.parse(kept.box[`phone-link-${rec.device_id}`]);
+    assert.ok(boxed.d && boxed.kty === 'EC', 'the private key is in the Keystore');
     await shot(phone, 'phone-link-phone-linked');
 
     // The computer sees the phone.
@@ -153,6 +178,7 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
     // Its Settings say which computer it uses.
     await phone.evaluate(() => { history.pushState({}, '', '/settings/computers'); dispatchEvent(new PopStateEvent('popstate')); });
     await phone.waitForSelector('[data-section-id="phone"]:has-text("Linked to studio")');
+    assert.match(await phone.locator('[data-section-id="phone"]').innerText(), /Android's secure key storage/);
     await shot(phone, 'phone-link-phone-settings');
     for (const plain of ['Made on the phone', '/api/conversations', PASSWORD]) assert.ok(!relayLog.join('\n').includes(plain), `the relay never sees ${plain}`);
 
@@ -160,6 +186,15 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
     await phone.goto(`${phoneUrl}/`);
     await phone.waitForFunction(() => document.body.classList.contains('linked-mode'), null, { timeout: 30000 });
     assert.equal(await phone.locator('#setup-sheet').count(), 0, 'no setup on the next start');
+    // A phone whose Keystore lost the key (a restored backup, the app reinstalled) is told to link again.
+    const saved = await phone.evaluate(() => localStorage.getItem('__test_keystore'));
+    await phone.evaluate(() => localStorage.setItem('__test_keystore', '{}'));
+    await phone.goto(`${phoneUrl}/`);
+    await phone.waitForSelector('#setup-sheet #choice-link', { timeout: 30000 });
+    assert.match(await phone.locator('#pl-msg').innerText(), /link key is gone/);
+    await phone.evaluate((v) => localStorage.setItem('__test_keystore', v), saved);
+    await phone.goto(`${phoneUrl}/`);
+    await phone.waitForFunction(() => document.body.classList.contains('linked-mode'), null, { timeout: 30000 });
 
     // Unlink on the computer: the phone is told and asks to link again on its next start.
     const id = await phone.evaluate(() => localStorage.getItem('teknik.coreUrl').slice(5));
@@ -169,6 +204,9 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
     await phone.goto(`${phoneUrl}/`);
     await phone.waitForSelector('#setup-sheet #choice-link', { timeout: 30000 });
     assert.match(await phone.locator('#pl-msg').innerText(), /unlinked this phone/);
+    // Unlink on the phone too: the key leaves the Keystore.
+    await phone.evaluate(async () => { const t = await import('/js/link-transport.js'); for (const r of t.records()) t.forget(r.device_id); });
+    await phone.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('__test_keystore') || '{}')).length === 0);
     await shot(phone, 'phone-link-phone-unlinked');
 
     assert.deepEqual(errors, []);
