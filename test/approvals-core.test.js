@@ -54,6 +54,8 @@ async function handsOnChat(title = 'Fix the build') {
 test.before(async () => {
   await db.migrate();
   key = await auth.createApiKey('owner', 'full');
+  // Permission modes: new chats default to Auto; these checks are about approvals as Ask mode (today's behaviour) makes them.
+  await require('../core/settings').patch((await db.query("SELECT id FROM users WHERE name = 'owner'")).rows[0].id, { permissions: { default_mode: 'ask' } });
   convKey = await auth.createApiKey('owner', 'chats only', ['conversations']);
   otherKey = await auth.createApiKey('someone-else', 'other');
   uid = (await db.query("SELECT id FROM users WHERE name = 'owner'")).rows[0].id;

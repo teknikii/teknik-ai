@@ -36,7 +36,8 @@ const INSTALL_FILES = {
 const CLI_DIR = path.join(config.ROOT, 'packages', 'cli');
 const CLI_VENDOR = [];
 for (const [pkg, files] of [['providers', ['index.js', 'package.json']], ['local-core', ['index.js', 'package.json']],
-  ['local-store', ['index.js', 'package.json']], ['cloud-client', ['index.js', 'package.json']], ['tui', ['index.js']]]) {
+  ['local-store', ['index.js', 'package.json']], ['cloud-client', ['index.js', 'package.json']], ['tui', ['index.js']],
+  ['permissions', ['index.js', 'package.json']]]) {
   for (const f of files) CLI_VENDOR.push([`${pkg}/${f}`, path.join(config.ROOT, 'packages', pkg, f)]);
 }
 function cliFiles(root = CLI_DIR, vendor = CLI_VENDOR) {

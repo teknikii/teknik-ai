@@ -1,0 +1,8 @@
+{
+  "name": "@teknik/permissions",
+  "version": "1.0.0",
+  "description": "Permission modes for every Teknik agent (Ask, Accept edits, Auto, Plan, Bypass): one decide(mode, call, ctx) and a shell command classifier. No dependencies; browsers and Node 18+.",
+  "type": "module",
+  "main": "index.js",
+  "license": "MIT"
+}

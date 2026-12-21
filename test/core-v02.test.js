@@ -116,6 +116,8 @@ test.before(async () => {
   await db.migrate();
   tools._setSearchOk(false);
   key = await auth.createApiKey('owner', 'test');
+  // Permission modes: new chats default to Auto; these checks are about approvals as Ask mode (today's behaviour) makes them.
+  await require('../core/settings').patch((await db.query("SELECT id FROM users WHERE name = 'owner'")).rows[0].id, { permissions: { default_mode: 'ask' } });
   core = createServer();
   await new Promise((r) => core.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${core.address().port}`;
@@ -308,7 +310,7 @@ test('voice: transcribe sends multipart to the PC, speech returns audio', async 
 
 test('status shows features from the connected PC', async () => {
   const s = (await call('GET', '/api/status')).json;
-  assert.deepEqual(s.features, { voice_in: true, voice_out: true, images: true, pc_tools: true, web_search: false });
+  assert.deepEqual(s.features, { voice_in: true, voice_out: true, images: true, pc_tools: true, web_search: false, browser_endpoints: true });
   assert.equal(s.nodes[0].capabilities.sandbox, 'bwrap');
 });
 

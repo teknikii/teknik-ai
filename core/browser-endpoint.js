@@ -282,6 +282,22 @@ function describe(tool, r, site) {
   return out;
 }
 
+// The chat's permission mode (docs/plans/permission-modes.md) on top of the gate: Plan only reads and opens pages,
+// Bypass skips what would ask, Ask and Accept edits ask before every action. Passwords, cards and payments always ask.
+// No mode (an older caller): the gate alone.
+async function withMode(g, tool, args, mode) {
+  if (!mode) return g;
+  const perms = require('./permissions');
+  const P = await perms.load();
+  const base = { needs: g.decision === 'ask' || g.decision === 'always_ask', sensitive: !!g.secret, reason: g.reason };
+  const v = perms.handsDecision(P, mode, tool, args, base);
+  if (v.decision === 'deny') return { ...g, decision: 'refuse', reason: mode === 'plan' ? P.PLAN_DENIED : 'This action is not allowed here. It was not run.' };
+  if (v.decision === 'allow') return { ...g, decision: 'allow' };
+  if (g.decision === 'ask' || g.decision === 'always_ask') return g;
+  const here = hostOf(args.url) || g.site || 'this page';
+  return { ...g, decision: 'ask', reason: `${v.reason ? v.reason.charAt(0).toUpperCase() + v.reason.slice(1) : 'Act'} on ${here}` };
+}
+
 // ---------- B0: run one browser tool ----------
 async function execute(tool, rawArgs, ctx = {}) {
   if (!TOOLS.includes(tool)) return { ok: false, result: `unknown browser tool ${tool}` };
@@ -293,7 +309,8 @@ async function execute(tool, rawArgs, ctx = {}) {
   const c = cleanArgs(tool, rawArgs);
   if (c.error) return { ok: false, result: c.error };
   const args = c.args;
-  const g = await gate(ep, tool, args, ctx);
+  const g = await withMode(await gate(ep, tool, args, ctx), tool, args, ctx.permission);
+  if (g.decision === 'refuse') { log('refused', g.site, { why: g.reason }); return { ok: false, result: g.reason }; }
   if (g.decision === 'ask' || g.decision === 'always_ask') {
     const yes = await ask(ep, tool, args, ctx, g);
     if (isStopped(ep, ctx)) { log('stopped', g.site); return { ok: false, result: STOPPED }; }
@@ -459,5 +476,5 @@ async function recheck() {
 }
 function closeAll() { for (const ep of [...endpoints.values()]) drop(ep, 'Core is shutting down'); }
 
-module.exports = { register, execute, available, list, stop, closeAll, recheck, TOOLS,
+module.exports = { _withMode: withMode, register, execute, available, list, stop, closeAll, recheck, TOOLS,
   _internals: { wrapUntrusted, gate, isSecretField, isRiskyControl, looksLikeCard, cleanArgs, endpoints } };

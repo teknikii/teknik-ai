@@ -20,6 +20,8 @@ import { hereAvailable, hereStatus, packUpdate, packUpdateText, restartCore, cmp
 import { coreIsHere } from './this-computer.js';
 import { countModels, modelsText } from './model-count.js';
 import { computerLabel } from './this-computer.js';
+import { MODES as PERMISSION_MODES, MODE_INFO as PERMISSION_INFO } from './permissions.js';
+import { confirmBypass } from './permission-picker.js';
 
 // This Core's own address, as the browser sees it (install commands and API base URLs use it).
 const ORIGIN = location.origin;
@@ -257,9 +259,36 @@ export class Settings {
       const title = `${tool === 'pc_shell' ? 'Run commands' : 'Write files'} on ${pc}`;
       return row(entry, title, `Always allowed on ${pc} only.`);
     });
+    // Permission modes (docs/plans/permission-modes.md): the mode new chats and projects start in, and Auto's check.
+    const pm = { default_mode: 'auto', model_check: false, bypass_ok: false, ...(s.permissions || {}) };
+    const modeSel = el('select', { id: 'set-permission-mode', 'aria-label': 'Default permission mode' },
+      ...PERMISSION_MODES.map((m) => el('option', { value: m, text: `${PERMISSION_INFO[m].label}: ${PERMISSION_INFO[m].description}` })));
+    modeSel.value = pm.default_mode;
+    modeSel.addEventListener('change', async () => {
+      const m = modeSel.value;
+      if (m === 'bypass' && !pm.bypass_ok) {
+        if (!(await confirmBypass())) { modeSel.value = pm.default_mode; return; }
+        pm.bypass_ok = true;
+      }
+      try {
+        const out = await this.save({ permissions: { default_mode: m, bypass_ok: pm.bypass_ok } });
+        pm.default_mode = m; this.toast(`New chats start in ${PERMISSION_INFO[m].label}`);
+        window.dispatchEvent(new CustomEvent('teknik-settings-changed', { detail: out }));
+      } catch (e) { modeSel.value = pm.default_mode; this.toast(e.message, 'error'); }
+    });
+    const checkRow = el('div', { class: 'toggle-row' },
+      el('div', { class: 'row-main' }, el('b', { text: 'Check unclear commands with the Quick model' }),
+        el('small', { text: 'Auto only. Commands the rules do not know go to the Quick model on their own (never the chat) and run only if it says they are safe. Off: they ask.' })),
+      toggle(pm.model_check, async (on, input) => {
+        try { await this.save({ permissions: { model_check: on } }); pm.model_check = on; this.toast(on ? 'The Quick model checks unclear commands' : 'Unclear commands ask'); }
+        catch (e) { input.checked = !on; this.toast(e.message, 'error'); }
+      }, 'Check unclear commands with the Quick model'));
     return el('div', { class: 'panel' },
       el('h3', { text: 'Permissions' }),
-      el('p', { class: 'lead', text: 'In Hands-on mode Teknik can use your computer through Teknik Core on it. Reading files never asks. Running commands and writing files ask first unless you turn on auto-approve.' }),
+      el('label', { class: 'field' }, el('span', { text: 'Mode for new chats and projects' }), modeSel,
+        el('span', { class: 'hint', text: 'Each project remembers its own mode, and so does each chat outside a project. Change it in the message box, or press Shift+Tab there.' })),
+      checkRow,
+      el('p', { class: 'lead', text: 'In Hands-on mode Teknik can use your computer through Teknik Core on it. "Always allow" below works in every mode, on top of it.' }),
       row('pc_shell', 'Run commands', 'Shell commands in your Teknik workspace folder, on every computer.'),
       row('pc_write_file', 'Write files', 'Create or overwrite files in your Teknik workspace folder, on every computer.'),
       ...perRows,

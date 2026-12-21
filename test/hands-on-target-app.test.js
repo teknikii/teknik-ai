@@ -31,6 +31,8 @@ test('Hands-on picks the computer in the app: picker, chips, approvals, default,
   await db.migrate();
   await auth.setPassword('owner', 'target app pass 123');
   const key = await auth.createApiKey('owner', 'target app test');
+  // Permission modes: new chats default to Auto; these checks are about approvals as Ask mode (today's behaviour) makes them.
+  await require('../core/settings').patch((await db.query("SELECT id FROM users WHERE name = 'owner'")).rows[0].id, { permissions: { default_mode: 'ask' } });
   const mock = await mockModel.start(0);
   const core = createServer();
   await new Promise((r) => core.listen(0, '127.0.0.1', r));

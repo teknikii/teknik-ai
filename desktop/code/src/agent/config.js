@@ -2,6 +2,7 @@
 // (packages/cli/opencode-providers.js), passed through OPENCODE_CONFIG_CONTENT, with the key in the server's
 // environment only (never in the config, never on disk). Pure, so Node tests and the real-OpenCode check use it too.
 import providers from '../../../../packages/cli/opencode-providers.js';
+import { opencodeRules } from '../../../../packages/permissions/index.js';
 
 const { coreProvider, ownProvider, OWN_PROVIDER_ID, cleanUrl } = providers;
 
@@ -9,10 +10,12 @@ const { coreProvider, ownProvider, OWN_PROVIDER_ID, cleanUrl } = providers;
 // context. History is saved by the Code view itself (contract section 27, source "editor"), so mirror is off.
 export const PLUGIN_SPEC = 'git+https://github.com/teknikii/teknik-ai.git#path:packages/opencode-plugin';
 
-// Build mode asks before every shell command (Allow once, Always, Refuse in the panel); file edits apply and show
-// as diffs. Ask mode is OpenCode's read-only plan agent.
-export const AGENTS = { build: 'build', ask: 'plan' };
-export const BUILD_RULES = [{ action: 'shell', resource: '*', effect: 'ask' }];
+// Permission modes (docs/plans/permission-modes.md): OpenCode asks before every edit, command, web fetch and folder
+// outside the project, and the panel answers each request by the mode (packages/permissions decide()): what the mode
+// allows is answered "once" at once, what it refuses is rejected, the rest shows the approval card. Plan is OpenCode's
+// read-only plan agent; every other mode is its build agent.
+export const AGENTS = { ask: 'build', edits: 'build', auto: 'build', plan: 'plan', bypass: 'build' };
+export const BUILD_RULES = opencodeRules('auto');
 
 // setup: what aiSetup() returns. Returns {config, env, model} or null.
 //   config: the object for OPENCODE_CONFIG_CONTENT

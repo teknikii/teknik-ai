@@ -2267,3 +2267,34 @@ Typed text is never stored.
 (show the window, off by default), `computer-use` (off by default; only at the computer). Environment:
 `TEKNIK_BROWSER_PATH` (a browser to use), `TEKNIK_PLAYWRIGHT_CORE` (a playwright-core to use), `TEKNIK_BROWSER_ARGS`
 (extra Chromium flags).
+
+## 45. Permission modes (2026-12-21, docs/plans/permission-modes.md)
+
+One decision for every surface: `packages/permissions` `decide(mode, {tool, args}, ctx) -> 'allow'|'ask'|'deny'`
+(`explain()` adds `category`, `action`, `reason`). Modes: `ask`, `edits`, `auto` (default), `plan`, `bypass`.
+
+- **Where it lives.** A chat in a project uses `projects.permission_mode`; a chat outside one uses
+  `conversations.meta.permission_mode`; otherwise `settings.permissions.default_mode`. Migration 021 sets existing
+  projects and chats to `ask`.
+- **Settings.** `settings.permissions = {default_mode:'auto', model_check:false, bypass_ok:false}`; `PATCH
+  /api/settings {permissions:{...}}` validates the mode (400 otherwise).
+- **Conversations.** Responses carry `permission:{mode, source:'project'|'chat'|'default', project_id}`. `PUT
+  /api/conversations/:id/permission {mode}` -> 200 `permission` (sets it on the project for a chat in one; audit
+  `permission.mode`). `POST /api/conversations/:id/plan {mode?='auto'}` -> 200 `permission`; 409 `conflict` when
+  the chat is not in Plan, 400 when `mode` is `plan` (audit `permission.plan_approved`).
+- **Projects.** `permission_mode` on list, get, create and `PATCH` (null or a mode, otherwise 400).
+- **Browser and computer steps.** `core/permissions.js` `handsDecision(P, mode, tool, args, base)` combines the step's
+  own rules (`core/browser.js` classify for the computer's browser and computer use, `core/browser-endpoint.js` gate
+  for the owner's browser, which gets the mode as `ctx.permission`) with the mode. Passwords, card numbers and payments
+  ask in every mode, Bypass included, and Plan refuses them. Plan reads, looks and opens pages and refuses the rest.
+  Bypass runs the rest. Auto asks only where the step's own rules ask (a new site, a control that submits, a browser
+  download). Ask and Accept edits ask before every action.
+- **Stream.** `tool_call` events add `permission:{mode, decision, category, reason}`. A step refused in Plan returns
+  `ok:false` with the text of `PLAN_DENIED`; `approval_required` is only sent for `ask`.
+- **OpenCode.** The Code view runs OpenCode with `opencodeRules('auto')` and answers `permission.asked` itself:
+  allow -> `once`, deny -> `reject`, ask -> the approval card. Plan uses OpenCode's `plan` agent. `teknik code
+  --mode <m>` appends `opencodeRules(m, {answer:false})` to `OPENCODE_CONFIG_CONTENT` and adds `--agent plan` for
+  Plan.
+- **Browser and computer tools.** `browser_<verb>` and `computer_<verb>` names are classified by verb (read,
+  navigate, act, submit; look, act). `ctx.sensitive` (`password|card|payment`) and `ctx.submits` come from the side
+  that knows the page. Sensitive steps ask in every mode, Bypass included, and are refused in Plan.

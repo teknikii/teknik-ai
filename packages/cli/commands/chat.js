@@ -9,6 +9,7 @@ const { forProfile, CoreError } = require('../core');
 const { CliError, EXIT, usage, needsCore } = require('../errors');
 const { openUrl } = require('../open');
 const { createChatShare } = require('./live');
+const perms = require('../permissions');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_TEXT_FILE = 200 * 1024;
@@ -44,6 +45,8 @@ function partsText(c) {
 }
 
 const modeName = (m) => (m === 'cowork' ? 'Hands-on' : 'Chat');
+const PERM_LABEL = { ask: 'Ask', edits: 'Accept edits', auto: 'Auto', plan: 'Plan', bypass: 'Bypass' };
+const SHIFT_TAB = '\x1b[Z';
 const sourceName = (s) => ({ cli: 'Terminal', editor: 'Code' }[s] || '');
 
 // A conversation id, or a unique start of one (at least 4 characters) among the newest 200.
@@ -158,6 +161,9 @@ async function streamTurn({ core, convId, content, model, ctx, approve = 'ask', 
         endThinking(); endText();
         calls.set(data.call_id, data);
         err(`${render.toolCard({ name: data.name, arguments: data.arguments, computer: data.computer }, null, paint)}\n`);
+        // Permission modes: say when the mode let a step run without asking (Ask mode asks, so nothing to say there).
+        const pm = data.permission;
+        if (pm && pm.decision === 'allow' && pm.mode && pm.mode !== 'ask' && !['read', 'app'].includes(pm.category)) err(`${paint.dim(`  allowed by ${PERM_LABEL[pm.mode] || pm.mode}${pm.reason ? `: ${pm.reason}` : ''}`)}\n`);
         continue;
       }
       if (event === 'approval_required') {
@@ -185,7 +191,7 @@ async function streamTurn({ core, convId, content, model, ctx, approve = 'ask', 
       }
       if (event === 'tool_result') {
         const call = calls.get(data.call_id) || { name: data.name };
-        res.tool_events.push({ call_id: data.call_id, name: data.name, arguments: call.arguments, ok: data.ok, result: data.result, computer: data.computer || call.computer || null, ...(data.file ? { file: data.file } : {}) });
+        res.tool_events.push({ call_id: data.call_id, name: data.name, arguments: call.arguments, ok: data.ok, result: data.result, computer: data.computer || call.computer || null, ...(data.file ? { file: data.file } : {}), ...(call.permission ? { permission: call.permission } : {}) });
         const mark = data.ok === false ? paint.red('failed') : paint.green('done');
         const body2 = render.short(data.result || '', 400).split('\n').map((l) => `    ${l}`).join('\n');
         err(`  ${mark}${body2.trim() ? `\n${body2}` : ''}\n`);
@@ -263,13 +269,22 @@ function openConversation(ctx, profile, id, how = 'auto') {
 
 // Lines from stdin: a readline with editing and history on a terminal, plain lines from a pipe.
 class Lines {
-  constructor(input, output, { tty, onInterrupt }) {
+  constructor(input, output, { tty, onInterrupt, onShiftTab }) {
     this.rl = readline.createInterface({ input, output: tty ? output : undefined, terminal: !!tty, historySize: 200 });
     this.output = output; this.tty = tty;
     this.queue = []; this.waiting = null; this.closed = false;
     this.rl.on('line', (l) => { if (this.waiting) { const w = this.waiting; this.waiting = null; w(l); } else this.queue.push(l); });
     this.rl.on('close', () => { this.closed = true; if (this.waiting) { const w = this.waiting; this.waiting = null; w(null); } });
     if (tty) this.rl.on('SIGINT', () => onInterrupt && onInterrupt());
+    // Shift+Tab at the prompt switches the permission mode (as in the app). readline would type the key's escape
+    // code into the line, so the key is taken before it gets there.
+    if (tty && onShiftTab && typeof this.rl._ttyWrite === 'function') {
+      const write = this.rl._ttyWrite.bind(this.rl);
+      this.rl._ttyWrite = (s, key) => {
+        if (key && key.name === 'tab' && key.shift) { if (this.main !== false || this.waiting) onShiftTab(); return; }
+        write(s, key);
+      };
+    }
   }
 
   // Hands the main prompt something from elsewhere (a message from the app) instead of a typed line. false when the
@@ -302,6 +317,8 @@ const HELP = `Type a message and press Enter. End a line with \\ to keep typing 
   /new              start a new conversation
   /history [n]      show the last n messages (default 10)
   /approvals        what is waiting for your OK
+  /permissions [mode]  show or switch the permission mode: ask, edits, auto, plan or bypass (Shift+Tab cycles)
+  /approve [mode]   in Plan mode: approve the plan and build (in auto, or edits or ask)
   /open [browser]   open this conversation in the desktop app or the browser
   /share [view]     share this chat with your Core: the app can watch, send messages and stop it (view: watch only)
   /unshare          stop sharing (the chat goes on here)
@@ -317,7 +334,7 @@ async function modelList(core) {
 const chat = {
   name: 'chat',
   summary: 'Chat with Teknik in the terminal (streaming, models, Hands-on, attachments, approvals)',
-  usage: 'teknik chat [--model id] [--hands-on] [--computer name] [--continue id | --last] [--project id] [--share[=view]] [-f file]...',
+  usage: 'teknik chat [--model id] [--hands-on] [--computer name] [--mode ask|edits|auto|plan|bypass] [--continue id | --last] [--project id] [--share[=view]] [-f file]...',
   help: `Answers stream as they come. Tool calls show as cards; Hands-on actions ask for your OK right in the chat
 (o = allow once, a = always allow, r = refuse). Type /help inside for the commands.
 
@@ -336,14 +353,24 @@ are answered here as if typed. --share=view lets the app watch only. /unshare or
     title: { type: 'string', value: 'text', desc: 'title for a new conversation' },
     file: { type: 'string', short: 'f', value: 'path', multiple: true, desc: 'attach to the first message (repeatable)' },
     approve: { type: 'string', value: 'ask|once|always|refuse', desc: 'how to answer approvals (default: ask, or refuse without a terminal)' },
+    mode: { type: 'string', value: 'ask|edits|auto|plan|bypass', desc: 'permission mode for this chat (or its project); Shift+Tab or /permissions switches it' },
+    'permission-mode': { type: 'string', value: 'mode', desc: 'the same as --mode' },
     thinking: { type: 'boolean', desc: 'show the model\'s thinking (default on a terminal)' },
     history: { type: 'string', value: 'n', desc: 'messages to show when continuing (default 6, 0 for none)' },
     share: { type: 'string', value: 'view', bare: 'full', desc: 'share this chat with your Core: the app can watch and send messages (=view: watch only)' },
   },
   features: ['chat.stream', 'chat.hands-on', 'chat.hands-on-computer', 'chat.tool-computer', 'chat.render', 'chat.attachments', 'prompts.quick', 'approvals.thread', 'live.chat-share'],
-  complete(ctx, words) { return words[words.length - 1] === '--approve' ? ['ask', 'once', 'always', 'refuse'] : []; },
+  complete(ctx, words) {
+    const last = words[words.length - 1];
+    if (last === '--approve') return ['ask', 'once', 'always', 'refuse'];
+    return last === '--mode' || last === '--permission-mode' ? ['ask', 'edits', 'auto', 'plan', 'bypass'] : [];
+  },
   async run(ctx) {
     const { flags, paint, render } = ctx;
+    if (flags.mode !== undefined && flags['permission-mode'] !== undefined && flags.mode !== flags['permission-mode']) throw usage('Use --mode or --permission-mode, not both.');
+    const modeFlag = flags.mode !== undefined ? flags.mode : flags['permission-mode'];
+    let wantPerm = modeFlag === undefined ? null : await perms.parseMode(modeFlag);
+    if (wantPerm && ctx.config.require(flags.profile).kind === 'local') throw needsCore('Permission modes');
     if (flags.computer !== undefined && !COMPUTER_NAME.test(flags.computer)) throw usage('--computer is a computer name, as `teknik computers` lists it.');
     if (flags.computer !== undefined && ctx.config.require(flags.profile).kind === 'local') throw needsCore('Hands-on');
     if (flags.share !== undefined && !['full', 'view'].includes(flags.share)) throw usage('--share is --share or --share=view.');
@@ -364,6 +391,8 @@ are answered here as if typed. --share=view lets the app watch only. /unshare or
     let computer = flags.computer || null; // for a chat not created yet (contracts section 31: meta.computer)
     let attachments = [...(flags.file || [])];
     const replies = [];
+    let pendingPerm = null; // a mode chosen before the chat exists (--mode, Shift+Tab or /permissions)
+    let bypassOk = false; let defaultPerm = 'auto';
 
     const loadConv = async (id) => {
       const c = await core.get(`/api/conversations/${id}`);
@@ -371,11 +400,36 @@ are answered here as if typed. --share=view lets the app watch only. /unshare or
       if (mode && mode !== c.mode) { await core.patch(`/api/conversations/${id}`, { mode }); conv.mode = mode; }
       if (flags.computer && flags.computer !== conv.computer) { await core.patch(`/api/conversations/${id}`, { meta: { computer: flags.computer } }); conv.computer = flags.computer; }
       if (flags.model) await core.patch(`/api/conversations/${id}`, { model: flags.model });
+      conv.permission = c.permission || null;
+      if (wantPerm) { conv.permission = await core.request('PUT', `/api/conversations/${id}/permission`, { mode: wantPerm }); wantPerm = null; }
       if (showN && !ctx.json) { const text = renderConversation(c, paint, render, { last: showN }); if (text) ctx.write(`${text}\n\n`); }
       return c;
     };
     if (flags.continue) await loadConv(await resolveConversation(core, flags.continue));
     else if (flags.last) await loadConv(await latestConversation(core));
+    if (profile.kind !== 'local') {
+      try {
+        const st = await core.get('/api/settings');
+        const p = st.permissions || {};
+        bypassOk = !!p.bypass_ok; if (p.default_mode) defaultPerm = p.default_mode;
+      } catch { /* an older Core: no permission modes */ }
+    }
+    if (wantPerm) { pendingPerm = wantPerm; wantPerm = null; }
+    // The mode that applies now: the chat's (or its project's), a pending choice, or the default for new chats.
+    const permNow = () => (pendingPerm || (conv && conv.permission && conv.permission.mode) || defaultPerm);
+    const bypassWarning = async () => (await perms.loadPermissions()).BYPASS_WARNING;
+    const setPerm = async (m, { quiet = false } = {}) => {
+      if (m === 'bypass' && permNow() !== 'bypass') ctx.stderr.write(`${paint.yellow(`Bypass: ${await bypassWarning()}`)}\n`);
+      if (conv) { conv.permission = await core.request('PUT', `/api/conversations/${conv.id}/permission`, { mode: m }); pendingPerm = null; } else pendingPerm = m;
+      if (!quiet) { const d = await perms.describe(m); ctx.stderr.write(`Permissions: ${d.label}. ${d.description}.${conv && conv.permission && conv.permission.source === 'project' ? ' (for this project)' : ''}\n`); }
+    };
+    // Shift+Tab: the next mode. Bypass joins the cycle only after its warning was accepted in Settings or by
+    // choosing it once (/permissions bypass or --mode bypass).
+    const cyclePerm = async () => {
+      const P = await perms.loadPermissions();
+      return P.nextMode(permNow(), { bypass: bypassOk });
+    };
+    if (pendingPerm === 'bypass') ctx.stderr.write(`${paint.yellow(`Bypass: ${await bypassWarning()}`)}\n`);
 
     const ensureConv = async () => {
       if (conv) return conv;
@@ -385,14 +439,27 @@ are answered here as if typed. --share=view lets the app watch only. /unshare or
       if (flags.title) body.title = flags.title;
       if (computer) body.meta = { computer };
       const c = await core.post('/api/conversations', body);
-      conv = { id: c.id, model: c.model, mode: c.mode, title: c.title, computer: (c.meta && c.meta.computer) || null };
+      conv = { id: c.id, model: c.model, mode: c.mode, title: c.title, computer: (c.meta && c.meta.computer) || null, permission: c.permission || null };
+      // The mode lives on the project for a chat in one, else on the chat: the Core puts it in the right place.
+      if (pendingPerm && (!conv.permission || conv.permission.mode !== pendingPerm)) conv.permission = await core.request('PUT', `/api/conversations/${c.id}/permission`, { mode: pendingPerm });
+      pendingPerm = null;
       return conv;
     };
 
     // Ctrl+C on a terminal: stop the answer in progress; with nothing running, a second press leaves.
     let turnCtrl = null; let lastIdleInterrupt = 0;
+    let permBusy = Promise.resolve();
     const lines = new Lines(ctx.stdin, ctx.stderr, {
       tty,
+      onShiftTab: () => {
+        if (profile.kind === 'local') return;
+        permBusy = permBusy.then(async () => {
+          const m = await cyclePerm();
+          ctx.stderr.write('\n');
+          await setPerm(m);
+          lines.rl.prompt(true);
+        }).catch((e) => ctx.stderr.write(`${paint.red(e.message)}\n`));
+      },
       onInterrupt: () => {
         if (turnCtrl) { turnCtrl.abort(); return; }
         if (Date.now() - lastIdleInterrupt < 2000) { lines.close(); return; }
@@ -496,6 +563,7 @@ are answered here as if typed. --share=view lets the app watch only. /unshare or
         if (ctx.signal) ctx.signal.removeEventListener('abort', onAbort);
       }
       replies.push(r);
+      if (!r.error && permNow() === 'plan' && interactive) note(paint.dim('Plan mode: /approve builds it (in Auto; /approve edits or /approve ask for another mode).'));
       if (r.error === 'stopped') note(paint.dim('(stopped)'));
       else if (r.error) note(paint.red(`Error: ${r.error}`));
     };
@@ -614,6 +682,32 @@ are answered here as if typed. --share=view lets the app watch only. /unshare or
           (ctx.json ? ctx.stderr : ctx.stdout).write(`${renderConversation(await core.get(`/api/conversations/${conv.id}`), paint, render, { last: n })}\n`);
           return;
         }
+        case 'permissions': case 'perm': case 'permission': {
+          if (profile.kind === 'local') throw needsCore('Permission modes');
+          if (!arg) {
+            const cur = permNow();
+            const P = await perms.loadPermissions();
+            ctx.stderr.write(`Permissions: ${PERM_LABEL[cur]}${conv && conv.permission && conv.permission.source === 'project' ? ' (for this project)' : conv ? '' : ' (for this new chat)'}\n`);
+            for (const m of P.MODES) ctx.stderr.write(`  ${m === cur ? '*' : ' '} ${m.padEnd(7)} ${P.MODE_INFO[m].label}: ${P.MODE_INFO[m].description}\n`);
+            ctx.stderr.write(paint.dim('Shift+Tab switches mode. /permissions <mode> picks one.\n'));
+            return;
+          }
+          const m = await perms.parseMode(arg, '/permissions');
+          if (m === 'bypass') bypassOk = true;
+          await setPerm(m);
+          return;
+        }
+        case 'approve': {
+          if (profile.kind === 'local') throw needsCore('Permission modes');
+          if (!conv || permNow() !== 'plan') { ctx.stderr.write('/approve is for a plan: switch to Plan with /permissions plan, ask for a plan, then /approve.\n'); return; }
+          const m = arg ? await perms.parseMode(arg, '/approve') : 'auto';
+          if (m === 'plan') { ctx.stderr.write('Pick the mode to build in: auto, edits, ask or bypass.\n'); return; }
+          if (m === 'bypass') ctx.stderr.write(`${paint.yellow(`Bypass: ${await bypassWarning()}`)}\n`);
+          conv.permission = await core.post(`/api/conversations/${conv.id}/plan`, { mode: m });
+          ctx.stderr.write(`Plan approved. Permissions: ${PERM_LABEL[conv.permission.mode]}.\n`);
+          await send('Go ahead with the plan.');
+          return;
+        }
         case 'approvals': {
           const l = (await core.get('/api/approvals')).data || [];
           ctx.stderr.write(l.length ? `${l.map((a) => `${a.id}  ${a.tool}  ${render.short(a.arguments, 80)}`).join('\n')}\n` : 'Nothing is waiting for your OK.\n');
@@ -633,6 +727,7 @@ are answered here as if typed. --share=view lets the app watch only. /unshare or
       const head = [`Teknik chat${conv ? ` (continuing "${conv.title || 'New chat'}")` : ''}`];
       if (model || (conv && conv.model)) head.push(`model ${model || conv.model}`);
       if ((conv ? conv.mode : mode) === 'cowork') { const pc = conv ? conv.computer : computer; head.push(pc ? `Hands-on on ${pc}` : 'Hands-on'); }
+      if (profile.kind !== 'local') head.push(`permissions ${PERM_LABEL[permNow()] || permNow()}${tty ? ' (Shift+Tab switches)' : ''}`);
       ctx.stderr.write(`${paint.dim(`${head.join(', ')}. /help for commands, /exit or Ctrl+D to leave.`)}\n`);
     }
     if (flags.share !== undefined) await startShare(flags.share);
@@ -661,6 +756,10 @@ are answered here as if typed. --share=view lets the app watch only. /unshare or
           if (more === null) break;
           line = `${line.slice(0, -1)}\n${more}`;
         }
+        if (line.trim() === SHIFT_TAB) {
+          if (profile.kind !== 'local') { try { await setPerm(await cyclePerm()); } catch (e) { if (e instanceof CliError) ctx.stderr.write(`${paint.red(e.message)}\n`); else throw e; } }
+          continue;
+        }
         if (!line.trim()) continue;
         if (line.startsWith('/') && !line.startsWith('//')) {
           try { if ((await command(line.trim())) === 'exit') break; } catch (e) {
@@ -680,7 +779,7 @@ are answered here as if typed. --share=view lets the app watch only. /unshare or
     if (ctx.signal && ctx.signal.aborted) ctx.exitCode = EXIT.interrupted;
     const failed = replies.find((r) => r.error && r.error !== 'stopped');
     if (failed && !interactive) ctx.exitCode = EXIT.failed;
-    if (ctx.json) return { conversation_id: conv ? conv.id : null, replies, ...(sharedId ? { live_id: sharedId } : {}) };
+    if (ctx.json) return { conversation_id: conv ? conv.id : null, replies, ...(conv && conv.permission ? { permission: conv.permission } : pendingPerm ? { permission: { mode: pendingPerm, source: 'pending' } } : {}), ...(sharedId ? { live_id: sharedId } : {}) };
     return undefined;
   },
 };

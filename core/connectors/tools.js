@@ -105,7 +105,7 @@ async function forUser(userId) {
   return NAMES.filter((n) => caps.has(DEFS[n].cap)).map((n) => ({
     name: n, source: { kind: 'connector', tool: n },
     description: `${DEFS[n].description} Connected: ${emails}.`.slice(0, 1024),
-    parameters: DEFS[n].parameters, needsApproval: DEFS[n].approval,
+    parameters: DEFS[n].parameters, needsApproval: DEFS[n].approval, readOnly: /_(search|read|list)$/.test(n),
     run: (args, ctx) => run(n, args || {}, { userId: (ctx && ctx.userId) || userId }),
   }));
 }

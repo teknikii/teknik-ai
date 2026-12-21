@@ -8,6 +8,7 @@ const { spawnSync } = require('child_process');
 const A = require('../admin');
 const { usage } = require('../errors');
 const { checkUrl } = require('../config');
+const perms = require('../permissions');
 
 const ACTIONS = ['show', 'set', 'instructions', 'permissions', 'code', 'terminal'];
 // Tools that act on a computer and ask first unless allowed here (core/settings.js APPROVABLE).
@@ -51,7 +52,9 @@ const settings = {
   teknik settings set <name> <value>    default-model <model>, history <0 or 4-10000 messages>, summarize on|off,
                                         instructions <text> (or - to read stdin, or "" to clear)
   teknik settings instructions [--edit] show your instructions, or edit them in $EDITOR
-  teknik settings permissions           which computer actions run without asking
+  teknik settings permissions           the mode for new chats and which computer actions run without asking
+  teknik settings permissions mode <ask|edits|auto|plan|bypass>    the mode for new chats and projects
+  teknik settings permissions model-check on|off    Auto asks the Quick model about commands it cannot classify
   teknik settings permissions allow|ask <pc_shell|pc_write_file>
   teknik settings code [--opencode-version <v>|--reset]    the OpenCode version \`teknik code\` uses (default: pinned)
   teknik settings terminal [color auto|always|never] [updates on|off] [update-url <url>|none]`,
@@ -125,9 +128,17 @@ const settings = {
       }
       case 'permissions': {
         const [verb, tool] = rest;
-        const s = await core.get('/api/settings');
+        let s = await core.get('/api/settings');
         let auto = new Set(s.auto_approve || []);
-        if (verb) {
+        if (verb === 'mode') {
+          if (!tool) throw usage('Use: teknik settings permissions mode ask|edits|auto|plan|bypass');
+          const m = await perms.parseMode(tool, 'The mode');
+          const body = { default_mode: m };
+          if (m === 'bypass') { ctx.note(`Bypass: ${(await perms.loadPermissions()).BYPASS_WARNING}`); body.bypass_ok = true; }
+          s = await core.patch('/api/settings', { permissions: body });
+        } else if (verb === 'model-check') {
+          s = await core.patch('/api/settings', { permissions: { model_check: onOff(tool, 'model-check') } });
+        } else if (verb) {
           if (!['allow', 'ask'].includes(verb)) throw usage('Use: teknik settings permissions allow|ask <pc_shell|pc_write_file>');
           const t = TOOL_ALIAS[tool] || tool;
           if (!APPROVABLE[t]) throw usage(`The tools that can run without asking are ${Object.keys(APPROVABLE).join(' and ')}.`);
@@ -135,7 +146,11 @@ const settings = {
           const out = await core.patch('/api/settings', { auto_approve: [...auto] });
           auto = new Set(out.auto_approve || []);
         }
-        return { data: Object.entries(APPROVABLE).map(([id, title]) => ({ tool: id, title, runs: auto.has(id) ? 'without asking' : 'asks first' })) };
+        const pm = s.permissions || {};
+        return {
+          mode: pm.default_mode || 'auto', model_check: !!pm.model_check, bypass_ok: !!pm.bypass_ok,
+          data: Object.entries(APPROVABLE).map(([id, title]) => ({ tool: id, title, runs: auto.has(id) ? 'without asking' : 'asks first' })),
+        };
       }
       default: throw usage('unknown action');
     }
@@ -151,7 +166,11 @@ const settings = {
         ['Instructions', r.instructions ? render.short(r.instructions.replace(/\s+/g, ' '), 100) : 'none']], paint);
     }
     if (act === 'instructions') return r.changed === false ? 'No change.' : (r.instructions || paint.dim('(no instructions)'));
-    if (act === 'permissions') return render.table(r.data.map((x) => [x.tool, x.title, x.runs === 'without asking' ? paint.yellow(x.runs) : x.runs]), ['tool', 'what', 'runs'], paint);
+    if (act === 'permissions') {
+      const label = { ask: 'Ask', edits: 'Accept edits', auto: 'Auto', plan: 'Plan', bypass: 'Bypass' }[r.mode] || r.mode;
+      return `${render.kv([['Mode for new chats and projects', r.mode === 'bypass' ? paint.yellow(label) : label], ['Check unclear commands with the Quick model', r.model_check ? 'on' : 'off']], paint)}\n\n`
+        + render.table(r.data.map((x) => [x.tool, x.title, x.runs === 'without asking' ? paint.yellow(x.runs) : x.runs]), ['tool', 'what', 'runs'], paint);
+    }
     if (act === 'code') return render.kv([['OpenCode version', r.version || 'pinned (the tested one)'], ['TEKNIK_OPENCODE_VERSION', r.env_version], ['TEKNIK_PLUGIN', r.plugin]], paint);
     if (act === 'terminal') return render.kv([['Colour', r.color], ['Automatic updates', r.updates.auto ? 'on' : 'off'], ['Update feed', r.updates.url || 'the one it was installed from'], ['TEKNIK_UPDATE_URL', r.updates.env_url]], paint);
     return JSON.stringify(r, null, 2);

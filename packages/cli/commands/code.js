@@ -53,6 +53,9 @@ const { CORE_MODELS, coreProvider } = require('../opencode-providers');
 
 // ---------- arguments ----------
 
+// --mode words (the full list of aliases is in packages/permissions; these are the ones the help names).
+const PERM_ALIASES = { ask: 'ask', manual: 'ask', edits: 'edits', 'accept-edits': 'edits', accept: 'edits', auto: 'auto', plan: 'plan', bypass: 'bypass' };
+
 // Words after `teknik code`. Ours: --continue <uuid>, --review, --desktop, --setup, --profile, and with --setup or
 // --desktop: --json, --core, --key, --key-stdin, --yes. Everything else goes to OpenCode in the same order
 // (`--continue` without a conversation id is OpenCode's own "continue the last session").
@@ -87,6 +90,8 @@ function parseArgs(argv, { compat = false } = {}) {
         break;
       }
       case '--review': o.review = flag(); break;
+      // Permission modes (docs/plans/permission-modes.md): OpenCode rules for this run, Plan uses its plan agent.
+      case '--mode': case '--permission-mode': o.mode = value(); break;
       case '--desktop': o.desktop = flag(); break;
       case '--setup': o.setup = flag(); break;
       case '--profile': o.profile = checkName(value()); break;
@@ -116,6 +121,13 @@ function parseArgs(argv, { compat = false } = {}) {
   if (o.tunnel && (o.setup || o.desktop)) throw usage('--tunnel is only run by `teknik code --ssh`.');
   if (o.ssh) require('../ssh/target').parseTarget(o.ssh); // exit 2 before anything runs
   if (o.probe && !o.headless) throw usage('--probe goes with --headless.');
+  if (o.mode !== undefined) {
+    const other = o.setup ? '--setup' : o.desktop ? '--desktop' : o.ssh ? '--ssh' : o.tunnel ? '--tunnel' : o.headless ? '--headless' : null;
+    if (other) throw usage(`--mode does not go with ${other}.`);
+    const m = PERM_ALIASES[String(o.mode).trim().toLowerCase()];
+    if (!m) throw usage('--mode is one of ask, edits, auto, plan, bypass.');
+    o.mode = m;
+  }
   if (o.headless) {
     const other = o.setup ? '--setup' : o.desktop ? '--desktop' : o.ssh ? '--ssh' : o.tunnel ? '--tunnel' : o.continueId ? '--continue' : o.review ? '--review' : null;
     if (other) throw usage(`--headless does not go with ${other}.`);
@@ -561,6 +573,15 @@ function openDesktop(file, folder, { env = process.env, spawnFn = spawn } = {}) 
 
 // ---------- running ----------
 
+// OPENCODE_CONFIG_CONTENT for --mode: the mode's OpenCode rules (packages/permissions opencodeRules, the same ones
+// the Code view uses) go after the config's own (the last matching rule wins).
+function modeConfig(existing, rules) {
+  let cfg = {};
+  if (existing) { try { cfg = parseConfig(existing).cfg || {}; } catch { throw usage('OPENCODE_CONFIG_CONTENT is set but is not JSON; --mode cannot add to it.'); } }
+  const before = Array.isArray(cfg.permissions) ? cfg.permissions : [];
+  return JSON.stringify({ ...cfg, permissions: [...before, ...rules] });
+}
+
 // OPENCODE_CONFIG_CONTENT for --review: edits ask first (the last matching rule wins, so this goes last).
 function reviewConfig(existing) {
   let cfg = {};
@@ -575,12 +596,15 @@ function launchPlan(o, profile, env = process.env) {
   if (profile && profile.kind === 'core') { child.TEKNIK_API_KEY = profile.api_key; child.TEKNIK_CORE = cleanUrl(profile.core); }
   let args = o.opencode.slice();
   if (o.continueId) child.TEKNIK_CONTINUE = o.continueId;
-  if (o.review) child.OPENCODE_CONFIG_CONTENT = reviewConfig(env.OPENCODE_CONFIG_CONTENT);
+  if (o.mode && o.modeRules) child.OPENCODE_CONFIG_CONTENT = modeConfig(env.OPENCODE_CONFIG_CONTENT, o.modeRules);
+  if (o.review) child.OPENCODE_CONFIG_CONTENT = reviewConfig(child.OPENCODE_CONFIG_CONTENT);
+  // Plan: OpenCode's own read-only plan agent (Tab in OpenCode switches back to build when the plan is ready).
+  if (o.mode === 'plan' && !args.some((a) => a === '--agent' || a.startsWith('--agent='))) args = ['--agent', 'plan', ...args];
   // WP-R5a: --share reaches this run's plugin only, through TEKNIK_PLUGIN_OPTIONS (never written to opencode.json).
   if (o.share) child.TEKNIK_PLUGIN_OPTIONS = JSON.stringify({ ...extraPluginOptions(env), share: { mode: o.share } });
   // A private server, so this run's plugin sees TEKNIK_CONTINUE / the review rule / the share option (a shared
   // background server would not).
-  if ((o.continueId || o.review || o.share) && !args.includes('--standalone')) args = ['--standalone', ...args];
+  if ((o.continueId || o.review || o.share || o.mode) && !args.includes('--standalone')) args = ['--standalone', ...args];
   return { args, env: child };
 }
 
@@ -608,6 +632,11 @@ async function launch(ctx, o) {
     if (!profile || profile.kind !== 'core') throw new CliError('Sharing a session needs a Teknik Core profile (`teknik login`); your own AI has no Core to share with.', { type: 'needs_core', exit: EXIT.needsCore });
     const core = cleanUrl(profile.core);
     ctx.note(o.share === 'view' ? `Shared with ${core} (your account). The app can watch. /unshare stops.` : `Shared with ${core} (your account). The app can send messages and approve. /unshare stops.`);
+  }
+  if (o.mode) {
+    const P = await require('../permissions').loadPermissions();
+    o.modeRules = P.opencodeRules(o.mode, { answer: false });
+    if (o.mode === 'bypass') ctx.note(`Bypass: ${P.BYPASS_WARNING}`);
   }
   const plan = launchPlan(o, profile, ctx.env);
   ctx.exitCode = await pt.run(oc.file, plan.args, { env: plan.env, label: 'OpenCode' });
@@ -801,7 +830,7 @@ const FEATURES = [
 module.exports = {
   name: 'code',
   summary: 'Code with AI in this folder: OpenCode wired to Teknik (teknik-code is the older name)',
-  usage: 'teknik code [dir] [--continue <conversation id>] [--review] [--share[=view]] [--desktop] [--setup] [--ssh <target>[:/path] [--install]] [-- opencode options]',
+  usage: 'teknik code [dir] [--continue <conversation id>] [--review] [--mode ask|edits|auto|plan|bypass] [--share[=view]] [--desktop] [--setup] [--ssh <target>[:/path] [--install]] [-- opencode options]',
   passthrough: true,
   help: `
 Runs OpenCode with your Teknik Core (the coder, main and quick models, history, memories, Teknik tools and slash
@@ -818,6 +847,7 @@ TEKNIK_PLUGIN_OPTIONS, TEKNIK_OPENCODE_BIN.`,
   flags: {
     continue: { type: 'string', value: 'conversation id', desc: 'continue a Teknik conversation in the terminal' },
     review: { type: 'boolean', desc: 'OpenCode asks before every edit (this run)' },
+    mode: { type: 'string', value: 'ask|edits|auto|plan|bypass', desc: 'permission mode for this run (Plan starts OpenCode\'s plan agent)' },
     share: { type: 'string', value: 'view', desc: 'share this run with your Core: the app can watch, send messages and approve (=view: watch only)' },
     desktop: { type: 'boolean', desc: 'open the folder in the Teknik desktop app' },
     setup: { type: 'boolean', desc: 'install or update OpenCode, the plugin and the config' },
@@ -831,7 +861,7 @@ TEKNIK_PLUGIN_OPTIONS, TEKNIK_OPENCODE_BIN.`,
     probe: { type: 'boolean', desc: 'with --headless: print the teknik and OpenCode versions as JSON' },
   },
   features: FEATURES,
-  complete(ctx, words) { return words.length ? [] : ['--continue', '--review', '--share', '--desktop', '--setup', '--ssh', '--headless', '--profile']; },
+  complete(ctx, words) { return words.length ? (words[words.length - 1] === '--mode' ? ['ask', 'edits', 'auto', 'plan', 'bypass'] : []) : ['--continue', '--review', '--mode', '--share', '--desktop', '--setup', '--ssh', '--headless', '--profile']; },
   async run(ctx) {
     const compat = ctx.args[0] === '--compat';
     const o = parseArgs(compat ? ctx.args.slice(1) : ctx.args, { compat });
@@ -864,5 +894,5 @@ TEKNIK_PLUGIN_OPTIONS, TEKNIK_OPENCODE_BIN.`,
   // for tests and other commands
   parseArgs, stripJsonc, parseConfig, mergeConfig, syncConfig, coreProvider, profileConfig, findLocalStore,
   findOpencode, opencodeVersion, wantedVersion, installOpencode, opencodeConfigFile, wrapperScript, writeWrapper, binDir,
-  findDesktop, openDesktop, launchPlan, reviewConfig, folderOf, OPENCODE_VERSION, PLUGIN_SPEC, CORE_MODELS, headlessConfig,
+  findDesktop, openDesktop, launchPlan, reviewConfig, modeConfig, folderOf, OPENCODE_VERSION, PLUGIN_SPEC, CORE_MODELS, headlessConfig,
 };

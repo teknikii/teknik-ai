@@ -6,6 +6,7 @@ const upstream = require('./upstream');
 const tools = require('./tools');
 const files = require('./files');
 const settings = require('./settings');
+const permissions = require('./permissions');
 const nodes = require('./nodes');
 const dyntools = require('./dyntools');
 const projects = require('./projects');
@@ -209,8 +210,13 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
   const target = nodes.resolveTarget({ userId: user.userId, conv, settings: s });
   const yourBrowser = browser.whereOf(conv) === 'your-browser';
   const computerOf = (name, extra) => (!extra && (tools.PC_TOOLS.includes(name) || tools.COMPUTER_TOOLS.includes(name) || (tools.BROWSER_TOOLS.includes(name) && !yourBrowser)) ? target.name : null);
+  // Permission mode (docs/plans/permission-modes.md): the project's, else this chat's, else the owner's default.
+  const P = await permissions.load();
+  const perm = await permissions.modeFor(conv, s);
+  const mode = perm.mode;
   const toolSchema = [...tools.schemaFor(enabled, { node: target.node, userId: user.userId, conv }), ...dyn.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))];
   const messages = await buildMessages(user, conv, { target });
+  if (mode === 'plan' && messages[0] && messages[0].role === 'system') messages[0].content = `${messages[0].content}\n\n${P.PLAN_PROMPT}`;
   const toolEvents = [];
   let started = false; let last = null; let totalUsage = null;
   // Screenshots the model asked for (browser_screenshot, computer_screenshot) follow the tool results as a user
@@ -306,27 +312,36 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
     for (const call of toolCalls) {
       const extra = dynByName.get(call.name);
       const computer = computerOf(call.name, extra);
-      // Auto-approve: `pc_shell` for every computer, `pc_shell@<computer>` for this one only. browser_* and computer_*
-      // ask per call (a new site, a submit, a password or card field; core/browser.js).
-      const ap = extra ? { needs: !!extra.needsApproval } : tools.approvalFor(call.name, call.arguments, { settings: s, computer, convId: conv.id, conv, target });
-      let needs = ap.needs;
-      let policy = needs ? 'ask' : 'allow';
-      if (approvalPolicy && call.bad === null) { policy = await approvalPolicy(call, needs); needs = policy === 'ask'; }
-      emit('tool_call', { call_id: call.id, name: call.name, arguments: call.arguments, needs_approval: needs, computer, ...(extra ? { source: extra.source } : {}) });
+      // The mode decides (packages/permissions); "Always allow here" (`pc_shell` for every computer, `pc_shell@<computer>`
+      // for this one) settles what would ask. MCP, plugin and Crew tools say whether they need approval themselves.
+      const pctx = { root: (target.node && target.node.workspace) || null, alwaysAllowed: !extra && settings.autoApproved(s, call.name, computer) };
+      if (extra) { pctx.needsApproval = !!extra.needsApproval; pctx.readOnly = !!extra.readOnly; }
+      // Browser and computer steps (Phase 18): their own rules (core/browser.js) know new sites, controls that submit
+      // and password or card fields; the mode then decides (permissions.handsDecision). The owner's own browser asks in
+      // core/browser-endpoint.js, which gets the mode too.
+      const ap = !extra && tools.HANDS_TOOLS.includes(call.name) ? tools.approvalFor(call.name, call.arguments, { settings: s, computer, convId: conv.id, conv, target }) : null;
+      let verdict = ap ? permissions.handsDecision(P, mode, call.name, call.arguments, ap)
+        : P.explain(mode, { tool: call.name, args: call.arguments }, pctx);
+      if (mode === 'auto' && verdict.decision === 'ask' && verdict.verdict === 'unknown' && s.permissions && s.permissions.model_check && call.bad === null
+        && await permissions.modelCheck(user.userId, call.arguments && call.arguments.command, pctx.root)) verdict = { ...verdict, decision: 'allow', reason: 'the model check found it lower-risk' };
+      let policy = verdict.decision;
+      let needs = policy === 'ask';
+      if (approvalPolicy && call.bad === null && policy !== 'deny') { policy = await approvalPolicy(call, needs); needs = policy === 'ask'; }
+      emit('tool_call', { call_id: call.id, name: call.name, arguments: call.arguments, needs_approval: needs, computer, permission: { mode, decision: policy, category: verdict.category, reason: verdict.reason }, ...(extra ? { source: extra.source } : {}) });
       let result;
       if (call.bad !== null) result = { ok: false, result: `Your arguments were not valid JSON: ${String(call.bad).slice(0, 200)}` };
       else if (!extra && (!enabled.includes(call.name) || !tools.DEFS[call.name])) result = { ok: false, result: `Tool ${call.name} is not available here.` };
-      else if (policy === 'deny') result = { ok: false, result: 'This action is not allowed here. It was not run.' };
+      else if (policy === 'deny') result = { ok: false, result: mode === 'plan' && verdict.decision === 'deny' ? P.PLAN_DENIED : 'This action is not allowed here. It was not run.' };
       else if (needs && !allowApprovals) result = { ok: false, result: 'This action needs the owner to approve it, which is not possible here. It was not run.' };
       else {
         let approved = true;
         if (needs) {
-          const why = ap.reason ? { reason: ap.reason, decisions: ap.decisions || null, site: ap.site || null, sensitive: !!ap.sensitive } : {};
+          const why = ap ? { reason: ap.reason || verdict.reason || null, decisions: ap.decisions || null, site: ap.site || null, sensitive: !!ap.sensitive || verdict.category === 'browser-sensitive' } : {};
           emit('approval_required', { call_id: call.id, name: call.name, arguments: call.arguments, computer, ...why });
           approved = await waitApproval(conv.id, call.id, signal, { name: call.name, arguments: call.arguments, computer, ...why });
           if (onApprovalResult) await onApprovalResult(call, approved);
         }
-        const run = extra ? () => extra.run(call.arguments, { userId: user.userId, signal, conv }) : () => tools.run(call.name, call.arguments, { userId: user.userId, signal, convId: conv.id, conv, target, approval: ap, approved, emit });
+        const run = extra ? () => extra.run(call.arguments, { userId: user.userId, signal, conv }) : () => tools.run(call.name, call.arguments, { userId: user.userId, signal, convId: conv.id, conv, target, approval: ap, approved, emit, permission: mode });
         result = approved ? await run() : { ok: false, result: 'The owner denied this action. Do not retry it; ask what they want instead.' };
       }
       const ev = { call_id: call.id, name: call.name, ok: result.ok, result: result.result.length > 4000 ? result.result.slice(0, 4000) + '...' : result.result, computer };

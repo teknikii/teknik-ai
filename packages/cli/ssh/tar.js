@@ -9,7 +9,8 @@ const path = require('path');
 
 const BLOCK = 512;
 const VENDOR = [['providers', ['index.js', 'package.json']], ['local-core', ['index.js', 'package.json']],
-  ['local-store', ['index.js', 'package.json']], ['cloud-client', ['index.js', 'package.json']], ['tui', ['index.js']]];
+  ['local-store', ['index.js', 'package.json']], ['cloud-client', ['index.js', 'package.json']], ['tui', ['index.js']],
+  ['permissions', ['index.js', 'package.json']]];
 
 function octal(n, width) {
   const s = Math.floor(n).toString(8);

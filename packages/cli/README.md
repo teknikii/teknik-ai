@@ -124,6 +124,22 @@ never installed or updated) are for testing and mirrors.
 goes to OpenCode, exactly like the wrapper `code.sh` used to write. Plain `opencode` keeps working with the same
 config.
 
+### Permission modes in the terminal
+
+Same modes and the same `decide()` as the app ([docs/plans/permission-modes.md](../../docs/plans/permission-modes.md)),
+loaded from `packages/permissions` by `permissions.js` (shipped as `vendor/permissions`).
+
+- `teknik chat --mode ask|edits|auto|plan|bypass` (or `--permission-mode`) sets the mode of the chat, or of its
+  project. In the chat, Shift+Tab cycles the modes (Bypass only after its warning was accepted once). `/permissions
+  [mode]` shows or switches the mode, and `/approve [auto|edits|ask]` approves a plan and builds. A step the mode let
+  through shows "allowed by Auto: reason" under its tool card.
+- `teknik ask --mode <m>` does the same for one question.
+- `teknik settings permissions mode <m>` sets the mode for new chats and projects, and
+  `teknik settings permissions model-check on|off` turns the Quick model check on or off.
+- `teknik code --mode <m>` adds the mode's OpenCode rules (`opencodeRules(m, {answer: false})`) to
+  `OPENCODE_CONFIG_CONTENT` for that run (`--standalone`). Plan also starts OpenCode's `plan` agent (`--agent plan`,
+  unless you pass your own `--agent`).
+
 ## `teknik code --ssh` and `teknik remote` (the AI key stays here)
 
 `teknik code --ssh user@host[:/path] [--install] [--node-from-nodejs-org] [-- opencode options]` runs OpenCode on

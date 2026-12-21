@@ -713,3 +713,8 @@ body.has-folder[data-mode="code"] .ps-files .side-tab { padding: 3px 6px; }
 .hv-head > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* xterm paints its viewport black by default; the dock's own background shows instead. */
 .terminal .xterm-viewport { background-color: var(--term-bg) !important; }
+/* Permission modes: a question the mode answered by itself (no approval card). */
+.agent-card.permission.auto { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px; color: var(--muted); }
+.agent-card.permission.auto .agent-resource { padding: 1px 6px; }
+.agent-card.permission.auto .agent-decision { margin-left: auto; }
+.ai-composer-bar .pm { margin-top: 2px; }

@@ -592,3 +592,6 @@ body.local-mode [data-core-only], body:not(.local-mode) [data-local-only] { disp
 .pair-out { margin-top: 12px; }
 .pair-code { font: 700 28px/1.2 var(--mono, ui-monospace, monospace); letter-spacing: .12em; color: var(--accent); margin: 6px 0; }
 .md code.file-link { cursor: pointer; color: var(--accent); text-decoration: underline; text-decoration-color: var(--accent-line, currentColor); text-underline-offset: 2px; }
+/* Permission modes: the hint under the message box turns warning-coloured while Bypass is on. */
+.composer-hint.bypass { color: var(--warn); font-weight: var(--w-medium); }
+.composer-left .pm[hidden] { display: none; }

@@ -195,7 +195,7 @@ async function routeBrowser(name, args, ctx) {
     if (!ep) return { ok: false, endpoint: true, result: 'Using your own browser needs the Teknik extension endpoint, which this Teknik Core does not have yet. Switch this chat to the browser on your computer.' };
     if (!safeAvailable(ep, ctx.userId)) return { ok: false, endpoint: true, result: 'Your browser is not connected. Open the Teknik extension and turn on "Let Teknik use this browser", or switch this chat to the browser on your computer.' };
     try {
-      const r = await ep.execute(name, args, { userId: ctx.userId, convId: ctx.convId, conv: ctx.conv, signal: ctx.signal, emit: ctx.emit });
+      const r = await ep.execute(name, args, { userId: ctx.userId, convId: ctx.convId, conv: ctx.conv, signal: ctx.signal, emit: ctx.emit, permission: ctx.permission });
       if (!r || typeof r.result !== 'string') return { ok: false, endpoint: true, result: `${name} returned nothing` };
       return { ok: !!r.ok, endpoint: true, result: r.result, ...(r.file ? { file: r.file } : {}) };
     } catch (e) { return { ok: false, endpoint: true, result: String(e.message || e) }; }

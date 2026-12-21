@@ -9,7 +9,7 @@ const fs = require('fs');
 const http = require('http');
 const crypto = require('crypto');
 
-const PWC = '/tmp/claude-1001/-srv/3a895e85-f957-5a6e-a91d-0afd13916c91/scratchpad/appvendor/node_modules/playwright-core';
+const PWC = process.env.PLAYWRIGHT_CORE || '/tmp/claude-1001/-srv/3a895e85-f957-5a6e-a91d-0afd13916c91/scratchpad/appvendor/node_modules/playwright-core';
 const CHROME = '/usr/bin/chromium';
 const skip = !fs.existsSync(PWC) || !fs.existsSync(CHROME);
 
@@ -51,6 +51,8 @@ test.before(async () => {
   tools._setSearchOk(false);
   await auth.setPassword('owner', 'crew-browser-pass');
   key = await auth.createApiKey('owner', 'test');
+  // Permission modes: new chats default to Auto; these checks are about approvals as Ask mode (today's behaviour) makes them.
+  await require('../core/settings').patch((await db.query("SELECT id FROM users WHERE name = 'owner'")).rows[0].id, { permissions: { default_mode: 'ask' } });
   mock = http.createServer((req, res) => {
     if (req.url.endsWith('/models')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"data":[{"id":"crew-model"}]}'); }
     let b = ''; req.on('data', (c) => { b += c; });

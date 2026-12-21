@@ -342,7 +342,8 @@ copy_cli_from_checkout() { # root stage
     f="${f#./}"; mkdir -p "$stage/$(dirname "$f")"; cp "$root/packages/cli/$f" "$stage/$f"
   done
   for f in providers/index.js providers/package.json local-core/index.js local-core/package.json local-store/index.js \
-      local-store/package.json cloud-client/index.js cloud-client/package.json tui/index.js; do
+      local-store/package.json cloud-client/index.js cloud-client/package.json tui/index.js \
+      permissions/index.js permissions/package.json; do
     [ -f "$root/packages/$f" ] || continue
     mkdir -p "$stage/vendor/$(dirname "$f")"; cp "$root/packages/$f" "$stage/vendor/$f"
   done

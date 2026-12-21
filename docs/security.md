@@ -49,7 +49,7 @@ every piece on their own server; hosted copies run by the Teknik project are one
 | **API key scopes** (`chat`, `conversations`, `files`, `tools`, `crew`, `connectors`, `admin`); unmapped paths need `admin`; a key cannot mint a broader key; security settings need a browser session | `core/auth.js` `scopeFor/hasScope`, `core/server.js`, `core/api/account.js`, migration 010 |
 | **Instant revocation:** revoking a node token disconnects that PC within a second; revoking a key cuts its open streams; works from the CLI too (Postgres NOTIFY), plus a 60 s recheck | migration 010 triggers, `core/auth.js` `startRevokeListener`, `core/nodes.js` `revokeToken/recheckTokens` |
 | Secrets at rest: AES-256-GCM, only `last4`/names returned | `core/secrets.js`, `core/providers.js`, `core/mcp`, `core/plugins`, `core/connectors` |
-| Tool approvals: `pc_shell`, `pc_write_file`, MCP tools (unless marked auto), outward connector tools; non-stream and scheduled runs refuse approval tools | `core/agent.js`, `core/tools.js`, crew/connector `needsApproval` |
+| Tool approvals by permission mode (Ask, Accept edits, Auto, Plan, Bypass; section 5d): `pc_shell`, `pc_write_file`, MCP tools (unless marked auto), outward connector tools; non-stream and scheduled runs refuse anything that would ask | `packages/permissions`, `core/agent.js`, `core/permissions.js`, `core/tools.js`, crew/connector `needsApproval` |
 | `fetch_url` SSRF guard: blocks every IANA special-purpose IPv4/IPv6 range, IPv4 hidden in IPv6, and non-IP answers; checked at connect time (DNS rebinding) and on every redirect | `core/safe-fetch.js` |
 | Audit log: append-only (database trigger), 180 days, no secrets | `core/audit.js`, migration 012 |
 | Per-user file quota + cleanup of unreferenced files | `core/files.js`, `core/api/audit.js` |
@@ -262,6 +262,43 @@ in Core (`core/browser-endpoint.js`) and in the extension (`extension/lib/endpoi
   screenshots need access to every site. Firefox is covered by static checks of its build and unit tests of the
   content-script path (and that path run in Chromium), not by a real Firefox run.
 
+## 5e. Permission modes and Bypass
+
+The mode decides which steps ask. Plan: [plans/permission-modes.md](plans/permission-modes.md). One function decides
+for Core, the app, the Code view and the terminal: `decide()` in `packages/permissions`.
+
+- **Auto** is the default for new chats and projects. Chats and projects made before migration 021 stay on Ask.
+  Auto runs a command without asking only when its rule-based classifier calls it lower-risk. The classifier reads
+  the command alone, never the conversation, so a model cannot talk its own step into being approved. Anything it
+  cannot parse cleanly, an interpreter running a file, and anything outside the project asks.
+- **The model check** is opt-in: Settings > Permissions, "Check unclear commands with the Quick model". It sends only
+  the command text and the project folder to the owner's own Quick model. Only an exact `SAFE` allows the step; an
+  error, a timeout (15 s) or any other answer asks. The command text can still be shaped by a prompt injection to
+  look harmless, which is why the check is off by default and never covers the commands the rules call risky.
+- **Plan** refuses every change (edits, commands that do not only read, sends, browser clicks) instead of asking, so
+  an injected instruction cannot get a change through a tired "Allow". The owner leaves Plan by approving the plan.
+- **Bypass** runs every command and changes any file without asking. That includes deleting files, `git push`,
+  installs, sends over the network and steps outside the project. It still asks before a browser step types a
+  password or a card number, or pays or orders something. Those are found from the field (`type=password`,
+  `autocomplete`, field words), from typed text that passes the Luhn check as a card number, and from the button or
+  page (pay, buy, checkout).
+  - Risks: a prompt injection in a web page, an email, a file or a dependency's output can make the AI run anything
+    the sandbox allows. On a computer whose sandbox is `none` (no bubblewrap) that means anything the owner's account
+    can do. "Always allow here" and Crew settings cannot narrow Bypass.
+  - Controls:
+    - Bypass shows a warning the first time it is chosen (`settings.permissions.bypass_ok` records that it was
+      accepted). Until then Shift+Tab skips it.
+    - A "Bypass on" badge stays on the picker, in the colour used for warnings.
+    - Every mode change and plan approval is in the audit log (`permission.mode`, `permission.plan_approved`).
+    - The mode is per chat or per project, so Bypass in one project does not reach the others.
+  - Recommendations: use Bypass only in a project folder you can restore (git, a backup), on a computer whose
+    sandbox is on, and not in chats that read untrusted mail or web pages.
+- Reads of files that may hold secrets (`.env`, private keys, `.ssh`, `.aws`, `.npmrc`, credential files) ask in
+  every mode except Bypass. Commands that print the environment or read keychains are risky in Auto.
+- Unattended runs (schedules, crew without a stream, the non-stream API) never wait for an answer. A step that would
+  ask is refused at once. In Auto and Bypass the steps those modes allow now run unattended; Ask and Plan behave as
+  before.
+
 ## 6. Monitoring
 
 `ops/teknik-health.sh` checks teknik-ai, teknik-site, Core and site HTTP, the SearXNG container, Postgres, TLS expiry
@@ -306,7 +343,7 @@ tests only. Computer use cannot work on Wayland, and the app says so.
 
 | # | Gap | Risk | Recommendation |
 |---|---|---|---|
-| S1 | Prompt injection: a web page, email or file can tell the model to call tools | AI tries an action the owner did not mean | Approvals stay on for every outward/PC tool; never auto-approve `mail_send`/`pc_shell` on crew members that read untrusted mail; show the tool input in full on approval cards (done) |
+| S1 | Prompt injection: a web page, email or file can tell the model to call tools | AI tries an action the owner did not mean | Approvals stay on for every outward/PC tool in Ask; Auto only lets rule-classified lower-risk commands through and Bypass lets everything through except passwords, cards and payments (section 5d); never auto-approve `mail_send`/`pc_shell` on crew members that read untrusted mail; show the tool input in full on approval cards (done) |
 | S2 | ~~stdio MCP servers on the PC start without bubblewrap~~ FIXED 2026-12-20: they run in the same bwrap sandbox as `pc_shell` (read-only root, workspace + a private HOME `$TEKNIK_HOME/mcp-home` writable, no shell); a broken sandbox refuses to start them; `test/mcp-sandbox.test.js` | only when the sandbox is `none` (no bwrap), as with shell commands; the app warns | |
 | S3 | Core compromise = PC tool access (approvals are enforced in Core) | full Hands-on mode power to whoever owns Core | Optional node-side confirmation/allowlist; keep 2FA on; keep Core patched |
 | S4 | API keys skip 2FA by design | a leaked full-access key is as strong as a session (except security settings) | Use scoped keys (chat-only for tools that only chat); revoke unused keys |
