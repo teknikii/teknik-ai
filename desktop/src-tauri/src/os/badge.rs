@@ -85,8 +85,9 @@ pub fn overlay_rgba(count: u32) -> Vec<u8> {
     let y0 = (n - 10) / 2;
     for (g, glyph) in glyphs.iter().enumerate() {
         for (row, bits) in glyph.iter().enumerate() {
-            for col in 0..3 {
-                if bits & (0b100 >> col) != 0 {
+            let bits: u8 = *bits;
+            for col in 0..3i32 {
+                if (bits >> (2 - col)) & 1 == 1 {
                     let x = x0 + g as i32 * 4 + col;
                     put(&mut px, x, y0 + row as i32 * 2, white);
                     put(&mut px, x, y0 + row as i32 * 2 + 1, white);
@@ -112,7 +113,7 @@ mod tests {
         assert_eq!(one.len(), (SIZE * SIZE * 4) as usize);
         assert_eq!(at(&one, 0, 0)[3], 0, "corners stay clear");
         assert_eq!(at(&one, 2, 8), [0x0f, 0x76, 0x6e, 0xff], "teal dot");
-        let whites = |p: &[u8]| p.chunks(4).filter(|c| c == &[0xff, 0xff, 0xff, 0xff]).count();
+        let whites = |p: &[u8]| p.chunks(4).filter(|c| c.iter().all(|b| *b == 0xff)).count();
         assert!(whites(&one) > 8, "the digit is drawn");
         assert_ne!(overlay_rgba(1), overlay_rgba(7));
         assert_eq!(overlay_rgba(12), overlay_rgba(99), "9+ past nine");

@@ -278,3 +278,90 @@ test('Quick ask page: bundled, strict CSP, plain copy', () => {
   assert.doesNotMatch(all, /\u2014/, 'no em dashes');
   assert.doesNotMatch(all, /\p{Extended_Pictographic}/u, 'no emojis');
 });
+
+// ---------- the app in Chromium (against app/dev/mock-core.js on a remote origin) ----------
+
+const { spawn } = require('child_process');
+const PW = process.env.PLAYWRIGHT_CORE || '/tmp/claude-1001/-srv/3a895e85-f957-5a6e-a91d-0afd13916c91/scratchpad/appvendor/node_modules/playwright-core';
+const CHROME = process.env.CHROMIUM || '/usr/bin/chromium';
+const have = fs.existsSync(PW) && fs.existsSync(CHROME);
+const WIN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+
+test('app: Settings > Desktop, the approvals badge, files and Quick ask questions from the app', { skip: !have && 'playwright-core or chromium missing', timeout: 90000 }, async (t) => {
+  const { chromium } = require(PW);
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const core = spawn(process.execPath, [path.join(ROOT, 'app', 'dev', 'mock-core.js'), String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  await new Promise((resolve, reject) => { core.stdout.on('data', (d) => { if (String(d).includes('http://')) resolve(); }); core.on('exit', (c) => reject(new Error(`mock-core exited ${c}`))); });
+  const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
+  t.after(async () => { await browser.close(); core.kill(); });
+  const errors = [];
+
+  async function open(shim) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, userAgent: WIN_UA });
+    if (shim) await ctx.addInitScript(shim);
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => errors.push(e.message));
+    const nav = [];
+    await ctx.route('http://tauri.localhost/**', (route) => { nav.push(decodeURIComponent(route.request().url())); return route.fulfill({ status: 204, body: '' }); });
+    await page.route('**/api/approvals', (route) => route.fulfill({ json: { data: [{ id: 'conv:x:call_1', kind: 'conversation', tool: 'pc_shell', conversation_id: 'x' }, { id: 'task:1', kind: 'crew_task', tool: 'web' }], count: 2 } }));
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForSelector('#login:not([hidden])');
+    await page.fill('#login-password', 'teknik');
+    await page.click('#login-form button[type=submit]');
+    await page.waitForSelector('.conv-item');
+    return { page, nav, ctx };
+  }
+  const until = async (fn, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 100)); } return false; };
+
+  // A browser: no Desktop tab, no badge.
+  {
+    const { page, nav, ctx } = await open(null);
+    await page.click('#open-settings');
+    assert.equal(await page.locator('[role=tab][data-tab=desktop]').isVisible(), false);
+    await new Promise((r) => setTimeout(r, 500));
+    assert.deepEqual(nav, []);
+    await ctx.close();
+  }
+
+  const shim = withInit({ version: '1.0.0', features: { code: true, coreHere: true, coreHereOn: false }, recentFolders: [], os: OS });
+  const { page, nav, ctx } = await open(shim);
+  assert.ok(await until(() => nav.includes('http://tauri.localhost/__native/os/badge?count=2')), `badge: ${nav}`);
+
+  // Settings > Desktop: the switches only navigate; the shortcut is recorded from a key press.
+  await page.click('#open-settings');
+  await page.click('[role=tab][data-tab=desktop]');
+  await page.waitForSelector('#settings-panels h3:text("Desktop")');
+  await page.locator('#settings-panels .row', { hasText: 'Notifications' }).locator('.switch').click();
+  await page.locator('#settings-panels button', { hasText: 'Set shortcut' }).click();
+  await page.keyboard.press('Control+Shift+KeyK');
+  await page.locator('#settings-panels .row', { hasText: 'Open in Teknik' }).locator('.switch').click();
+  assert.ok(await until(() => nav.includes('http://tauri.localhost/__native/os/set?openWith=1')), nav.join('\n'));
+  assert.ok(nav.includes('http://tauri.localhost/__native/os/set?notifications=1'));
+  assert.ok(nav.includes('http://tauri.localhost/__native/os/set?quickAsk=Ctrl+Shift+K'));
+  // The app pushes the new settings: the panel follows.
+  await page.evaluate(() => window.__teknikNativeSync({ features: {}, recentFolders: [], os: { notifications: true, badge: true, quickAsk: 'Ctrl+Shift+K', openWith: true, quickAskError: 'Ctrl+Shift+K could not be set. Another app may already use it; try another combination.', can: { notifications: true, badge: true, quickAsk: true, openWith: true } } }));
+  await page.waitForSelector('#settings-panels .notice:text("could not be set")');
+  assert.equal(await page.locator('#settings-panels input[aria-label="Quick ask shortcut"]').inputValue(), 'Ctrl+Shift+K');
+  await page.keyboard.press('Escape');
+
+  // A text file from "Open in Teknik": a new chat with the file in the composer, acknowledged.
+  await page.evaluate(() => window.__teknikNativeDeliver([{ seq: 7, kind: 'attach', payload: { name: 'notes.md', text: '# Plan\n' } }]));
+  assert.ok(await until(async () => (await page.inputValue('#input')).startsWith('notes.md:\n```\n# Plan\n```')), await page.inputValue('#input'));
+  assert.ok(await until(() => nav.includes('http://tauri.localhost/__native/os/ack?seq=7')));
+  await page.fill('#input', '');
+
+  // A Quick ask question: the page starts a chat, answers and reports back to the Quick ask window.
+  await page.evaluate(() => window.__teknikNativeDeliver([{ seq: 8, kind: 'quick', payload: { id: 'q3', text: 'Say hello' } }]));
+  assert.ok(await until(() => nav.some((u) => u.startsWith('http://tauri.localhost/__native/os/quick?id=q3&state=done')), 15000), nav.join('\n'));
+  assert.ok(nav.some((u) => /__native\/os\/quick\?id=q3&state=started&conv=[\w-]+/.test(u)));
+  assert.ok(nav.includes('http://tauri.localhost/__native/os/ack?seq=8'));
+  assert.match(await page.locator('.msg-user').last().innerText(), /Say hello/);
+
+  // A clicked notification: the page opens that chat.
+  const id = await page.evaluate(() => location.pathname.split('/').pop());
+  await page.click('#new-chat');
+  await page.evaluate((cid) => window.__teknikNativeDeliver([{ seq: 9, kind: 'open', payload: { target: `c/${cid}` } }]), id);
+  assert.ok(await until(async () => (await page.evaluate(() => location.pathname)) === `/c/${id}`), 'the chat opens');
+  await ctx.close();
+  assert.deepEqual(errors, []);
+});

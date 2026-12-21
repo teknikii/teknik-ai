@@ -878,7 +878,7 @@ function nativeQuick(p) {
   quickAsking = rep;
   sendMessage().finally(() => { if (quickAsking === rep) { quickAsking = null; rep.error('Teknik could not start this chat.'); } });
 }
-function takeNative() { if (nativeReady) nos.drainPending({ open: nativeOpen, attach: nativeAttach, quick: nativeQuick }); }
+function takeNative() { if (nativeReady) nos.drainPending({ open: (p) => nativeOpen(p.target), attach: nativeAttach, quick: nativeQuick }); }
 window.addEventListener('teknik-native-pending', takeNative);
 
 /* ---------- boot ---------- */
