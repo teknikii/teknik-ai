@@ -279,6 +279,9 @@ From the competitor check (Jan, Open WebUI, LM Studio, AnythingLLM, Zed, LibreCh
 - **17f Docs site and pitch:** a public docs site on teknik.sh and a one-line pitch: your own AI on all your devices, one app for chatting, coding and running models, no lock-in.
 - **Done when:** an ACP agent edits a file in Code with an approval; suggestions work offline with a Core model; an M-series Mac runs an MLX model picked by the fit rule; two users share a project on one Core; one release has gone through the beta checklist; teknik.sh/docs is live.
 
+### Phase 18: Browser and computer control (owner 2026-12-21) [IN PROGRESS, docs/plans/browser-control.md]
+Hands-on browser on a linked computer (B1), the extension driving the owner's own Chrome and Firefox (B2), desktop computer use (B3) and extension upgrades: quick-ask shortcut, ask across tabs, local Core, Open in Teknik (B4). One browser tool contract (B0). No store listings (owner). Built in parallel with the Code view workspace on wp/browser-hands-on and wp/extension-v3.
+
 ### Phase 9: Teknik Cloud: free, end-to-end encrypted sync + backup [LIVE 2026-12-20 09:50 UTC at https://cloud.teknik.sh, v0.6.0; server-wide cap set to 2 GB in /srv/apps/teknik-cloud/cloud.env because the disk is at 95%]
 Owner decision 2026-12-20: free sync + backup, never AI. Built (contracts section 24, `cloud/README.md`):
 - `cloud/server.js` + `cloud/migrations/001_init.sql` + `cloud/cli.js` (migrate, stats, idle, quota, delete): accounts (username + password, scrypt), per-device bearer tokens with revoke, sign-up proof of work + per-address rate limits, `/v1/changes` + `PUT /v1/items` (optimistic `base_rev`, 409 with the server copy), streamed backups with retention, per-account quota + global cap (507), usage endpoint, idle-account CLI.
