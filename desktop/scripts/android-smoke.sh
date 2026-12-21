@@ -12,6 +12,13 @@ OUT="$2"
 PKG=sh.teknik.app
 mkdir -p "$OUT"
 
+# Unfold and fold: the emulator's own posture change on a foldable device profile (the screen size changes), else a
+# resize to an unfolded inner screen and back.
+screen() { adb shell wm size | tr -d '\r' | tail -1; }
+emu_posture() { local was; was="$(screen)"; adb emu "$1" > /dev/null 2>&1 || return 1; sleep 3; [ "$(screen)" != "$was" ]; }
+unfold() { if emu_posture unfold; then echo "emu, $(screen)"; else adb shell wm size 2208x1840; echo "wm, $(screen)"; fi; }
+fold() { if emu_posture fold; then echo "emu, $(screen)"; else adb shell wm size reset; echo "wm, $(screen)"; fi; }
+
 adb wait-for-device
 adb shell settings put global window_animation_scale 0 || true
 adb shell settings put global transition_animation_scale 0 || true
@@ -19,6 +26,8 @@ adb shell settings put global animator_duration_scale 0 || true
 adb shell getprop ro.build.version.release > "$OUT/android.txt"
 adb shell dumpsys package com.google.android.webview | grep -m1 versionName >> "$OUT/android.txt" || true
 adb shell wm size >> "$OUT/android.txt" || true
+adb shell wm density >> "$OUT/android.txt" || true
+echo "start folded: $(fold)" >> "$OUT/android.txt" # the cover screen on a foldable profile
 adb install -r -g "$APK" > "$OUT/install.txt" 2>&1 || { cat "$OUT/install.txt"; exit 1; }
 ACT="$(adb shell cmd package resolve-activity --brief "$PKG" | tail -1 | tr -d '\r')"
 echo "launcher activity: $ACT" >> "$OUT/android.txt"
@@ -30,6 +39,9 @@ capture() { # <scenario>
   python3 "$(dirname "$0")/android-smoke-shot.py" "$d/screen.raw" > "$d/shot.txt" 2>&1 || true
   rm -f "$d/screen.raw"
   adb exec-out screencap -p > "$d/screen.png" 2>/dev/null || true
+  # The first dump in a new process turns accessibility on, and the WebView builds its tree only then: dump twice.
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
+  sleep 4
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
   adb exec-out cat /sdcard/ui.xml > "$d/ui.xml" 2>/dev/null || true
   adb shell dumpsys activity top > "$d/top.txt" 2>&1 || true
@@ -59,18 +71,19 @@ adb logcat -c
 adb shell cmd uimode night no > /dev/null
 sleep 8
 capture light-live
-# 3. A fold-like resize while it runs: an unfolded inner screen, then back (configChanges screenSize etc.).
+# 3. Unfolding and folding while it runs (configChanges screenSize etc.): the emulator's own fold and unfold on a
+# foldable device profile, else a resize to an unfolded inner screen and back.
 adb logcat -c
-adb shell wm size 1840x2208
+echo "unfold: $(unfold)" >> "$OUT/android.txt"
 sleep 8
 capture unfolded-live
-adb shell wm size reset
+echo "fold: $(fold)" >> "$OUT/android.txt"
 sleep 8
 capture folded-live
-# 4. Cold start in the light theme, and on the unfolded size.
+# 4. Cold start in the light theme, and unfolded.
 start_cold light-cold no
-adb shell wm size 1840x2208
+unfold > /dev/null
 start_cold unfolded-cold yes
-adb shell wm size reset
+fold > /dev/null
 adb shell cmd uimode night no > /dev/null
 exit 0

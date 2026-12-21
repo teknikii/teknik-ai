@@ -261,6 +261,8 @@ jobs:
           api-level: 34
           target: google_apis
           arch: x86_64
+          # A foldable (cover screen and inner screen), so the run folds and unfolds the way the owner's phone does.
+          profile: pixel_fold
           ram-size: 4096M
           disk-size: 4G
           disable-animations: true
