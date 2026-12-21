@@ -130,7 +130,7 @@ async function openFolder(path) {
   document.body.classList.add('has-folder');
   const on = adapter.kind === 'remote' ? ` on ${adapter.host}` : '';
   shell.opened(path);
-  document.title = `${baseName(path)}${on} - Teknik Code`;
+  document.title = `${baseName(path)}${on} - Teknik`;
   quickFiles = null;
   await tree.setRoot(path);
   git.refresh();
