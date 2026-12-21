@@ -16,10 +16,18 @@ const BESIDE = {
   '/computer/index.html': 'desktop/redirect/computer.html',
 };
 
-function serveBundle(seen = []) {
+// mounts: {'/code/': dir} serves a built folder there (the desktop bundle's Code view, scripts/build-code.mjs).
+function serveBundle(seen = [], { mounts = {} } = {}) {
   const APP = path.join(ROOT, 'app');
   return http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
+    for (const [pre, dir] of Object.entries(mounts)) {
+      if (!u.pathname.startsWith(pre)) continue;
+      const f = path.join(dir, decodeURIComponent(u.pathname.slice(pre.length)) || 'index.html');
+      if (!f.startsWith(dir) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-cache' });
+      return fs.createReadStream(f).pipe(res);
+    }
     if (u.pathname.startsWith('/__native/')) { seen.push(u.pathname.slice(1) + u.search); res.writeHead(204); return res.end(); }
     if (u.pathname.startsWith('/api/')) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('not found'); }
     let file = BESIDE[u.pathname] ? path.join(ROOT, BESIDE[u.pathname]) : path.join(APP, decodeURIComponent(u.pathname));

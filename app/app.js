@@ -1496,6 +1496,9 @@ async function startApp() {
 const LAUNCHED = 'teknik.launched';
 async function launch({ again = false } = {}) {
   const hash = location.hash;
+  // A linked phone stays linked whatever page it comes back to (the Code view leaves to index.html#/models, ...).
+  const linkedFirst = linkTransport.idOfChoice(savedChoice());
+  if (linkedFirst && !again) { try { sessionStorage.setItem(LAUNCHED, '1'); } catch { /* ignore */ } await enterLinked(linkedFirst); takePendingLink(); return; }
   if (/^#\/(setup|models|settings)(\/|$)/.test(hash) && !again) { try { sessionStorage.setItem(LAUNCHED, '1'); } catch { /* ignore */ } enterLocal({ quiet: true }); return; }
   let first = false; try { first = !sessionStorage.getItem(LAUNCHED); sessionStorage.setItem(LAUNCHED, '1'); } catch { first = true; }
   const last = savedChoice();

@@ -12,6 +12,7 @@
 // carries it into a cookie request (credentials same-origin, no Authorization header, x-teknik-app for the CSRF
 // check). The word is never sent anywhere: requests to other origins are left alone and keep no such header.
 import { recentProjects, projectUrl } from '../../../app/js/web-projects.js';
+import * as linkTransport from '../../../app/js/link-transport.js';
 
 export const SESSION_KEY = 'teknik-browser-session';
 
@@ -34,6 +35,38 @@ export function installSessionFetch(win = window) {
     }
     return orig(input, init);
   };
+}
+
+// Phase 19 (contracts section 46.7): on a phone linked to a computer, the Code view is the app's own page and the Core
+// is the linked computer, reached through the encrypted link. Calls to /api and /v1 on this page's origin go through
+// linkTransport.linkFetch (the computer adds its per-phone key; the phone never holds one). The SESSION_KEY header is
+// dropped as in installSessionFetch. Everything else is left alone. Returns false when this phone is not linked.
+const CORE_PATH = /^\/(api|v1)\//;
+export function installLinkFetch(win = window) {
+  if (win.__teknikLinkFetch) return true;
+  let choice = null; try { choice = win.localStorage.getItem('teknik.coreUrl'); } catch { choice = null; }
+  const id = linkTransport.idOfChoice(choice);
+  const rec = id && linkTransport.record(id);
+  if (!rec) return false;
+  linkTransport.use(rec);
+  const orig = win.fetch.bind(win);
+  win.__teknikLinkFetch = true;
+  win.fetch = (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input && input.url;
+    let u = null; try { u = new URL(url, win.location.href); } catch { u = null; }
+    if (!u || u.origin !== win.location.origin || !CORE_PATH.test(u.pathname)) return orig(input, init);
+    const h = new Headers((init && init.headers) || (typeof input === 'object' && input && input.headers) || undefined);
+    if (h.get('authorization') === `Bearer ${SESSION_KEY}`) h.delete('authorization');
+    const method = String((init && init.method) || (typeof input === 'object' && input && input.method) || 'GET').toUpperCase();
+    return linkTransport.linkFetch(u.pathname + u.search, { method, headers: h, body: init && init.body, signal: init && init.signal });
+  };
+  return true;
+}
+// Leaving the Code view on a linked phone: back to the app's own page (index.html), which routes these hashes.
+export function linkLeaveTo(url) {
+  if (/^\/code\//.test(url)) return location.assign(/[?&]link=1(&|$)/.test(url) ? url : url.replace(/^\/code\/(index\.html)?\?/, '/code/index.html?link=1&'));
+  const m = String(url).match(/^\/(c\/[\w-]+|models|settings(?:\/[\w-]+)?)$/);
+  return location.assign(m ? `/index.html#/${m[1]}` : '/index.html');
 }
 
 // JSON calls to this Core with the session cookie. Throws an Error with .status and .type (the API's error type).

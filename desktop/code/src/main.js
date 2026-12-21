@@ -29,9 +29,14 @@ const params = new URLSearchParams(location.search);
 // WP-W1: the web build (scripts/build-code.mjs --web), served by Teknik Core at /code/. Its adapters work on a folder
 // on a linked computer (through the Core) or in this browser (File System Access API); see web-start.js.
 // eslint-disable-next-line no-undef
-const WEB = typeof __CODE_TARGET__ !== 'undefined' && __CODE_TARGET__ === 'web';
-const web = WEB ? await startWeb(params) : null;
+const WEB_BUILD = typeof __CODE_TARGET__ !== 'undefined' && __CODE_TARGET__ === 'web';
+// Phase 19: on a phone linked to a computer (contracts section 46.7) the app's own Code view (code/index.html?link=1)
+// works like the web build, with every Core call going through the encrypted phone link instead of a cookie.
+const OVER_LINK = !WEB_BUILD && params.get('link') === '1';
+const WEB = WEB_BUILD || OVER_LINK;
+const web = WEB ? await startWeb(params, { link: OVER_LINK }) : null;
 if (WEB) document.documentElement.dataset.web = '1';
+if (OVER_LINK) document.documentElement.dataset.link = '1';
 const remoteTarget = window.__TAURI__ && !WEB ? params.get('remote') : null;
 const adapter = WEB ? web.adapter : !window.__TAURI__ ? createMockAdapter()
   : remoteTarget ? createRemoteAdapter({ T: window.__TAURI__, target: remoteTarget, browse: browseRemoteFolder })

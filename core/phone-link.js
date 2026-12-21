@@ -28,8 +28,9 @@ const LAN_PORT = () => Number(process.env.TEKNIK_LINK_PORT || 47325);
 // packages/phone-link/default-relay.cjs (owner exception 2026-12-21). relay_url in the database: NULL = this default,
 // '' = "Only on the same Wi-Fi", an address = the owner's pick.
 const { DEFAULT_RELAY } = require('../packages/phone-link/default-relay.cjs');
-function defaultRelay() {
-  const v = String(process.env.TEKNIK_LINK_RELAY == null ? DEFAULT_RELAY : process.env.TEKNIK_LINK_RELAY).trim();
+// Tests never reach a hosted service: under NODE_ENV=test there is no default unless TEKNIK_LINK_RELAY names one.
+function defaultRelay(env = process.env) {
+  const v = String(env.TEKNIK_LINK_RELAY == null ? (env.NODE_ENV === 'test' ? 'off' : DEFAULT_RELAY) : env.TEKNIK_LINK_RELAY).trim();
   if (!v || /^(off|0|false|no|none)$/i.test(v)) return null;
   try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? `${u.origin}${u.pathname.replace(/\/+$/, '')}` : null; } catch { return null; }
 }
@@ -280,10 +281,13 @@ async function run(s, r) {
   r.started = true;
   const body = r.chunks.length && !['GET', 'HEAD'].includes(r.method) ? Buffer.concat(r.chunks) : undefined;
   r.chunks = [];
-  const port = st.server && st.server.address() ? st.server.address().port : config.port;
+  // Only the Core this module was started with (start(server)); never a guessed port, which could be another program.
+  const addr = st.server && typeof st.server.address === 'function' ? st.server.address() : null;
+  if (!addr || !addr.port) { s.reqs.delete(r.id); sendTo(s, { t: 'fail', id: r.id, message: 'Teknik Core on the computer is still starting. Try again in a moment.' }); return; }
+  const host = !addr.address || ['0.0.0.0', '::', '127.0.0.1'].includes(addr.address) ? '127.0.0.1' : addr.address.includes(':') ? `[${addr.address}]` : addr.address;
   let res;
   try {
-    res = await fetch(`http://127.0.0.1:${port}${r.path}`, { method: r.method, body, signal: r.ctrl.signal,
+    res = await fetch(`http://${host}:${addr.port}${r.path}`, { method: r.method, body, signal: r.ctrl.signal,
       headers: { ...r.headers, authorization: `Bearer ${s.apiKey}`, 'x-teknik-phone-link': '1' } });
   } catch (e) {
     s.reqs.delete(r.id);
@@ -488,4 +492,4 @@ function stop() {
 function _reset() { stop(); st.ident = null; st.offers.clear(); st.asks.clear(); st.fails = []; }
 
 module.exports = { start, stop, status, createOffer, offerStatus, cancelOffer, devices, unlink, asksFor, decideAsk, setRelay, publish,
-  handleDirect, receive, lanAddresses, directUrls, identity, _reset, _state: st };
+  handleDirect, receive, lanAddresses, directUrls, identity, defaultRelay, _reset, _state: st };

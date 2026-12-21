@@ -11,8 +11,11 @@ const CHUNK = 192 * 1024; // body bytes per frame
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
+// Node 18 has no global WebCrypto; the name is built at run time so bundlers for the browser (the Code view,
+// desktop/scripts/build-code.mjs) leave it alone.
+const NODE_CRYPTO = ['node', 'crypto'].join(':');
 const WC = (globalThis.crypto && globalThis.crypto.subtle) ? globalThis.crypto
-  : (typeof process !== 'undefined' && process.versions && process.versions.node ? (await import('node:crypto')).webcrypto : null);
+  : (typeof process !== 'undefined' && process.versions && process.versions.node ? (await import(NODE_CRYPTO)).webcrypto : null);
 const subtle = () => {
   if (!WC || !WC.subtle) throw new Error('This app has no WebCrypto, which linking needs.');
   return WC.subtle;

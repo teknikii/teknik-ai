@@ -36,6 +36,9 @@ export function projectUrl(p, extra = {}) {
   if (p.kind === 'browser') q.set('local', p.id);
   else { q.set('computer', p.computer); q.set('root', p.root); if (p.path) q.set('path', p.path); }
   for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== null && v !== '') q.set(k, String(v));
+  // A phone linked to a computer opens the app's own Code view, which reaches the computer through the link (46.7).
+  let linked = false; try { linked = /^link:/.test(localStorage.getItem('teknik.coreUrl') || ''); } catch { linked = false; }
+  if (linked && p.kind !== 'browser') return `/code/index.html?link=1&${q}`;
   return `/code/?${q}`;
 }
 

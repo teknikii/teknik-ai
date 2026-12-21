@@ -204,6 +204,10 @@ test('chat, approvals, sessions and a computer\'s folders answer through the lin
     assert.equal(blocked.status, 403);
     const notApi = await conn.fetch('/index.html');
     assert.equal(notApi.status, 403);
+    // Only the Core it was started with: no server known, nothing is forwarded to a guessed port.
+    const was = phoneLink._state.server; phoneLink._state.server = null;
+    try { await assert.rejects(conn.fetch('/api/status'), /still starting/); } finally { phoneLink._state.server = was; }
+    assert.equal((await conn.fetch('/api/status')).status, 200);
   } finally { conn.close(); }
 });
 
@@ -282,9 +286,11 @@ test('a relay address that is not a relay is refused; choosing none turns it off
 
 test('zero choices: the default relay is used until the owner picks another or turns it off', async () => {
   // The shipped default (owner, 2026-12-21) with nothing set; read only, nothing connects to it here.
-  const saved = process.env.TEKNIK_LINK_RELAY;
-  delete process.env.TEKNIK_LINK_RELAY;
-  try { assert.equal((await owner('GET', '/api/phone-link')).json.default_relay, 'https://cloud.teknik.sh'); } finally { process.env.TEKNIK_LINK_RELAY = saved; }
+  assert.equal(phoneLink.defaultRelay({ NODE_ENV: 'production' }), 'https://cloud.teknik.sh');
+  assert.equal(phoneLink.defaultRelay({}), 'https://cloud.teknik.sh');
+  assert.equal(phoneLink.defaultRelay({ TEKNIK_LINK_RELAY: 'off' }), null);
+  assert.equal(phoneLink.defaultRelay({ TEKNIK_LINK_RELAY: 'https://relay.example.org/' }), 'https://relay.example.org');
+  assert.equal(phoneLink.defaultRelay({ NODE_ENV: 'test' }), null, 'tests never reach the hosted relay by themselves');
   // A computer whose default is the test relay, owner has picked nothing.
   process.env.TEKNIK_LINK_RELAY = relayUrl;
   try {
