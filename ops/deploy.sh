@@ -12,6 +12,11 @@ sudo /usr/local/sbin/teknik-db-backup.sh | tail -1
 git -C "$LIVE" checkout -q --detach "$SHA"
 if ! git -C "$LIVE" diff --quiet "$OLD" "$SHA" -- package.json package-lock.json; then (cd "$LIVE" && npm ci --omit=dev --silent); fi
 (cd "$LIVE" && bash bin/build-extension.sh | tail -2)
+# The Code view in a browser (/code/): the same sources as the desktop Code view, built with --web.
+if [ ! -d "$LIVE/desktop/node_modules" ] || ! git -C "$LIVE" diff --quiet "$OLD" "$SHA" -- desktop/package.json; then
+  (cd "$LIVE/desktop" && npm install --no-audit --no-fund --ignore-scripts --silent)
+fi
+(cd "$LIVE" && node desktop/scripts/build-code.mjs --web | tail -1)
 sudo systemctl restart teknik-ai teknik-site
 if systemctl is-enabled -q teknik-cloud 2>/dev/null; then sudo systemctl restart teknik-cloud; fi
 for i in $(seq 1 20); do curl -fsS -o /dev/null http://127.0.0.1:3420/health && break; sleep 1; done
