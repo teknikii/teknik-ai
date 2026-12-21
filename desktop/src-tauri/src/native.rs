@@ -566,10 +566,18 @@ pub fn main_window<'a, R: Runtime, M: Manager<R>>(
         .initialization_script(&script)
         .on_navigation(move |url| match parse(url) {
             None => {
-                if page_kind(url) == Page::Other {
+                // Only a bundled Code page is gated (main_may_navigate lets every other address through).
+                if page_kind(url) != Page::Code {
                     return true;
                 }
+                // Never ask the webview for its address here on a phone: on Android this callback runs on the UI
+                // thread, and wry answers url() from that same thread, so the call waits its 10 s timeout (a black
+                // screen) and the late answer then panics (wry main_pipe.rs `SendError`) and the app dies. The
+                // first load (loadUrl) comes through here too. Phones have no Code view, so only the pass counts.
+                #[cfg(desktop)]
                 let current = handle.get_webview_window("main").and_then(|w| w.url().ok());
+                #[cfg(mobile)]
+                let current: Option<tauri::Url> = None;
                 let Some(nav) = handle.try_state::<MainNav>() else { return false };
                 let mut pending = nav.pending.lock().unwrap();
                 let ok = main_may_navigate(url, current.as_ref(), pending.as_deref());
