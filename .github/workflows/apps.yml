@@ -262,7 +262,9 @@ jobs:
           SIZE="$(stat -f%z "$OUT")"
           N="$(echo "$LIST" | grep -c ' Payload/' || true)"
           TOP="$(echo "$LIST" | awk '{print $4}' | grep '^Payload/' | cut -d/ -f1-2 | sort -u | tr '\n' ' ')"
-          echo "::notice title=iOS IPA::$(basename "$OUT"), $SIZE bytes, $N entries under $TOP; $BID $VER, executable $EXE (arm64), iOS $MIN or later, not signed"
+          IN_APP="$(echo "$LIST" | awk '{print $4}' | grep '^Payload/Teknik\.app/.' | sed 's#^Payload/Teknik\.app/##' | cut -d/ -f1 | sort -u | tr '\n' ' ')"
+          EXE_SIZE="$(stat -f%z "$APP/$EXE")"
+          echo "::notice title=iOS IPA::$(basename "$OUT"), $SIZE bytes, $N entries under $TOP; $BID $VER, executable $EXE (arm64, $EXE_SIZE bytes), iOS $MIN or later, not signed; Teknik.app holds: $IN_APP"
       - uses: actions/upload-artifact@v4
         with:
           name: teknik-ios

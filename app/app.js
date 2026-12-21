@@ -18,6 +18,7 @@ import * as nos from './js/native-os.js'; // WP-U2b: desktop notifications, badg
 import * as commands from './js/commands.js'; // RD1: one command registry (palette, app menu, shortcuts, right-click)
 import { createPalette } from './js/palette.js';
 import { setupShell, setTheme, themeChoice, native as nativeDesktop } from './js/shell.js';
+import { setupMobile, ready as mobileReady, shareParts } from './js/mobile.js'; // WP-M1: phones and foldables
 import { createComputers } from './js/computers.js'; // RD2: Computers and models
 import { createSetup } from './js/setup-sheet.js'; // RD2: first run as a sheet in this window
 import { hereAvailable } from './js/here.js';
@@ -66,6 +67,10 @@ const ui = {
 const shell = setupShell();
 
 /* ---------- toasts ---------- */
+// WP-M1: window size classes, the hinge on foldables, Back closes the drawer, Share to Teknik. Before the popstate
+// handler below, so Back can close an open drawer without re-routing.
+setupMobile();
+
 function toast(message, kind = '') {
   const t = el('div', { class: `toast ${kind}`, text: message });
   $('#toasts').append(t);
@@ -1114,6 +1119,20 @@ function nativeQuick(p) {
   quickAsking = rep;
   sendMessage().finally(() => { if (quickAsking === rep) { quickAsking = null; rep.error('Teknik could not start this chat.'); } });
 }
+// WP-M1: text, pictures and text files shared to Teknik from another app (Android) start a new conversation with them
+// in the composer. Nothing is sent until the person sends it.
+function nativeShare(shared) {
+  const { text, files } = shareParts(shared);
+  newChat();
+  let composed = text ? `${text}\n\n` : '';
+  for (const f of files) {
+    const a = nos.readAttachment(f);
+    if (a.error) toast(a.error, 'error');
+    else if (a.file) addFiles([a.file]);
+    else composed += nos.textForComposer(a.name, a.text);
+  }
+  ui.input.value = composed.replace(/\s+$/, ''); autosize(); updateSend(); ui.input.focus();
+}
 function takeNative() { if (nativeReady) nos.drainPending({ open: (p) => nativeOpen(p.target), attach: nativeAttach, quick: nativeQuick }); }
 window.addEventListener('teknik-native-pending', takeNative);
 
@@ -1250,6 +1269,7 @@ async function startApp() {
   renderCodeNav();
   routeFromLocation(false);
   nativeReady = true; takeNative(); // WP-U2b: a clicked notification, a file to attach, a Quick ask question
+  mobileReady({ onShare: nativeShare }); // WP-M1: Share to Teknik (Android)
   if (backendKind() !== 'local') approvalWatch.start(); else approvalWatch.stop();
   await Promise.all([
     refreshStatus(),

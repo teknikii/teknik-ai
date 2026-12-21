@@ -13,7 +13,7 @@ const RELEASE = {
   tag_name: 'v0.3.0', name: 'Teknik v0.3.0', published_at: '2026-12-19T10:00:00Z', html_url: 'https://github.com/teknikii/teknik-ai/releases/tag/v0.3.0',
   assets: [
     ['Teknik-windows-x64-setup.exe', 3 * MB], ['Teknik-windows-x64.msi', 4 * MB], ['Teknik-macos-universal.dmg', 3.4 * MB],
-    ['Teknik-linux-x86_64.AppImage', 79 * MB], ['Teknik-linux-amd64.deb', 5 * MB], ['Teknik-android-arm64.apk', 18 * MB],
+    ['Teknik-linux-x86_64.AppImage', 79 * MB], ['Teknik-linux-amd64.deb', 5 * MB], ['Teknik-android-arm64.apk', 18 * MB], ['Teknik-ios-unsigned.ipa', 2.6 * MB],
     ['teknik-chrome.zip', 64 * 1024], ['SHA256SUMS', 600],
   ].map(([name, size]) => ({ name, size: Math.round(size), browser_download_url: `https://example.invalid/${name}` })),
 };
@@ -98,6 +98,18 @@ test('latest release: on-site /dl links, sizes, version, checksums', async () =>
   assert.match(r.text, />79 MB</); assert.match(r.text, />18 MB</); assert.match(r.text, />3\.4 MB</);
   for (const o of ['windows', 'mac', 'linux', 'android', 'ios']) assert.match(r.text, new RegExp(`class="btn primary big dl-primary" data-os="${o}"`));
   assert.match(r.text, /SmartScreen/); assert.match(r.text, /right-click the app and choose Open/); assert.match(r.text, /chmod \+x/);
+  // WP-M1: iPhone and iPad get their own card: the web app first, sideloading the unsigned app second, the 7 days said.
+  const card = r.text.split('<div class="dl-card" data-os="ios" id="iphone">')[1].split('</p>\n</div>')[0];
+  assert.match(card, /<a class="btn primary" href="#web-app">Install the web app<\/a><a class="btn" href="\/dl\/Teknik-ios-unsigned\.ipa">Sideload the app<\/a>/);
+  assert.match(card, />2\.6 MB</); assert.match(card, /every 7 days/); assert.match(card, /href="#ios-sideload"/);
+  assert.match(r.text, /class="btn primary big dl-primary" data-os="ios" href="#iphone"/);
+  const howto = r.text.split('id="ios-sideload"')[1].split('</section>')[0];
+  assert.match(howto, /for example AltStore, SideStore or Sideloadly/, 'tools named as examples only');
+  assert.match(howto, /Any tool that signs an \.ipa with your Apple ID works/);
+  assert.match(howto, /signature lasts 7 days/); assert.match(howto, /No paid developer account is needed/);
+  assert.doesNotMatch(howto, /href="https?:\/\/(altstore|sidestore|sideloadly)/i, 'no link that would make a tool the default');
+  const d = await get('/dl/Teknik-ios-unsigned.ipa');
+  assert.equal(d.location, 'https://example.invalid/Teknik-ios-unsigned.ipa');
 });
 
 test('/dl redirects only known file names to the release asset', async () => {
@@ -134,7 +146,7 @@ test('one app per OS: Code and Teknik Core are inside Teknik, old app names only
     const r = await get('/download');
     const main = r.text.split('<main')[1].split('</main>')[0];
     assert.match(main, /includes Code \(the editor\) and, if you choose, Teknik Core on this computer/);
-    assert.equal((main.match(/class="dl-card" data-os=/g) || []).length, 4, 'one set of cards: Windows, macOS, Linux, Android');
+    assert.equal((main.match(/class="dl-card" data-os=/g) || []).length, 5, 'one set of cards: Windows, macOS, Linux, Android, iPhone and iPad');
     assert.doesNotMatch(main, /TeknikCode-|TeknikCore-|TeknikCorePack-|core-pack\.json/, 'no old apps or pack files as downloads');
     assert.match(main, /Already using the Teknik Code or Teknik Core app\? Their last update offers to move you to Teknik/);
     // The terminal: the one installer for Linux, macOS and Windows, then teknik and teknik code.
@@ -153,7 +165,7 @@ test('one app per OS: Code and Teknik Core are inside Teknik, old app names only
     assert.doesNotMatch(main, /\p{Extended_Pictographic}/u, 'no emojis');
     // Every /download#anchor the site links to lands on this page.
     const ids = new Set([...r.text.matchAll(/ id="([\w-]+)"/g)].map((m) => m[1]));
-    for (const id of ['apps', 'teknik-code', 'teknik-core', 'cli', 'web-app', 'chrome', 'firefox', 'self-host']) assert.ok(ids.has(id), `#${id}`);
+    for (const id of ['apps', 'iphone', 'ios-sideload', 'teknik-code', 'teknik-core', 'cli', 'web-app', 'chrome', 'firefox', 'self-host']) assert.ok(ids.has(id), `#${id}`);
     const srcs = ['site/src/pages.js', 'site/src/extra.js', 'site/src/layout.js', 'site/public/site.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')).join('\n');
     const linked = [...srcs.matchAll(/\/download#([\w-]+)/g)].map((m) => m[1]);
     assert.ok(linked.length >= 5);
@@ -197,7 +209,7 @@ test('site.js reveals the right button and puts the visitor platform and browser
   };
   for (const [ua, platform, touch, wantOs, wantBrowser] of cases) {
     const btns = ['windows', 'mac', 'linux', 'android', 'ios'].map((o) => ({ dataset: { os: o }, hidden: true }));
-    const osRow = makeRow('os', ['windows', 'mac', 'linux', 'android']);
+    const osRow = makeRow('os', ['windows', 'mac', 'linux', 'android', 'ios']);
     const extRow = makeRow('browser', ['chrome', 'firefox', 'safari']);
     const document = {
       querySelector: (sel) => {
@@ -211,10 +223,9 @@ test('site.js reveals the right button and puts the visitor platform and browser
     vm.runInNewContext(src, { document, navigator: { userAgent: ua, platform, maxTouchPoints: touch }, window: {}, location: { pathname: '/download' }, console });
     assert.deepEqual(btns.filter((b) => !b.hidden).map((b) => b.dataset.os), [wantOs], ua);
     const marked = (row, attr) => row.children.filter((c) => c.classList.added.includes('mine')).map((c) => c[attr]);
-    if (wantOs !== 'ios') {
-      assert.deepEqual(marked(osRow, 'os'), [wantOs], `${ua}: os card`);
-      assert.equal(osRow.children[0].os, wantOs, `${ua}: os card first`);
-    }
+    // WP-M1: the iPhone and iPad card is highlighted and moved first on iOS, the APK's card on Android.
+    assert.deepEqual(marked(osRow, 'os'), [wantOs], `${ua}: os card`);
+    assert.equal(osRow.children[0].os, wantOs, `${ua}: os card first`);
     assert.deepEqual(marked(extRow, 'browser'), wantBrowser ? [wantBrowser] : [], `${ua}: extension card`);
     assert.equal(extRow.children[0].browser, wantBrowser || 'chrome', `${ua}: extension order`);
   }

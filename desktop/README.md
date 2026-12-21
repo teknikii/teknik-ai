@@ -1,4 +1,4 @@
-# Teknik, the desktop and Android app (Tauri 2)
+# Teknik, the desktop and phone app (Tauri 2)
 
 One app for **Windows, macOS, Linux, Android and iOS** (identifier `sh.teknik.app`). iPhone and iPad: see [IOS.md](IOS.md).
 On the desktop it holds what used to be three apps: chat, the **Code** view (was the Teknik Code editor) and, only
