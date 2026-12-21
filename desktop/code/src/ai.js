@@ -5,7 +5,7 @@
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { streamChat } from './providers.js';
-import { providerFrom, aiConfigured } from './settings.js';
+import { providerFrom, aiConfigured, appModels, saveSettings } from './settings.js';
 import { el, icon, toast, relPath, dialog } from './ui.js';
 import { runProject, systemPrompt as projectSystem, CORE_TOOLS } from './project-ai.js';
 import { CodeHistory } from './history.js';
@@ -35,8 +35,10 @@ export class AiPanel {
     this.editBtn = el('button', { type: 'button', class: 'seg', text: 'Edit file', 'aria-pressed': 'true', onclick: () => this.setMode('edit') });
     this.projectBtn = el('button', { type: 'button', class: 'seg', text: 'Project', 'aria-pressed': 'false', title: 'Let the AI read and search the project and propose edits across files', onclick: () => this.setMode('project') });
     this.input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!this.abort) this.send(); } });
+    // The same models as the chat's model menu (settings.appModels), in the main window.
+    this.modelSel = el('select', { class: 'ai-model', 'aria-label': 'Model', hidden: true, onchange: () => this.pickModel(this.modelSel.value) });
     host.append(
-      el('div', { class: 'panel-head' }, el('span', { class: 'panel-title', text: 'AI' }), this.label,
+      el('div', { class: 'panel-head' }, el('span', { class: 'panel-title', text: 'AI' }), this.label, this.modelSel,
         el('button', { class: 'icon-btn ghost', title: 'New conversation', 'aria-label': 'New conversation', onclick: () => this.clear() }, icon('refresh')),
         el('button', { class: 'icon-btn ghost', title: 'AI settings', 'aria-label': 'AI settings', onclick: () => this.openSettings() }, icon('gear'))),
       this.list,
@@ -53,7 +55,34 @@ export class AiPanel {
     const ai = this.getSettings().ai;
     this.label.textContent = aiConfigured(ai) ? providerFrom(ai).label : 'Not set up';
     if (aiConfigured(ai)) this.list.querySelector('.ai-empty')?.remove();
-    if (!aiConfigured(ai) && !this.list.childElementCount) this.list.append(el('div', { class: 'ai-empty' }, el('p', { text: 'Connect your own AI (OpenAI, Anthropic, OpenRouter, Ollama, llama.cpp, LM Studio) or a Teknik Core to edit with AI.' }), el('button', { class: 'btn primary', text: 'Set up AI', onclick: () => this.openSettings() })));
+    // In the main window the Code view uses the chat's AI: when there is none, one line points to the app's own
+    // setup (no second setup form). A Code view without the app around it keeps its own setup.
+    const inApp = !!(window.teknikNative && window.teknikNative.apiVersion >= 2);
+    if (!aiConfigured(ai) && !this.list.childElementCount) {
+      this.list.append(inApp
+        ? el('div', { class: 'ai-empty', 'data-ai-empty': 'app' }, el('p', {}, ai.mode === 'core' ? 'Open Code from the Teknik sidebar to use your Teknik Core here. ' : 'No AI is set up in Teknik yet. Add one in Settings, Providers. ',
+          el('button', { class: 'btn small', text: 'Go to Teknik', onclick: () => window.teknikNative.openChat() })))
+        : el('div', { class: 'ai-empty' }, el('p', { text: 'Connect your own AI (OpenAI, Anthropic, OpenRouter, Ollama, llama.cpp, LM Studio) or a Teknik Core to edit with AI.' }), el('button', { class: 'btn primary', text: 'Set up AI', onclick: () => this.openSettings() })));
+    }
+    this.loadModels();
+  }
+  async loadModels() {
+    const ai = this.getSettings().ai;
+    // Only in the main window, where the AI is the chat's: elsewhere the label shows the one model in use.
+    const inApp = !!(window.teknikNative && window.teknikNative.apiVersion >= 2);
+    const list = inApp && aiConfigured(ai) ? await appModels(ai) : [];
+    const cur = ai.mode === 'core' ? (ai.coreModel || 'coder') : (providerFrom(ai).modelRef || '');
+    this.modelSel.replaceChildren(...list.map((m) => el('option', { value: m.value, text: m.label, selected: m.value === cur })));
+    if (list.length && !list.some((m) => m.value === cur)) this.modelSel.prepend(el('option', { value: cur, text: cur, selected: true }));
+    this.modelSel.hidden = !list.length;
+    this.label.hidden = !!list.length;
+  }
+  pickModel(v) {
+    const s = this.getSettings();
+    if (s.ai.mode === 'core') s.ai.coreModel = v;
+    else { const i = v.indexOf('::'); if (i > 0) { s.ai.providerId = v.slice(0, i); s.ai.model = v.slice(i + 2); } }
+    saveSettings(s);
+    this.label.textContent = providerFrom(s.ai).label;
   }
   clear() { this.stop(); this.messages = []; this.history.reset(); this.list.replaceChildren(); this.refresh(); }
 

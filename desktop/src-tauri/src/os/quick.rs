@@ -132,8 +132,12 @@ pub fn os_quick_send(app: AppHandle, text: String) -> Result<String, String> {
     if text.is_empty() {
         return Err("Type a question first.".into());
     }
-    if app.get_webview_window("main").is_none() {
+    let Some(main) = app.get_webview_window("main") else {
         return Err("Teknik's main window is closed. Open Teknik and try again.".into());
+    };
+    // Going back to the chat by itself would end the Code view's terminals, so the person does it.
+    if !super::main_on_chat(&main) {
+        return Err("Quick ask works while Teknik shows a chat. Go back to the chat in Teknik and try again.".into());
     }
     let qs = app.state::<QuickState>();
     let id = format!("q{}", qs.seq.fetch_add(1, Ordering::SeqCst) + 1);

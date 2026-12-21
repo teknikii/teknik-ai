@@ -7,11 +7,14 @@
 //! - `autostart`: "Start with my computer", off until the owner ticks it.
 //!
 //! Nothing turns on by itself: the runtime starts only when `<app config>/core-here.json` says `"on": true`, which
-//! only `core_here_enable` writes (the owner's choice in the "This computer" window). Turning it off stops the
+//! only `core_here_enable` writes (the owner's choice on the "This computer" page). Turning it off stops the
 //! runtime, removes the tray and the login entry, and asks whether to keep the data and models (default keep).
 //!
-//! The `computer` window (bundled `computer/index.html`, capabilities/computer.json) is the only one granted the
-//! `core_here_*` commands. Remote Core pages in the main window get none.
+//! "This computer" (bundled `computer/index.html`) opens in the main window, in place of the chat (WP-U1: one
+//! window, no second OS window). Only that page may call the `core_here_*` commands: capabilities/computer.json
+//! grants them to the main window for bundled pages only, and the invoke gate in lib.rs
+//! (`native::command_allowed`) refuses any other page, the bundled chat included. Remote Core pages get none, and the
+//! main window opens this page only when Rust sends it there (`native::show_bundled`).
 pub mod autostart;
 pub mod pack;
 pub mod runtime;
@@ -21,12 +24,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use tauri::{menu::MenuItemBuilder, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
+use tauri::{menu::MenuItemBuilder, AppHandle, Manager, WindowEvent, Wry};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
-/// The "This computer" window.
-pub const COMPUTER_LABEL: &str = "computer";
-/// Sections of the "This computer" window (contract section 28, `openComputer(section)`).
+/// Sections of the "This computer" page (contract section 28, `openComputer(section)`).
 pub const SECTIONS: [&str; 9] = ["home", "models", "context", "extras", "connections", "memory", "health", "logs", "settings"];
 /// The app menu's "This computer..." item.
 pub const MENU_ID: &str = "core-here-computer";
@@ -157,9 +158,9 @@ pub fn status(app: &AppHandle) -> Status {
     }
 }
 
-/* ------------------------------------------------------------------ windows ------------------------------------ */
+/* ------------------------------------------------------------------ the page --------------------------------- */
 
-/// The "This computer" window URL for a section (unknown or missing: home).
+/// The "This computer" page address for a section (unknown or missing: home).
 pub fn computer_url(section: Option<&str>) -> String {
     format!("computer/index.html#{}", section_or_home(section))
 }
@@ -168,37 +169,19 @@ fn section_or_home(section: Option<&str>) -> &'static str {
     section.and_then(|s| SECTIONS.iter().find(|x| **x == s).copied()).unwrap_or("home")
 }
 
-/// Opens or focuses the "This computer" window at `section`. When Core here is off the page offers to turn it on.
+/// Shows "This computer" at `section` in the main window (only a section change when it is there already). When
+/// Core here is off the page offers to turn it on.
 pub fn open_computer(app: &AppHandle, section: Option<&str>) {
     let section = section_or_home(section);
-    if let Some(w) = app.get_webview_window(COMPUTER_LABEL) {
-        let _ = w.eval(&format!("location.hash = '{section}'"));
-        focus(&w);
-        return;
-    }
-    build_computer(app, computer_url(Some(section)));
-}
-
-fn focus(w: &tauri::WebviewWindow) {
-    let _ = w.unminimize();
-    let _ = w.show();
-    let _ = w.set_focus();
-}
-
-fn build_computer(app: &AppHandle, path: String) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let built = WebviewWindowBuilder::new(&app, COMPUTER_LABEL, WebviewUrl::App(path.into()))
-            .title("This computer - Teknik")
-            .inner_size(980.0, 720.0)
-            .min_inner_size(380.0, 520.0)
-            // Bundled pages only; the runtime's own pages are fetched, never navigated to.
-            .on_navigation(|url| crate::code::is_local(url))
-            .build();
-        if let Err(e) = built {
-            eprintln!("Teknik Core: could not open the This computer window: {e}");
+    if let Some(w) = app.get_webview_window("main") {
+        let here = w.url().ok().map_or(false, |u| crate::native::page_kind(&u) == crate::native::Page::Computer);
+        if here {
+            let _ = w.eval(&format!("location.hash = '{section}'")); // a fixed section name, never page input
+            show_main(app);
+            return;
         }
-    });
+    }
+    crate::native::show_bundled(app, &computer_url(Some(section)));
 }
 
 /// The app handle as the concrete runtime, for generic callers (native.rs). The app only ever runs on Wry.
@@ -208,7 +191,7 @@ pub fn wry<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<&AppHandle> {
 
 /// The bundled origin for this platform.
 fn local_base() -> &'static str {
-    if cfg!(windows) { "http://tauri.localhost/" } else { "tauri://localhost/" }
+    crate::native::local_base()
 }
 
 /* ------------------------------------------------------------------ __native/core-here ------------------------- */
@@ -217,9 +200,9 @@ fn local_base() -> &'static str {
 /// cancels the navigation and acts; the page gets nothing back).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeAction {
-    /// `?use=local|attach`: the first-run choice "Run Teknik Core on this computer". Opens the "This computer"
-    /// window at `computer/index.html?use=<x>#home`, even while off (that page calls `core_here_enable` itself).
-    /// Honoured only while the main window shows the bundled connect.html.
+    /// `?use=local|attach`: the first-run choice "Run Teknik Core on this computer". The main window goes on to
+    /// "This computer" at `computer/index.html?use=<x>#home`, even while off (that page calls `core_here_enable`
+    /// itself). Honoured only while the main window shows the bundled connect.html.
     Use(&'static str),
     /// `?open=1`: on, open Teknik signed in (as `core_here_open_teknik`); off, the first-run choice.
     Open,
@@ -249,7 +232,7 @@ pub fn is_connect_page(current: Option<&tauri::Url>) -> bool {
     current.map_or(false, |u| crate::code::is_local(u) && u.path() == "/connect.html")
 }
 
-/// The "This computer" window URL for a first-run choice.
+/// The "This computer" page address for a first-run choice.
 pub fn computer_use_url(kind: &str) -> String {
     format!("computer/index.html?use={kind}#home")
 }
@@ -261,15 +244,7 @@ pub fn on_native(app: &AppHandle, action: NativeAction, current: Option<&tauri::
             if !is_connect_page(current) {
                 return; // a remote Core page can never start a download
             }
-            let path = computer_use_url(kind);
-            if let Some(w) = app.get_webview_window(COMPUTER_LABEL) {
-                if let Ok(u) = format!("{}{path}", local_base()).parse::<tauri::Url>() {
-                    let _ = w.navigate(u);
-                }
-                focus(&w);
-                return;
-            }
-            build_computer(app, path);
+            crate::native::show_bundled(app, &computer_use_url(kind));
         }
         NativeAction::Open => {
             if is_on(app) {
@@ -378,8 +353,8 @@ fn add_menu_item(app: &AppHandle) {
     });
 }
 
-/// Same rule as the chat page's `openComputer` (native.rs): with Core here on, the "This computer" window;
-/// otherwise the first-run choice to run it here.
+/// Same rule as the chat page's `openComputer` (native.rs): with Core here on, the "This computer" page;
+/// otherwise the first-run choice to run it here. Both in the main window.
 pub fn open_computer_or_offer(app: &AppHandle, section: Option<&str>) {
     if is_on(app) {
         open_computer(app, section);
@@ -388,7 +363,7 @@ pub fn open_computer_or_offer(app: &AppHandle, section: Option<&str>) {
     offer_choice(app);
 }
 
-/* ------------------------------------------------------------------ commands (computer window only) ------------ */
+/* ------------------------------------------------------------------ commands (This computer page only) --------- */
 
 #[tauri::command]
 pub fn core_here_status(app: AppHandle) -> Status {

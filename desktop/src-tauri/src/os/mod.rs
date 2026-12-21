@@ -205,7 +205,8 @@ fn deliver(main: &WebviewWindow) {
         }
         Err(_) => return,
     };
-    if items.is_empty() {
+    // Only a chat page takes them (WP-U1: the main window may show Code or This computer instead).
+    if items.is_empty() || !main_on_chat(main) {
         return;
     }
     let refs: Vec<(u64, &str, &Value)> = items.iter().map(|x| (x.seq, x.kind, &x.payload)).collect();
@@ -489,13 +490,26 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
-/// Opens a notification's target: the This computer pages in Rust, anything else in the page.
+/// Is the main window showing a chat page (a Teknik Core or the bundled own-AI app), not Code or This computer?
+pub fn main_on_chat(main: &WebviewWindow) -> bool {
+    main.url().map_or(false, |u| crate::native::is_chat_page(&u))
+}
+
+/// Shows the main window, back on the chat when it shows Code or This computer, so a queued item reaches the chat.
+pub fn to_chat(app: &AppHandle) {
+    match app.get_webview_window("main") {
+        Some(m) if !main_on_chat(&m) => crate::native::back_to_chat(app, None, false),
+        _ => show_main(app),
+    }
+}
+
+/// Opens a notification's target: the This computer pages in Rust, anything else in the chat page.
 pub fn open_target(app: &AppHandle, target: &str) {
     if let Some(section) = target.strip_prefix("computer/") {
         crate::core_here::open_computer_or_offer(app, Some(section));
         return;
     }
-    show_main(app);
+    to_chat(app);
     queue(app, "open", json!({ "target": target }));
 }
 

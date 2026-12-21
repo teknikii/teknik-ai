@@ -120,7 +120,7 @@ function availability(platform = process.platform, arch = process.arch, backend 
 }
 
 // llama-swap entries for the extras (same shape the installer writes). paths: {sd, whisper, tts, node, models, threads}
-function swapEntries({ voice, images, imageModel }, p, files) {
+function swapEntries({ voice, speech, images, imageModel }, p, files) {
   const q = (s) => JSON.stringify(String(s));
   // Shared libraries next to the server: Linux needs LD_LIBRARY_PATH, macOS DYLD_LIBRARY_PATH; Windows finds DLLs beside the .exe.
   const platform = p.platform || process.platform;
@@ -144,7 +144,7 @@ function swapEntries({ voice, images, imageModel }, p, files) {
     lines.push('  "whisper":', '    proxy: http://127.0.0.1:${PORT}', ...libEnv(p.whisper),
       `    cmd: ${q(`${q(p.whisper)} --host 127.0.0.1 --port \${PORT} -m ${q(f(VOICE.files[0].dest))} --inference-path /v1/audio/transcriptions -t ${p.threads || 4}`)}`);
   }
-  if (voice && p.tts && p.node) {
+  if ((speech === undefined ? voice : speech) && p.tts && p.node) {
     cpu.push('tts');
     lines.push('  "tts":', '    proxy: http://127.0.0.1:${PORT}', `    cmd: ${q(`${q(p.node)} ${q(p.tts)} --host 127.0.0.1 --port \${PORT} --cache ${q(path.join(p.models, 'kokoro'))}`)}`);
   }

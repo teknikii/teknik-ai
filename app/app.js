@@ -157,7 +157,7 @@ function renderStatus() {
     ui.pill.dataset.state = 'online'; ui.pill.querySelector('.label').textContent = 'AI ready';
     ui.pill.title = provs.length ? `Answering with: ${provs.join(', ')}` : 'A model is available';
   }
-  else { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'No computer online'; ui.pill.title = 'Start Teknik Core on your computer, or add a provider in Settings'; }
+  else { ui.pill.dataset.state = 'offline'; ui.pill.querySelector('.label').textContent = 'No computer online'; ui.pill.title = nativeComputer() ? 'Click to run models on this computer, or add a provider in Settings' : 'Start Teknik Core on your computer, or add a provider in Settings'; }
   }
   const f = s.features || {};
   ui.mic.hidden = !f.voice_in || !Recorder.supported();
@@ -189,7 +189,29 @@ function renderModelSelect() {
     } else ui.modelSelect.append(opt);
   }
   if (!ids.has(want)) ui.modelSelect.append(el('option', { value: want, text: `${backendKind() === 'local' ? localCfg.parseModelId(want).model : want} (offline)` }));
+  // Signed in to a Core with nothing that can answer: say where models come from, right in the menu.
+  const none = backendKind() !== 'local' && state.status && !state.status.offlineCore && !(state.status.nodes || []).length && !models.some((m) => m.available);
+  if (none) {
+    const g = el('optgroup', { label: 'No model can answer yet' });
+    if (nativeComputer()) g.append(el('option', { value: HELP_RUN_HERE, text: 'Run models on this computer' }));
+    g.append(el('option', { value: HELP_PROVIDER, text: 'Add a provider' }));
+    ui.modelSelect.append(g);
+  }
   ui.modelSelect.value = want;
+}
+// "No computer online" in the desktop app: the pill opens This computer at its models.
+ui.pill.addEventListener('click', () => {
+  const pc = nativeComputer();
+  if (pc && ui.pill.dataset.state === 'offline' && backendKind() !== 'local' && !(state.status && state.status.offlineCore)) pc.openComputer('models');
+});
+const HELP_RUN_HERE = '__teknik_run_here'; const HELP_PROVIDER = '__teknik_add_provider';
+// The menu's help entries are actions, not models: run them and put the menu back.
+function modelHelp(value) {
+  if (value === HELP_RUN_HERE) { const pc = nativeComputer(); if (pc) pc.openComputer('models'); }
+  else if (value === HELP_PROVIDER) settings.open('providers');
+  else return false;
+  ui.modelSelect.value = currentModel();
+  return true;
 }
 
 // The computers Hands-on can use, from /api/computers (or the status list for an older Core or a non-owner).
@@ -269,6 +291,7 @@ if (ui.bannerPick) ui.bannerPick.addEventListener('change', async () => {
 });
 
 ui.modelSelect.addEventListener('change', async () => {
+  if (modelHelp(ui.modelSelect.value)) return;
   const model = ui.modelSelect.value;
   if (state.conv) {
     try { state.conv = { ...state.conv, ...(await api.patch(`/api/conversations/${state.conv.id}`, { model })) }; }
@@ -325,18 +348,59 @@ function convFolder(c) {
   return typeof f === 'string' && f ? f : null;
 }
 const folderBase = (p) => String(p).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || String(p);
-function openInCode(c) { const n = nativeCode(); const f = convFolder(c); if (n && f) n.openCode(f); }
+// One app (WP-U1): the Code view uses the AI this chat uses. Signed in to a Teknik Core that the Code view is not
+// signed in to yet, the chat (which has the session) asks the Core for a Code sign-in and approves it right away;
+// the app hands the one-time device code to the Code view, which collects its own key. Own AI needs nothing.
+async function codeLink(n) {
+  if (backendKind() === 'local' || n.codeCore === location.origin) return {};
+  try {
+    const start = await api.post('/api/device/start', { name: 'Teknik Code view', client: 'code', scopes: ['chat', 'conversations', 'files', 'tools'] });
+    const list = (await api.get(`/api/device/pending?user_code=${encodeURIComponent(start.user_code)}`)).data || [];
+    const link = list.find((l) => l.user_code === start.user_code) || list[0];
+    if (!link) return {};
+    await api.post(`/api/device/${link.id}/approve`, { name: 'Teknik Code view' });
+    return { link: start.device_code };
+  } catch { return {}; } // an older Core: the Code view asks to sign in, as before
+}
+async function openCodeFolder(n, folder) { n.openCode(folder, await codeLink(n)); }
+async function openCodeRecent(n, i, newWindow) { n.openRecent(i, { ...(await codeLink(n)), newWindow: !!newWindow }); }
+function openInCode(c) { const n = nativeCode(); const f = convFolder(c); if (n && f) openCodeFolder(n, f); }
+
+// "Open in new window" for a recent project (right-click): the one way to get a second window.
+function codeRecentMenu(e, n, i) {
+  e.preventDefault();
+  document.querySelectorAll('.code-recent-menu').forEach((m) => m.remove());
+  const menu = el('div', { class: 'code-recent-menu', role: 'menu', style: `position:fixed;left:${e.clientX}px;top:${e.clientY}px;z-index:1000` },
+    el('button', { type: 'button', role: 'menuitem', text: 'Open', onclick: () => { menu.remove(); setDrawer(false); openCodeRecent(n, i, false); } }),
+    el('button', { type: 'button', role: 'menuitem', text: 'Open in new window', onclick: () => { menu.remove(); openCodeRecent(n, i, true); } }));
+  document.body.append(menu);
+  setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }), 0);
+}
+
+// "This computer": Teknik Core on this computer (desktop app only), shown in this window.
+function nativeComputer() {
+  const n = window.teknikNative;
+  return n && n.apiVersion >= 2 && n.features && n.features.coreHere === true && typeof n.openComputer === 'function' ? n : null;
+}
 
 function renderCodeNav() {
   const nav = $('#code-nav');
   const n = nativeCode();
-  if (!n) { nav.hidden = true; nav.replaceChildren(); return; }
-  const items = [el('button', { type: 'button', class: 'code-nav-link', title: 'Open a folder in Code', onclick: () => { setDrawer(false); n.openCode(); } },
-    el('span', { class: 'code-nav-icon', html: ICONS.terminal }), el('span', { text: 'Code' }))];
-  (n.recentFolders || []).slice(0, 5).forEach((r, i) => {
-    items.push(el('button', { type: 'button', class: 'code-recent', title: `Open ${r.name} in Code`, onclick: () => { setDrawer(false); n.openRecent(i); } },
-      el('span', { class: 'code-recent-icon', html: ICONS.folder }), el('span', { class: 'code-recent-name', text: r.name })));
-  });
+  const pc = nativeComputer();
+  if (!n && !pc) { nav.hidden = true; nav.replaceChildren(); return; }
+  const items = [];
+  if (n) {
+    items.push(el('button', { type: 'button', class: 'code-nav-link', title: 'Open a folder in Code', onclick: () => { setDrawer(false); openCodeFolder(n); } },
+      el('span', { class: 'code-nav-icon', html: ICONS.terminal }), el('span', { text: 'Code' })));
+    (n.recentFolders || []).slice(0, 5).forEach((r, i) => {
+      items.push(el('button', { type: 'button', class: 'code-recent', title: `Open ${r.name} in Code`, onclick: () => { setDrawer(false); openCodeRecent(n, i, false); }, oncontextmenu: (e) => codeRecentMenu(e, n, i) },
+        el('span', { class: 'code-recent-icon', html: ICONS.folder }), el('span', { class: 'code-recent-name', text: r.name })));
+    });
+  }
+  if (pc) {
+    items.push(el('button', { type: 'button', class: 'code-nav-link computer-nav-link', title: 'Teknik Core on this computer', onclick: () => { setDrawer(false); pc.openComputer(); } },
+      el('span', { class: 'code-nav-icon', html: ICONS.folder }), el('span', { text: 'This computer' })));
+  }
   nav.replaceChildren(...items);
   nav.hidden = false;
 }
@@ -535,6 +599,9 @@ window.addEventListener('popstate', () => routeFromLocation(false));
 function routeFromLocation(push) {
   // WP-R4: an old #/computers/<name> link opens the page /computers/<name>.
   if (/^#\/computers\//.test(location.hash)) history.replaceState(history.state, '', location.hash.slice(1));
+  // The desktop app comes back from the Code view to a chat of the own-AI app as index.html#/c/<id>.
+  const h = location.hash.match(/^#\/c\/([A-Za-z0-9_-]{1,80})$/);
+  if (h) { history.replaceState(history.state, '', location.pathname); openConversation(h[1], { push: false }); return; }
   const m = location.pathname.match(/^\/c\/([0-9a-f-]{36})\/?$/i);
   const p = location.pathname.match(/^\/p\/([0-9a-f-]{36})\/?$/i);
   if (m) openConversation(m[1], { push });

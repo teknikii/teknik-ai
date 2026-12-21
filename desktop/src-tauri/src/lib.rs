@@ -3,10 +3,12 @@
 //! Running the app from the core's origin keeps the session cookie, images and streaming
 //! working exactly as in a browser, with no CORS issues.
 //!
-//! Desktop builds also hold the Code view (`code`, moved from editor/src-tauri): one `code-*` window per project
-//! folder on the bundled origin, with the file, search, git, terminal and language-server commands. Those
-//! commands are granted to `code-*` windows only (capabilities/code.json, app manifest in build.rs). The main
-//! window, which may show a remote Teknik Core page, gets no command at all.
+//! Desktop builds also hold the Code view (`code`, moved from editor/src-tauri) and "This computer" (`core_here`).
+//! Both open in the main window, in place of the chat (WP-U1: one window); a folder gets a `code-*` window of its own
+//! only when the person asks for one. Their commands run only for their own bundled page: the capabilities grant
+//! them to the main and `code-*` windows for bundled pages only (never a remote URL), and the invoke gate below
+//! checks every call against the calling page (`native::command_allowed`). A remote Teknik Core page shown in the
+//! main window, and the bundled chat, can call no app command at all.
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(desktop)]
@@ -39,6 +41,25 @@ const LOCAL_BASE: &str = if cfg!(windows) {
 } else {
     "tauri://localhost/"
 };
+
+/// The invoke gate: every app command is checked against the page that calls it (native::command_allowed) before
+/// it runs. A refused call gets an error and runs nothing.
+#[cfg(desktop)]
+fn gate<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke: tauri::ipc::Invoke<R>| {
+        let webview = invoke.message.webview();
+        let allowed = webview
+            .url()
+            .map_or(false, |u| native::command_allowed(invoke.message.command(), webview.label(), &u));
+        if !allowed {
+            invoke.resolver.reject("This page cannot use that.");
+            return true;
+        }
+        handler(invoke)
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -73,7 +94,7 @@ pub fn run() {
             .manage(code::pty::Ptys::default())
             .manage(code::lsp::Lsps::default())
             .manage(remote::Remotes::default())
-            .invoke_handler(tauri::generate_handler![
+            .invoke_handler(gate(tauri::generate_handler![
                 code::fs::list_dir,
                 code::fs::read_file,
                 code::fs::write_file,
@@ -118,7 +139,7 @@ pub fn run() {
                 os::quick::os_quick_continue,
                 os::quick::os_quick_hide,
                 os::notify::os_notify,
-            ])
+            ]))
             .on_window_event(|window, event| {
                 if let tauri::WindowEvent::Destroyed = event {
                     code::on_window_destroyed(window.app_handle(), window.label());

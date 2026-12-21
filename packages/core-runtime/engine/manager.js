@@ -205,17 +205,20 @@ class Engine extends EventEmitter {
     const ex = require('../../../packages/hf-models/extras');
     const b = this.extraBins(); const s = this.o.settings().extras || {};
     const inst = ex.installed(this.store.folders(), { whisper: b.whisper, tts: b.tts });
-    return { voice: !!s.voice, images: !!s.images, imageModel: s.imageModel || inst.imageModel || 'zimage', installed: inst, bins: { whisper: !!b.whisper, sd: !!b.sd, tts: !!b.tts },
+    // voice: speech to text (whisper.cpp); speech: spoken replies (Kokoro). Older settings had one switch for both.
+    return { voice: !!s.voice, speech: s.speech === undefined ? !!s.voice : !!s.speech, images: !!s.images, imageModel: s.imageModel || inst.imageModel || 'zimage', installed: inst, bins: { whisper: !!b.whisper, sd: !!b.sd, tts: !!b.tts },
       available: this.extrasAvailability(), skipped: this.extrasSkipped || [],
-      sizes: { voice: ex.VOICE.size, zimage: ex.IMAGE_MODELS.zimage.size, chroma: ex.IMAGE_MODELS.chroma.size },
+      sizes: { voice: ex.VOICE.size, listen: ex.VOICE.size - ex.VOICE.extraBytes, speech: ex.VOICE.extraBytes, zimage: ex.IMAGE_MODELS.zimage.size, chroma: ex.IMAGE_MODELS.chroma.size },
       missing: ex.missingBytes({ voice: true, images: false }, this.store.folders()), downloading: [...this.downloads.keys()].filter((k) => k.startsWith('extra:')) };
   }
-  // choice: {voice, images, imageModel}. Downloads what is missing (files already on disk are used where they are).
+  // choice: {voice, speech, images, imageModel}: voice is speech to text, speech is spoken replies (Kokoro); without
+  // `speech` (the installer picker, older pages) voice means both. Downloads only what is chosen and missing (files
+  // already on disk are used where they are).
   // A part this computer cannot run (no build for it) or that fails to install is skipped with its reason in
   // `skipped`; the other parts still install.
   async installExtras(choice) {
     const ex = require('../../../packages/hf-models/extras');
-    const want = { voice: !!choice.voice, images: !!choice.images, imageModel: choice.imageModel === 'chroma' ? 'chroma' : 'zimage' };
+    const want = { voice: !!choice.voice, speech: choice.speech === undefined ? !!choice.voice : !!choice.speech, images: !!choice.images, imageModel: choice.imageModel === 'chroma' ? 'chroma' : 'zimage' };
     this.o.saveSettings({ extras: want });
     const hw = this.o.hw; const tmp = path.join(this.dir, 'downloads');
     const av = this.extrasAvailability(); const skipped = []; this.extrasSkipped = skipped;
@@ -244,7 +247,7 @@ class Engine extends EventEmitter {
       if (!av.images.ok) skip('Images', av.images.reason);
       else await getBin('image server', 'sd', 'leejet/stable-diffusion.cpp', ex.sdAssetRe(hw.platform, hw.arch, this.extrasBackend()), 'sd-server').catch((e) => skip('Images', e.message));
     }
-    if (want.voice && !b.tts) {
+    if (want.speech && !b.tts) {
       if (!av.tts.ok) skip('Spoken replies', av.tts.reason);
       else await this.installTts().catch((e) => skip('Spoken replies', `Kokoro was not installed: ${e.message}`));
     }

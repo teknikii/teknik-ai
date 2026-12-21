@@ -28,13 +28,22 @@ fn file<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
         .map_err(|e| format!("no config folder: {e}"))
 }
 
-/// Code windows only. Defence in depth next to the window capabilities.
+/// The Code view only (a `code-*` window, or the Code page in the main window). Defence in depth next to the
+/// capabilities and the invoke gate.
 fn code_window_only<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
-    if window.label().starts_with("code-") {
+    let on_code_page = window.url().map_or(false, |u| crate::native::page_kind(&u) == crate::native::Page::Code);
+    if (window.label().starts_with("code-") || window.label() == "main") && on_code_page {
         Ok(())
     } else {
         Err("only the Code view can use its sign-in".into())
     }
+}
+
+/// The Core (origin only, never the key) the Code view is signed in to, for the chat page (`teknikNative.codeCore`).
+pub fn signed_in_core<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    let all = read_all(app);
+    let core = all.get(SECTION)?.get("core")?.as_str()?;
+    tauri::Url::parse(core).ok().map(|u| u.origin().ascii_serialization()).filter(|o| o != "null")
 }
 
 fn read_all<R: Runtime>(app: &AppHandle<R>) -> Map<String, Value> {

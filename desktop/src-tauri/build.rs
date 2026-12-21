@@ -1,8 +1,9 @@
 // The app commands are listed here so Tauri's ACL applies to them. Without an app manifest every app command
 // would be callable from any page, including a remote Teknik Core page shown in the main window. With it, a command
-// runs only in windows whose capability grants `allow-<command>` (capabilities/code.json: `code-*` windows only;
-// capabilities/computer.json: the `computer` window, `core_here_*` only; capabilities/quick.json: the `quick`
-// window, `os_quick_*` only; capabilities/notify.json: `os_notify` for the `computer` window).
+// runs only in windows whose capability grants `allow-<command>` (capabilities/code.json: the main window and `code-*`
+// windows; capabilities/computer.json: the main window, `core_here_*` only), and only for bundled pages. The invoke
+// gate in src/lib.rs then allows each command only on its own page (native::command_allowed). capabilities/quick.json:
+// the `quick` window, `os_quick_*` only; capabilities/notify.json: `os_notify`, main window, bundled pages.
 // Keep this list in sync with the invoke_handler in src/lib.rs (test/desktop-capabilities.test.js checks both).
 const COMMANDS: &[&str] = &[
     "list_dir",

@@ -119,7 +119,7 @@ fn attach(app: &AppHandle, path: &Path) {
         Ok(m) => attachment(&name, m.len(), || std::fs::read(path)),
         Err(_) => json!({ "name": name, "error": "unreadable" }),
     };
-    super::show_main(app);
+    super::to_chat(app);
     super::queue(app, "attach", payload);
 }
 

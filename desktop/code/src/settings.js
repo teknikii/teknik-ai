@@ -43,6 +43,55 @@ export async function initAi(adapter, settings) {
   }
 }
 
+// One app (WP-U1): the Code view uses the AI the chat uses, with no setup of its own. In the main window Rust adds
+// to this page's address which one that is: ai=own (the chat app's own providers, shared on this origin) or
+// ai=core&core=<origin> (the Teknik Core the chat is signed in to), plus link=<device code> once when the chat page
+// has just approved a Code sign-in for that Core (the chat page has the session; this page collects the key).
+// Returns 'own', 'core', or null when the address says nothing (an older build, a browser demo).
+export async function followApp(adapter, settings, params, fetchImpl = fetch) {
+  const ai = params.get('ai');
+  if (ai === 'own') {
+    if (settings.ai.mode !== 'own') { settings.ai.mode = 'own'; saveSettings(settings); }
+    return 'own';
+  }
+  const core = normCore(params.get('core'));
+  if (ai !== 'core' || !validCore(core)) return null;
+  settings.ai.mode = 'core'; settings.ai.coreUrl = core;
+  saveSettings(settings);
+  const link = params.get('link');
+  if (link && /^tkd_[\w-]+$/.test(link) && !session.keyFor(core)) {
+    try {
+      const r = await fetchImpl(`${core}/api/device/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ device_code: link }) });
+      const tok = r.ok ? await r.json() : null;
+      if (tok && /^tk_/.test(tok.api_key || '')) await saveCredentials(adapter, { core, api_key: tok.api_key, key_id: tok.key_id, name: tok.name, user: tok.user && tok.user.name });
+    } catch { /* the panel says it is not signed in; opening Code from the chat again tries again */ }
+  }
+  // The link is used once: keep it out of reloads and the history.
+  if (link) { params.delete('link'); try { history.replaceState(history.state, '', `${location.pathname}?${params}${location.hash}`); } catch { /* fine */ } }
+  return 'core';
+}
+
+// The models the chat offers, for the AI panel's model picker. Core: the chat's model menu (/api/status models);
+// own AI: the chat app's providers and their models. -> [{value, label}]
+export async function appModels(ai, fetchImpl = fetch) {
+  if (ai.mode === 'core') {
+    const core = normCore(ai.coreUrl); const key = session.keyFor(core);
+    if (!key) return [];
+    try {
+      const r = await fetchImpl(`${core}/api/status`, { headers: { authorization: `Bearer ${key}` } });
+      const j = r.ok ? await r.json() : {};
+      return (j.models || []).filter((m) => !m.deprecated).map((m) => ({ value: m.id, label: (m.label || m.id) + (m.available === false ? ' (offline)' : '') }));
+    } catch { return []; }
+  }
+  let cfg = null; try { cfg = loadShared(); } catch { cfg = null; }
+  const out = [];
+  for (const p of (cfg && cfg.providers) || []) {
+    const names = [...new Set([...(p.models || []).map((m) => (typeof m === 'string' ? m : m && m.id)).filter(Boolean), p.model].filter(Boolean))];
+    for (const m of names) out.push({ value: `${p.id}::${m}`, label: `${p.name || 'AI'}, ${m}` });
+  }
+  return out;
+}
+
 // The provider object packages/providers expects, from the AI settings.
 export function providerFrom(ai) {
   if (ai.mode === 'core') {
