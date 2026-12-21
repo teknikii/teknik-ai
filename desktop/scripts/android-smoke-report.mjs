@@ -51,10 +51,13 @@ export function judge(dir) {
 }
 
 function viewsOf(top) {
-  // The activity's view tree lines from dumpsys activity top: class, flags and bounds.
-  const at = top.indexOf('View Hierarchy:');
+  // The app's own view tree from dumpsys activity top (it lists every visible activity): class, flags and bounds.
+  const mine = top.indexOf('ACTIVITY sh.teknik.app/');
+  if (mine < 0) return 'sh.teknik.app is not among the top activities';
+  const part = top.slice(mine);
+  const at = part.indexOf('View Hierarchy:');
   if (at < 0) return 'no view hierarchy';
-  return top.slice(at).split('\n').slice(1, 40).map((l) => l.replace(/\s+$/, '').replace(/^\s{0,6}/, '')).filter(Boolean).join('\n');
+  return part.slice(at).split('\n').slice(1, 30).map((l) => l.replace(/\s+$/, '').replace(/^\s{0,6}/, '')).filter(Boolean).join('\n');
 }
 
 function note(kind, title, msg) {
@@ -80,7 +83,7 @@ if (outDir && which === '--assert') {
   const r = judge(dir);
   const s = r.shot;
   note(r.ok ? 'notice' : 'error', `smoke ${which}: ${r.ok ? 'draws' : 'BROKEN'}`,
-    `${r.problems.join('; ') || 'ok'}\npid ${r.pid}; screen ${s.size}; black ${s.black} (below status bar ${s.black_below_status}); app dark bg ${s.app_dark_bg}; app light bg ${s.app_light_bg}; ${s.distinct_colours} colours; top ${s.top}${s.error ? '; ' + s.error : ''}\nWebView: ${r.ui.webview}; texts (${r.ui.texts.length}): ${r.ui.texts.slice(0, 15).join(' | ')}`);
+    `${r.problems.join('; ') || 'ok'}\npid ${r.pid}; screen ${s.size}; black ${s.black} (below status bar ${s.black_below_status}); app dark bg ${s.app_dark_bg}; app light bg ${s.app_light_bg}; ${s.distinct_colours} colours; top ${s.top}${s.error ? '; ' + s.error : ''}; display ${s.display}; screens: ${s.screens}\nuiautomator: ${read(join(dir, 'ui-dump.txt')).trim().slice(0, 300)}\nWebView: ${r.ui.webview}; texts (${r.ui.texts.length}): ${r.ui.texts.slice(0, 15).join(' | ')}`);
   note('notice', `smoke ${which}: views`, viewsOf(read(join(dir, 'top.txt'))));
   if (flag === '--logs') {
     const log = read(join(dir, 'log.txt')).split('\n').filter(Boolean);

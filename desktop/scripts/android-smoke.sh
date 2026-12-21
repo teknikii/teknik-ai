@@ -35,14 +35,25 @@ echo "launcher activity: $ACT" >> "$OUT/android.txt"
 capture() { # <scenario>
   local d="$OUT/$1"
   mkdir -p "$d"
-  adb exec-out screencap > "$d/screen.raw" 2>/dev/null || true
-  python3 "$(dirname "$0")/android-smoke-shot.py" "$d/screen.raw" > "$d/shot.txt" 2>&1 || true
-  rm -f "$d/screen.raw"
-  adb exec-out screencap -p > "$d/screen.png" 2>/dev/null || true
+  # A foldable has two screens: take each (screencap -d) and analyse the one the size of the screen in use.
+  local ids id want
+  ids="$(adb shell dumpsys SurfaceFlinger --display-id 2>/dev/null | tr -d '\r' | sed -n 's/^Display \([0-9][0-9]*\) .*/\1/p')"
+  want="$(screen | sed 's/.*: //')"
+  rm -f "$d"/screen-*.raw
+  for id in ${ids:-default}; do
+    if [ "$id" = default ]; then adb exec-out screencap > "$d/screen-default.raw" 2>/dev/null || true
+    else adb exec-out screencap -d "$id" > "$d/screen-$id.raw" 2>/dev/null || true; fi
+  done
+  python3 "$(dirname "$0")/android-smoke-shot.py" --want "$want" "$d"/screen-*.raw > "$d/shot.txt" 2>&1 || true
+  rm -f "$d"/screen-*.raw
+  id="$(sed -n 's/^display=//p' "$d/shot.txt")"
+  if [ -n "$id" ] && [ "$id" != default ]; then adb exec-out screencap -d "$id" -p > "$d/screen.png" 2>/dev/null || true
+  else adb exec-out screencap -p > "$d/screen.png" 2>/dev/null || true; fi
   # The first dump in a new process turns accessibility on, and the WebView builds its tree only then: dump twice.
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
   sleep 4
-  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
+  adb shell rm -f /sdcard/ui.xml
+  adb shell uiautomator dump /sdcard/ui.xml > "$d/ui-dump.txt" 2>&1 || true
   adb exec-out cat /sdcard/ui.xml > "$d/ui.xml" 2>/dev/null || true
   adb shell dumpsys activity top > "$d/top.txt" 2>&1 || true
   local pid
