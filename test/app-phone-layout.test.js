@@ -129,6 +129,7 @@ test('Android setup: folding never restarts the activity, resizable, Share to Te
   // Notifications: only when the app is not in front and allowed; a tap opens a path inside the app, nothing else.
   assert.match(kt, /if \(inFront \|\| notifyState\(\) != "granted"\) return/);
   assert.match(kt, /Manifest\.permission\.POST_NOTIFICATIONS/);
+  assert.match(kt, /setSupportZoom\(false\)/, 'an app: no pinch zoom'); assert.match(kt, /builtInZoomControls = false/);
   assert.match(kt, /PendingIntent\.FLAG_IMMUTABLE/);
   assert.equal((kt.match(/startsWith\("\/"\) && !it\.startsWith\("\/\/"\)|!path\.startsWith\("\/"\) \|\| path\.startsWith\("\/\/"\)/g) || []).length, 2, 'paths only, on the way in and on the way out');
   assert.match(kt, /10L \* 1024 \* 1024/); assert.match(kt, /512L \* 1024/);
@@ -144,6 +145,14 @@ test('Android setup: folding never restarts the activity, resizable, Share to Te
 test('Android app notifications: Settings asks Android, a hidden page hands them to the app, a tap opens the place', { skip: !have && 'playwright-core or chromium missing', timeout: 90000 }, async (t) => {
   const env = await startCore(t);
   const { ctx, page, errors } = await phone(env, { width: 412, height: 915, init: FAKES });
+  // In the app: no zoom, app-like controls. (A browser keeps zoom: see the next lines with a plain page.)
+  assert.match(await page.evaluate(() => document.querySelector('meta[name="viewport"]').content), /maximum-scale=1, user-scalable=no/);
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.app), 'android');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#new-chat')).userSelect), 'none');
+  const plain = await phone(env, { width: 412, height: 915 });
+  assert.doesNotMatch(await plain.page.evaluate(() => document.querySelector('meta[name="viewport"]').content), /user-scalable/, 'a browser keeps pinch zoom');
+  assert.equal(await plain.page.evaluate(() => document.documentElement.dataset.app), undefined);
+  await plain.ctx.close();
   await page.evaluate(() => window.__fromApp({ notify: 'default' }));
   await page.evaluate(() => { history.pushState({}, '', '/settings/notifications'); dispatchEvent(new PopStateEvent('popstate')); });
   const sw = page.locator('input[data-web-notify="1"]');

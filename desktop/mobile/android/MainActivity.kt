@@ -124,6 +124,10 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     this.webView = webView
+    // An app, not a web page: no pinch or double-tap zoom (Android's font size setting still applies).
+    webView.settings.setSupportZoom(false)
+    webView.settings.builtInZoomControls = false
+    webView.settings.displayZoomControls = false
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
     WebViewCompat.addWebMessageListener(webView, "teknikAndroid", setOf("*")) { _, message, _, isMainFrame, reply ->
       if (isMainFrame) {

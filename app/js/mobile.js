@@ -258,6 +258,11 @@ export function setupMobile() {
   keepScroll(document.getElementById('thread-scroll'), document.getElementById('thread'));
   const b = bridge();
   if (b) {
+    // Inside the Android app the page is the app: no zoom (the activity turns it off too), native-feeling controls
+    // (mobile.css :root[data-app]). A browser keeps pinch zoom.
+    root.dataset.app = 'android';
+    const vp = document.querySelector('meta[name="viewport"]');
+    if (vp && !/user-scalable/.test(vp.content)) vp.content += ', maximum-scale=1, user-scalable=no';
     if (typeof b.addEventListener === 'function') b.addEventListener('message', (e) => onNative(e.data));
     else b.onmessage = (e) => onNative(e.data);
     b.postMessage('hello');

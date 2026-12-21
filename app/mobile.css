@@ -10,6 +10,12 @@
 :root[data-phone] textarea, :root[data-phone] input:not([type=checkbox]):not([type=radio]), :root[data-phone] select { font-size: max(16px, 1em); }
 :root[data-phone] .model-picker select { font-size: 15px; }
 :root[data-phone] * { -webkit-tap-highlight-color: transparent; }
+/* In the Android app: controls behave like an app's, not a page's (no text selection or long-press menu on them);
+   what people read and write (messages, inputs, code) stays selectable. */
+:root[data-app] button, :root[data-app] [role="button"], :root[data-app] nav, :root[data-app] .side-top,
+:root[data-app] .conv-item, :root[data-app] .setup-radio, :root[data-app] .tab, :root[data-app] label.switch {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
 /* No keyboard hints where there is usually no keyboard. */
 :root[data-phone] kbd, :root[data-phone] .composer-hint kbd { display: none; }
 @media (pointer: coarse) and (hover: none) { kbd[data-keys] { display: none; } }

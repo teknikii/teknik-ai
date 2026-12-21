@@ -158,15 +158,20 @@ test('On this computer: says what downloads, turns Teknik Core on (only now), an
   }
 });
 
-test('where Teknik Core cannot run here (phone build), that choice says why and cannot start', { skip }, async () => {
+test('where Teknik Core cannot run here (phone build), that choice is last, says why and cannot be picked', { skip }, async () => {
   const { page, errors, ctx } = await fresh({ coreHere: false });
   await page.goto(`${base()}/`);
   await sheet(page);
-  assert.deepEqual(await pressed(page), ['false', 'false', 'false']);
-  await page.click('#choice-here');
-  assert.equal(await page.$('#here-ok'), null);
+  assert.deepEqual(await page.$$eval('[data-choice]', (els) => els.map((e) => e.dataset.choice)), ['core', 'provider', 'here'], 'the one that cannot run here is last');
+  assert.deepEqual(await pressed(page), ['false', 'true', 'false'], 'a choice that works is preselected');
   assert.match(await page.$eval('#here-no', (el) => el.textContent), /Windows, macOS or Linux/);
-  assert.equal(await page.$eval('#setup-next', (b) => b.disabled), true);
+  assert.equal(await page.$('#here-download'), null, 'no download link inside the app');
+  const pad = await page.$eval('#here-no', (el) => parseFloat(getComputedStyle(el).paddingLeft));
+  assert.ok(pad >= 40, `the reason lines up with the card text (padding ${pad})`);
+  await page.click('#choice-here');
+  assert.deepEqual(await pressed(page), ['false', 'true', 'false'], 'tapping it changes nothing');
+  assert.equal(await page.$('#here-ok'), null);
+  assert.equal(await page.$eval('#setup-next', (b) => b.disabled), false, 'Continue goes on with the provider');
   assert.deepEqual(seen, []);
   assert.deepEqual(errors, []);
   await ctx.close();

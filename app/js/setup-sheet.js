@@ -56,9 +56,9 @@ export function createSetup(ctx) {
     const canHere = !!(ctx.bundled() && hereAvailable());
     const signedCore = current === 'core' ? last : null;
     s = { mode, step: 0, choice: null, sub: null, canHere, current, signedCore, msg: error, address: address || (current === 'core' ? last : ''), plan: null, sel: null, C: null, api: null, done: false, ok: {} };
-    // In a browser Teknik Core cannot run here: the sign-in to the Core serving this page comes first when there is
+    // Where Teknik Core cannot run (a browser, a phone): the sign-in to the Core serving this page comes first when there is
     // one, else the provider. The desktop app keeps every choice equal (nothing preselected).
-    if (!ctx.bundled() && mode === 'first') s.choice = ctx.coreAvailable() ? 'signin' : 'provider';
+    if (!canHere && mode === 'first') s.choice = ctx.coreAvailable() ? 'signin' : 'provider';
     if (mode === 'here' && canHere) { s.choice = 'here'; s.sub = 'local'; s.step = 1; }
     if (mode === 'lend' && canHere) { s.choice = 'here'; s.sub = 'attach'; s.step = 1; }
     if (error) s.choice = 'core';
@@ -76,12 +76,13 @@ export function createSetup(ctx) {
     const host = (u) => { try { return new URL(u).host; } catch { return u; } };
     const here = { id: 'here', title: 'On this computer', blurb: ctx.bundled() ? 'Teknik Core runs here and downloads the models you pick. About 60 MB, then the models. Your conversations, Crew and tools are kept on this computer.' : 'Needs the Teknik desktop app for Windows, macOS or Linux.',
       disabled: !s.canHere, why: ctx.bundled() ? 'Teknik Core runs on Windows, macOS or Linux. On this device, use a Teknik Core on another computer or a provider.' : 'Teknik Core runs in the Teknik desktop app on Windows, macOS or Linux. Get the app, or pick another way.' };
-    // In a browser it cannot be picked: shown last, as unavailable, with the download.
-    if (ctx.bundled()) list.push(here);
+    // Where it cannot run (a browser, a phone) it cannot be picked: shown last, as unavailable (a browser gets the
+    // download link).
+    if (s.canHere) list.push(here);
     if (ctx.coreAvailable()) list.push({ id: 'signin', title: 'Sign in to the Teknik Core on this site', blurb: 'Use its models, tools and your synced conversations.' });
     list.push({ id: 'core', title: 'On another computer that runs Teknik Core', blurb: s.signedCore ? `Now: ${host(s.signedCore)}. Your own, or one someone gave you access to. You need its address.` : 'Your own, or one someone gave you access to. You need its address.' });
     list.push({ id: 'provider', title: 'With a provider or model server you already use', blurb: `OpenAI, Anthropic, OpenRouter, Gemini, or Ollama and LM Studio on your network. Your key stays ${ctx.bundled() ? 'on this computer' : 'in this browser'}.` });
-    if (!ctx.bundled()) list.push({ ...here, unavailable: true });
+    if (!s.canHere) list.push({ ...here, unavailable: true });
     return list;
   }
   function stepWhere() {
@@ -95,7 +96,7 @@ export function createSetup(ctx) {
           el('span', { class: 'rb', 'aria-hidden': 'true' }), el('span', { class: 'setup-choice-t' }, el('strong', {}, c.title, isNow ? el('span', { class: 'now', text: 'Current' }) : null),
             el('span', { class: 'blurb', id: `blurb-${c.id}`, text: c.blurb }))));
       if (on) card.append(choiceBody(c));
-      else if (c.unavailable) card.append(el('p', { class: 'setup-why', id: 'here-no' }, `${c.why} `, el('a', { href: DOWNLOAD_URL, target: '_blank', rel: 'noopener', id: 'here-download', text: 'Download Teknik' })));
+      else if (c.unavailable) card.append(el('p', { class: 'setup-why', id: 'here-no' }, `${c.why} `, ctx.bundled() ? null : el('a', { href: DOWNLOAD_URL, target: '_blank', rel: 'noopener', id: 'here-download', text: 'Download Teknik' })));
       return card;
     });
     return [el('h2', { text: s.mode === 'change' ? 'Where should your AI run from now on?' : 'Where should your AI run?' }),
