@@ -32,6 +32,7 @@ require('./api/approvals').register(router);
 require('./api/live').register(router);
 require('./api/computers').register(router);
 require('./api/computer-files').register(router); // WP-R4: a computer's folders (contracts section 34)
+require('./browser-endpoint').register(router); // Phase 18 B2: the extension as a browser endpoint
 const staticApp = require('./static');
 const schedules = require('./schedules');
 
