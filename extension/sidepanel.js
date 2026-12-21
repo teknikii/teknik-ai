@@ -5,8 +5,8 @@
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
 
-const PAGE_OPEN = '[Page context]\n';
-const PAGE_CLOSE = '\n[/Page context]\n\n';
+const PAGE_OPEN = TeknikPageCtx.OPEN;
+const PAGE_CLOSE = TeknikPageCtx.CLOSE;
 // Model roles. Each role uses the first id the Core knows: new ids (main, quick, coder) on current Cores,
 // the old ones (teknik, teknik-fast, teknik-code) on Cores from before the rename.
 const MODELS = [
@@ -27,6 +27,8 @@ const state = {
   abort: null,
   usePage: false,
   attachments: [], // {id, url, preview, name}
+  tabIds: [], // tabs picked to send with the next message (ask across tabs)
+  openAfterSend: false, // "Open in Teknik" before the chat existed: open it once Core has it
   model: 'main',
 };
 
@@ -44,26 +46,8 @@ function requestSiteAccess() {
   try { return chrome.permissions.request({ origins: ['<all_urls>'] }).catch(() => false); } catch { return Promise.resolve(false); }
 }
 
-async function readPage(tabId) {
-  const [res] = await chrome.scripting.executeScript({
-    target: { tabId },
-    func: () => ({
-      title: document.title,
-      url: location.href,
-      selection: String(window.getSelection() || '').slice(0, 5000),
-      text: (document.body ? document.body.innerText : '').replace(/\n{3,}/g, '\n\n').slice(0, 20000),
-    }),
-  });
-  if (!res || !res.result) throw new Error('Could not read this page.');
-  return res.result;
-}
-
-function pageContext(page) {
-  const lines = [`Title: ${page.title || ''}`, `URL: ${page.url || ''}`];
-  if (page.selection) lines.push(`Selected text:\n${page.selection}`);
-  lines.push(`Page text:\n${page.text || ''}`);
-  return PAGE_OPEN + lines.join('\n') + PAGE_CLOSE;
-}
+const readPage = (tabId) => TeknikPageCtx.readPage(tabId);
+const pageContext = (page) => TeknikPageCtx.pageContext(page);
 
 // ---------- markdown ----------
 function renderMarkdown(target, text) {
@@ -290,6 +274,14 @@ function renderAttachments() {
     c.appendChild(x);
     row.appendChild(c);
   }
+  if (state.tabIds.length) {
+    const c = el('span', 'chip');
+    c.appendChild(el('span', '', `${state.tabIds.length} tab${state.tabIds.length > 1 ? 's' : ''} will be sent`));
+    const x = el('button', '', 'x'); x.title = 'Remove';
+    x.addEventListener('click', () => { state.tabIds = []; renderAttachments(); });
+    c.appendChild(x);
+    row.appendChild(c);
+  }
   state.attachments.forEach((a, i) => {
     const c = el('span', 'chip');
     const img = el('img'); img.src = a.preview; img.alt = '';
@@ -350,21 +342,25 @@ async function ensureConversation() {
 async function send({ text, page } = {}) {
   if (state.busy) return;
   const typed = text !== undefined ? text : $('input').value.trim();
-  if (!typed && !state.attachments.length && !state.usePage && !page) return;
+  if (!typed && !state.attachments.length && !state.usePage && !page && !state.tabIds.length) return;
   setBusy(true);
   let body = typed;
+  let tabsCtx = null;
   try {
-    if (!page && state.usePage) {
+    if (state.tabIds.length) tabsCtx = TeknikPageCtx.tabsContext(await TeknikPageCtx.readTabs(state.tabIds));
+    else if (!page && state.usePage) {
       const tab = await targetTab();
       if (!tab) throw new Error('No tab to read.');
       page = await readPage(tab.id);
     }
   } catch (e) {
     setBusy(false);
-    flash(`Could not read the page: ${/permission|Cannot access/i.test(e.message) ? 'Chrome blocked access to this page.' : e.message}`);
+    state.openAfterSend = false;
+    flash(`Could not read the page: ${/permission|Cannot access/i.test(e.message) ? 'The browser blocked access to this page.' : e.message}`);
     return;
   }
-  if (page) body = pageContext(page) + (typed || 'Summarize this page.');
+  if (tabsCtx) body = tabsCtx + (typed || 'Compare these tabs.');
+  else if (page) body = pageContext(page) + (typed || 'Summarize this page.');
   let content = body;
   if (state.attachments.length) {
     content = [{ type: 'text', text: body || 'What is in this image?' }];
@@ -374,6 +370,7 @@ async function send({ text, page } = {}) {
   $('input').value = ''; autoGrow();
   const sentAttachments = state.attachments;
   state.attachments = [];
+  state.tabIds = [];
   setUsePage(false);
   renderUser(content);
   const turn = new AssistantTurn();
@@ -384,6 +381,7 @@ async function send({ text, page } = {}) {
   let convId;
   try {
     convId = await ensureConversation();
+    if (state.openAfterSend) { state.openAfterSend = false; TeknikPageCtx.openInTeknik(convId); }
     await TeknikApi.stream(`/api/conversations/${convId}/messages`, { content, model: state.model, stream: true }, (ev, d) => {
       switch (ev) {
         case 'reasoning': turn.reasoning(d.text || ''); break;
@@ -445,6 +443,7 @@ function newChat() {
   if (state.abort) state.abort.abort();
   state.convId = null;
   state.attachments = [];
+  state.tabIds = [];
   setUsePage(false);
   $('recent').classList.add('hidden');
   showWelcome();
@@ -536,6 +535,95 @@ async function takePending() {
   }
 }
 
+// ---------- ask across tabs ----------
+// The list asks for site access first (from the click), so the browser can show every tab's title and read it.
+async function openTabPicker() {
+  const box = $('tab-picker');
+  if (!box.classList.contains('hidden')) { box.classList.add('hidden'); return; }
+  // Tabs on sites Teknik may not read yet show up once the person allows it (the list fills in again then).
+  requestSiteAccess().then((ok) => { if (ok && !box.classList.contains('hidden')) fillTabPicker(); });
+  await fillTabPicker();
+  box.classList.remove('hidden');
+}
+async function fillTabPicker() {
+  const here = await targetTab().catch(() => null);
+  const tabs = await TeknikPageCtx.pickableTabs(here ? here.windowId : undefined);
+  const list = $('tp-list');
+  list.innerHTML = '';
+  if (!tabs.length) list.appendChild(el('p', 'muted small', 'No web pages are open in this window.'));
+  for (const t of tabs) {
+    const row = el('label', 'tp-row');
+    const cb = el('input'); cb.type = 'checkbox'; cb.value = String(t.id);
+    cb.checked = state.tabIds.includes(t.id) || (!state.tabIds.length && here && t.id === here.id);
+    let host = ''; try { host = new URL(t.url).host; } catch { /* odd url */ }
+    const text = el('span', 'tp-text');
+    text.append(el('span', 'tp-title', t.title || host || t.url), el('span', 'tp-host muted small', host));
+    row.append(cb, text);
+    list.appendChild(row);
+  }
+}
+function useTabs() {
+  state.tabIds = [...$('tp-list').querySelectorAll('input:checked')].map((c) => Number(c.value));
+  if (state.tabIds.length) setUsePage(false);
+  $('tab-picker').classList.add('hidden');
+  renderAttachments();
+  $('input').focus();
+}
+
+// ---------- open in Teknik ----------
+// Continue in the full app: the chat already lives in Teknik Core, so the app opens it at <Core>/c/<id>. Before the
+// first message, the page (and anything typed) is sent first, so the app opens a chat that has it.
+async function showOpenApp() {
+  $('btn-open-app').classList.toggle('hidden', (await TeknikApi.mode()) === 'local');
+}
+async function openInTeknik() {
+  if ((await TeknikApi.mode()) === 'local') return;
+  if (state.convId && !state.busy) { await TeknikPageCtx.openInTeknik(state.convId); return; }
+  if (state.busy) { if (state.convId) await TeknikPageCtx.openInTeknik(state.convId); else state.openAfterSend = true; return; }
+  state.openAfterSend = true;
+  if (!state.tabIds.length && !state.attachments.length) setUsePage(true);
+  send({ text: $('input').value.trim() || 'Let us talk about this page.' });
+}
+
+// ---------- browser use (phase 18 B2) ----------
+// A line above the composer while Teknik may use this browser: share the tab you are on, or allow a site it asked for.
+async function renderBrowserStrip() {
+  const strip = $('browser-strip');
+  const { browserToken, browserOn } = await chrome.storage.local.get(['browserToken', 'browserOn']);
+  if (!browserToken || !browserOn) { strip.classList.add('hidden'); strip.innerHTML = ''; return; }
+  const { tkSiteRequest } = await chrome.storage.session.get('tkSiteRequest').catch(() => ({}));
+  strip.innerHTML = '';
+  if (tkSiteRequest && Date.now() - tkSiteRequest.at < 10 * 60 * 1000) {
+    strip.appendChild(el('span', '', `Teknik asked to use ${tkSiteRequest.host}.`));
+    const allow = el('button', 'primary', `Allow ${tkSiteRequest.host}`); allow.id = 'btn-allow-site';
+    allow.addEventListener('click', async () => {
+      let ok = false;
+      try { ok = await chrome.permissions.request({ origins: [tkSiteRequest.pattern] }); } catch { ok = false; }
+      if (ok) await chrome.storage.session.remove('tkSiteRequest');
+      renderBrowserStrip();
+    });
+    const no = el('button', 'ghost', 'Not now');
+    no.addEventListener('click', async () => { await chrome.storage.session.remove('tkSiteRequest'); renderBrowserStrip(); });
+    strip.append(allow, no);
+  } else {
+    strip.appendChild(el('span', 'muted', 'Teknik can use the Teknik tabs in this browser.'));
+    const share = el('button', '', 'Let Teknik use this tab'); share.id = 'btn-share-tab';
+    share.addEventListener('click', async () => {
+      const tab = await targetTab().catch(() => null);
+      if (!tab) return;
+      const o = (() => { try { const u = new URL(tab.url); return /^https?:$/.test(u.protocol) ? `${u.protocol}//${u.hostname}/*` : null; } catch { return null; } })();
+      if (!o) { flash('Teknik can only use web pages.'); return; }
+      let ok = false;
+      try { ok = await chrome.permissions.request({ origins: [o] }); } catch { ok = false; }
+      if (!ok) { flash('Teknik needs access to this site to use the tab.'); return; }
+      await chrome.runtime.sendMessage({ teknik: 'share', tabId: tab.id });
+      share.textContent = 'Shared'; share.disabled = true;
+    });
+    strip.appendChild(share);
+  }
+  strip.classList.remove('hidden');
+}
+
 // ---------- wiring ----------
 function autoGrow() {
   const t = $('input');
@@ -549,9 +637,12 @@ async function showSetup(show) {
   $('composer').classList.toggle('hidden', show);
   $('recent').classList.add('hidden');
   if (show) {
-    renderSetup($('setup'), {
+    await renderSetup($('setup'), {
       onSaved: () => setTimeout(() => { showSetup(false); startConnected(); }, 500),
     });
+    const b = el('div', 'browser-card'); b.id = 'browser-setup';
+    $('setup').appendChild(b);
+    renderBrowserSetup(b);
   }
 }
 
@@ -574,6 +665,10 @@ async function init() {
     setUsePage(true);
   });
   $('btn-shot').addEventListener('click', takeScreenshot);
+  $('btn-tabs').addEventListener('click', openTabPicker);
+  $('tp-use').addEventListener('click', useTabs);
+  $('tp-cancel').addEventListener('click', () => $('tab-picker').classList.add('hidden'));
+  $('btn-open-app').addEventListener('click', openInTeknik);
   $('model').addEventListener('change', (e) => { state.model = e.target.value; chrome.storage.local.set({ model: state.model }); });
   $('input').addEventListener('input', autoGrow);
   $('input').addEventListener('keydown', (e) => {
@@ -582,7 +677,8 @@ async function init() {
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'session' && changes.pending && changes.pending.newValue) takePending();
-    if (area === 'local' && (changes.apiKey || changes.coreUrl || changes.mode || changes.local)) { if (changes.mode) newChat(); refreshStatus(); loadRecent(); }
+    if (area === 'local' && (changes.apiKey || changes.coreUrl || changes.mode || changes.local)) { if (changes.mode) newChat(); refreshStatus(); loadRecent(); showOpenApp(); }
+    if ((area === 'session' && (changes.tkSiteRequest || changes.tkStatus)) || (area === 'local' && (changes.browserOn || changes.browserToken))) renderBrowserStrip();
   });
 
   if (!(await TeknikApi.configured())) { showSetup(true); return; }
@@ -594,6 +690,8 @@ function startConnected() {
   refreshStatus();
   loadRecent();
   takePending();
+  showOpenApp();
+  renderBrowserStrip();
   $('input').focus();
   if (started) return;
   started = true;

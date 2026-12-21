@@ -2,6 +2,8 @@
 // node extension/dev/mock-core.js [port]   (API key: tk_test)
 // Implements just enough of docs/contracts.md: /api/me, /api/status, /api/files,
 // conversations with a streaming send that includes a tool approval round, and approvals.
+// Also the browser endpoint wire (core/browser-endpoint.js): pair with code ABCD-EFGH, the SSE command stream, results
+// and the page Stop. Tests drive it in-process: browser.command(tool, args) sends a command and resolves the answer.
 'use strict';
 const http = require('http');
 const crypto = require('crypto');
@@ -10,7 +12,23 @@ function createMockCore() {
   const files = new Map();
   const convs = new Map();
   const waiters = new Map(); // call_id -> resolve(approve)
-  const log = { sends: [], approvals: [], aborted: 0 };
+  const log = { sends: [], approvals: [], aborted: 0, browser: { pairs: [], events: [], results: [] } };
+  // Browser endpoint state: one paired browser at a time.
+  const br = { token: null, name: null, res: null, pending: new Map(), ping: null };
+  const browser = {
+    connected: () => !!(br.res && !br.res.writableEnded),
+    name: () => br.name,
+    command(tool, args = {}, timeoutMs = 20000) {
+      if (!browser.connected()) return Promise.resolve({ ok: false, error: 'not connected', code: 'disconnected' });
+      const id = crypto.randomUUID();
+      return new Promise((resolve) => {
+        const t = setTimeout(() => { br.pending.delete(id); resolve({ ok: false, code: 'timeout' }); }, timeoutMs);
+        br.pending.set(id, (v) => { clearTimeout(t); br.pending.delete(id); resolve(v); });
+        br.res.write(`event: cmd\ndata: ${JSON.stringify({ id, tool, args })}\n\n`);
+      });
+    },
+    stop() { if (browser.connected()) br.res.write('event: stop\ndata: {"via":"chat"}\n\n'); },
+  };
 
   // One chat from another app, to prove the extension filters by source.
   const other = { id: crypto.randomUUID(), title: 'From the app', source: 'app', model: 'teknik', mode: 'chat', tools: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString(), messages: [] };
@@ -35,6 +53,65 @@ function createMockCore() {
         <h1>Gardening notes</h1><p id="p1">Tomatoes need about six hours of sun a day.</p><p>Water deeply twice a week.</p></body></html>`);
     }
     if (p === '/__log') return json(res, 200, log);
+    // A small form for the browser endpoint tests, and a second page for asking across tabs.
+    if (p === '/form') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><html><head><title>Mock Form</title></head><body style="font:16px sans-serif;padding:60px 30px">
+        <h1>Contact</h1><form id="f" onsubmit="event.preventDefault();document.getElementById('out').textContent='Sent: '+document.getElementById('msg').value">
+        <label for="msg">Message</label> <input id="msg" name="msg" type="text">
+        <label for="pw">Password</label> <input id="pw" type="password" autocomplete="current-password">
+        <select id="size" aria-label="Size"><option value="s">Small</option><option value="l">Large</option></select>
+        <button type="submit">Send</button></form><p id="out"></p><a href="/test-page">Gardening notes</a>
+        <div style="height:2000px"></div><p>Bottom of the form page.</p></body></html>`);
+    }
+    if (p === '/test-page-2') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end('<!doctype html><html><head><title>Second Page</title></head><body><p>Peppers like warm soil.</p></body></html>');
+    }
+    // The full app's chat page (Open in Teknik lands here).
+    let mc = p.match(/^\/c\/([\w-]+)$/);
+    if (mc) {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<!doctype html><html><head><title>Teknik chat</title></head><body><p id="conv">${mc[1]}</p></body></html>`);
+    }
+    // ---- browser endpoint (core/browser-endpoint.js) ----
+    const tb = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    if (p === '/api/browser/pair' && req.method === 'POST') {
+      const b = JSON.parse((await readBody(req)).toString() || '{}');
+      log.browser.pairs.push(b);
+      if (String(b.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '') !== 'ABCDEFGH') return err(res, 401, 'that code is wrong, used or expired', 'unauthorized');
+      br.token = `tb_mock_${crypto.randomBytes(12).toString('hex')}`;
+      br.name = `${b.browser === 'firefox' ? 'Firefox' : 'Chrome'} on ${b.name || 'this computer'}`;
+      return json(res, 201, { token: br.token, name: br.name, id: 1 });
+    }
+    if (p.startsWith('/api/browser/')) {
+      if (!br.token || tb !== br.token) return err(res, 401, 'browser token not accepted', 'unauthorized');
+      if (p === '/api/browser/connect') {
+        if (br.res && !br.res.writableEnded) br.res.end();
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+        br.res = res;
+        res.write(`event: hello\ndata: ${JSON.stringify({ name: br.name })}\n\n`);
+        clearInterval(br.ping);
+        br.ping = setInterval(() => { if (!res.writableEnded) res.write('event: ping\ndata: {}\n\n'); }, 5000);
+        br.ping.unref();
+        req.on('close', () => { if (br.res === res) br.res = null; });
+        return undefined;
+      }
+      const b = JSON.parse((await readBody(req)).toString() || '{}');
+      if (p === '/api/browser/result') {
+        log.browser.results.push({ ...b, image: b.image ? `${b.image.length} chars` : undefined });
+        const w = br.pending.get(b.id);
+        if (!w) return err(res, 404, 'no command waiting with that id', 'not_found');
+        w(b);
+        return json(res, 200, { ok: true });
+      }
+      if (p === '/api/browser/event') {
+        log.browser.events.push(b);
+        if (b.type === 'stop') for (const w of [...br.pending.values()]) w({ ok: false, code: 'stopped' });
+        return json(res, 200, { ok: true });
+      }
+      if (p === '/api/browser/unpair') { br.token = null; if (br.res) br.res.end(); return json(res, 200, { ok: true }); }
+    }
     // An older Teknik Core: it answers /health but has no device link (/api/device/* is 404 below).
     if (p === '/health') return json(res, 200, { ok: true, service: 'teknik-core', version: '0.2.0' });
     if (p.startsWith('/api/device/')) return err(res, 404, `no route for ${req.method} ${p}`, 'not_found');
@@ -146,7 +223,7 @@ function createMockCore() {
     }
     err(res, 404, `no route for ${req.method} ${p}`, 'not_found');
   });
-  return { server, log };
+  return { server, log, browser };
 }
 
 if (require.main === module) {

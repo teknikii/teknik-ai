@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Teknik for Chrome",
   "short_name": "Teknik",
-  "version": "0.2.0",
-  "description": "Your Teknik AI in a side panel: ask about the page you are on, a selection, or a screenshot.",
+  "version": "0.3.0",
+  "description": "Your Teknik AI in a side panel: ask about a page, a selection, a screenshot or several tabs, and let Teknik work in tabs you share with it.",
   "minimum_chrome_version": "116",
   "action": {
     "default_title": "Open Teknik",
@@ -30,12 +30,24 @@
     "page": "options.html",
     "open_in_tab": true
   },
+  "commands": {
+    "quick-ask": {
+      "suggested_key": {
+        "default": "Alt+Shift+K",
+        "mac": "Alt+Shift+K"
+      },
+      "description": "Quick ask about this page"
+    }
+  },
   "permissions": [
     "sidePanel",
     "storage",
     "contextMenus",
     "activeTab",
-    "scripting"
+    "scripting",
+    "alarms",
+    "debugger",
+    "tabGroups"
   ],
   "optional_host_permissions": [
     "<all_urls>"
