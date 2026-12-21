@@ -183,5 +183,5 @@ export function createProjects(ctx) {
     node.querySelector('button').focus();
   }
 
-  return { load, render, open, byId, get list() { return state.projects; }, bump };
+  return { load, render, open, byId, get list() { return state.projects; }, bump, startCreate };
 }

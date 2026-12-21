@@ -1,0 +1,19 @@
+/* The title bar additions from shell/frame.js: the app menu button and the window controls (Windows and Linux).
+   Sizes and colours from tokens.css. */
+[data-teknik-titlebar] { -webkit-user-select: none; user-select: none; }
+.tk-appmenu { display: inline-grid; place-items: center; flex: none; width: 32px; height: 30px; padding: 0; border: 0; border-radius: var(--r-ctl, 6px); background: none; color: var(--ink-2, currentColor); cursor: default; }
+.tk-appmenu:hover { background: var(--hover, rgba(127, 127, 127, .12)); color: var(--ink, currentColor); }
+.tk-appmenu svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+.tk-wc { display: flex; align-self: stretch; flex: none; margin-left: auto; }
+.tk-wc button { display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--ink, currentColor); cursor: default; }
+.tk-wc svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; }
+:root[data-os="windows"] .tk-wc { margin-right: calc(-1 * var(--tk-bar-pad-right, 0px)); }
+:root[data-os="windows"] .tk-wc button { width: 46px; }
+:root[data-os="windows"] .tk-wc button:hover { background: var(--surface-3, rgba(127, 127, 127, .15)); }
+:root[data-os="windows"] .tk-wc .tk-wc-close:hover { background: #c42b1c; color: #fff; }
+:root[data-os="linux"] .tk-wc { align-items: center; gap: 8px; padding: 0 4px 0 8px; }
+:root[data-os="linux"] .tk-wc button { width: 22px; height: 22px; border-radius: 50%; }
+:root[data-os="linux"] .tk-wc button:hover { background: var(--surface-3, rgba(127, 127, 127, .15)); }
+:root[data-os="linux"] .tk-wc .tk-wc-close { background: var(--surface-3, rgba(127, 127, 127, .15)); }
+:root[data-os="linux"] .tk-wc svg { width: 8px; height: 8px; stroke-width: 1.4; }
+@media (forced-colors: active) { .tk-wc button, .tk-appmenu { forced-color-adjust: auto; } }

@@ -13,8 +13,11 @@ Code view and Core here are compiled out. User guide: [docs/desktop.md](../docs/
 | `connect/` | First-run page with three equal choices, none preselected: **Just chat**, **Connect to a Teknik Core**, **Run Teknik Core on this computer**. Shares its texts and address check with the browser extension through `packages/connect/` |
 | `code/` | The Code view (CodeMirror 6, xterm.js, git, search, LSP, AI panel), bundled by `scripts/build-code.mjs` into `dist/code/` |
 | `computer/` | The "This computer" pages (models, extras, context, connections, logs, health) for Teknik Core on this computer |
-| `shim/teknik-native.js` | `window.teknikNative` v2 (contracts section 28): `openCode()`, `openComputer()`, `changeServer()`, `features` |
-| `src-tauri/src/lib.rs` | Builder, windows, menu (Teknik, File > Open folder..., Edit), single instance |
+| `shim/teknik-native.js` | `window.teknikNative` v2 (contracts section 28): `openCode()`, `openComputer()`, `changeServer()`, `features`; `frame` and `window()` for the page's own title bar, plus `__teknikNativeTheme` and `__teknikNativeCommand` (section 39) |
+| `shell/` | `frame.js` + `frame.css` (title bar controls and dragging on the start page, This computer and the Code view), `rail.js` + `rail.css` (the sidebar on those pages). Colours and type come from `app/tokens.css` |
+| `src-tauri/src/lib.rs` | Builder, windows, the app menu (Teknik, File, Edit, View, Conversation, Go, Window, Help; item ids are the page's command ids), single instance |
+| `src-tauri/src/frame.rs` | The main window's frame: no system title bar on Windows and Linux (the page draws it), an overlay title bar on macOS, Mica or vibrancy where the system has it, the menu popup, menu commands sent to the page |
+| `src-tauri/src/os_theme.rs` | The OS accent colour, light or dark, UI font, text size, reduced motion and high contrast, read on a background thread and given to bundled pages only |
 | `src-tauri/src/native.rs` | Navigation interception: pages ask for native actions by navigating to `__native/...`, never by IPC |
 | `src-tauri/src/code/` | The Code view's commands (files, search, git, PTY, LSP, Core sign-in by device link) |
 | `src-tauri/src/core_here/` | Core pack download and check (`pack.rs`), the runtime process (`runtime.rs`), tray, autostart |
@@ -39,8 +42,11 @@ Code view and Core here are compiled out. User guide: [docs/desktop.md](../docs/
   this computer's GPU to a Teknik Core elsewhere.
 - **Old apps.** The last versions of Teknik Code and the Teknik Core app write a hand-off file; `src-tauri/src/migrate.rs`
   (WP-D7) imports it once. The Core app's data folder is adopted where it is, not copied.
-- **Change server:** Teknik > Change server... (desktop) or `window.teknikNative.changeServer()`
-  (the only way on Android).
+- **Change server:** Settings > General > Server, or "Change server" in Search everything (Ctrl+K), or
+  `window.teknikNative.changeServer()` (Ctrl+Shift+S works on any page). It is not in the app menu any more.
+- **The window (RD1).** Pages draw their own title bar. On Windows and Linux the menu button (or a lone Alt) opens the
+  app menu; on macOS it is the menu bar. Menu items run the page's commands, the same ones as Search everything and
+  the keyboard shortcuts (`app/js/commands.js`). A page without its own title bar gets the system one back.
 
 ## Native OS features (Settings > Desktop)
 

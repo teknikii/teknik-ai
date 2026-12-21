@@ -1,52 +1,44 @@
-/* The Teknik sidebar on the Code view and This computer pages (shell/rail.js), in the main window. Same look as
-   the chat app's sidebar (app/styles.css .sidebar). Colours, fonts and sizes are variables so the app theme can swap
-   them. */
-:root {
-  --tk-rail-w: 248px;
-  --tk-rail-bg: #111617; --tk-rail-text: #bac6ca; --tk-rail-strong: #e6edf0; --tk-rail-muted: #84949a;
-  --tk-rail-hover: #171e20; --tk-rail-current: #1e2729; --tk-rail-border: #242d30;
-  --tk-rail-accent: #4fc3ad; --tk-rail-accent-soft: rgba(79, 195, 173, 0.13); --tk-rail-accent-ink: #04211c;
-  --tk-rail-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Inter", "Helvetica Neue", Arial, sans-serif;
-  --tk-rail-radius: 10px;
-}
-@media (prefers-color-scheme: light) {
-  :root {
-    --tk-rail-bg: #ffffff; --tk-rail-text: #34454a; --tk-rail-strong: #11191b; --tk-rail-muted: #5d6e73;
-    --tk-rail-hover: #eef3f3; --tk-rail-current: #e4ebeb; --tk-rail-border: #dbe3e4;
-    --tk-rail-accent: #1b9a83; --tk-rail-accent-soft: rgba(27, 154, 131, 0.11); --tk-rail-accent-ink: #ffffff;
-  }
-}
+/* The Teknik sidebar on the Code view and This computer pages (shell/rail.js), in the main window. The same look as
+   the chat app's sidebar (app/styles.css .sidebar), from the same tokens (tokens.css, linked by the page). */
+:root { --tk-rail-w: var(--side-w, 256px); }
 body.tk-has-rail { padding-left: var(--tk-rail-w) !important; }
 .tk-rail {
   position: fixed; inset: 0 auto 0 0; width: var(--tk-rail-w); z-index: 20; box-sizing: border-box;
-  display: flex; flex-direction: column; gap: 8px; padding: 12px 10px;
-  background: var(--tk-rail-bg); border-right: 1px solid var(--tk-rail-border);
-  font: 14px/1.4 var(--tk-rail-font); color: var(--tk-rail-text);
+  display: flex; flex-direction: column; gap: var(--sp-3); padding: 0 var(--sp-3) var(--sp-3);
+  background: var(--side-bg); border-right: 1px solid var(--line-soft);
+  font: var(--fs-md)/var(--lh) var(--font-ui); color: var(--ink-2);
 }
-.tk-rail svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.tk-rail svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .tk-rail button { font: inherit; color: inherit; cursor: pointer; }
-.tk-head { padding: 2px 4px; }
-.tk-brand { display: inline-flex; align-items: center; gap: 10px; border: 0; background: none; padding: 4px; color: var(--tk-rail-strong); font-weight: 700; font-size: 16px; border-radius: var(--tk-rail-radius); }
-.tk-brand:hover { background: var(--tk-rail-hover); }
-.tk-logo { display: inline-block; width: 24px; aspect-ratio: 129.9 / 111.6; background: var(--tk-rail-accent); -webkit-mask: url(../computer/logo.svg) center / contain no-repeat; mask: url(../computer/logo.svg) center / contain no-repeat; }
-.tk-new { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--tk-rail-radius); background: var(--tk-rail-accent-soft); color: var(--tk-rail-accent); font-weight: 600; }
-.tk-new:hover { background: var(--tk-rail-accent); color: var(--tk-rail-accent-ink); }
+.tk-rail button:focus-visible { outline: none; box-shadow: var(--focus); }
+.tk-head { display: flex; align-items: center; height: var(--titlebar); padding: 0 var(--sp-1); flex: none; -webkit-user-select: none; user-select: none; }
+:root[data-frame="overlay"] .tk-head { padding-left: 76px; }
+.tk-brand { display: inline-flex; align-items: center; gap: var(--sp-3); border: 0; background: none; padding: var(--sp-1) var(--sp-2); color: var(--ink); font-family: var(--font-brand); font-weight: 650; font-size: var(--fs-lg); border-radius: var(--r-ctl); }
+.tk-brand:hover { background: var(--hover); }
+.tk-logo { display: inline-block; width: 22px; aspect-ratio: 129.9 / 111.6; background: var(--brand); -webkit-mask: url(../computer/logo.svg) center / contain no-repeat; mask: url(../computer/logo.svg) center / contain no-repeat; }
+.tk-new { display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--control); padding: 0 var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--surface); color: var(--ink); font-weight: var(--w-medium); }
+.tk-new:hover { background: var(--surface-2); }
+.tk-new svg { color: var(--accent); }
 .tk-nav { display: grid; gap: 1px; }
-.tk-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 0 10px; border: 0; border-radius: var(--tk-rail-radius); background: none; text-align: left; font-weight: 550; }
-.tk-item.tk-sub { min-height: 28px; padding-left: 38px; font-weight: 400; font-size: 13.5px; }
-.tk-item.tk-sub svg { width: 15px; height: 15px; color: var(--tk-rail-muted); }
-.tk-item:hover, .tk-chat:hover { background: var(--tk-rail-hover); color: var(--tk-rail-strong); }
-.tk-item[aria-current="page"] { background: var(--tk-rail-current); color: var(--tk-rail-strong); }
+.tk-item { position: relative; display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--row); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-ctl); background: none; text-align: left; color: var(--ink); }
+.tk-item svg { color: var(--ink-2); }
+.tk-item.tk-sub { min-height: calc(var(--row) - 2px); padding-left: 36px; font-size: var(--fs-sm); color: var(--ink-2); }
+.tk-item.tk-sub svg { width: 15px; height: 15px; color: var(--ink-3); }
+.tk-item:hover, .tk-chat:hover { background: var(--hover); color: var(--ink); }
+.tk-item[aria-current="page"] { background: var(--sel); color: var(--ink); font-weight: var(--w-medium); }
+.tk-item[aria-current="page"] svg { color: var(--accent); }
+:root[data-os="windows"] .tk-item[aria-current="page"]::before { content: ''; position: absolute; left: 0; top: 25%; bottom: 25%; width: 3px; border-radius: var(--r-round); background: var(--accent); }
 .tk-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tk-chats { flex: 1; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 1px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--tk-rail-border); scrollbar-width: thin; }
-.tk-group { margin: 2px 10px 4px; font-size: 12px; font-weight: 650; color: var(--tk-rail-muted); }
-.tk-chat { display: block; width: 100%; min-height: 30px; padding: 0 10px; border: 0; border-radius: var(--tk-rail-radius); background: none; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; }
-.tk-chat.tk-muted { color: var(--tk-rail-muted); }
-.tk-menu { position: fixed; z-index: 60; min-width: 180px; padding: 4px; border-radius: var(--tk-rail-radius); background: var(--tk-rail-bg); border: 1px solid var(--tk-rail-border); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35); font: 13.5px/1.4 var(--tk-rail-font); color: var(--tk-rail-text); }
-.tk-menu button { display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 7px; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
-.tk-menu button:hover { background: var(--tk-rail-hover); color: var(--tk-rail-strong); }
+.tk-chats { flex: 1; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 1px; margin-top: var(--sp-1); scrollbar-width: thin; }
+.tk-group { margin: var(--sp-3) var(--sp-3) var(--sp-1); font-size: var(--fs-xs); font-weight: var(--w-strong); color: var(--ink-3); }
+.tk-chat { display: block; width: 100%; min-height: var(--row); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-ctl); background: none; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.tk-chat.tk-muted { color: var(--ink-3); }
+.tk-menu { position: fixed; z-index: 60; min-width: 180px; padding: var(--sp-1); border-radius: var(--r-pop); background: var(--surface); box-shadow: var(--e-pop); font: var(--fs-md)/var(--lh) var(--font-ui); color: var(--ink); }
+.tk-menu button { display: block; width: 100%; padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r-ctl); background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.tk-menu button:hover { background: var(--hover); }
 @media (max-width: 860px) {
   :root { --tk-rail-w: 56px; }
   .tk-rail .tk-label, .tk-chats, .tk-item.tk-sub { display: none; }
   .tk-item, .tk-new { justify-content: center; padding: 0; }
+  :root[data-frame="overlay"] .tk-head { padding-left: var(--sp-1); }
 }

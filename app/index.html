@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>Teknik</title>
   <meta name="description" content="Teknik AI, your own assistant running on your own computer.">
-  <meta name="theme-color" content="#0b0e0f" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f6f8f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d1f1c" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f4f7f6" media="(prefers-color-scheme: light)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Teknik">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,6 +16,8 @@
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/vendor/hl-dark.css" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="/vendor/hl-light.css" media="(prefers-color-scheme: light)">
+  <link rel="preload" href="/fonts/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/phase4.css">
   <link rel="stylesheet" href="/crew.css">
@@ -64,99 +66,156 @@
     </div>
   </section>
 
-  <!-- App shell -->
+  <!-- App shell: one window. The title bar runs across the top of both columns (data-teknik-titlebar); on the
+       desktop app it carries the window controls and moves the window (data-teknik-drag, see js/shell.js). -->
   <div id="shell" class="shell" hidden>
-    <aside id="sidebar" class="sidebar" aria-label="Conversations">
-      <div class="sidebar-head">
+    <aside id="sidebar" class="sidebar" aria-label="Teknik">
+      <div class="side-top" data-teknik-drag>
         <a class="brand" href="/" data-nav="home"><span class="logo-mark" aria-hidden="true"></span><span>Teknik</span></a>
-        <button class="icon-btn only-phone" id="close-drawer" type="button" aria-label="Close menu">
+        <button class="ib" id="app-menu-btn" type="button" title="Menu (Alt)" aria-label="Menu" hidden>
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+        <button class="ib not-phone" id="toggle-sidebar" type="button" title="Hide the sidebar" aria-label="Hide the sidebar" data-command="view.sidebar">
+          <svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M9.5 5v14"/></svg>
+        </button>
+        <button class="ib only-phone" id="close-drawer" type="button" aria-label="Close menu">
           <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </div>
-      <button class="btn btn-new" id="new-chat" type="button">
-        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-        <span>New chat</span>
-      </button>
-      <label class="search">
-        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
-        <input id="search" type="search" placeholder="Search chats" aria-label="Search chats">
-      </label>
-      <nav id="live-nav" class="live-nav" aria-label="Live sessions" hidden></nav>
-      <nav id="computers-nav" class="pc-nav" aria-label="Your computers" hidden></nav>
-      <nav id="crew-nav" class="crew-nav" aria-label="Crew" hidden></nav>
-      <nav id="studio-nav" class="studio-nav" aria-label="Images" hidden></nav>
-      <nav id="code-nav" class="code-nav" aria-label="Code" hidden></nav>
-      <nav id="project-list" class="project-list" aria-label="Projects" hidden></nav>
-      <nav id="conv-list" class="conv-list"></nav>
-      <div class="sidebar-foot">
-        <div id="status-pill" class="status-pill" data-state="unknown" title="Your computers">
-          <span class="dot"></span><span class="label">Checking</span>
-        </div>
-        <button class="icon-btn" id="open-settings" type="button" aria-label="Settings">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      <div class="side-act">
+        <button class="btn btn-new" id="new-chat" type="button" data-command="conversation.new" title="New conversation">
+          <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>
+          <span>New conversation</span><kbd data-keys="mod+n"></kbd>
         </button>
+        <button class="btn btn-square" id="open-palette" type="button" data-command="palette.open" aria-label="Search everything" title="Search everything">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/></svg>
+        </button>
+      </div>
+      <nav class="nav places" aria-label="Places">
+        <button class="nv" id="waiting-nav" type="button" data-command="waiting.open" hidden>
+          <svg viewBox="0 0 24 24"><path d="M4 13l2.5-7.5h11L20 13v5.5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM4 13h4.5l1 2h5l1-2H20"/></svg>
+          <span class="t">Waiting for you</span><span class="badge" id="waiting-count" hidden></span>
+        </button>
+        <div id="studio-nav" class="studio-nav" hidden></div>
+        <div id="crew-nav" class="crew-nav" hidden></div>
+      </nav>
+      <div class="side-scroll">
+        <nav id="live-nav" class="live-nav" aria-label="Live sessions" hidden></nav>
+        <nav id="project-list" class="project-list" aria-label="Projects" hidden></nav>
+        <nav id="code-nav" class="code-nav" aria-label="Folders" hidden></nav>
+        <nav id="computers-nav" class="pc-nav" aria-label="Your computers" hidden></nav>
+        <div class="sh" id="conv-head">Conversations</div>
+        <nav id="conv-list" class="conv-list" aria-label="Conversations"></nav>
+      </div>
+      <div class="side-foot">
+        <button id="status-pill" class="where" type="button" data-state="unknown" title="Where your AI runs">
+          <span class="dot"></span>
+          <span class="where-text"><span class="label">Checking</span><span class="sub" id="status-sub"></span></span>
+        </button>
+        <div class="me">
+          <span class="av" id="me-av" aria-hidden="true"></span><span class="nm" id="me-name">You</span>
+          <button class="ib" id="open-settings" type="button" aria-label="Settings" title="Settings" data-command="settings.open">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>
+          </button>
+        </div>
       </div>
     </aside>
     <div id="scrim" class="scrim" hidden></div>
 
-    <main class="main">
-      <header class="topbar">
-        <button class="icon-btn only-phone" id="open-drawer" type="button" aria-label="Open menu">
+    <main class="main" id="main">
+      <header class="topbar" id="titlebar" data-teknik-titlebar data-teknik-drag>
+        <button class="ib only-phone" id="open-drawer" type="button" aria-label="Open menu">
           <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
         </button>
-        <div class="topbar-title" id="topbar-title">New chat</div>
+        <button class="ib" id="show-sidebar" type="button" title="Show the sidebar" aria-label="Show the sidebar" data-command="view.sidebar" hidden>
+          <svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M9.5 5v14"/></svg>
+        </button>
+        <div class="topbar-title" id="topbar-title">New conversation</div>
         <div class="topbar-controls">
-          <div class="mode-switch" role="radiogroup" aria-label="Mode">
-            <button type="button" role="radio" data-mode="chat" aria-checked="true">Chat</button>
-            <button type="button" role="radio" data-mode="cowork" aria-checked="false">Hands-on</button>
-          </div>
-          <label class="model-picker">
+          <button type="button" class="ho-chip" id="working-chip" data-command="conversation.stop" hidden>
+            <svg viewBox="0 0 24 24"><path d="M8 11V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V10M14 10V6a1.5 1.5 0 0 1 3 0v7c0 4-2.5 7-6.3 7-2.6 0-4-1.2-5.4-3.3L3.6 13.5a1.4 1.4 0 0 1 2.3-1.6L8 14"/></svg>
+            <span id="working-text">Working</span><span class="sep"></span><span class="stop">Stop</span>
+          </button>
+          <label class="model-picker" title="Model">
             <span class="sr-only">Model</span>
             <select id="model-select"></select>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>
           </label>
+          <button class="ib" id="conv-more" type="button" aria-label="More" title="More" aria-haspopup="menu">
+            <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></svg>
+          </button>
+        </div>
+        <div class="wc" id="window-controls" hidden>
+          <button type="button" class="wc-min" data-window="minimize" aria-label="Minimize" title="Minimize"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
+          <button type="button" class="wc-max" data-window="maximize" aria-label="Maximize" title="Maximize"><svg viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8"/></svg></button>
+          <button type="button" class="wc-close x" data-window="close" aria-label="Close" title="Close"><svg viewBox="0 0 10 10"><path d="M1 1l8 8M9 1L1 9"/></svg></button>
         </div>
       </header>
 
-      <div id="cowork-banner" class="cowork-banner" hidden>
-        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
-        <label class="cowork-pick" id="cowork-pick"><span>Hands-on on</span><select id="cowork-computer" aria-label="Computer for Hands-on"></select></label>
-        <span id="cowork-text">Hands-on mode can use your computer</span>
-      </div>
+      <div class="body" id="body">
+        <div id="thread-scroll" class="thread-scroll">
+          <div id="thread" class="thread"></div>
+        </div>
 
-      <div id="thread-scroll" class="thread-scroll">
-        <div id="thread" class="thread"></div>
-      </div>
-
-      <div class="composer-wrap">
-        <button id="jump-bottom" class="jump-bottom" type="button" aria-label="Scroll to latest" hidden>
-          <svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
-        </button>
-        <form id="composer" class="composer">
-          <div id="attachments" class="attachments" hidden></div>
-          <textarea id="input" rows="1" placeholder="Message Teknik" aria-label="Message"></textarea>
-          <div class="composer-bar">
-            <div class="composer-left">
-              <button class="icon-btn" id="attach-btn" type="button" aria-label="Attach image">
-                <svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>
-              </button>
-              <input id="file-input" type="file" accept="image/*" multiple hidden>
-              <button class="icon-btn" id="mic-btn" type="button" aria-label="Dictate" hidden>
-                <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
-              </button>
-              <span id="rec-indicator" class="rec-indicator" hidden><span class="rec-dot"></span><span id="rec-time">0:00</span></span>
+        <div class="composer-wrap">
+          <button id="jump-bottom" class="jump-bottom" type="button" aria-label="Scroll to latest" hidden>
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+          </button>
+          <form id="composer" class="composer">
+            <div id="cowork-banner" class="cowork-banner" hidden>
+              <svg viewBox="0 0 24 24"><path d="M8 11V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V10M14 10V6a1.5 1.5 0 0 1 3 0v7c0 4-2.5 7-6.3 7-2.6 0-4-1.2-5.4-3.3L3.6 13.5a1.4 1.4 0 0 1 2.3-1.6L8 14"/></svg>
+              <label class="cowork-pick" id="cowork-pick"><span>Hands-on on</span><select id="cowork-computer" aria-label="Computer for Hands-on"></select></label>
+              <span id="cowork-text">Hands-on mode can use your computer</span>
             </div>
-            <button class="send-btn" id="send-btn" type="submit" aria-label="Send" disabled>
-              <svg class="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
-              <svg class="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
-            </button>
-          </div>
-        </form>
-        <p class="composer-hint" id="composer-hint">Teknik runs on your own computer. It can make mistakes.</p>
+            <div id="attachments" class="attachments" hidden></div>
+            <textarea id="input" rows="1" placeholder="Ask anything" aria-label="Message"></textarea>
+            <div class="composer-bar">
+              <div class="composer-left">
+                <button class="ib" id="attach-btn" type="button" aria-label="Attach image" title="Attach image">
+                  <svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>
+                </button>
+                <input id="file-input" type="file" accept="image/*" multiple hidden>
+                <div class="place" id="place" hidden>
+                  <button type="button" class="place-chip" id="place-chip" aria-haspopup="menu" aria-expanded="false" title="Where the AI works">
+                    <span class="place-ico" aria-hidden="true"></span>
+                    <span id="place-label">Just talk</span>
+                    <svg class="chev" viewBox="0 0 24 24"><path d="M8 10l4 4 4-4"/></svg>
+                  </button>
+                  <div class="pop place-menu" id="place-menu" role="menu" aria-label="Where the AI works" hidden>
+                    <button type="button" role="menuitemradio" class="mi" data-mode="chat" aria-checked="true">
+                      <svg viewBox="0 0 24 24"><path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10l-4 3v-3H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></svg>
+                      <span class="mi-t"><b>Just talk</b><span class="d">No computer, no tools that change things</span></span>
+                    </button>
+                    <button type="button" role="menuitemradio" class="mi" data-mode="cowork" aria-checked="false">
+                      <svg viewBox="0 0 24 24"><path d="M8 11V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V10M14 10V6a1.5 1.5 0 0 1 3 0v7c0 4-2.5 7-6.3 7-2.6 0-4-1.2-5.4-3.3L3.6 13.5a1.4 1.4 0 0 1 2.3-1.6L8 14"/></svg>
+                      <span class="mi-t"><b>Hands-on mode</b><span class="d">Works on a computer, asks before it changes anything</span></span>
+                      <kbd data-keys="mod+shift+h"></kbd>
+                    </button>
+                  </div>
+                </div>
+                <span id="rec-indicator" class="rec-indicator" hidden><span class="rec-dot"></span><span id="rec-time">0:00</span></span>
+              </div>
+              <div class="composer-right">
+                <button class="ib" id="mic-btn" type="button" aria-label="Dictate" title="Dictate" hidden>
+                  <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+                </button>
+                <button class="send-btn" id="send-btn" type="submit" aria-label="Send" disabled>
+                  <svg class="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+                  <svg class="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+                </button>
+              </div>
+            </div>
+          </form>
+          <p class="composer-hint" id="composer-hint">The AI asks before it changes files or runs a command you have not allowed. It can make mistakes.</p>
+        </div>
       </div>
       <div id="drop-overlay" class="drop-overlay" hidden><div>Drop images to attach</div></div>
     </main>
   </div>
+
+  <!-- Search everything (Ctrl/Cmd+K): js/palette.js -->
+  <div id="palette-scrim" class="pal-scrim" hidden></div>
+  <div id="palette" class="pal" role="dialog" aria-modal="true" aria-label="Search everything" hidden></div>
 
   <!-- Settings -->
   <dialog id="settings" class="settings" aria-labelledby="settings-title">

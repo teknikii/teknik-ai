@@ -62,7 +62,7 @@ test('a computer\'s folders in the app at 390x844: browse, edit with conflict, c
     await page.waitForSelector('#shell:not([hidden])');
 
     // Hands-on banner: "Browse" opens the computer's folders.
-    await page.click('[data-mode="cowork"]');
+    await page.click('#place-chip'); await page.click('#place-menu [data-mode="cowork"]'); // RD1: Hands-on mode is in the composer's place chip
     await page.waitForSelector('#cowork-banner .cowork-browse');
     assert.equal(await page.getAttribute('#cowork-banner .cowork-browse', 'href'), '/computers/vps');
     await page.click('#cowork-banner .cowork-browse');

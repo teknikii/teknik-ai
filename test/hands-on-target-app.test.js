@@ -60,7 +60,7 @@ test('Hands-on picks the computer in the app: picker, chips, approvals, default,
     await page.fill('#login-password', 'target app pass 123');
     await page.click('#login-form button[type=submit]');
     await page.waitForSelector('#shell:not([hidden])');
-    await page.click('[data-mode="cowork"]');
+    await page.click('#place-chip'); await page.click('#place-menu [data-mode="cowork"]'); // RD1: Hands-on mode is in the composer's place chip
     await page.waitForSelector('#cowork-banner:not([hidden])');
 
     // Two computers online, nothing chosen: the banner asks to pick one.
@@ -113,7 +113,7 @@ test('Hands-on picks the computer in the app: picker, chips, approvals, default,
     await pcs.laptop.ws.close();
     for (let i = 0; i < 50 && nodes.list().some((n) => n.name === 'laptop'); i++) await new Promise((r) => setTimeout(r, 20));
     await page.goto(base + '/'); await page.waitForSelector('#shell:not([hidden])');
-    await page.click('[data-mode="cowork"]');
+    await page.click('#place-chip'); await page.click('#place-menu [data-mode="cowork"]'); // RD1: Hands-on mode is in the composer's place chip
     await page.waitForFunction(() => document.querySelector('#cowork-banner').dataset.target === 'offline');
     assert.match(await banner.innerText(), /laptop is offline right now\. Hands-on does not use another computer instead\./);
     assert.deepEqual(await page.locator('#cowork-computer option').allInnerTexts(), ['Default (laptop)', 'laptop (offline)', 'vps']);

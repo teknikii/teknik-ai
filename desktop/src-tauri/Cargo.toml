@@ -16,7 +16,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
-tauri = { version = "2.13.1", features = ["tray-icon"] }
+# macos-private-api: the see-through window behind the macOS sidebar vibrancy (frame.rs, RD1); app.macOSPrivateApi
+tauri = { version = "2.13.1", features = ["tray-icon", "macos-private-api"] }
 # tauri::generate_context! emits serde_json code once plugins (updater) carry config
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
@@ -46,6 +47,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # Native OS features (src/os, WP-U2b): notifications, the Quick ask shortcut. Used from Rust only.
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-global-shortcut = "2.4.1"
+
+# Mica (Windows 11) and vibrancy (macOS) behind the main window (frame.rs, RD1)
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+window-vibrancy = "0.6"
 
 # Windows only (src/os/win.rs): the jump list and the per-user "Open in Teknik" registry entries.
 [target.'cfg(windows)'.dependencies]

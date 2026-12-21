@@ -44,7 +44,7 @@ test('sandbox warning and key scopes in the app', { skip: !have && 'playwright-c
     await page.fill('#login-password', 'security ui pass 123');
     await page.click('#login-form button[type=submit]');
     await page.waitForSelector('#shell:not([hidden])');
-    await page.click('[data-mode="cowork"]');
+    await page.click('#place-chip'); await page.click('#place-menu [data-mode="cowork"]'); // RD1: Hands-on mode is in the composer's place chip
     await page.waitForSelector('#cowork-banner:not([hidden])');
     await page.waitForFunction(() => document.querySelector('#cowork-banner').textContent.includes('No sandbox'), null, { timeout: 25000 });
     const banner = await page.locator('#cowork-banner').innerText();
@@ -56,7 +56,7 @@ test('sandbox warning and key scopes in the app', { skip: !have && 'playwright-c
     ws.close(); await sleep(300);
     ws = await pc('bwrap');
     await page.reload(); await page.waitForSelector('#shell:not([hidden])');
-    await page.click('[data-mode="cowork"]');
+    await page.click('#place-chip'); await page.click('#place-menu [data-mode="cowork"]'); // RD1: Hands-on mode is in the composer's place chip
     await page.waitForFunction(() => /TeknikWork/.test(document.querySelector('#cowork-banner').textContent), null, { timeout: 25000 });
     assert.doesNotMatch(await page.locator('#cowork-banner').innerText(), /No sandbox/);
     ws.close();

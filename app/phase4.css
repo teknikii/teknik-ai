@@ -1,24 +1,10 @@
 /* Phase 4: Projects, Tools settings (MCP + plugins), plugin quick prompts. Uses the tokens in styles.css. */
 
 /* ---------- sidebar: projects ---------- */
-.project-list { flex: none; max-height: 34vh; overflow-y: auto; margin: 0 -4px; padding: 0 4px 6px; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
-.proj-head { display: flex; align-items: center; justify-content: space-between; margin: 4px 4px 2px 8px; font-size: 12px; font-weight: 650; color: var(--muted); letter-spacing: .02em; }
-.proj-head .icon-btn { width: 30px; height: 30px; }
-.proj-head .icon-btn svg { width: 16px; height: 16px; }
-.proj-item {
-  display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 12px; color: var(--text-2);
-  text-decoration: none; font-size: 14.5px; min-width: 0;
-}
-.proj-item:hover { background: var(--panel-2); color: var(--text); }
-.proj-item.active { background: var(--panel-3); color: var(--text); font-weight: 550; }
-.proj-icon { display: inline-grid; place-items: center; width: 18px; height: 18px; flex: none; color: var(--accent); }
-.proj-icon svg { width: 17px; height: 17px; }
-.proj-icon.big { width: 34px; height: 34px; border-radius: 11px; background: var(--accent-soft); }
+.proj-icon.big { width: 34px; height: 34px; border-radius: var(--r-pop); background: var(--accent-soft); }
 .proj-icon.big svg { width: 19px; height: 19px; }
-.proj-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.proj-count { flex: none; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--panel-3); color: var(--muted); font-size: 12px; text-align: center; }
 .proj-new { padding: 2px 0; }
-.proj-new input { width: 100%; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--accent); background: var(--panel-2); outline: none; color: var(--text); }
+.proj-new input { width: 100%; height: 36px; padding: 0 10px; border-radius: var(--r-ctl); border: 1px solid var(--accent); background: var(--panel-2); outline: none; color: var(--text); }
 
 /* ---------- project page ---------- */
 .proj-page { padding: 18px 0 32px; }
@@ -26,7 +12,7 @@
 .proj-page-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .proj-page-title h1 { margin: 0; font-size: clamp(22px, 4.5vw, 28px); letter-spacing: -0.02em; font-weight: 650; overflow-wrap: anywhere; }
 .proj-page-actions { margin: 16px 0 18px; }
-.proj-page-actions .btn { min-height: 42px; border-radius: 14px; }
+.proj-page-actions .btn { min-height: 42px; border-radius: var(--r-pop); }
 .proj-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .proj-side { display: grid; gap: 16px; min-width: 0; }
 .proj-card { min-width: 0; padding: 16px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--panel); }
@@ -35,16 +21,16 @@
 .proj-card-head h2 { margin: 0; }
 .proj-card .small, .tools-panel .small { font-size: 13px; margin: 0 0 10px; }
 .proj-chats { display: grid; gap: 4px; }
-.proj-chat { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 12px; color: var(--text-2); text-decoration: none; background: var(--panel-2); }
+.proj-chat { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: var(--r-pop); color: var(--text-2); text-decoration: none; background: var(--panel-2); }
 .proj-chat:hover { background: var(--panel-3); color: var(--text); }
 .proj-chat span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj-chat small { flex: none; color: var(--muted); font-size: 12px; }
-.proj-instr { width: 100%; min-height: 120px; resize: vertical; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); outline: none; font: inherit; font-size: 14px; line-height: 1.5; margin-bottom: 8px; }
+.proj-instr { width: 100%; min-height: 120px; resize: vertical; padding: 10px 12px; border-radius: var(--r-pop); border: 1px solid var(--border); background: var(--panel-2); color: var(--text); outline: none; font: inherit; font-size: 14px; line-height: 1.5; margin-bottom: 8px; }
 .proj-instr:focus { border-color: var(--accent); }
 .proj-files { display: grid; gap: 8px; }
-.proj-file { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 10px; border-radius: 12px; background: var(--panel-2); min-width: 0; }
-.proj-thumb { width: 36px; height: 36px; border-radius: 9px; object-fit: cover; flex: none; background: var(--panel-3); }
-.proj-ficon { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--panel-3); color: var(--muted); }
+.proj-file { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 10px; border-radius: var(--r-pop); background: var(--panel-2); min-width: 0; }
+.proj-thumb { width: 36px; height: 36px; border-radius: var(--r-ctl); object-fit: cover; flex: none; background: var(--panel-3); }
+.proj-ficon { width: 36px; height: 36px; border-radius: var(--r-ctl); display: grid; place-items: center; flex: none; background: var(--panel-3); color: var(--muted); }
 .proj-ficon svg { width: 18px; height: 18px; }
 .proj-fmain { flex: 1; min-width: 0; }
 .proj-fmain b { display: block; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -61,9 +47,9 @@
 /* ---------- plugin quick prompts ---------- */
 .prompt-menu {
   position: absolute; left: 20px; right: 20px; bottom: calc(100% - 4px); z-index: 30; max-width: 740px; margin: 0 auto;
-  padding: 6px; border-radius: 16px; border: 1px solid var(--border); background: var(--panel); box-shadow: var(--shadow);
+  padding: 6px; border-radius: var(--r-sheet); border: 1px solid var(--border); background: var(--panel); box-shadow: var(--shadow);
 }
-.prompt-opt { display: flex; align-items: baseline; gap: 10px; padding: 9px 10px; border-radius: 10px; cursor: pointer; min-width: 0; }
+.prompt-opt { display: flex; align-items: baseline; gap: 10px; padding: 9px 10px; border-radius: var(--r-ctl); cursor: pointer; min-width: 0; }
 .prompt-opt b { color: var(--accent); font-weight: 650; font-size: 14px; flex: none; }
 .prompt-opt span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .prompt-opt small { flex: none; color: var(--muted); font-size: 12px; }
@@ -72,24 +58,24 @@
 /* ---------- settings: tools ---------- */
 .tools-panel .tp-h { margin: 18px 0 10px; font-size: 14px; font-weight: 650; color: var(--text-2); }
 .tp-list { display: grid; gap: 10px; margin-bottom: 10px; }
-.tp-card { padding: 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--panel-2); min-width: 0; }
+.tp-card { padding: 14px; border-radius: var(--r-pop); border: 1px solid var(--border); background: var(--panel-2); min-width: 0; }
 .tp-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .tp-head .row-main { min-width: 160px; }
 .tp-card .notice { margin: 10px 0 0; }
 .tp-card > .muted.small { margin: 8px 0 0; }
 .tp-tools { display: grid; gap: 6px; margin-top: 12px; }
-.tp-tool { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 9px 10px; border-radius: 11px; background: var(--panel); border: 1px solid var(--border); }
+.tp-tool { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 9px 10px; border-radius: var(--r-pop); background: var(--panel); border: 1px solid var(--border); }
 .tp-tool .row-main b { font-size: 13.5px; font-family: var(--mono, ui-monospace, monospace); }
 .tp-tool .row-main small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .tp-tool-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 .tp-lbl { font-size: 12px; color: var(--muted); }
 .tp-settings { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
-.tp-add { margin: 4px 0 6px; padding: 12px 14px; border-radius: 14px; border: 1px dashed var(--border); }
+.tp-add { margin: 4px 0 6px; padding: 12px 14px; border-radius: var(--r-pop); border: 1px dashed var(--border); }
 .tp-add summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--accent); }
 .tp-add[open] summary { margin-bottom: 12px; }
 .tp-add textarea { min-height: 60px; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; }
 .tp-row { display: flex; gap: 8px; min-width: 0; }
-.tp-row input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); outline: none; }
+.tp-row input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border-radius: var(--r-pop); border: 1px solid var(--border); background: var(--panel-2); color: var(--text); outline: none; }
 .tp-row input:focus { border-color: var(--accent); }
 @media (max-width: 520px) {
   .tp-row { flex-direction: column; }

@@ -209,10 +209,11 @@ test('app: Code entry points only with the v2 shim, and they only navigate', { s
     const codeNav = page.locator('#code-nav');
     await codeNav.waitFor({ state: 'visible' });
     assert.deepEqual(await codeNav.locator('.code-recent-name').allInnerTexts(), ['site', 'teknik-ai']);
-    await codeNav.locator('.code-nav-link:not(.computer-nav-link)').click(); await settle();
+    await codeNav.locator('.code-nav-link').click(); await settle();
     await codeNav.locator('.code-recent').nth(1).click(); await settle();
-    // One window (WP-U1): This computer is in the sidebar too; a project opens in a new window only when asked.
-    await codeNav.locator('.computer-nav-link').click(); await settle();
+    // One window (WP-U1): This computer is in the sidebar too (RD1: the "where the AI runs" strip at its foot); a
+    // project opens in a new window only when asked.
+    await page.locator('#status-pill').click(); await settle();
     await codeNav.locator('.code-recent').nth(0).click({ button: 'right' });
     await page.locator('.code-recent-menu [role=menuitem]', { hasText: 'Open in new window' }).click(); await settle();
     assert.deepEqual(nav, ['http://tauri.localhost/__native/code', 'http://tauri.localhost/__native/code?recent=1', 'http://tauri.localhost/__native/computer',
@@ -248,7 +249,8 @@ test('app: Code entry points only with the v2 shim, and they only navigate', { s
     }));
     assert.equal(seen.tauri, 'undefinedundefined');
     // Section 37 (WP-U2b) adds the native OS actions; they too only navigate.
-    assert.deepEqual(seen.keys, ['ack', 'apiVersion', 'app', 'changeServer', 'codeCore', 'features', 'notify', 'openChat', 'openCode', 'openComputer', 'openRecent', 'os', 'platform', 'quickReport', 'recentFolders', 'setBadge', 'setOs', 'takePending', 'version']);
+    // Section 39 (RD1) adds the window frame and its actions; they only navigate as well.
+    assert.deepEqual(seen.keys, ['ack', 'apiVersion', 'app', 'changeServer', 'codeCore', 'features', 'frame', 'notify', 'openChat', 'openCode', 'openComputer', 'openRecent', 'os', 'platform', 'quickReport', 'recentFolders', 'setBadge', 'setOs', 'takePending', 'version', 'window']);
     assert.deepEqual(seen.ret, [null, null, null]);
     await ctx.close();
   }

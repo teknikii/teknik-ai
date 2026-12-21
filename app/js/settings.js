@@ -1,4 +1,5 @@
 // Settings dialog: general, permissions, memory, schedules, API keys, install, account.
+import { setTheme, themeChoice } from './shell.js';
 import { api, backendKind, localData } from './api.js';
 import { el, ICONS, copyText } from './render.js';
 import * as localCfg from './local/config.js';
@@ -110,7 +111,8 @@ export class Settings {
       this.local ? null : el('label', { class: 'field' }, el('span', { text: 'Chat history: newest messages sent word for word (0 = all)' }), recent,
         el('span', { class: 'hint', text: 'Long chats stay fast and fit the model. Tool approvals are always sent word for word.' })),
       this.local ? null : el('div', { class: 'field' }, el('div', { class: 'row' }, summarize, el('span', { text: 'Summarize older messages with the Quick model instead of leaving them out' }))),
-      el('div', { class: 'panel-actions' }, saveBtn, note));
+      el('div', { class: 'panel-actions' }, saveBtn, note),
+      appearanceFields());
   }
 
   // MCP servers and plugins (Phase 4). Lives in tools-panel.js.
@@ -564,3 +566,22 @@ Settings.prototype.panel_engines = function panelEngines() { return enginesPanel
 // Sync and backup (own-AI mode) and Backups (Core) live in cloud-panel.js.
 Settings.prototype.panel_cloud = function panelCloud() { return cloudPanel(this); };
 Settings.prototype.panel_backups = function panelBackups() { return backupsPanel(this); };
+
+// Settings > General, below the saved settings: light or dark (kept in this browser or app), and in the desktop
+// app the server it uses ("Change server" left the app menu in RD1; it lives here and in the palette).
+function appearanceFields() {
+  const theme = el('select', { id: 'set-theme', 'aria-label': 'Appearance' },
+    el('option', { value: 'system', text: 'Match the system' }), el('option', { value: 'light', text: 'Light' }), el('option', { value: 'dark', text: 'Dark' }));
+  theme.value = themeChoice();
+  theme.addEventListener('change', () => setTheme(theme.value));
+  const n = window.teknikNative;
+  const desktop = n && n.apiVersion >= 2 && typeof n.changeServer === 'function';
+  const where = /^https?:$/.test(location.protocol) ? location.host : 'Your own AI, no server';
+  return el('div', { class: 'panel-group' },
+    el('h3', { text: 'Appearance' }),
+    el('label', { class: 'field' }, el('span', { text: 'Light or dark' }), theme,
+      el('span', { class: 'hint', text: 'The accent follows your system accent colour in the desktop app, else Teknik teal.' })),
+    desktop ? el('div', { class: 'field' }, el('span', { text: 'Server' }),
+      el('div', { class: 'row' }, el('code', { text: where }),
+        el('button', { type: 'button', class: 'btn btn-sm', id: 'set-change-server', text: 'Change server', onclick: () => n.changeServer() }))) : null);
+}

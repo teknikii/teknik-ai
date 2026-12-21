@@ -70,9 +70,9 @@
   function render() {
     var f = n.features || {};
     var kids = [
-      el('div', { class: 'tk-head' }, [el('button', { type: 'button', class: 'tk-brand', title: 'Back to chat', onclick: function () { leave(function () { n.openChat(); }); } },
+      el('div', { class: 'tk-head', 'data-teknik-drag': true }, [el('button', { type: 'button', class: 'tk-brand', title: 'Back to your conversations', onclick: function () { leave(function () { n.openChat(); }); } },
         [el('span', { class: 'tk-logo', 'aria-hidden': 'true' }), el('span', { class: 'tk-label', text: 'Teknik' })])]),
-      el('button', { type: 'button', class: 'tk-new', onclick: function () { leave(function () { n.openChat('new'); }); } }, [icon('plus'), el('span', { class: 'tk-label', text: 'New chat' })]),
+      el('button', { type: 'button', class: 'tk-new', onclick: function () { leave(function () { n.openChat('new'); }); } }, [icon('plus'), el('span', { class: 'tk-label', text: 'New conversation' })]),
     ];
     var nav = el('nav', { class: 'tk-nav', 'aria-label': 'Places' });
     if (f.code) {
@@ -87,13 +87,13 @@
     }
     if (f.coreHere) nav.append(item({ icon: 'computer', text: 'This computer', current: here === 'computer', onclick: function () { if (here !== 'computer') leave(function () { n.openComputer('home'); }); } }));
     kids.push(nav);
-    var list = el('nav', { class: 'tk-chats', 'aria-label': 'Chats' }, [el('div', { class: 'tk-group', text: 'Chats' })]);
+    var list = el('nav', { class: 'tk-chats', 'aria-label': 'Conversations' }, [el('div', { class: 'tk-group', text: 'Conversations' })]);
     if (chats && chats.length) {
       chats.forEach(function (c) {
-        list.append(el('button', { type: 'button', class: 'tk-chat', title: c.title || 'New chat', text: c.title || 'New chat', onclick: function () { leave(function () { n.openChat(String(c.id)); }); } }));
+        list.append(el('button', { type: 'button', class: 'tk-chat', title: c.title || 'New conversation', text: c.title || 'New conversation', onclick: function () { leave(function () { n.openChat(String(c.id)); }); } }));
       });
     } else {
-      list.append(el('button', { type: 'button', class: 'tk-chat tk-muted', text: 'Back to your chats', onclick: function () { leave(function () { n.openChat(); }); } }));
+      list.append(el('button', { type: 'button', class: 'tk-chat tk-muted', text: 'Back to your conversations', onclick: function () { leave(function () { n.openChat(); }); } }));
     }
     kids.push(list);
     rail.replaceChildren.apply(rail, kids);

@@ -6,11 +6,13 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost https: http:; font-src 'self' data:">
   <title>Teknik Code</title>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="xterm.css">
   <link rel="stylesheet" href="styles.css">
+  <script src="frame.js" defer></script>
 </head>
 <body>
-  <header class="titlebar">
+  <header class="titlebar" data-teknik-titlebar data-teknik-drag>
     <div class="brand"><span class="logo-mark" aria-hidden="true"></span><span>Teknik Code</span></div>
     <span class="folder-name" id="folder-name"></span>
     <div class="title-actions">
