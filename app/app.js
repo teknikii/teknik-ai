@@ -24,6 +24,8 @@ import { setupMobile, ready as mobileReady, shareParts } from './js/mobile.js'; 
 import { createComputers } from './js/computers.js'; // RD2: Computers and models
 import { createSetup } from './js/setup-sheet.js'; // RD2: first run as a sheet in this window
 import { hereAvailable } from './js/here.js';
+import { permissionPicker, planBar, HINTS as PERMISSION_HINTS } from './js/permission-picker.js'; // permission modes (docs/plans/permission-modes.md)
+import { MODE_INFO as PERMISSION_INFO } from './js/permissions.js';
 import { isBundled, savedChoice, currentChoice, nativeGo, connectCore } from './js/connect.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -51,6 +53,7 @@ const state = {
   audio: null,
   coreAvailable: false,
   draftProject: null,    // project for a chat not created yet
+  draftPermission: null, // permission mode for a chat (outside a project) not created yet; null: the default
   projectPage: null,     // id of the project page being shown
 };
 
@@ -322,6 +325,7 @@ ui.placeMenu.addEventListener('keydown', (e) => {
 });
 
 function renderBanner() {
+  renderPermission();
   const mode = currentMode();
   ui.modeButtons.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === mode)));
   renderPlace(mode);
@@ -386,6 +390,66 @@ async function setMode(mode) {
   } else state.draftMode = mode;
   renderBanner();
   toast(mode === 'cowork' ? 'Hands-on mode: Teknik can use your computer, with your approval' : 'Just talk: no computer');
+}
+
+/* ---------- permission mode (docs/plans/permission-modes.md) ---------- */
+// The chip next to the place chip: Ask, Accept edits, Auto, Plan or Bypass. A chat in a project uses (and changes)
+// the project's mode; a chat outside one has its own; new ones start with Settings > Permissions (Auto).
+const defaultPermission = () => (state.settings && state.settings.permissions && state.settings.permissions.default_mode) || 'auto';
+function currentPermission() {
+  if (state.conv && state.conv.permission) return state.conv.permission.mode;
+  const pid = (state.conv && state.conv.project_id) || (state.draftProject && state.draftProject.id) || null;
+  if (pid) { const p = projectsUI && projectsUI.byId(pid); return (p && p.permission_mode) || defaultPermission(); }
+  return state.draftPermission || defaultPermission();
+}
+async function setPermission(mode) {
+  try {
+    if (state.conv) {
+      const p = await api.put(`/api/conversations/${state.conv.id}/permission`, { mode });
+      state.conv = { ...state.conv, permission: p };
+      if (p.project_id && projectsUI) projectsUI.bump(p.project_id, { permission_mode: p.mode });
+    } else if (state.draftProject) {
+      const r = await api.patch(`/api/projects/${state.draftProject.id}`, { permission_mode: mode });
+      if (projectsUI) projectsUI.bump(state.draftProject.id, { permission_mode: r.permission_mode });
+    } else state.draftPermission = mode;
+  } catch (e) { toast(e.message, 'error'); throw e; }
+  renderPermission();
+  toast(`${PERMISSION_INFO[mode].label}: ${PERMISSION_INFO[mode].description}`);
+}
+const permUI = permissionPicker({
+  getMode: currentPermission,
+  setMode: setPermission,
+  canBypass: () => !!(state.settings && state.settings.permissions && state.settings.permissions.bypass_ok),
+  acceptBypass: async () => {
+    const s = await api.patch('/api/settings', { permissions: { bypass_ok: true } });
+    state.settings = { ...(state.settings || {}), ...s };
+  },
+});
+ui.place.after(permUI.node);
+permUI.bindShortcut(ui.input);
+const planUI = planBar({
+  onApprove: async (mode) => {
+    if (!state.conv) return;
+    try { const p = await api.post(`/api/conversations/${state.conv.id}/plan`, { mode }); state.conv = { ...state.conv, permission: p }; }
+    catch (e) { toast(e.message, 'error'); return; }
+    renderPermission();
+    sendMessage('Go ahead with the plan.');
+  },
+});
+ui.composer.prepend(planUI.node);
+const DEFAULT_HINT = ui.hint.textContent;
+window.addEventListener('teknik-settings-changed', (e) => { if (e.detail) { state.settings = { ...(state.settings || {}), ...e.detail }; renderPermission(); } });
+function renderPermission() {
+  const core = backendKind() !== 'local';
+  permUI.node.hidden = !core; // own AI without a Core has no tools that change things
+  if (!core) { planUI.show(false); ui.hint.textContent = DEFAULT_HINT; document.body.classList.remove('perm-bypass'); return; }
+  permUI.render();
+  const mode = currentPermission();
+  ui.hint.textContent = PERMISSION_HINTS[mode] || DEFAULT_HINT;
+  ui.hint.classList.toggle('bypass', mode === 'bypass');
+  document.body.classList.toggle('perm-bypass', mode === 'bypass');
+  const answered = !!(state.conv && ui.thread.querySelector('.msg-assistant'));
+  planUI.show(mode === 'plan' && !!state.conv && !state.streaming && answered);
 }
 
 /* ---------- conversation list ---------- */
@@ -752,7 +816,7 @@ function newChat({ push = true, project = null } = {}) {
   if (studioUI) studioUI.leave();
   if (linkUI) linkUI.leave();
   stopStreaming();
-  state.conv = null; state.draftModel = null; state.draftMode = 'chat'; state.draftComputer = null;
+  state.conv = null; state.draftModel = null; state.draftMode = 'chat'; state.draftComputer = null; state.draftPermission = null;
   state.projectPage = null; state.draftProject = project || null;
   if (push && location.pathname !== '/') history.pushState({}, '', '/');
   setChatTitle(null, project && project.id);
@@ -861,6 +925,7 @@ async function ensureConversation() {
   const body = { source: 'app', model: currentModel(), mode: currentMode() };
   if (state.draftProject) body.project_id = state.draftProject.id;
   if (state.draftComputer && body.mode === 'cowork') body.meta = { computer: state.draftComputer };
+  if (state.draftPermission && !state.draftProject) body.meta = { ...(body.meta || {}), permission_mode: state.draftPermission };
   const c = await api.post('/api/conversations', body);
   if (state.draftProject) {
     const pr = projectsUI.byId(state.draftProject.id);
@@ -942,6 +1007,7 @@ async function sendMessage(retryContent) {
     state.streaming = null;
     setStreamingUI(false);
     renderStatus();
+    renderPermission();
     refreshAfterSend(conv.id);
   }
 }
@@ -1322,7 +1388,7 @@ async function startApp() {
     projectsUI.load(),
     crewUI.load(),
     loadConversations(),
-    api.get('/api/settings').then((s) => { state.settings = s; renderModelSelect(); }).catch(() => {}),
+    api.get('/api/settings').then((s) => { state.settings = s; renderModelSelect(); renderPermission(); }).catch(() => {}),
   ]);
   // Own-AI mode: Teknik Cloud sync (if this browser connected an account and auto-sync is on).
   if (backendKind() === 'local') import('./js/cloud-sync.js').then((m) => m.startAuto({ onSynced: () => { loadConversations(); projectsUI.load(); } })).catch(() => {});

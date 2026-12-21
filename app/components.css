@@ -73,3 +73,48 @@ body.waiting-view .composer-wrap, body.waiting-view .topbar-controls { display: 
 .op-sheet .op-cancel { border-color: transparent; background: transparent; }
 .op-foot .btn { white-space: nowrap; flex: none; }
 @media (max-width: 640px) { .op-grid { grid-template-columns: 1fr; } .op-foot { flex-wrap: wrap; } }
+
+/* The permission-mode picker (js/permission-picker.js): app composer and the Code view's AI dock. Self-contained so
+   it looks the same in both (the Code view does not load the app's styles.css). */
+.pm { position: relative; display: inline-flex; font-family: var(--font-ui); }
+.pm-chip { height: 24px; display: inline-flex; align-items: center; gap: 5px; padding: 0 6px 0 7px; border: 1px solid var(--line); border-radius: var(--r-chip); background: none; color: var(--ink-2); font: inherit; font-size: var(--fs-sm); white-space: nowrap; cursor: pointer; }
+.pm-chip:hover { background: var(--surface-2); color: var(--ink); }
+.pm-chip:focus-visible { outline: none; box-shadow: var(--focus); }
+.pm-chip svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pm-chip > svg { opacity: .7; }
+.pm-ico { display: inline-grid; place-items: center; }
+.pm-chip[data-mode="auto"], .pm-chip[data-mode="edits"] { color: var(--accent); border-color: var(--accent-line, var(--line)); }
+.pm-chip[data-mode="plan"] { color: var(--ink); border-color: var(--ink-3); }
+/* Bypass: a badge that cannot be missed while it is on. */
+.pm-chip.bypass { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); font-weight: var(--w-medium); }
+.pm-menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 70; width: 330px; max-width: calc(100vw - 32px); padding: 4px; border-radius: var(--r-pop);
+  background: color-mix(in oklab, var(--surface) 96%, transparent); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); box-shadow: var(--e-pop); }
+.pm-menu.down { top: calc(100% + 6px); bottom: auto; }
+.pm-menu[hidden] { display: none; }
+.pm-menu .pm-item { display: flex; align-items: flex-start; white-space: normal; gap: 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: calc(var(--r-pop) - 4px); background: none; color: var(--ink); text-align: left; font: inherit; font-size: var(--fs-md); cursor: pointer; }
+.pm-menu .pm-item svg { width: 16px; height: 16px; margin-top: 2px; flex: none; fill: none; stroke: var(--ink-2); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pm-menu .mi-t { display: flex; flex-direction: column; min-width: 0; }
+.pm-menu .mi-t b { font-weight: var(--w-medium); }
+.pm-menu .mi-t .d { font-size: var(--fs-xs); color: var(--ink-3); }
+.pm-menu .pm-item[aria-checked="true"] { background: var(--sel); }
+.pm-menu .pm-item[aria-checked="true"] svg { stroke: var(--accent); }
+.pm-menu .pm-item:hover, .pm-menu .pm-item:focus-visible { background: var(--accent); color: var(--on-accent); outline: none; }
+.pm-menu .pm-item:hover svg, .pm-menu .pm-item:focus-visible svg, .pm-menu .pm-item:hover .d, .pm-menu .pm-item:focus-visible .d { stroke: var(--on-accent); color: var(--on-accent); }
+.pm-menu .pm-item-bypass .mi-t b { color: var(--warn); }
+.pm-menu .pm-item-bypass:hover .mi-t b, .pm-menu .pm-item-bypass:focus-visible .mi-t b { color: var(--on-accent); }
+.pm-keys { margin: 4px 10px 4px; font-size: var(--fs-xs); color: var(--ink-3); }
+.pm-warn { max-width: 420px; padding: var(--sp-6); border: 0; border-radius: var(--r-sheet); background: var(--surface); color: var(--ink); box-shadow: var(--e-sheet); font-family: var(--font-ui); font-size: var(--fs-md); line-height: var(--lh); }
+.pm-warn::backdrop { background: var(--scrim); }
+.pm-warn-head { display: flex; align-items: center; gap: 10px; color: var(--warn); }
+.pm-warn-head svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pm-warn h2 { margin: 0; font-size: var(--fs-lg); font-weight: var(--w-strong); color: var(--ink); }
+.pm-warn p { margin: var(--sp-4) 0 var(--sp-5); color: var(--ink-2); }
+.pm-warn-actions { display: flex; justify-content: flex-end; gap: var(--sp-3); }
+.pm-warn-actions button { min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; }
+.pm-warn-actions .pm-warn-on { background: var(--warn); border-color: var(--warn); color: var(--surface); font-weight: var(--w-medium); }
+/* Plan mode: approve the plan, then work in the mode picked here. */
+.pm-plan { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--accent-line, var(--line)); border-radius: var(--r-pop); background: var(--accent-soft); color: var(--ink); font-size: var(--fs-sm); }
+.pm-plan[hidden] { display: none; }
+.pm-plan span { flex: 1; min-width: 160px; }
+.pm-plan select { height: 28px; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--surface); color: var(--ink); font: inherit; }
+.pm-plan button { min-height: 28px; padding: 0 12px; border: 0; border-radius: var(--r-ctl); background: var(--accent); color: var(--on-accent); font: inherit; font-weight: var(--w-medium); cursor: pointer; }
