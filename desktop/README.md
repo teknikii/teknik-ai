@@ -1,6 +1,6 @@
 # Teknik, the desktop and Android app (Tauri 2)
 
-One app for **Windows, macOS, Linux and Android** (identifier `sh.teknik.app`). iPhone and iPad: see [IOS.md](IOS.md).
+One app for **Windows, macOS, Linux, Android and iOS** (identifier `sh.teknik.app`). iPhone and iPad: see [IOS.md](IOS.md).
 On the desktop it holds what used to be three apps: chat, the **Code** view (was the Teknik Code editor) and, only
 when its owner chooses it, **Teknik Core on this computer** (was the Teknik Core tray app). Android is chat only: the
 Code view and Core here are compiled out. User guide: [docs/desktop.md](../docs/desktop.md). Plan:
@@ -23,7 +23,7 @@ Code view and Core here are compiled out. User guide: [docs/desktop.md](../docs/
 | `src-tauri/src/core_here/` | Core pack download and check (`pack.rs`), the runtime process (`runtime.rs`), tray, autostart |
 | `src-tauri/src/{prefs,updates}.rs` | The one updater and its settings (`updates.json`) |
 | `src-tauri/capabilities/` | `default.json` (bundled main window pages), `code.json` (`code-*` windows), `computer.json` (This computer in the main window), `quick.json` (Quick ask window), `notify.json` (download notice from This computer). Remote Core pages get none |
-| `scripts/` | `copy-app.mjs` + `build-code.mjs` (`npm run prepare-app`), `prepare-core-pack.mjs` + `fetch-node.mjs` (the Core pack, CI), `updater-manifest.mjs` (latest.json), `android-permissions.mjs` |
+| `scripts/` | `copy-app.mjs` + `build-code.mjs` (`npm run prepare-app`), `prepare-core-pack.mjs` + `fetch-node.mjs` (the Core pack, CI), `updater-manifest.mjs` (latest.json), `android-setup.mjs` (+ `mobile/android/MainActivity.kt`) |
 
 ## How it works
 
@@ -59,7 +59,7 @@ launcher actions (`src-tauri/linux/teknik.desktop`). Command line: `--code <dir>
 
 ## Releases (GitHub Actions)
 
-`.github/workflows/apps.yml` builds on a `v*` tag, by hand (Actions tab > "Teknik (desktop and Android apps)" > Run
+`.github/workflows/apps.yml` builds on a `v*` tag, by hand (Actions tab > "Teknik (desktop and phone apps)" > Run
 workflow), and as a build-only check on `main` and `wp/**` when the app's sources change. A tag publishes one
 GitHub release with stable file names:
 
@@ -69,6 +69,7 @@ GitHub release with stable file names:
 | macOS | `Teknik-macos-universal.dmg` (+ `.app.tar.gz` for the updater) | universal, not notarized: right-click the app, Open, the first time |
 | Linux | `Teknik-linux-x86_64.AppImage`, `Teknik-linux-amd64.deb` | built on Ubuntu 22.04 |
 | Android | `Teknik-android-arm64.apk` | release build signed with the Teknik key |
+| iOS | `Teknik-ios-unsigned.ipa` | not signed: sideload it with your own Apple ID ([IOS.md](IOS.md)) |
 | Core pack | `TeknikCorePack-<target>.tar.gz` for linux-x86_64, linux-aarch64, windows-x86_64, windows-aarch64, darwin-aarch64, darwin-x86_64, plus `core-pack.json` and `core-pack.json.sig` | downloaded by the app itself, never by hand (contracts section 29) |
 | Updater | `latest.json` and a `.sig` per desktop file | |
 
@@ -111,7 +112,11 @@ Common: Node 20+, Rust stable (`rustup`), then in `desktop/`: `npm install`, `np
   `rustup target add aarch64-apple-darwin x86_64-apple-darwin && npm run prepare-app && npx tauri build --target universal-apple-darwin`.
 - **Android:** Android Studio (SDK + NDK), Java 17, `export NDK_HOME=$ANDROID_HOME/ndk/<version>`,
   `rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`,
-  then `npm run android:init` (once) and `npm run android:build`.
+  then `npm run android:init` (once) and `npm run android:build`. `android:init` runs `scripts/android-setup.mjs`, which
+  makes the generated project Teknik's: microphone permissions, no restart on fold, unfold, split screen or rotation,
+  Share to Teknik, and `mobile/android/MainActivity.kt` (safe areas, the hinge for the page, shared items).
+- **iOS (a Mac with Xcode):** `rustup target add aarch64-apple-ios`, `brew install xcodegen`, then `npm run ios:init`
+  (once) and `npm run ios:unsigned` for an unsigned `.ipa` (see [IOS.md](IOS.md)).
 - **Core pack** (to test "Run Teknik Core on this computer" against your own feed):
   `node scripts/prepare-core-pack.mjs build --out ../core-pack`, sign `core-pack.json` with `npx tauri signer sign`,
   serve the folder next to a `latest.json` and point `TEKNIK_UPDATE_URL` at it.
@@ -121,7 +126,7 @@ Common: Node 20+, Rust stable (`rustup`), then in `desktop/`: `npm install`, `np
 ## What has and has not been tried
 
 There is no Rust toolchain on the development server, so the native side is compiled and unit-tested only in CI
-(apps.yml: Linux, Windows, macOS, Android, and the `core-pack` job, which verifies, unpacks and starts a real pack on
+(apps.yml: Linux, Windows, macOS, Android, iOS, and the `core-pack` job, which verifies, unpacks and starts a real pack on
 Linux x64). Not yet tried on a real desktop: the tray and "Start with my computer", the Code view's PTY and language
 servers on Windows and macOS, the hand-off from the old apps, and the Core pack download on Windows and macOS.
 
