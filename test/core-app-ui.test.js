@@ -104,7 +104,7 @@ test('first run: the same choices as the installer (found models, roles, folder,
   assert.equal(await p.locator('[data-step="extras"]').count(), 0, 'no add-ons while choosing the models');
   // Every role has its own choice, from the same sources as the installer.
   const main = p.getByLabel('Main model'); const coder = p.getByLabel('Coder model'); const quick = p.getByLabel('Quick model');
-  assert.match(await main.locator('option:checked').innerText(), /Qwen3 VL 30B/);
+  assert.match(await main.locator('option:checked').innerText(), /Qwen3 VL 8B.*Fits easily/, 'a Main model that fits easily, not the biggest (WP-U5)');
   assert.match(await quick.locator('option:checked').innerText(), /gpt-oss 20B.*on this computer, no download/, 'the copy already on disk is preselected for Quick');
   const groups = await quick.locator('optgroup').evaluateAll((g) => g.map((x) => x.label));
   assert.deepEqual(groups, ['Found on this computer', 'Recommended for you']);
@@ -119,7 +119,7 @@ test('first run: the same choices as the installer (found models, roles, folder,
   await p.getByRole('button', { name: 'Review' }).click();
   await p.locator('[data-step="review"]').waitFor();
   const review = await p.locator('[data-step="review"]').innerText();
-  assert.match(review, /Main\s*Qwen3 VL 30B/); assert.match(review, /Coder\s*none/); assert.match(review, /Quick\s*gpt-oss 20B \(on this computer, no download\)/); assert.doesNotMatch(review, /Voice|Images/);
+  assert.match(review, /Main\s*Qwen3 VL 8B/); assert.match(review, /Coder\s*none/); assert.match(review, /Quick\s*gpt-oss 20B \(on this computer, no download\)/); assert.doesNotMatch(review, /Voice|Images/);
   await shot(p, '02b-review');
   assert.deepEqual(hfCalls, [], 'nothing downloaded before the review is confirmed');
   p.once('dialog', (d) => d.accept()); // this test machine may have less free disk than 19.6 GB: the app asks first
@@ -133,13 +133,13 @@ test('first run: the same choices as the installer (found models, roles, folder,
   }
   for (const t of seenNames) assert.match(t, /^(Downloading [A-Z]|Getting )/, `plain step name: ${t}`);
   assert.ok([...seenNames].every((t) => !/npm|engine:|extra:|\.gguf/.test(t)), [...seenNames].join(', '));
-  assert.ok([...seenNames].some((t) => /^Downloading Qwen3 VL 30B/.test(t)), `the model by name: ${[...seenNames].join(', ')}`);
+  assert.ok([...seenNames].some((t) => /^Downloading Qwen3 VL 8B/.test(t)), `the model by name: ${[...seenNames].join(', ')}`);
   assert.ok(!seenPill.has('Stopped'), `status while setting up: ${[...seenPill].join(', ')}`);
   await p.getByRole('button', { name: 'Start my AI' }).waitFor({ timeout: 30000 }).catch(async (e) => { throw new Error(`${e.message}\n${await p.locator('main').innerText()}\n${app.engine.logs.map((l) => l.line).join('\n')}\n${JSON.stringify(app.engine.store.roles())}`); });
   assert.ok(hfCalls.length > 0, 'Main downloaded');
   assert.ok(!hfCalls.includes('gpt-oss-20b-MXFP4.gguf'), 'gpt-oss was used from disk, not downloaded');
   const roles = app.engine.store.roles();
-  assert.equal(roles.main, 'qwen3-vl-30b'); assert.equal(roles.fast, 'gpt-oss-20b'); assert.equal(roles.coder, null);
+  assert.equal(roles.main, 'qwen3-vl-8b'); assert.equal(roles.fast, 'gpt-oss-20b'); assert.equal(roles.coder, null);
   assert.ok(!hfCalls.some((f) => /whisper|kokoro|z.image|chroma/i.test(f)), `no add-on downloaded: ${hfCalls.join(', ')}`);
   const auto = p.getByText(/Open Teknik Core when I sign in/);
   assert.ok(await auto.isVisible(), 'asks about starting at login on first run');
@@ -266,13 +266,13 @@ test('in Teknik: Start with my computer, and Turn off hands over to Teknik (whic
   await p.getByText('Start with my computer').first().waitFor();
   assert.equal(await p.getByText('Open Teknik Core when I sign in').count(), 0);
   await waitFor(() => calls.slice(before).some(([c]) => c === 'core_here_get_autostart')); // Teknik's command names
-  await p.getByRole('button', { name: 'Turn off Teknik Core here' }).click();
+  await p.getByRole('button', { name: 'Stop Teknik Core here' }).click();
   await waitFor(() => calls.slice(before).some(([c]) => c === 'core_here_disable'));
   assert.ok(!calls.slice(before).some(([c]) => c === 'get_autostart'), 'no old command names in Teknik');
   // Not offered in the old tray app.
   const old = await page({ path: '/index.html#settings' });
   await old.p.getByText('Open Teknik Core when I sign in to this computer').waitFor();
-  assert.equal(await old.p.getByRole('button', { name: 'Turn off Teknik Core here' }).count(), 0);
+  assert.equal(await old.p.getByRole('button', { name: 'Stop Teknik Core here' }).count(), 0);
   assert.deepEqual(errors, []);
 });
 

@@ -52,7 +52,9 @@ test('catalog: the 16 GB Radeon gets the same tuning the hand-written installer 
   const vl = catalog.plan(catalog.byId('qwen3-vl-30b'), HW);
   assert.equal(vl.fits, 'partial'); assert.ok(vl.nCpuMoe >= 17 && vl.nCpuMoe <= 21, `n-cpu-moe ${vl.nCpuMoe}`);
   assert.equal(catalog.plan(catalog.byId('gpt-oss-20b'), HW).fits, 'gpu');
-  assert.equal(catalog.recommend(HW), 'qwen3-vl-30b');
+  // WP-U5: the 30B only fits this card by spilling into RAM, so it is never the default; the 8B fits easily.
+  assert.equal(catalog.recommend(HW), 'qwen3-vl-8b');
+  assert.equal(catalog.recommend({ ...HW, gpu: { vramTotal: 24 * GiB } }), 'qwen3-vl-30b', 'fits a 24 GB card easily');
   assert.equal(catalog.recommend({ ...HW, gpu: { vramTotal: 8 * GiB } }), 'qwen3-vl-8b');
   assert.equal(catalog.recommend({ ...HW, backend: 'cpu', gpu: null, ramTotal: 8 * GiB }), 'qwen3-4b');
   assert.equal(catalog.plan(catalog.byId('qwen3-vl-30b'), { ...HW, backend: 'cpu', gpu: null, ramTotal: 8 * GiB }).fits, 'no');

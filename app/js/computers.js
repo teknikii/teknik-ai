@@ -170,6 +170,7 @@ export function createComputers(ctx) {
       detailEl.replaceChildren(box);
       here = mountHere(box, {
         section: v.sub, toast,
+        onStartOver: () => { closeDetail(); select({ kind: 'this', sub: 'home' }, { replace: true }); if (ctx.openSetup) ctx.openSetup('here'); },
         onState: (s) => { hereState = { ...(hereState || {}), state: s }; renderList(); if (ctx.onHereState) ctx.onHereState(s); },
         onSection: (sec) => { view = { kind: 'this', sub: sec }; const t = pathOf(view); if (location.pathname !== t) history.replaceState({ models: t }, '', t); },
       });

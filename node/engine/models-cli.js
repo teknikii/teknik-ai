@@ -15,7 +15,7 @@ const HELP = `teknik-core models: manage the models this computer runs
   teknik-core models swap <role> <role>    swap the models of two roles
   teknik-core models edit <id> [--name N] [--ctx N] [--n-cpu-moe N] [--ngl N] [--vision on|off]
                              [--extra "--temp 0.7 --top-p 0.9"] [--auto]
-  teknik-core models delete <id> [--force]
+  teknik-core models delete <id> [--force]   (also: models remove <id>) frees the disk; stops it if loaded
   teknik-core models rescan                adopt GGUF files already in the models folder
   teknik-core models search <words> [--uncensored]
   teknik-core models add (--curated <id> | --repo <owner/name> [--quant Q4_K_M | --file path]) [--role main|coder|quick]
@@ -76,8 +76,12 @@ async function setupChoices(flags) {
     if (!m) throw new Error(`use a curated id or owner/repo:file (got ${v})`);
     return { kind: 'hf-ref', repo: m[1], file: m[2] && m[2].endsWith('.gguf') ? m[2] : null, quant: m[2] && !m[2].endsWith('.gguf') ? m[2] : null };
   };
-  const defaults = { main: 'qwen3-vl-30b', fast: 'gpt-oss-20b' };
-  if (flags.models && flags.models !== true) { for (const k of ['main', 'coder', 'fast']) delete defaults[k]; for (const r of String(flags.models).split(',')) { const role = r.trim() === 'quick' ? 'fast' : r.trim(); defaults[role] = { main: 'qwen3-vl-30b', coder: 'qwen3-coder-30b', fast: 'gpt-oss-20b' }[role]; } }
+  // Scripted defaults follow the fit rule (packages/hf-models/fit.js): one Main model that fits easily with room kept
+  // free for the system, shared by Coder and Quick. Nothing fits easily: no model, and a note (never a big one).
+  const safe = common.requireHf('fit').safeDefaults(hw);
+  const defaults = { main: safe.main, coder: safe.coder, fast: safe.fast };
+  if (flags.models && flags.models !== true) { const want = String(flags.models).split(',').map((r) => (r.trim() === 'quick' ? 'fast' : r.trim())); for (const k of ['main', 'coder', 'fast']) if (!want.includes(k)) delete defaults[k]; }
+  if (!safe.main) console.error('No recommended model fits this computer with room to spare. Pick one with teknik-core models setup, or use a provider.');
   const scripted = flags.defaults || flags.models || flags.main || flags.coder || flags.quick || flags.fast || !tty.canAsk();
   let result;
   const have = common.installedExtras();
@@ -120,7 +124,10 @@ async function install(choices, flags) {
   for (const [role, p] of Object.entries(choices.roles || {})) {
     if (p.kind === 'none') { st.assign(null, role); continue; }
     let id;
+    // A model shared by two roles (Coder and Quick share Main by default) is downloaded once.
+    const have = p.kind === 'curated' && (() => { try { const e = st.get(p.id); return st.present(e) ? e : null; } catch { return null; } })();
     if (p.kind === 'installed') id = p.id;
+    else if (have) id = have.id;
     else {
       const choice = p.kind === 'curated' ? curatedChoice(H.curated.byId(p.id)) : p.choice;
       const e = st.add(choice, p.kind === 'curated' ? { id: p.id, name: H.curated.byId(p.id).name } : {});
@@ -227,6 +234,7 @@ async function main(argv) {
         const r = await admin.run('models.edit', { id: pos[1], name: typeof flags.name === 'string' ? flags.name : undefined, tuning, apply: ap, confirm: true });
         return out(flags, r, `Saved ${r.model.id}: ctx ${r.model.tuning.ctx}, n-cpu-moe ${r.model.tuning.nCpuMoe}, ngl ${r.model.tuning.ngl}`);
       }
+      case 'remove':
       case 'delete': { const r = await admin.run('models.delete', { id: pos[1], force: !!flags.force, apply: ap, confirm: true }); return out(flags, r, `Deleted ${r.deleted}, ${common.fmtGB(r.freed)} freed${r.unassigned.length ? `; roles now empty: ${r.unassigned.map(common.roleLabel).join(', ')}` : ''}`); }
       case 'rescan': { const r = await admin.run('models.rescan'); return out(flags, r, r.adopted.length ? `Added: ${r.adopted.join(', ')}` : 'Nothing new found.'); }
       case 'search': {

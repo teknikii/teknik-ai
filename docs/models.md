@@ -22,13 +22,36 @@ Teknik runs any GGUF model from Hugging Face. Three roles decide what answers wh
   teknik-core models edit gpt-oss-20b --ctx 16384 --extra "--temp 0.7"
   teknik-core models edit qwen3-vl-30b --auto
   teknik-core models add --repo unsloth/Qwen3-8B-GGUF --quant Q4_K_M --role coder
-  teknik-core models delete old-model --force
+  teknik-core models delete old-model --force      (or: models remove)
+  teknik-core reset [--keep-conversations] [--yes]  start over: delete the models, then pick new ones
   teknik-core models search llama 3.1 8b [--uncensored]
   ```
   Add `--json` to any command. Changes restart the model server; if it does not come back, the previous config is
   restored automatically.
 - **From Teknik:** Settings > Computers > Manage models (any computer that is online), same operations.
 - **Teknik Core for your computer:** the Models page (Your models, Recommended for you, Find on Hugging Face).
+
+## The memory budget and safe defaults
+
+One rule decides what fits, everywhere (setup sheet, Computers and models, the installer, `teknik-core`):
+`packages/hf-models/fit.js`.
+
+- **A gap for the operating system first.** On unified memory (Apple Silicon) and computers without a GPU, Teknik
+  keeps max(4 GB, 25 percent of memory) free for the system and your apps. On a discrete GPU it keeps 1 GB of GPU
+  memory free and, only for RAM spill, max(4 GB, 25 percent) of RAM. The advanced setting on This computer >
+  Settings changes it, never below max(2 GB, 10 percent).
+- **Labels.** *Fits easily*: weights plus context use at most 60 percent of what is left for the AI.
+  *Tight, may slow your computer*: it fits, but barely. *Too big for this computer*: it does not.
+  *Too big with your other picks*: it fits alone but not beside what stays loaded.
+- **Several models in the same memory.** Chat models and the image maker load one at a time (llama-swap swaps
+  them), so the budget holds the largest of them; speech to text and spoken replies stay loaded beside it. A model
+  picked for two roles counts once ("shared with Main"). There is no setting to keep several chat models loaded.
+- **Defaults.** One Main model that fits easily, shared by Coder and Quick; add-ons unpicked. Order tried: Qwen3 VL
+  30B, Qwen3 VL 8B, Qwen3 8B, Qwen3 4B, Qwen3 0.6B (without a GPU: Qwen3 4B, then 0.6B). Nothing fits easily:
+  nothing is preselected. Tight or too big picks need "Use it anyway".
+
+Examples: a 16 GB Mac mini keeps 4.3 GB free, has 12.9 GB for the AI and gets Qwen3 VL 8B (30B models are too big);
+an 8 GB Mac gets Qwen3 4B; a 32 GB Mac gets Qwen3 VL 8B (30B is tight); a 24 GB GPU gets Qwen3 VL 30B.
 
 ## How "does it fit" works
 

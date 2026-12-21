@@ -41,6 +41,9 @@ function extract(file, out) {
   throw new Error(`could not unpack ${path.basename(file)} (needs tar, bsdtar or unzip)`);
 }
 
+// Lines from llama-server / llama-swap that mean the model did not fit in memory.
+const OUT_OF_MEMORY = /out of memory|failed to allocate|cannot allocate|insufficient memory|ErrorOutOfDeviceMemory|cudaMalloc failed|kIOGPUCommandBufferCallbackErrorOutOfMemory|failed to load model|unable to allocate|std::bad_alloc/i;
+
 class Engine extends EventEmitter {
   // opts: {dataDir, hw, settings(), saveSettings(patch), swapPort, binDir?(tests), releases?(tests)}
   constructor(opts) {
@@ -82,6 +85,11 @@ class Engine extends EventEmitter {
 
   log(line, src = 'teknik') {
     const entry = { t: new Date().toISOString(), src, line: String(line).replace(/\s+$/, '') };
+    // A model too big for this computer shows in the model server's output: say so once, plainly (state.problem),
+    // so the app can offer "Use a smaller model" instead of repeating raw errors.
+    if (src === 'engine' && OUT_OF_MEMORY.test(entry.line) && !(this.state.problem && this.state.problem.kind === 'memory')) {
+      this.setState({ problem: { kind: 'memory', at: entry.t, detail: entry.line.slice(0, 300) } });
+    }
     this.logs.push(entry); if (this.logs.length > LOG_MAX) this.logs.splice(0, this.logs.length - LOG_MAX);
     this.emit('log', entry);
   }
@@ -164,7 +172,7 @@ class Engine extends EventEmitter {
     return r;
   }
 
-  async setRole(id, role) { this.store.assign(id, role); this.emit('models'); if (this.state.status === 'running') await this.restart(); return this.store.roles(); }
+  async setRole(id, role) { this.store.assign(id, role); if (this.state.problem) this.setState({ problem: null }); this.emit('models'); if (this.state.status === 'running') await this.restart(); return this.store.roles(); }
   async editModel(id, patch) { const e = this.store.edit(id, patch); this.emit('models'); if (this.state.status === 'running') await this.restart(); return e; }
 
   // Roles the rest of Teknik asks for (main / coder / fast) mapped to installed models.
@@ -329,7 +337,7 @@ class Engine extends EventEmitter {
     fs.mkdirSync(this.dir, { recursive: true });
     fs.writeFileSync(cfgFile, this.swapConfig());
     const { swap } = this.binaries();
-    this.setState({ status: 'starting', error: null });
+    this.setState({ status: 'starting', error: null, problem: null });
     this.log(`starting llama-swap on 127.0.0.1:${this.o.swapPort}`);
     const child = spawn(swap, ['-config', cfgFile, '-listen', `127.0.0.1:${this.o.swapPort}`], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     this.child = child;
@@ -339,7 +347,10 @@ class Engine extends EventEmitter {
       if (this.child !== child) return;
       this.child = null; this.stopMeasuring();
       const wanted = this.stopping; this.stopping = false;
-      this.setState({ status: wanted ? 'stopped' : 'error', error: wanted ? null : `engine stopped unexpectedly (${sig || code})`, running: [] });
+      // Killed by the system (SIGKILL, exit 137) usually means it ran out of memory.
+      const killed = !wanted && (sig === 'SIGKILL' || code === 137);
+      this.setState({ status: wanted ? 'stopped' : 'error', error: wanted ? null : `engine stopped unexpectedly (${sig || code})`, running: [],
+        ...(killed && !this.state.problem ? { problem: { kind: 'memory', at: new Date().toISOString(), detail: `stopped by the system (${sig || code})` } } : {}) });
       this.log(wanted ? 'engine stopped' : `engine exited (${sig || code})`);
     });
     // Healthy when llama-swap answers.
@@ -405,4 +416,4 @@ class Engine extends EventEmitter {
   }
 }
 
-module.exports = { Engine, findFile, extract };
+module.exports = { OUT_OF_MEMORY, Engine, findFile, extract };

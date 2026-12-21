@@ -323,3 +323,52 @@ body.setup-open { overflow: hidden; }
   .setup-content { padding: var(--sp-4); }
   .setup-foot { padding: var(--sp-3) var(--sp-4) calc(var(--sp-3) + env(safe-area-inset-bottom)); }
 }
+
+/* ---------- memory budget (WP-U5): hardware line, the bar, its legend ---------- */
+.mhw { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; font-size: var(--fs-sm); color: var(--ink-2); }
+.mhw-line { color: var(--ink); }
+.mbudget { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-pop); background: var(--surface); }
+.mbudget-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.mbudget-head b { font-weight: var(--w-strong); }
+.mbudget-sum { font-size: var(--fs-sm); color: var(--ink-2); }
+.mbudget.tight .mbudget-sum { color: var(--warn); }
+.mbudget.over { border-color: color-mix(in oklab, var(--danger) 55%, var(--line)); }
+.mbudget.over .mbudget-sum { color: var(--danger); font-weight: var(--w-medium); }
+.mbar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--line-soft); }
+.mbar-seg { display: block; height: 100%; min-width: 2px; }
+.mbar-seg + .mbar-seg { box-shadow: inset 1px 0 0 var(--surface); }
+.mbar-seg.reserve, .mbar-legend li.reserve .sw { background: repeating-linear-gradient(135deg, var(--ink-3) 0 3px, color-mix(in oklab, var(--ink-3) 45%, transparent) 3px 6px); }
+.mbar-seg.chat, .mbar-legend li.chat .sw { background: var(--accent); }
+.mbar-seg.images, .mbar-legend li.images .sw { background: color-mix(in oklab, var(--accent) 55%, var(--warn)); }
+.mbar-seg.voice, .mbar-legend li.voice .sw, .mbar-seg.speech, .mbar-legend li.speech .sw { background: color-mix(in oklab, var(--accent) 50%, var(--ink-2)); }
+.mbar-seg.runtime { background: color-mix(in oklab, var(--accent) 40%, var(--surface-3)); }
+.mbar-seg.free { background: transparent; }
+.mbudget.over .mbar-seg.chat, .mbudget.over .mbar-seg.images { background: var(--danger); }
+.mbudget.tight .mbar-seg.chat { background: var(--warn); }
+.mbar-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-sm); color: var(--ink-2); }
+.mbar-legend li { display: flex; gap: 8px; align-items: baseline; }
+.mbar-legend .sw { flex: none; width: 10px; height: 10px; border-radius: 3px; transform: translateY(1px); }
+.mbudget-how { margin: 0; }
+.mbar-over { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; border-radius: var(--r-ctl); background: var(--danger-soft); color: var(--danger); font-size: var(--fs-sm); }
+.mbar-over span { flex: 1 1 220px; }
+/* The model step: the role label keeps a real width in WebKit and Chromium; the select takes the rest and wraps. */
+.setup-role { grid-template-columns: minmax(140px, 34%) minmax(0, 1fr); align-items: start; }
+.setup-role .srow-t { min-width: 140px; }
+.setup-role .srow-c { justify-content: flex-start; min-width: 0; }
+.setup-role .srow-c select, .setup-role .srow-c select.input { min-width: 0; width: 100%; max-width: 100%; }
+.setup-role .srow-c .mbadge { white-space: normal; height: auto; min-height: 20px; }
+.setup-confirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; border-radius: var(--r-ctl); background: var(--warn-soft); color: var(--warn); font-size: var(--fs-sm); }
+.setup-confirm.no { background: var(--danger-soft); color: var(--danger); }
+.setup-confirm span { flex: 1 1 220px; }
+.setup-x { margin-left: auto; }
+.setup-why a { color: var(--accent); }
+.hc-danger { border-color: color-mix(in oklab, var(--danger) 35%, var(--line)); }
+.hc-problem { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; border-radius: var(--r-pop); background: var(--warn-soft); color: var(--ink); }
+.hc-problem.bad { background: var(--danger-soft); }
+.hc-problem b { flex: 1 1 100%; }
+.hc-problem p { margin: 0; flex: 1 1 260px; color: var(--ink-2); }
+.reset-list { margin: 0; padding-left: 18px; }
+@media (max-width: 640px) {
+  .setup-role { grid-template-columns: 1fr; }
+  .setup-role .srow-t { min-width: 0; }
+}

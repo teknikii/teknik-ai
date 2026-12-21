@@ -26,16 +26,18 @@ function createControl(app) {
       const assigned = app.engine.store.roles();
       const roleOf = (id) => Object.keys(assigned).filter((k) => assigned[k] === id);
       // Recommended (curated) list, then every model in the registry (incl. any Hugging Face model you added).
+      const fit = require('../../packages/hf-models/fit'); const hw = app.fitHw ? app.fitHw() : app.hw;
       const data = catalog.CATALOG.map((m) => {
-        const p = catalog.plan(m, app.hw);
+        const p = catalog.plan(m, app.hw); const f = fit.fitCurated(m.id, hw);
         let found = null; if (!inst.has(m.id)) { try { found = app.engine.foundOnDisk(require('../../packages/hf-models/store').curatedChoice(m)); } catch { found = null; } }
-        return { id: m.id, name: m.name, blurb: m.blurb, vision: !!m.vision, size: catalog.totalBytes(m), fits: p.fits, fitLabel: p.label, curated: true, found,
+        return { id: m.id, name: m.name, blurb: m.blurb, vision: !!m.vision, size: catalog.totalBytes(m), fits: f.fit, fitLabel: f.label, runs: p.label, loaded: f.loaded, curated: true, found,
           installed: inst.has(m.id), default: roles.main === m.id, roles: roleOf(m.id), downloading: dl(m.id), measured: (app.engine.entry(m.id) || {}).measured || null };
       });
+      const entryFit = (e) => { try { return fit.fitFor(app.engine.store.descOf(e), hw); } catch { return null; } };
       const yours = app.engine.storeList().filter((e) => !catalog.byId(e.id)).map((e) => ({ id: e.id, name: e.name, repo: e.repo, quant: e.quant, vision: !!e.mmproj, size: e.size,
-        fits: e.tuning.fit || 'gpu', fitLabel: e.tuning.fitLabel || '', labels: e.labels || null, installed: e.present, default: roles.main === e.id, roles: roleOf(e.id), downloading: dl(e.id), tuning: e.tuning, measured: e.measured || null }));
+        ...(() => { const f = entryFit(e); return f ? { fits: f.fit, fitLabel: f.label, loaded: f.loaded } : { fits: e.tuning.fit || '', fitLabel: e.tuning.fitLabel || '' }; })(), runs: e.tuning.fitLabel || '', labels: e.labels || null, installed: e.present, default: roles.main === e.id, roles: roleOf(e.id), downloading: dl(e.id), tuning: e.tuning, measured: e.measured || null }));
       const tuning = Object.fromEntries(app.engine.storeList().map((e) => [e.id, e.tuning]));
-      return { data, yours, roles, assigned, tuning, recommended: catalog.recommend(app.hw) };
+      return { data, yours, roles, assigned, tuning, recommended: catalog.recommend(hw), memory: app.memorySummary ? app.memorySummary(hw) : null };
     }],
     ['GET', /^\/hf\/search$/, async (m, b, url) => {
       const hf = require('../../packages/hf-models'); const token = app.settings.get().hfToken;
@@ -76,6 +78,11 @@ function createControl(app) {
     ['POST', /^\/core-settings$/, async (m, b) => app.setCoreSettings(b)],
     // First run: the same choices as the installer picker; nothing downloads until /setup/apply (review step).
     ['GET', /^\/setup\/plan$/, async () => app.setupPlan()],
+    // A model that fits easily in place of one that is too big; and starting over (models, optionally conversations).
+    ['POST', /^\/models\/use-smaller$/, async () => app.useSmaller()],
+    ['GET', /^\/reset$/, async () => app.resetPlan()],
+    ['POST', /^\/reset$/, async (m, b) => app.reset({ conversations: b.conversations === true })],
+    ['GET', /^\/memory-budget$/, async () => app.memorySummary()],
     ['POST', /^\/setup\/apply$/, async (m, b) => app.setupApply(b)],
     // Models already on this computer, and where models live.
     ['POST', /^\/models\/rescan$/, async () => app.engine.rescan()],

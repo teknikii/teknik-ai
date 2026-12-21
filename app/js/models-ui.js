@@ -10,9 +10,10 @@ export const ROLE_LABEL = { main: 'Main', coder: 'Coder', fast: 'Quick' };
 export const fmtBytes = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round((b || 0) / 1e6))} MB`);
 export const pct = (a, b) => (a && b ? Math.min(100, Math.round((a / b) * 100)) : 0);
 
-/** How well a model fits the computer it is for: gpu, partial, cpu or no. */
+/** How well a model fits the computer it is for: easy, tight or no (packages/hf-models/fit.js); gpu, partial, cpu (older). */
 export function fitBadge(fits, label) {
-  const b = { gpu: ['ok', label || 'Fits on the GPU'], partial: ['warn', label || 'GPU and memory'], cpu: ['warn', label || 'CPU only, slower'], no: ['bad', label || 'Too big for this computer'] }[fits] || ['', label || ''];
+  const b = { easy: ['ok', label || 'Fits easily'], tight: ['warn', label || 'Tight, may slow your computer'], over: ['bad', label || 'Too big with your other picks'],
+    gpu: ['ok', label || 'Fits on the GPU'], partial: ['warn', label || 'GPU and memory'], cpu: ['warn', label || 'CPU only, slower'], no: ['bad', label || 'Too big for this computer'] }[fits] || ['', label || ''];
   return el('span', { class: `mbadge ${b[0]}`, text: b[1] });
 }
 /** What a model is: reads images, uncensored, 18+, needs a token. */
@@ -154,4 +155,99 @@ export function sheet(title, body, { onClose, wide = false } = {}) {
   document.addEventListener('keydown', onKey, true);
   document.body.append(back);
   return { node: back, close };
+}
+
+// ---------- the memory budget (setup sheet and Computers and models) ----------
+// The same rule as packages/hf-models/fit.js budgetOf (the runtime sends the numbers: memory summary and each option's
+// `loaded` bytes): Main, Coder, Quick and the image maker load ONE AT A TIME (llama-swap swaps them), so the budget
+// holds the largest; speech to text and spoken replies stay loaded beside it, so they add. A model picked for two roles
+// counts once. A gap is always kept free for the operating system and open apps (memory.reserve), never usable.
+const OS_NAME = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
+export const osName = (os) => OS_NAME[os] || 'the system';
+const keyOf = (p) => p.id || `${p.repo}:${p.quant || ''}`;
+/** picks: {main, coder, fast: option objects (with loaded) or {kind:'none'}, voice, speech, images: 'zimage'|'chroma'|null} */
+export function budgetFrom(mem, picks) {
+  const segs = []; const seen = new Map();
+  for (const role of ['main', 'coder', 'fast']) {
+    const p = picks[role];
+    if (!p || p.kind === 'none' || !(p.id || p.repo)) continue;
+    const k = keyOf(p);
+    if (seen.has(k)) { seen.get(k).roles.push(role); continue; }
+    const s = { key: k, kind: 'chat', roles: [role], name: p.name || k, bytes: p.loaded || (p.size || 0) * 1.1, swaps: true };
+    seen.set(k, s); segs.push(s);
+  }
+  const ex = mem.extras || {};
+  if (picks.images) segs.push({ key: 'images', kind: 'images', roles: ['images'], name: picks.images === 'chroma' ? 'Chroma1-HD' : 'Z-Image Turbo', bytes: ex[picks.images] || 0, swaps: true });
+  if (picks.voice) segs.push({ key: 'voice', kind: 'voice', roles: ['voice'], name: 'Speech to text', bytes: ex.voice || 0, swaps: false });
+  if (picks.speech) segs.push({ key: 'speech', kind: 'speech', roles: ['speech'], name: 'Spoken replies', bytes: ex.speech || 0, swaps: false });
+  const counted = segs.filter((x) => !(mem.kind === 'gpu' && !x.swaps));
+  const swapping = counted.filter((x) => x.swaps); const staying = counted.filter((x) => !x.swaps);
+  const largest = swapping.reduce((a, x) => (x.bytes > a.bytes ? x : a), { bytes: 0 });
+  const stay = staying.reduce((a, x) => a + x.bytes, 0);
+  const overhead = counted.length ? mem.overhead || 1e9 : 0;
+  const used = largest.bytes + stay + overhead;
+  const limit = mem.kind === 'gpu' ? mem.usable + (mem.spill || 0) : mem.usable;
+  const comfortable = mem.kind === 'gpu' ? mem.usable : mem.comfortable + overhead;
+  for (const x of segs) { x.counted = counted.includes(x) && (!x.swaps || x === largest); x.inRam = mem.kind === 'gpu' && !x.swaps; }
+  return { segments: segs, largest: largest.key ? largest : null, stay, overhead, used, usable: mem.usable, left: Math.max(0, mem.usable - used), over: used > limit, tight: used > comfortable };
+}
+
+/** A role's option judged against what is left after the other picks (voice and spoken replies stay loaded). */
+export function fitLeft(mem, opt, staying) {
+  if (!opt || !opt.loaded || !opt.fits || opt.fits === 'no' || mem.kind === 'gpu' || !staying) return opt && opt.fits;
+  const need = opt.loaded + (mem.overhead || 1e9) + staying;
+  if (need > mem.usable) return 'over';
+  return opt.fits;
+}
+
+/** What this computer has: the chip, the memory the AI can use (after the gap for the OS and apps), and free disk. */
+export function hardwareSummary(mem) {
+  if (!mem) return null;
+  const sys = osName(mem.os);
+  const line = mem.kind === 'gpu'
+    ? `${mem.chip || 'GPU'}: ${fmtBytes(mem.vram)} GPU memory, ${fmtBytes(mem.usable)} for models (${fmtBytes(mem.reserve)} kept free). ${fmtBytes(mem.ram)} memory.`
+    : `${mem.chip || (mem.kind === 'unified' ? 'This computer' : 'No GPU, models run on the CPU')}: ${fmtBytes(mem.total)} memory${mem.kind === 'unified' ? ', shared by the CPU and GPU' : ''}. ${fmtBytes(mem.usable)} for the AI, ${fmtBytes(mem.reserve)} kept free for ${sys} and your apps.`;
+  return el('div', { class: 'mhw', 'data-hw': mem.kind },
+    el('span', { class: 'mhw-line', text: line }),
+    mem.freeDisk != null ? el('span', { class: 'mhw-disk', text: `${fmtBytes(mem.freeDisk)} free disk` }) : null);
+}
+
+/**
+ * The budget bar: the gap kept free for the computer first (fixed), then what is loaded (the largest swapping model,
+ * then what stays loaded), then what is free. A legend under it names every pick, shared and swapped ones too.
+ * opts: {onShare(role), onSmaller(role)} for the over budget message.
+ */
+export function budgetBar(mem, b, opts = {}) {
+  if (!mem) return null;
+  const scale = mem.kind === 'gpu' ? mem.vram : mem.total;
+  const w = (bytes) => `${Math.max(0, Math.min(100, (bytes / scale) * 100)).toFixed(2)}%`;
+  const sys = osName(mem.os);
+  const reserveText = mem.kind === 'gpu' ? `${fmtBytes(mem.reserve)} kept free for your display` : `${fmtBytes(mem.reserve)} kept free for ${sys} and your apps`;
+  const loaded = b.segments.filter((x) => x.counted);
+  const usedBar = loaded.reduce((a, x) => a + x.bytes, 0) + b.overhead;
+  const freeBytes = Math.max(0, scale - mem.reserve - usedBar);
+  const segs = [el('span', { class: 'mbar-seg reserve', style: `width:${w(mem.reserve)}`, title: reserveText, 'data-seg': 'reserve' })];
+  for (const x of loaded) segs.push(el('span', { class: `mbar-seg ${x.kind}`, style: `width:${w(x.bytes)}`, title: `${x.name}, ${fmtBytes(x.bytes)}`, 'data-seg': x.key }));
+  if (b.overhead) segs.push(el('span', { class: 'mbar-seg runtime', style: `width:${w(b.overhead)}`, title: `Model runner, ${fmtBytes(b.overhead)}`, 'data-seg': 'runtime' }));
+  if (freeBytes > 0 && !b.over) segs.push(el('span', { class: 'mbar-seg free', style: `width:${w(freeBytes)}`, 'data-seg': 'free' }));
+  const roleNames = (x) => x.roles.map((r) => ({ main: 'Main', coder: 'Coder', fast: 'Quick', images: 'Images', voice: 'Voice', speech: 'Spoken replies' })[r] || r);
+  const legend = [el('li', { class: 'reserve', 'data-legend': 'reserve' }, el('span', { class: 'sw' }), el('span', { text: reserveText }))];
+  for (const x of b.segments) {
+    const names = roleNames(x);
+    const shared = x.kind === 'chat' && x.roles.length > 1 ? `, ${names.slice(1).join(' and ')} shared with ${names[0]}` : '';
+    const how = x.inRam ? 'runs on the CPU, in memory' : x.counted || !x.swaps ? (x.swaps ? 'loaded when used' : 'stays loaded') : `loads in place of ${b.largest ? b.largest.name : 'the largest'}`;
+    legend.push(el('li', { class: x.kind, 'data-legend': x.key }, el('span', { class: 'sw' }), el('span', { text: `${names[0]}: ${x.name}, ${fmtBytes(x.bytes)}${shared}. ${how[0].toUpperCase()}${how.slice(1)}.` })));
+  }
+  const state = b.over ? 'over' : b.tight ? 'tight' : 'ok';
+  const head = b.over ? `Over budget: ${fmtBytes(b.used)} needed, ${fmtBytes(b.usable)} is free for the AI.` : b.tight ? `Tight: ${fmtBytes(b.used)} of ${fmtBytes(b.usable)}. Your computer may slow down.` : `${fmtBytes(b.used)} of ${fmtBytes(b.usable)} used at a time. ${fmtBytes(b.left)} to spare.`;
+  const over = b.over ? el('div', { class: 'mbar-over', role: 'alert', 'data-budget': 'over' },
+    el('span', { text: `${b.largest ? b.largest.name : 'A pick'} is too big with your other picks. Share the Main model or pick a smaller one.` }),
+    opts.onShare && b.largest && b.largest.roles.some((r) => r !== 'main') ? el('button', { type: 'button', class: 'btn btn-sm', 'data-action': 'budget.share', text: 'Share the Main model', onclick: () => opts.onShare(b.largest.roles.find((r) => r !== 'main')) }) : null,
+    opts.onSmaller && b.largest ? el('button', { type: 'button', class: 'btn btn-sm', 'data-action': 'budget.smaller', text: 'Pick a smaller one', onclick: () => opts.onSmaller(b.largest.roles[0]) }) : null) : null;
+  return el('section', { class: `mbudget ${state}`, 'data-budget-state': state, 'aria-label': 'Memory for models' },
+    el('div', { class: 'mbudget-head' }, el('b', { text: 'Memory for models' }), el('span', { class: 'mbudget-sum', text: head })),
+    el('div', { class: 'mbar', role: 'img', 'aria-label': head }, ...segs),
+    el('ul', { class: 'mbar-legend' }, ...legend),
+    el('p', { class: 'mmuted small mbudget-how', text: 'Models load one at a time: the one answering stays in memory and another role swaps in when it is needed. Speech to text and spoken replies stay loaded beside it. There is no setting to keep several loaded together.' }),
+    over);
 }
