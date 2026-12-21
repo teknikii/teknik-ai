@@ -139,6 +139,8 @@ test.before(async () => {
   await db.migrate();
   tools._setSearchOk(false);
   key = await auth.createApiKey('owner', 'cli features test');
+  // Permission modes: new chats default to Auto; these checks are about approvals as Ask mode (today's behaviour) makes them.
+  await require('../core/settings').patch((await db.query("SELECT id FROM users WHERE name = 'owner'")).rows[0].id, { permissions: { default_mode: 'ask' } });
   core = require('../core/server').createServer();
   base = await listen(core);
   const p = await call('POST', '/api/providers', { name: 'Mock', kind: 'openai', base_url: `${mockBase}/v1`, default_model: 'crew-model', models: ['crew-model'] });

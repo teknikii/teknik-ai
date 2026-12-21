@@ -4,6 +4,7 @@
 const fs = require('fs');
 const { usage, EXIT, CliError } = require('../errors');
 const chat = require('./chat');
+const perms = require('../permissions');
 
 const MAX_STDIN = 1024 * 1024;
 
@@ -37,7 +38,7 @@ function readStdin(stdin, { firstByteMs = 0 } = {}) {
 module.exports = {
   name: 'ask',
   summary: 'Ask one question and print the answer (stdin, files and web pages as context)',
-  usage: 'teknik ask [question] [-f file]... [--url address] [--model id] [--hands-on] [--continue id]',
+  usage: 'teknik ask [question] [-f file]... [--url address] [--model id] [--hands-on] [--mode ask|edits|auto|plan|bypass] [--continue id]',
   help: `The answer is printed as it streams; tool cards and notes go to stderr, so \`teknik ask ... > answer.md\` keeps
 only the answer. Piped stdin is added to the question (or is the question when there is none):
   git diff --staged | teknik ask "write a commit message"
@@ -55,6 +56,7 @@ The question becomes a conversation you can find in \`teknik chats\` (unless --f
     last: { type: 'boolean', desc: 'ask inside the most recent conversation' },
     project: { type: 'string', value: 'id', desc: 'put the new conversation in a project' },
     approve: { type: 'string', value: 'ask|once|always|refuse', desc: 'how to answer approvals' },
+    mode: { type: 'string', value: 'ask|edits|auto|plan|bypass', desc: 'permission mode for this conversation (or its project)' },
     thinking: { type: 'boolean', desc: 'show the model\'s thinking on stderr' },
     forget: { type: 'boolean', desc: 'delete the new conversation after the answer' },
   },
@@ -66,6 +68,8 @@ The question becomes a conversation you can find in \`teknik chats\` (unless --f
     if (flags.continue && flags.last) throw usage('Use --continue <id> or --last, not both.');
     if (flags.forget && (flags.continue || flags.last)) throw usage('--forget only goes with a new conversation.');
     const approve = chat.approvalWord(flags.approve);
+    const perm = flags.mode === undefined ? null : await perms.parseMode(flags.mode);
+    if (perm && core.local) throw require('../errors').needsCore('Permission modes');
     let text = ctx.args.join(' ').trim();
     const kind = stdinKind(ctx.stdin);
     if (kind !== 'none') {
@@ -88,6 +92,10 @@ The question becomes a conversation you can find in \`teknik chats\` (unless --f
       if (flags.project) body.project_id = flags.project;
       convId = (await core.post('/api/conversations', body)).id;
       created = true;
+    }
+    if (perm) {
+      if (perm === 'bypass') ctx.note(paint.yellow(`Bypass: ${(await perms.loadPermissions()).BYPASS_WARNING}`));
+      await core.request('PUT', `/api/conversations/${convId}/permission`, { mode: perm });
     }
 
     const canAsk = !!(ctx.prompt && ctx.prompt.interactive) && kind === 'none';

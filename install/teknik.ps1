@@ -133,7 +133,7 @@ function Copy-FromCheckout($root, $stage) {
   }
   # vendor/<package>: what the command loads at run time (CLI_VENDOR in core/api/system.js).
   foreach ($f in 'providers/index.js', 'providers/package.json', 'local-core/index.js', 'local-core/package.json', 'local-store/index.js',
-      'local-store/package.json', 'cloud-client/index.js', 'cloud-client/package.json', 'tui/index.js') {
+      'local-store/package.json', 'cloud-client/index.js', 'cloud-client/package.json', 'tui/index.js', 'permissions/index.js', 'permissions/package.json') {
     $p = Join-Path $root ("packages/" + $f)
     if (Test-Path $p) {
       $out = Join-Path $stage ("vendor/" + $f)

@@ -273,7 +273,7 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
       let policy = verdict.decision;
       let needs = policy === 'ask';
       if (approvalPolicy && call.bad === null && policy !== 'deny') { policy = await approvalPolicy(call, needs); needs = policy === 'ask'; }
-      emit('tool_call', { call_id: call.id, name: call.name, arguments: call.arguments, needs_approval: needs, computer, permission: { mode, decision: policy, reason: verdict.reason }, ...(extra ? { source: extra.source } : {}) });
+      emit('tool_call', { call_id: call.id, name: call.name, arguments: call.arguments, needs_approval: needs, computer, permission: { mode, decision: policy, category: verdict.category, reason: verdict.reason }, ...(extra ? { source: extra.source } : {}) });
       let result;
       if (call.bad !== null) result = { ok: false, result: `Your arguments were not valid JSON: ${String(call.bad).slice(0, 200)}` };
       else if (!extra && (!enabled.includes(call.name) || !tools.DEFS[call.name])) result = { ok: false, result: `Tool ${call.name} is not available here.` };
