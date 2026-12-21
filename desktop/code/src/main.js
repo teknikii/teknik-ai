@@ -8,7 +8,8 @@ import { FileTree, SearchPanel } from './tree.js';
 import { TerminalPanel } from './terminal.js';
 import { AiPanel } from './ai.js';
 import { LspManager } from './lsp.js';
-import { loadSettings, saveSettings, openSettings, providerFrom, aiConfigured, initAi } from './settings.js';
+import { loadSettings, saveSettings, openSettings, providerFrom, aiConfigured, initAi, followApp } from './settings.js';
+import { session } from './core-link.js';
 import { el, icon, dialog, toast, relPath, baseName } from './ui.js';
 import { GitPanel } from './git-panel.js';
 import { commandPalette, picker, listProjectFiles, shortcutsDialog } from './palette.js';
@@ -268,7 +269,8 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault(); e.stopPropagation(); c.run(); return;
   }
 }, true);
-window.addEventListener('beforeunload', (e) => { if (editor.tabs.some((t) => editor.isDirty(t.path === editor.active ? { ...t, state: editor.view.state } : t))) { e.preventDefault(); e.returnValue = ''; } });
+let leaving = false; // the person already said yes in the sidebar's question
+window.addEventListener('beforeunload', (e) => { if (!leaving && editor.tabs.some((t) => editor.isDirty(t.path === editor.active ? { ...t, state: editor.view.state } : t))) { e.preventDefault(); e.returnValue = ''; } });
 
 // welcome screen
 const recent = $('welcome-recent');
@@ -330,7 +332,35 @@ if (adapter.kind === 'mock') $('welcome-note').textContent = 'You are running Te
 document.body.classList.toggle('ai-open', !$('ai').hidden);
 renderTabs(); updateStatus();
 // The Teknik Core sign-in is read from the app (not localStorage), so the AI label settles a moment after start.
-const aiReady = initAi(adapter, settings).then(() => { ai.refresh(); updateStatus(); }).catch(() => {});
+// In the main window the AI is the chat's own (settings.followApp): no separate setup.
+const aiReady = initAi(adapter, settings).then(() => followApp(adapter, settings, params)).then(() => { ai.refresh(); updateStatus(); loadRailChats(); }).catch(() => {});
+
+// The Teknik sidebar (shell/rail.js) in the main window: unsaved files ask before leaving, and in Core mode it lists
+// the Core's chats (read with this view's key).
+// The sidebar files are loaded only in the main window (a browser demo or an older app has no shell/ folder).
+const inMainWindow = !!(window.teknikNative && window.teknikNative.apiVersion >= 2);
+if (inMainWindow) {
+  window.TeknikRail = window.TeknikRail || {};
+  document.head.append(el('link', { rel: 'stylesheet', href: '../shell/rail.css' }));
+  document.body.append(el('script', { src: '../shell/rail.js' }));
+  window.TeknikRail.beforeLeave = async () => {
+    const dirty = editor.tabs.some((t) => editor.isDirty(t.path === editor.active ? { ...t, state: editor.view.state } : t));
+    const ok = !dirty || await dialog({ title: 'Leave with unsaved changes?', message: 'Some files have changes that are not saved. They will be lost.', okText: 'Leave without saving', danger: true });
+    if (ok) leaving = true;
+    return ok;
+  };
+}
+async function loadRailChats() {
+  if (!inMainWindow || settings.ai.mode !== 'core') return;
+  const key = session.keyFor(settings.ai.coreUrl); if (!key) return;
+  try {
+    const r = await fetch(`${settings.ai.coreUrl.replace(/\/+$/, '')}/api/conversations?limit=40`, { headers: { authorization: `Bearer ${key}` } });
+    const j = r.ok ? await r.json() : null;
+    const rows = Array.isArray(j) ? j : (j && j.data) || [];
+    const list = rows.filter((c) => !c.project_id).map((c) => ({ id: c.id, title: c.title }));
+    if (window.TeknikRail.setChats) window.TeknikRail.setChats(list); else window.TeknikRail.chats = list;
+  } catch { /* the sidebar keeps "Back to your chats" */ }
+}
 
 // Farewell build of the old Teknik Code app only: hand the settings over to Teknik and show the banner.
 // After initAi: a Core key an older version kept in localStorage is in the credentials file by then.

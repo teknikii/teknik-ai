@@ -223,10 +223,10 @@ pub fn classify(c: &Closed, host: &str) -> (&'static str, String) {
 /// cannot reach any host; a remote window can reach only the host it was opened for.
 fn window_target<R: Runtime>(webview: &Webview<R>) -> Result<Target, String> {
     let label = webview.label();
-    if !label.starts_with(code::LABEL_PREFIX) {
-        return Err("only Code windows can open remote folders".into());
-    }
     let url = webview.url().map_err(code::err)?;
+    if !(label.starts_with(code::LABEL_PREFIX) || label == "main") || crate::native::page_kind(&url) != crate::native::Page::Code {
+        return Err("only the Code view can open remote folders".into());
+    }
     let remote = url.query_pairs().find(|(k, _)| k == "remote").map(|(_, v)| v.into_owned()).ok_or("this window is not a remote folder")?;
     ssh::target(&remote)
 }
@@ -435,17 +435,17 @@ pub fn remote_recent(app: AppHandle) -> Vec<recent::RecentRemote> {
     recent::list(&app)
 }
 
-/// Open (or focus) the Code window for a folder on a remote. `target` may carry the path (`me@vps:/srv/app`) when
+/// Open a folder on a remote in the Code view (in the main window, or a window of its own when `new_window`). `target` may carry the path (`me@vps:/srv/app`) when
 /// `folder` is empty.
 #[tauri::command]
-pub fn code_open_remote(app: AppHandle, target: String, folder: Option<String>) -> Result<(), String> {
+pub fn code_open_remote(app: AppHandle, target: String, folder: Option<String>, new_window: Option<bool>) -> Result<(), String> {
     let (t, in_target) = ssh::parse(target.trim())?;
     let folder = match folder.map(|f| f.trim().to_string()).filter(|f| !f.is_empty()).or(in_target) {
         Some(f) => ssh::check_path(&f)?,
         None => "~".into(),
     };
     recent::remember(&app, &t.display, &folder);
-    code::open_remote_window(&app, &t.display, &t.host, &folder);
+    code::open_remote_window(&app, &t.display, &t.host, &folder, new_window.unwrap_or(false));
     Ok(())
 }
 

@@ -723,8 +723,12 @@ found the same way.
 **First-run choices** (`SETUP_STEPS`): roles, extras, folder, name, review, the same in the installer picker
 (`teknik-core models setup`, full screen) and the desktop wizard (`GET /setup/plan`, `POST /setup/apply`). Per role
 the sources are (`ROLE_SOURCES`): Found on this computer, Recommended for you, Search Hugging Face, Uncensored,
-None. Found models are preselected first. Installed extras start checked; an installed Chroma1-HD is the
-preselected image model. Nothing downloads before the review is confirmed. The picker's choices JSON may carry
+None. Found models are preselected first. Installed extras start checked in the installer picker; an installed
+Chroma1-HD is the preselected image model. Nothing downloads before the review is confirmed. The desktop wizard
+(WP-U1) leaves extras out of the first download: `POST /setup/apply` installs extras only when the body sets `voice`,
+`speech` or `images` to true, and the wizard offers them as add-ons after the main model works, each unticked with
+its size, through `POST /extras {voice, speech, images, imageModel}` (`voice`: speech to text; `speech`: spoken
+replies, Kokoro; without `speech`, `voice` means both, as before). The picker's choices JSON may carry
 `name` and `modelsDir` (the installer then skips its own name question and downloads there).
 
 **Terminal UI** (`packages/tui`): keys come from `/dev/tty` as a raw-mode `tty.ReadStream` (works when stdin is a
@@ -1055,10 +1059,12 @@ window.teknikNative = Object.freeze({
   platform: 'linux'|'macos'|'windows'|'android',
   features: Object.freeze({ code: bool, coreHere: bool, coreHereOn: bool }),
   recentFolders: Object.freeze([ Object.freeze({ name: 'site', opened_at: '..' }) ]),   // max 10, newest first
+  codeCore: 'https://core.example.com' | null,   // WP-U1: origin of the Core the Code view is signed in to (no key)
   changeServer(),                  // unchanged: start page with ?change=1
-  openCode(folder?),               // folder: string path suggestion, optional
-  openRecent(index),               // index into recentFolders
+  openCode(folder?, opts?),        // folder: string path suggestion, optional; opts.link: see below
+  openRecent(index, opts?),        // index into recentFolders; opts.newWindow, opts.link
   openComputer(section?),          // 'home'|'models'|'context'|'extras'|'connections'|'memory'|'health'|'logs'|'settings'
+  openChat(conversation?),         // WP-U1: back to the chat page the main window showed last; 'new' or an id
 });
 ```
 - `features.code`: the Code view exists (desktop builds; false on Android). `features.coreHere`: this build can run
@@ -1071,6 +1077,23 @@ window.teknikNative = Object.freeze({
   - `openCode(folder)` -> `<local>__native/code?folder=<encodeURIComponent(folder)>` (no folder: `<local>__native/code`)
   - `openRecent(i)` -> `<local>__native/code?recent=<i>`
   - `openComputer(s)` -> `<local>__native/computer#<s>` (unknown or missing section: `home`)
+  - `openRecent(i, {newWindow: true})` -> `...?recent=<i>&window=new`; `opts.link` (a `tkd_` device code) adds
+    `&link=<code>` to either `code` address
+  - `openChat()` -> `<local>__native/chat`, `openChat('new')` -> `...chat?new=1`, `openChat(id)` -> `...chat?c=<id>`
+- One window (WP-U1, supersedes the window rules below where they differ): the Code view (`code/index.html`) and
+  This computer (`computer/index.html`) open **in the main window**, in place of the chat; a folder gets a `code-*`
+  window of its own only through "Open in new window" (`window=new`). Rust gives the main window a one-time pass for
+  the bundled page it is about to show; the main window's `on_navigation` refuses `code/` and `computer/` pages
+  without it (other than a reload or section change of the page already shown). Every app command goes through one
+  invoke gate (`native::command_allowed`): Code commands only from a bundled `code/` page (main or `code-*`),
+  `core_here_*` only from the bundled `computer/` page in the main window, nothing from the chat or a remote Core.
+  Leaving a page ends the terminals, language servers and ssh connections it started. `__native/chat` goes back to
+  the last chat page (a Core page, or the bundled own-AI app as `index.html#/c/<id>`).
+- The Code view uses the chat's AI: Rust adds `ai=own` or `ai=core&core=<origin of the last chat page>` to its
+  address. When the chat is on a Core that `codeCore` does not name, the chat page (it has the session) starts a
+  device link (`POST /api/device/start`, client `code`), approves it at once (`GET /api/device/pending?user_code=`,
+  `POST /api/device/:id/approve`) and passes the `device_code` as `opts.link`; Rust adds `link=<code>` once and the
+  Code view collects its own key with `POST /api/device/token`. The key never passes through the page or the URL.
 - Rust rules: any `__native/*` navigation is cancelled. `code?folder=` always opens the native folder picker starting
   in that folder; nothing opens without the user choosing. `code?recent=<i>` opens that recent folder directly (the
   path came from Rust's own list); an index out of range does nothing. A folder already open focuses its window

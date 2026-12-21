@@ -275,3 +275,7 @@ body.ai-open .workbench { grid-template-columns: 250px minmax(0, 1fr) 360px; }
 .link-code { font-family: var(--mono, ui-monospace, monospace); font-size: 20px; letter-spacing: 2px; }
 .key-box summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .key-box[open] summary { margin-bottom: 8px; }
+
+/* In the main window the Teknik sidebar (shell/rail.js) carries the brand. */
+body.tk-has-rail .titlebar .brand { display: none; }
+.ai-model { min-width: 0; max-width: 180px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 3px 6px; font: inherit; font-size: 12.5px; }

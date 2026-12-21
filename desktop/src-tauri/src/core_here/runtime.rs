@@ -24,7 +24,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, Url};
+use tauri::{AppHandle, Manager, Url};
 
 use super::{pack, tray};
 
@@ -162,9 +162,10 @@ pub fn log(app: &AppHandle) -> Vec<String> {
     with(app, |s| s.log.iter().cloned().collect())
 }
 
-/// Tells the "This computer" window that something changed.
+/// Something changed. The "This computer" page asks for the status itself (`core_here_status`); the chat page's
+/// `teknikNative.features.coreHereOn` follows the on/off setting (`super::set_on`).
 fn notify(app: &AppHandle) {
-    let _ = app.emit_to(super::COMPUTER_LABEL, "core-here-status", super::status(app));
+    let _ = app;
 }
 
 fn set_phase(app: &AppHandle, phase: Phase, message: Option<String>) {
