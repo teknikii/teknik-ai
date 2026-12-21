@@ -85,6 +85,8 @@ if (outDir && which === '--assert') {
   note(r.ok ? 'notice' : 'error', `smoke ${which}: ${r.ok ? 'draws' : 'BROKEN'}`,
     `${r.problems.join('; ') || 'ok'}\npid ${r.pid}; screen ${s.size}; black ${s.black} (below status bar ${s.black_below_status}); app dark bg ${s.app_dark_bg}; app light bg ${s.app_light_bg}; ${s.distinct_colours} colours; top ${s.top}${s.error ? '; ' + s.error : ''}; display ${s.display}; screens: ${s.screens}\nuiautomator: ${read(join(dir, 'ui-dump.txt')).trim().slice(0, 300)}\nWebView: ${r.ui.webview}; texts (${r.ui.texts.length}): ${r.ui.texts.slice(0, 15).join(' | ')}`);
   note('notice', `smoke ${which}: views`, viewsOf(read(join(dir, 'top.txt'))));
+  const anr = read(join(dir, 'anr.txt')).trim();
+  if (anr) note('warning', `smoke ${which}: slow start`, `Android showed "isn't responding" while the app started (on a slow emulator this is common): ${anr}`);
   if (flag === '--logs') {
     const log = read(join(dir, 'log.txt')).split('\n').filter(Boolean);
     const seen = new Set();

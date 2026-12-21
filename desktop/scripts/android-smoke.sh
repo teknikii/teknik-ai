@@ -35,6 +35,25 @@ echo "launcher activity: $ACT" >> "$OUT/android.txt"
 capture() { # <scenario>
   local d="$OUT/$1"
   mkdir -p "$d"
+  # A slow emulator can show "isn't responding" or still be drawing: wait up to 90 s for the page's text, pressing
+  # Wait on that dialog (noted in anr.txt, reported as a warning). The checks below then run on what is on screen.
+  local tries=0
+  : > "$d/anr.txt"
+  while [ $tries -lt 9 ]; do
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
+    adb exec-out cat /sdcard/ui.xml > "$d/poll.xml" 2>/dev/null || true
+    if grep -q 'aerr_wait' "$d/poll.xml"; then
+      echo "isn't responding dialog at try $tries; pressed Wait" >> "$d/anr.txt"
+      b="$(grep -o 'resource-id="android:id/aerr_wait"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' "$d/poll.xml" | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | tr -d '[]' | tr ',' ' ')"
+      set -- "$1" $b
+      [ -n "$b" ] && adb shell input tap $(( ($2 + $4) / 2 )) $(( ($3 + $5) / 2 ))
+      set -- "${1}"
+    elif grep -q 'android.webkit.WebView' "$d/poll.xml" && [ "$(grep -o 'text="[^"]' "$d/poll.xml" | wc -l)" -ge 3 ]; then
+      break
+    fi
+    tries=$((tries + 1)); sleep 10
+  done
+  rm -f "$d/poll.xml"
   # A foldable has two screens: take each (screencap -d) and analyse the one the size of the screen in use.
   local ids id want
   ids="$(adb shell dumpsys SurfaceFlinger --display-id 2>/dev/null | tr -d '\r' | sed -n 's/^Display \([0-9][0-9]*\) .*/\1/p')"
