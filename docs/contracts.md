@@ -1347,8 +1347,36 @@ ssh target"): empty, longer than 255 characters, starting with `-`, containing w
 
 **ssh argv.** The system `ssh` (`TEKNIK_SSH_BIN` overrides), always `-o ServerAliveInterval=15 -o
 ServerAliveCountMax=3`; on POSIX also `-o ControlMaster=auto -o ControlPath=<TEKNIK_HOME>/run/ssh/%C -o
-ControlPersist=60` (folder mode 0700), never on Windows. Never `StrictHostKeyChecking=no`, never `-i`, never edits
-`~/.ssh`. R2 keeps ssh's own prompts (it runs in a terminal); the probe and section 33 add `-o BatchMode=yes`.
+ControlPersist=60` (folder mode 0700), never on Windows. Never `StrictHostKeyChecking=no`, never `-i`, and `~/.ssh`
+changes only in `teknik remote key-setup` after a yes (below). R2 keeps ssh's own prompts (it runs in a terminal); the
+probe adds `-o BatchMode=yes` and, on a terminal, tries once more without it. When the environment has `SSH_ASKPASS`
+and `SSH_ASKPASS_REQUIRE=force` (the desktop app sets both when it runs `teknik remote install`, section 33
+"Prompts"), BatchMode is never added: ssh asks through that program.
+
+**Errors** (WP-U4, 2026-12-21). An ssh exit 255 is explained from its stderr, the same way in `packages/cli/ssh/ssh.js`
+`explainSsh` and `desktop/src-tauri/src/remote/explain.rs` (reason, then what the message says):
+`host_key_changed` ("REMOTE HOST IDENTIFICATION HAS CHANGED": not connected, ask the owner, `ssh-keygen -R <host>`
+only once the change is understood; never an override), `host_key` (host key not accepted), `auth_key`
+("Permission denied (publickey)": only keys work there; key setup), `auth` (password or passphrase refused, or too
+many keys; key setup), `unreachable` (cannot resolve, refused, timed out, no route, reset), `askpass` (the askpass
+program could not run). Anything else shows ssh's last line.
+
+**Key setup** (WP-U4). `teknik remote key-setup <target> [--yes] [--json]`:
+1. Keys are looked for as `~/.ssh/{id_ed25519,id_ecdsa,id_ed25519_sk,id_ecdsa_sk,id_rsa}.pub`; only `.pub` files are
+   read, and a line counts only when it is one line of `<ssh-*|ecdsa-sha2-*|sk-*> <base64> [comment]`.
+2. None: "Make one at ~/.ssh/id_ed25519 with ssh-keygen?" (`--yes` answers; no terminal and no flag: exit 2 naming
+   `--yes`). Runs `ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -C <user>@<host>` (`TEKNIK_SSH_KEYGEN_BIN` overrides),
+   which asks for the optional passphrase on the terminal; with no terminal it adds `-N ""` and says the key has no
+   passphrase. An existing `~/.ssh/id_ed25519` or `.pub` is never replaced (exit 1).
+3. Prints the public key line.
+4. "Add this public key to ~/.ssh/authorized_keys on <target>?" Then `ssh-copy-id -i <pub> [-p port] [section 32
+   opts] -- <dest>` when `ssh-copy-id` is on PATH, not on Windows and `TEKNIK_SSH_BIN` is unset
+   (`TEKNIK_SSH_COPY_ID_BIN` overrides); otherwise ssh without BatchMode runs
+   `sh -c 'umask 077; D="$HOME/.ssh"; F="$D/authorized_keys"; mkdir -p "$D" && chmod 700 "$D" && touch "$F" &&
+   chmod 600 "$F" || exit 3; K=<quoted key>; if grep -qxF "$K" "$F"; then echo TEKNIK-KEY-PRESENT; exit 0; fi;
+   <newline if the file does not end in one>; printf '%s\n' "$K" >> "$F" && echo TEKNIK-KEY-ADDED'` (one line per
+   step in the real script).
+`--json`: `{key_setup:true, key, created, public_key, host, added, already, method:'ssh-copy-id'|'ssh'|null}`.
 
 **Remote command.** Always `sh -lc '<script>'` where the script is
 `T=$(command -v teknik || echo "$HOME/.local/bin/teknik"); exec "$T" <args>` and every argument is quoted for POSIX
@@ -1419,7 +1447,8 @@ Plan: `docs/plans/remote.md` section 6. Helper built by WP-R3a (`packages/cli/re
 (`desktop/src-tauri/src/remote/*`, `desktop/code/src/adapter-remote.js`). The AI, its key and every prompt stay in
 the local Code view; only file, search, git and language-server traffic crosses ssh.
 
-**Transport.** The desktop runs `ssh -T -o BatchMode=yes [section 32 opts] -- <target> "<remote cmd> remote --stdio"`.
+**Transport.** The desktop runs `ssh -T [section 32 opts] -- <target> "<remote cmd> remote --stdio"` with the askpass
+environment below (only when the `teknik-askpass` program is missing: `-o BatchMode=yes`, so ssh fails instead).
 The helper writes `\x1eTEKNIK RPC 1\n`, then NDJSON JSON-RPC 2.0 on stdout (one message per line, at most 64 MB a
 line; longer lines are a protocol error that closes the connection). stdin carries requests the same way. stderr is
 the helper's log (the desktop keeps the last 50 lines for `remote-closed`). stdin EOF: the helper stops its language
@@ -1476,7 +1505,46 @@ feature); `-32602` bad params; `-32700` a line that is not JSON. `protocol` is a
 `hello.features` says what the desktop may show.
 
 **Terminal.** Not over RPC: the desktop opens a local PTY running
-`ssh -t [opts] -- <target> "cd '<cwd>' && exec \"${SHELL:-sh}\" -l"`.
+`ssh -t [opts] -- <target> "cd '<cwd>' && exec \"${SHELL:-sh}\" -l"` (no BatchMode since WP-U4: it is a real
+terminal, so when the connection is not shared yet ssh asks there).
+
+**Prompts** (WP-U4, 2026-12-21; `desktop/src-tauri/src/remote/askpass.rs`, `askpass_wire.rs`,
+`src/bin/teknik-askpass.rs`). Each ssh run the app starts (the helper, `remote_install`'s `teknik remote install`,
+`remote_key_install`, `remote_key_create` with a passphrase) gets its own listener on `127.0.0.1:0` and a token of
+32 random bytes (64 hex), and the environment `SSH_ASKPASS=<app folder>/teknik-askpass[.exe]`,
+`SSH_ASKPASS_REQUIRE=force`, `TEKNIK_ASKPASS_PORT`, `TEKNIK_ASKPASS_TOKEN` (Windows without `DISPLAY` also gets
+`DISPLAY=localhost:0`, which older OpenSSH needs before it uses askpass). `TEKNIK_ASKPASS_BIN` overrides the program.
+- `teknik-askpass` is a separate small program bundled next to the app (not the app: single-instance would take it).
+  ssh runs it with its prompt as the only argument. It sends one line
+  `{"v":1,"token":"<T>","prompt":"<ssh's prompt>","hint":"<SSH_ASKPASS_PROMPT>"}` and reads one line back:
+  `{"ok":true,"answer":"..."}` (prints it, exit 0) or `{"ok":false}` (exit 1: ssh treats it as cancelled). Lines
+  are at most 64 KB; a wrong token or version gets `{"ok":false}` and never reaches the window. Without the two
+  variables it answers nothing.
+- Kinds: `hostkey` ("authenticity of host" / "continue connecting"), `confirm` (`SSH_ASKPASS_PROMPT=confirm`),
+  `passphrase`, `password`, `text` (anything else, answered as a secret). For `hostkey` and `confirm` the only
+  answers ssh gets are `yes` (exactly what the person chose) or `no`; nothing in the app answers them on its own. A
+  changed host key never reaches askpass (ssh refuses it) and is explained, never overridden.
+- Event to the window that started the run: `remote-askpass {id, kind, prompt, host}` (`prompt` is ssh's text,
+  unchanged). The window answers with `remote_askpass_answer(id, answer|null)`; only that window can answer an id.
+  After 10 minutes the question is cancelled. Either way `remote-askpass-done {id}` follows. Answers are kept
+  nowhere; the listener closes when the run ends (for a folder window: when its connection closes).
+- `remote_connect`'s 60 s timeout does not run while a question is open, and restarts when it is answered.
+- POSIX: ControlMaster (section 32) shares the signed-in connection, so the terminal and other windows for the same
+  host within `ControlPersist` do not ask again. Windows OpenSSH has no ControlMaster: each window asks.
+- `ConnectError` also has `target` (as typed), `reason` (with `kind:'ssh'`: the section 32 "Errors" reasons) and
+  `key_help` (true for `auth`, `auth_key`, `askpass`: the window offers "Set up an SSH key").
+- A run that waits for its output (install, key commands) is done when the program exits and its stdout closes, not
+  when stderr closes (a ControlPersist master keeps stderr open in the background).
+
+**SSH key setup in the app** (WP-U4). "Use an SSH key for this computer" in the Open remote folder dialog, and "Set up
+an SSH key" on the connect error when `key_help`. Commands (Code windows only):
+`remote_key_status() -> {keys:[{path, pub_path, kind, public_key}], default_path, can_create, askpass}` (section 32
+key rules; only `.pub` files read); `remote_key_create(passphrase|null) -> key` (`ssh-keygen -q -t ed25519 -f
+<default_path> -C <user>@<host>`, `-N ""` only when there is no passphrase; a passphrase reaches ssh-keygen through
+askpass, never in argv, and only ssh-keygen's passphrase questions get it; never over an existing file);
+`remote_key_install(target, pubPath) -> {added, already, method, key}` (`pubPath` must be one of the found keys;
+section 32's ssh-copy-id or `sh -c` script, no BatchMode, ssh's questions through askpass to the calling window).
+`TEKNIK_SSH_DIR` and `TEKNIK_SSH_KEYGEN_BIN` override the folder and program (tests).
 
 **Desktop commands** (Rust, owned by the calling window; the `code-*` capability covers remote windows).
 `remote_connect(target) -> {hello}`, `remote_call(method, params) -> value`, `remote_disconnect()`,

@@ -119,7 +119,9 @@ jobs:
       - run: npm run prepare-app
       # Unsigned: on first launch, right-click the app and choose Open (Gatekeeper).
       # "app" is needed for the updater archive (Teknik.app.tar.gz + .sig).
-      - run: npx tauri build --target universal-apple-darwin --bundles app,dmg
+      # teknik-askpass (the SSH_ASKPASS program) is a second binary; tauri joins only the main one with lipo, so the
+      # beforeBundleCommand joins it too.
+      - run: npx tauri build --target universal-apple-darwin --bundles app,dmg --config '{"build":{"beforeBundleCommand":"if [ -f scripts/universal-askpass.sh ]; then sh scripts/universal-askpass.sh; else sh ../scripts/universal-askpass.sh; fi"}}'
         env:
           # Signs the updater files (*.sig) so installed apps accept the update. Key: secrets/tauri-updater.key on the server.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

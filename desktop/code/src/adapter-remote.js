@@ -3,7 +3,9 @@
 // --stdio` on the remote through the window's own ssh (Rust: src-tauri/src/remote). The terminal is a local PTY
 // running `ssh -t`. The AI, its key and its prompts never pass through here: the AI panel calls the provider from
 // this window, and only uses listDir/readFile/search like every other panel. Credentials, the host name, updates and
-// the folder picker's window handling stay local.
+// the folder picker's window handling stay local. ssh's own questions (password, key passphrase, an unknown host
+// key) are not part of this interface: Rust sends them to this window as remote-askpass events and remote-dialog.js
+// (watchAskpass) shows them; the connect error carries reason and key_help for "Set up an SSH key".
 import { makeGit } from './git.js';
 
 // Folder paths the remote may be given: absolute, or ~ / ~/... (expanded with hello.home before use).

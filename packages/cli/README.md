@@ -25,7 +25,7 @@ Run it from a checkout with `node packages/cli/bin/teknik.js`, or `npm link` in 
 | `local/index.js` | own-AI mode: `clientFor(ctx)` (below), the store, `packages/local-core` |
 | `local/opencode.js` | `teknik code` in own-AI mode: the opencode.json provider and plugin entries |
 | `local/sync.js` | own-AI sync: Teknik Cloud, WebDAV folder, push into a Core |
-| `ssh/*.js` | `teknik code --ssh` and `teknik remote install` (below): `target.js` (ssh targets), `ssh.js` (the system ssh, its options and the remote command), `proxy.js` (the local end of the tunnel), `tar.js` (a ustar writer), `install.js` (probe, install), `run.js` (both ends of a session) |
+| `ssh/*.js` | `teknik code --ssh` and `teknik remote install` (below): `target.js` (ssh targets), `ssh.js` (the system ssh, its options and the remote command), `proxy.js` (the local end of the tunnel), `tar.js` (a ustar writer), `install.js` (probe, install), `keys.js` (`teknik remote key-setup`), `run.js` (both ends of a session) |
 | `commands/*.js` | one file per area |
 | `subcommands.js` | shared pieces for commands with subcommands: the backend for a feature (Core, or the own-AI store from `local/` when it offers `client(profile, env)` answering the same `/api` paths), dispatch, `--yes` confirmations, stdin text, lookups by id or name |
 
@@ -170,8 +170,21 @@ ssh is always the system `ssh` (`TEKNIK_SSH_BIN` overrides; a `.js` file there r
 `-o ServerAliveInterval=15 -o ServerAliveCountMax=3`; on Linux and macOS also `ControlMaster=auto`,
 `ControlPath=$TEKNIK_HOME/run/ssh/%C` (folder mode 700; left out when that path is too long for a socket) and
 `ControlPersist=60`, so you sign in once. Windows OpenSSH has no ControlMaster, so expect two sign-ins without a key or
-agent. Teknik never reads or stores ssh keys, never passes `-i` or `StrictHostKeyChecking=no`, and never edits
-`~/.ssh`. The remote must be Linux or macOS.
+agent. Teknik never reads or stores private keys or passwords, never passes `-i` or `StrictHostKeyChecking=no`, and
+changes `~/.ssh` only in `teknik remote key-setup`, when you say yes. The remote must be Linux or macOS. On a terminal,
+a refused BatchMode probe is tried once more with ssh's own prompts (password, host key). When `SSH_ASKPASS` is set
+with `SSH_ASKPASS_REQUIRE=force` (the desktop app does this when it runs `teknik remote install`), BatchMode is left
+out and ssh asks through that program instead. Failures are explained in plain words (`explainSsh` in `ssh.js`:
+wrong password, key refused, unknown or changed host key, host unreachable).
+
+`teknik remote key-setup <target> [--yes] [--json]` signs you in with a key instead of a password. With no key in
+`~/.ssh` (only `.pub` files are read) it offers to make one with the system `ssh-keygen` (ed25519,
+`~/.ssh/id_ed25519`, never over an existing file; ssh-keygen asks for the optional passphrase on the terminal, and
+with no terminal the key gets none and you are told). It prints the public key, then offers to add it to
+`~/.ssh/authorized_keys` on the target: `ssh-copy-id` when you have it (and the system ssh is used), else one
+`sh -c` over ssh that makes `~/.ssh` (700) and `authorized_keys` (600), skips a key that is already there and appends
+it otherwise. ssh asks for the password there once. `--json`: `{key_setup, key, created, public_key, host, added,
+already, method}`. `TEKNIK_SSH_KEYGEN_BIN` and `TEKNIK_SSH_COPY_ID_BIN` override the programs (tests).
 
 `teknik remote install <target> [--yes] [--node-from-nodejs-org] [--json]` is step 2 on its own (`--yes` instead of
 `--install`; `--json`: `{installed, version, host, path}`). `teknik remote --version [--json]` prints the sentinel
