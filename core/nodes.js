@@ -68,7 +68,7 @@ function onConnect(ws, tok, req) {
   const node = {
     key, tokenId: Number(tok.id), name: tok.name, userId: tok.user_id == null ? null : String(tok.user_id), ws, alive: true, version: null,
     models: [], capabilities: { tools: [] }, connectedAt: new Date(), remote: req.headers['x-forwarded-for'] || req.socket.remoteAddress,
-    inflight: new Map(), tools: new Map(), admin: new Map(), mcp: new Set(), files: new Map(), sessions: new Map(),
+    inflight: new Map(), tools: new Map(), admin: new Map(), browserAdmin: new Map(), mcp: new Set(), files: new Map(), sessions: new Map(),
   };
   nodes.set(key, node);
   console.log(`[nodes] ${node.name} connected from ${node.remote}`);
@@ -92,6 +92,7 @@ function dropNode(node, why) {
   for (const sid of node.mcp) { const fn = mcpListeners.get(sid); if (fn) fn({ t: 'mcp_exit', id: sid, code: null, error: `the computer ${why}` }); }
   node.mcp.clear();
   for (const [id, t] of node.admin) { clearTimeout(t.timer); t.resolve({ ok: false, error: `the computer ${why}` }); node.admin.delete(id); }
+  for (const [id, t] of node.browserAdmin || []) { clearTimeout(t.timer); t.resolve({ ok: false, error: `the computer ${why}` }); node.browserAdmin.delete(id); }
   for (const [id, t] of node.files) { clearTimeout(t.timer); t.resolve({ ok: false, result: null, error: `the computer ${why}`, code: 'failed' }); node.files.delete(id); }
   for (const [id, t] of node.sessions) { clearTimeout(t.timer); t.resolve({ ok: false, message: `the computer ${why}`, code: 'failed' }); node.sessions.delete(id); }
   for (const [id, t] of node.tools) { clearTimeout(t.timer); t.resolve({ ok: false, result: '', error: `the computer ${why} before the tool finished` }); node.tools.delete(id); }
@@ -111,6 +112,13 @@ function onMessage(node, msg) {
       if (!t) return;
       node.tools.delete(msg.id); clearTimeout(t.timer);
       t.resolve({ ok: !!msg.ok, result: String(msg.result ?? ''), error: msg.error ? String(msg.error) : undefined });
+      return;
+    }
+    case 'browser_admin_result': {
+      const t = node.browserAdmin.get(msg.id);
+      if (!t) return;
+      node.browserAdmin.delete(msg.id); clearTimeout(t.timer);
+      t.resolve({ ok: !!msg.ok, result: msg.result === undefined ? null : msg.result, error: msg.error ? String(msg.error).slice(0, 2000) : undefined });
       return;
     }
     case 'engine_admin_result': {
@@ -218,6 +226,16 @@ function sanitizeCaps(c) {
   const ver = (v) => (typeof v === 'string' && v ? v.slice(0, 40) : null);
   out.session_info = { on: !!(ses && ses.on === true), opencode: ses ? ver(ses.opencode) : null, teknik: ses ? ver(ses.teknik) : null };
   out.sessions = out.tools.length > 0 && out.session_info.on && !!out.session_info.opencode && !!out.session_info.teknik;
+  // Phase 18: the AI's own browser on this computer, and desktop computer use (only ever turned on at the computer).
+  if (c.browser && typeof c.browser === 'object') {
+    const b = c.browser; const str = (v, n = 80) => (typeof v === 'string' ? v.slice(0, n) : null);
+    out.browser = { ready: b.ready === true, engine: str(b.engine, 40), label: str(b.label, 120), show_window: b.show_window === true, can_show_window: b.can_show_window === true,
+      sandbox: str(b.sandbox, 20), download: b.download && typeof b.download === 'object' ? { name: str(b.download.name, 120), size: Number(b.download.size) || 0 } : null };
+  }
+  if (c.computer_use && typeof c.computer_use === 'object') {
+    const u = c.computer_use; const str = (v, n = 300) => (typeof v === 'string' ? v.slice(0, n) : null);
+    out.computer_use = { on: u.on === true, ready: u.ready === true, platform: str(u.platform, 20), method: str(u.method, 40), problem: str(u.problem, 600), hotkey: str(u.hotkey, 40), active: u.active === true };
+  }
   // Outcome of the Engine's last self-update (reported on every hello; see node/engine/update.js).
   if (c.update && typeof c.update === 'object') {
     const u = c.update; const str = (v, n = 40) => (typeof v === 'string' ? v.slice(0, n) : null);
@@ -226,14 +244,37 @@ function sanitizeCaps(c) {
   return out;
 }
 
-// Run a tool on a node. Resolves {ok, result, error?}; never rejects.
-function tool(node, name, args, timeoutS = 120) {
+// Run a tool on a node. Resolves {ok, result, error?}; never rejects. signal: Stop in the chat sends
+// {t:'tool_cancel', id} so the computer ends the action at once (browser_* and computer_*; older engines ignore it).
+function tool(node, name, args, timeoutS = 120, signal = null) {
   const id = crypto.randomUUID();
   const limit = (Math.min(Math.max(Number(timeoutS) || 120, 1), 600) + 10) * 1000;
   return new Promise((resolve) => {
-    const timer = setTimeout(() => { node.tools.delete(id); resolve({ ok: false, result: '', error: `the computer did not finish ${name} in time` }); }, limit);
-    node.tools.set(id, { resolve, timer });
+    let onAbort = null;
+    const finish = (v) => { if (onAbort && signal) signal.removeEventListener('abort', onAbort); resolve(v); };
+    const timer = setTimeout(() => { node.tools.delete(id); finish({ ok: false, result: '', error: `the computer did not finish ${name} in time` }); }, limit);
+    node.tools.set(id, { resolve: finish, timer });
+    if (signal) {
+      onAbort = () => {
+        if (!node.tools.has(id)) return;
+        node.tools.delete(id); clearTimeout(timer);
+        send(node, { t: 'tool_cancel', id });
+        finish({ ok: false, result: '', error: 'Stopped by the owner.', code: 'stopped' });
+      };
+      if (signal.aborted) { onAbort(); return; }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
     send(node, { t: 'tool', id, name, args });
+  });
+}
+// Browser and computer-use settings on a computer (Phase 18): {t:'browser_admin', id, op, args} ->
+// {t:'browser_admin_result', id, ok, result, error?}. ops: status, install, clear, show_window, computer_use_off.
+function browserAdmin(node, op, args, timeoutS = 30) {
+  const id = crypto.randomUUID();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { node.browserAdmin.delete(id); resolve({ ok: false, error: `the computer did not answer ${op} in time` }); }, timeoutS * 1000);
+    node.browserAdmin.set(id, { resolve, timer });
+    send(node, { t: 'browser_admin', id, op, args: args || {} });
   });
 }
 
@@ -361,5 +402,5 @@ function pickNode(model, candidates = []) {
 
 function closeAll() { for (const n of nodes.values()) n.ws.close(1001, 'core shutting down'); if (wss) wss.close(); auth.stopRevokeListener().catch(() => {}); auth.stopKeyExpirySweep(); }
 
-module.exports = { attach, request, list, pickNode, tool, admin, files, byName, pickToolNode, resolveTarget, forUser, hasTools, COMPUTER_NAME, pickMcpNode, mcpStart, closeAll, revokeToken, recheckTokens,
+module.exports = { attach, request, list, pickNode, tool, browserAdmin, admin, files, byName, pickToolNode, resolveTarget, forUser, hasTools, COMPUTER_NAME, pickMcpNode, mcpStart, closeAll, revokeToken, recheckTokens,
   sessionStart, sessionStop, onSession, byKey };

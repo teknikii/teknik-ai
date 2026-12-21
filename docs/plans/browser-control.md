@@ -36,6 +36,31 @@ Safety, both targets:
 - The engine advertises the `browser_*` tools in its capabilities; `core/tools.js` routes them like `pc_*`.
 - Sandbox: the browser runs under the same sandbox policy as `pc_shell` where possible; network goes through the computer's normal network (no Core proxy).
 
+### B0 + B1 status (2026-12-21, branch `wp/browser-hands-on`): built, tested against a real Chromium on Linux
+
+- B0 lives in `core/browser.js` (tool schemas, approval rules, untrusted wrapping, snapshot cap of 24,000 characters,
+  per-chat page state) and `core/tools.js` (`approvalFor`, `routeBrowser`, `runHands`). The chat's target is
+  `conversations.meta.browser` (`computer`, the default, or `your-browser`), picked in the Hands-on banner.
+- `your-browser` goes to `core/browser-endpoint.js` (B2) through a guarded `require`: `execute(tool, args, {userId,
+  convId, conv, signal, emit})`. That module asks the owner itself, so Core does not gate `browser_*` for that target
+  (one approval, not two); approvals for the computer target stay in Core. With no endpoint module the tools are
+  not offered for that target. The picker and Settings > Computers list paired browsers from `GET /api/browser/endpoints`.
+- Approvals carry a reason ("Teknik wants to go to a new site, shop.example"). "Always allow here" adds the site to
+  `settings.browser_sites` (shared with B2). Password fields, card fields and anything that looks like a card number
+  offer only Allow once or Refuse, and the app hides typed text everywhere (summary, Input block, approval card).
+- B1 in `node/engine/browser.js`: playwright-core, profile `<workspace>/.teknik-browser/profile`, system Chrome or
+  Edge by `channel`, else a distro Chromium, else a pinned Chrome for Testing headless shell 149.0.7827.55 (sha256
+  per platform; linux-arm64 from the Playwright CDN). When playwright-core is missing it is fetched from npm with
+  its sha512. Nothing downloads until the owner presses Download in Settings > Computers (or approves the step in
+  chat). Snapshots are `ariaSnapshot({mode: 'ai'})` with `[ref=eN]` refs. Screenshots: the one the AI asks for goes
+  to the model and the chat; small previews after actions are for the owner only. Headless by default, "Show
+  window" when the computer has a desktop. Clear browser data deletes the profile.
+- Stop: Core sends `tool_cancel` to the engine, which closes the action at once. Audit: `browser.action` and
+  `computer.action` with the tool, site, ref and text length, never the text.
+- Not verified here: the headless shell download end to end (the checksum code is tested with a local server),
+  Chrome or Edge through `channel` on Windows and macOS, and the bubblewrap wrapper (bwrap is not installed on the
+  test host).
+
 ## B2. The extension drives the owner's own browser
 
 - The extension connects to Core as a browser endpoint (a node token scoped to `browser`, paired from Settings > Computers like a computer) and appears as "Chrome on <computer>" / "Firefox on <computer>".
@@ -81,6 +106,25 @@ Safety, both targets:
 - Off by default, turned on per computer in Settings > Computers with a clear warning; while active, a visible indicator and a stop hotkey on the computer.
 - Windows: a small PowerShell/C# helper (SendInput, screen capture). macOS: needs Accessibility and Screen Recording permission (explain and deep-link); `screencapture` + CGEvent via a small Swift helper built in CI. Linux: X11 via `xdotool` + `import`/`grim`; Wayland: say what is not possible (portals ask every time).
 - Needs a model that can see images; the app says so when the chosen model cannot.
+
+### B3 status (2026-12-21, branch `wp/browser-hands-on`): built; Linux X11 verified under Xvfb, Windows and macOS not run
+
+- `node/engine/computer-use.js`. Off by default: `teknik-core settings set computer-use on` at the computer turns it
+  on, Settings > Computers shows the warning and can only turn it off. The engine only lists `computer_*` tools when
+  it is on and the platform check passes.
+- While it acts: an indicator on the screen, "Controlling <computer>" in the app, a stop hotkey
+  (Ctrl+Alt+Shift+Esc, macOS Control+Option+Shift+Esc), the top-left screen corner, and Stop in the chat. After a stop,
+  actions are refused for 5 seconds. The AI can never press the stop combination.
+- Linux X11: xdotool, ImageMagick `import` or scrot, `xinput test-xi2` for the hotkey, `notify-send` for the indicator.
+  The test drives a real Xvfb screen (screenshot, scaled mouse move, key). The hotkey was not run here (no xinput).
+- Wayland: explained as unavailable (input injection is blocked, screen capture asks every time).
+- macOS: JavaScript for Automation (CoreGraphics events) with `screencapture` and `sips`; permission check with
+  System Settings links. We chose no Swift helper: an unsigned helper would need its own Accessibility and Screen
+  Recording grants and a notarized build we cannot do in CI yet. Not run on a Mac.
+- Windows: one PowerShell process with a C# `Add-Type` helper (SendInput, screen capture, RegisterHotKey, a topmost
+  bar). Not run on Windows.
+- A model that cannot read images: Core notices the upstream error, retries without the image and tells the owner
+  "<model> cannot see images ... pick a model that reads images".
 
 ## B4. Extension upgrades
 

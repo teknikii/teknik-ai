@@ -208,6 +208,11 @@ const SETTINGS = {
   // Coding sessions started from the app on this computer (contracts section 36): off unless turned on here. Read
   // while running, so no restart; Core cannot change it.
   sessions: { get: (c) => (c.sessions === true ? 'on' : 'off'), set: (v) => ({ sessions: /^(on|true|1|yes)$/i.test(v) }) },
+  // Phase 18: the AI's own browser (on by default with tools), its window, and desktop computer use (off unless
+  // turned on here; Core can turn it off, never on). Read while running, so no restart.
+  browser: { get: (c) => (c.browser === false ? 'off' : 'on'), set: (v) => ({ browser: /^(on|true|1|yes)$/i.test(v) }) },
+  'browser-window': { get: (c) => (c.browserWindow === true ? 'on' : 'off'), set: (v) => ({ browserWindow: /^(on|true|1|yes)$/i.test(v) }) },
+  'computer-use': { get: (c) => (c.computerUse === true ? 'on' : 'off'), set: (v) => ({ computerUse: /^(on|true|1|yes)$/i.test(v) }) },
   'models-dir': { get: () => common.paths().models },
 };
 function settingsGet() { const c = common.readConfig(); return Object.fromEntries(Object.entries(SETTINGS).map(([k, s]) => [k, s.get(c) ?? ''])); }

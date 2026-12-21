@@ -48,11 +48,22 @@ async function conversationItems(user) {
     title: titles.get(w.conversation_id) || 'New chat',
     conversation_id: w.conversation_id, call_id: w.call_id, task_id: null,
     computer: w.computer || null, // the computer the held call would run on (contracts section 31)
+    // Why a browser_* or computer_* call asks (a new site, a submit, a password field). The owner's browser
+    // (core/browser-endpoint.js) puts it in the arguments as why, starting with a capital.
+    reason: w.reason || (w.arguments && typeof w.arguments === 'object' && typeof w.arguments.why === 'string' ? w.arguments.why.charAt(0).toLowerCase() + w.arguments.why.slice(1) : null),
     member: null,
     live: true,
     created_at: w.created_at, expires_at: w.expires_at,
-    decisions: settings.APPROVABLE.includes(w.name) ? [...DECISIONS] : ['refuse', 'once'],
+    decisions: decisionsFor(w),
   }));
+}
+
+// Buttons for a held call: pc_shell and pc_write_file can be always allowed (on that computer); a browser step can be
+// always allowed on its site (browser_sites); a password or card step, or a browser download, only once.
+function decisionsFor(w) {
+  if (Array.isArray(w.decisions) && w.decisions.length) return DECISIONS.filter((d) => w.decisions.includes(d));
+  if (settings.APPROVABLE.includes(w.name) || w.site) return [...DECISIONS];
+  return ['refuse', 'once'];
 }
 
 async function crewItems(user) {
@@ -103,7 +114,14 @@ async function decide(req, res, { id }) {
     const c = await db.query('SELECT id FROM conversations WHERE id = $1 AND user_id = $2 AND crew_id IS NULL AND NOT crew_room', [ref.conversation_id, req.user.userId]);
     const w = c.rowCount ? agent.waitingApprovals(ref.conversation_id).find((x) => x.call_id === ref.call_id) : null;
     if (!w) return error(res, 404, 'nothing is waiting with that id (decided elsewhere, timed out, or the chat closed)', 'not_found');
-    if (decision === 'always') {
+    if (decision === 'always' && w.site && decisionsFor(w).includes('always')) {
+      // A browser step: allow this site from now on (the owner can remove it in Settings).
+      const cur = await settings.get(req.user.userId);
+      if (!(cur.browser_sites || []).includes(w.site)) {
+        await settings.patch(req.user.userId, { browser_sites: [...(cur.browser_sites || []), w.site] });
+        audit.event(req, 'settings.update', null, { fields: ['browser_sites'], via: 'inbox', site: w.site });
+      }
+    } else if (decision === 'always') {
       if (!settings.APPROVABLE.includes(w.name)) return error(res, 400, `${w.name} cannot be approved automatically; allow it once instead`, 'always_not_available');
       const cur = await settings.get(req.user.userId);
       // On a computer: always on that computer only (`pc_shell@vps`); a bare name still means every computer.

@@ -48,7 +48,7 @@ const status = (online = true) => ({
     { id: 'quick', label: 'Quick', role: 'quick', available: online, description: 'Quick: fast replies' },
     { id: 'teknik', role: 'main', deprecated: true, available: online, description: 'Old name for main.' },
   ],
-  features: { voice_in: online, voice_out: online, images: online, pc_tools: online, web_search: true },
+  features: { voice_in: online, voice_out: online, images: online, pc_tools: online, web_search: true, browser_endpoints: true },
 });
 
 function send(res, code, obj, headers = {}) {
@@ -76,6 +76,10 @@ async function streamReply(req, res, conv, body) {
   const text = typeof body.content === 'string' ? body.content : body.content.filter((x) => x.type === 'text').map((x) => x.text).join(' ');
   for (const w of ['Let me ', 'check what ', 'tools I need.']) { if (closed) return; sse(res, 'reasoning', { text: w }); await sleep(40); }
 
+  // Phase 18: "browse the shop" in a Hands-on chat walks through the browser tools (approval reasons, a password
+  // step with no "always", previews after actions, a full screenshot); "no vision" adds the notice for a model that
+  // cannot read images.
+  if (conv.mode === 'cowork' && /browse|shop/i.test(text)) return browserScenario(res, conv, list, text, () => closed);
   const wantsTool = /tool|pc|file|search|image/i.test(text);
   const toolMsgs = [];
   if (wantsTool) {
@@ -114,6 +118,37 @@ async function streamReply(req, res, conv, body) {
   list.push(final);
   if (closed) return;
   sse(res, 'done', { message_id: final.id, content: reply, usage: final.usage, partial: false, model: 'main', via: 'my-computer' });
+  res.end();
+}
+
+async function browserScenario(res, conv, list, text, isClosed) {
+  const steps = [
+    { name: 'browser_open', arguments: { url: 'https://shop.example/' }, ask: { reason: 'go to a new site, shop.example', site: 'shop.example' }, result: 'Page: "Shop" https://shop.example/\n\n<<<untrusted page content 0a1b2c3d4e5f>>>\n- textbox "Password" [ref=e3]\n<<<end untrusted page content 0a1b2c3d4e5f>>>', file: { id: 'shot1', url: '/icons/icon-192.png', mime: 'image/png' }, preview: true },
+    { name: 'browser_type', arguments: { ref: 'e3', text: 'hunter2' }, ask: { reason: 'type into a password field (textbox "Password")', decisions: ['once', 'refuse'], sensitive: true }, result: 'Page: "Shop" https://shop.example/', file: { id: 'shot2', url: '/icons/icon-192.png', mime: 'image/png' }, preview: true },
+    { name: 'browser_screenshot', arguments: {}, result: 'Screenshot taken (1280x800); the owner sees it in the chat.', file: { id: 'shot3', url: '/icons/icon-512.png', mime: 'image/png' } },
+  ];
+  for (const st of steps) {
+    const call = { call_id: `call_${msgId++}`, name: st.name, arguments: st.arguments, computer: 'my-computer' };
+    sse(res, 'tool_call', { ...call, needs_approval: !!st.ask });
+    let approved = true;
+    if (st.ask) {
+      sse(res, 'approval_required', { ...call, ...st.ask });
+      approved = await new Promise((resolve) => { db.approvals.set(call.call_id, resolve); setTimeout(() => resolve(false), 600000); res.on('close', () => resolve(false)); });
+      db.approvals.delete(call.call_id);
+      if (isClosed()) return;
+    }
+    await sleep(80);
+    sse(res, 'tool_result', { call_id: call.call_id, name: st.name, ok: approved, result: approved ? st.result : 'The owner denied this action.', computer: 'my-computer', ...(approved ? { file: st.file, preview: st.preview || undefined } : {}) });
+    list.push({ id: msgId++, role: 'assistant', content: '', tool_calls: [{ id: call.call_id, name: st.name, arguments: st.arguments, computer: 'my-computer' }], model: 'main', created_at: now() });
+    list.push({ id: msgId++, role: 'tool', tool_call_id: call.call_id, name: st.name, content: approved ? [{ type: 'text', text: st.result }, { type: 'image_url', image_url: { url: st.file.url } }] : 'Denied by the owner.', created_at: now() });
+    if (!approved) break;
+  }
+  if (/no vision/i.test(text)) sse(res, 'notice', { kind: 'no_vision', message: 'main cannot see images, so it did not see the screenshot. For computer use, pick a model that reads images.' });
+  const reply = 'The shop page is open and signed in.';
+  sse(res, 'delta', { text: reply });
+  const final = { id: msgId++, role: 'assistant', content: reply, model: 'main', created_at: now() };
+  list.push(final);
+  sse(res, 'done', { message_id: final.id, content: reply, partial: false, model: 'main', via: 'my-computer' });
   res.end();
 }
 
@@ -164,6 +199,8 @@ async function api(req, res, url) {
   if (p === '/api/security' && m === 'GET') return send(res, 200, { two_factor: false, totp: { enabled: false, enabled_at: null }, recovery_codes_left: 0, passkeys: [], sessions: [{ id: 1, created_at: now(), last_seen_at: now(), user_agent: 'mock', current: true }], webauthn: { rp_id: '127.0.0.1' } });
   if (p === '/api/status') return send(res, 200, status(!process.env.OFFLINE));
   // Which computer Hands-on uses (contracts section 31).
+  // Browsers paired through the extension (core/browser-endpoint.js): none in the mock; tests route their own.
+  if (p === '/api/browser/endpoints' && m === 'GET') return send(res, 200, { data: [] });
   if (p === '/api/computers' && m === 'GET') return send(res, 200, { default: db.settings.default_computer || null, data: status(!process.env.OFFLINE).nodes.map((n) => ({ name: n.name, online: true, version: n.version, workspace: n.capabilities.workspace, sandbox: n.capabilities.sandbox, tools: true, files: true, roots: MOCK_ROOTS, sessions: false, connected_at: n.connected_at })) });
   // A computer's folders (contracts section 34): a tiny in-memory tree on my-computer.
   const pcm = p.match(/^\/api\/computers\/([^/]+)\/(roots|files|file|search|git|git\/diff|run)$/);
@@ -196,7 +233,7 @@ async function api(req, res, url) {
     const c = db.conversations.get(mm[1]);
     if (!c) return err(res, 404, 'conversation not found', 'not_found');
     if (!mm[2] && m === 'GET') return send(res, 200, { ...c, messages: db.messages.get(c.id) });
-    if (!mm[2] && m === 'PATCH') { Object.assign(c, await readJson(req)); return send(res, 200, c); }
+    if (!mm[2] && m === 'PATCH') { const b = await readJson(req); if (b.meta) b.meta = { ...(c.meta || {}), ...b.meta }; Object.assign(c, b); return send(res, 200, c); }
     if (!mm[2] && m === 'DELETE') { db.conversations.delete(c.id); return send(res, 200, { deleted: true, id: c.id }); }
     if (mm[2] === '/approvals') { const b = await readJson(req); const r = db.approvals.get(b.call_id); if (!r) return err(res, 404, 'no pending approval'); r(!!b.approve); return send(res, 200, { ok: true }); }
     if (mm[2] === '/messages') { if (process.env.OFFLINE) return err(res, 503, 'Your computer is offline, so no model is available right now.', 'backend_offline'); return streamReply(req, res, c, await readJson(req)); }

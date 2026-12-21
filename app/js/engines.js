@@ -29,6 +29,7 @@ function style() {
 .eng-quant { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 6px 8px; border-radius: 10px; background: var(--panel-2); margin-top: 6px; }
 .eng-bar { height: 8px; border-radius: 999px; background: var(--panel-2); overflow: hidden; margin-top: 8px; }
 .eng-bar > span { display: block; height: 100%; background: var(--accent); }
+.eng-warn { border-left: 3px solid #e0b252; padding: 6px 10px; margin: 8px 0; font-size: 13px; color: var(--text); background: var(--panel-2); border-radius: 8px; }
 .eng-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 12px; }
 .eng-tabs button { border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); padding: 6px 12px; border-radius: 999px; font-size: 13px; cursor: pointer; }
 .eng-tabs button[aria-current="page"] { color: var(--text); border-color: var(--accent); }
@@ -221,7 +222,51 @@ export function engineDetail(root, name, { toast = () => {}, tab = 'overview', o
           hasOp(e, 'bugreport.create') ? el('button', { class: 'btn', onclick: () => bugReport(name) }, 'Bug report') : null));
       }).catch((err) => st.replaceChildren(el('h4', { text: 'Status' }), el('div', { class: 'eng-muted', text: err.message })));
     }
+    body.push(handsCard(name));
     root.replaceChildren(head(name, 'overview'), ...body);
+  }
+
+  // ---------- Phase 18: the AI's own browser and desktop computer use on this computer ----------
+  // The browser: installed or not (the download asks first), its window, Clear browser data. Computer use: off unless
+  // turned on at the computer itself, with the warning; it can be turned off from here.
+  function handsCard(name) {
+    const card = el('div', { class: 'eng-card eng-hands', 'data-computer': name }, el('h4', { text: 'Browser and computer use' }), el('div', { class: 'eng-muted', text: 'Reading...' }));
+    const act = async (body, ok, ask) => {
+      if (ask && !confirm(ask)) return;
+      try { await request('POST', `/api/computers/${enc(name)}/browser`, { confirm: true, ...body }); say(ok); load(); } catch (err) { say(err.message); }
+    };
+    const kv = (rows) => el('dl', { class: 'eng-kv' }, ...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
+    function render(r) {
+      const b = r.browser; const u = r.computer_use || {};
+      const out = [el('h4', { text: 'Browser and computer use' })];
+      if (!b) out.push(el('p', { class: 'eng-muted', text: `The AI's browser is off on ${name}. To turn it on there: teknik-core settings set browser on` }));
+      else {
+        out.push(el('p', { class: 'eng-muted', text: 'In Hands-on chats the AI can use a real browser on this computer. It has its own profile in the workspace, with none of your sign-ins. New sites and anything that submits, sends, buys or deletes ask you first; passwords and card numbers always ask.' }));
+        out.push(kv([
+          ['Browser', b.ready ? `${b.label || b.engine}${b.running ? ', running' : ''}` : (b.download ? `not installed yet (${b.download.name}, ${size(b.download.size)})` : (b.problem || 'not installed'))],
+          ['Window', b.show_window ? 'shown on this computer' : 'hidden (headless)'],
+          ['Sandbox', b.sandbox === 'bwrap' ? 'bubblewrap and Chromium\'s own' : b.sandbox === 'none' ? 'none' : 'Chromium\'s own'],
+        ]));
+        const row = el('div', { class: 'eng-row' });
+        if (!b.ready && b.download) row.append(el('button', { class: 'btn btn-primary eng-browser-install', onclick: () => act({ action: 'install' }, 'Browser installed', `Download ${b.download.name} (${size(b.download.size)}) to ${name}? The files are checked against pinned checksums before they are used.`) }, `Download the browser (${size(b.download.size)})`));
+        if (b.can_show_window) row.append(el('button', { class: 'btn eng-browser-window', onclick: () => act({ action: 'show_window', on: !b.show_window }, b.show_window ? 'The browser runs hidden from now on' : 'The browser window shows from now on') }, b.show_window ? 'Hide window' : 'Show window'));
+        row.append(el('button', { class: 'btn eng-browser-clear', onclick: () => act({ action: 'clear' }, 'Browser data cleared', `Clear the AI browser's cookies, sign-ins and history on ${name}?`) }, 'Clear browser data'));
+        out.push(row);
+      }
+      out.push(el('h4', { text: 'Computer use', style: 'margin-top: 12px' }));
+      out.push(el('p', { class: 'eng-warn', text: 'Computer use lets the AI see the whole screen and use the mouse and keyboard in any app on this computer, with your sign-ins. Turn it on only while you can watch. It needs a model that reads images.' }));
+      if (!u.on) out.push(el('p', { class: 'eng-muted eng-cu-off', text: `Off. Only someone at ${name} can turn it on, there: teknik-core settings set computer-use on` }));
+      else {
+        out.push(el('p', { class: 'eng-muted eng-cu-on', text: u.problem ? `On, but it cannot work here yet: ${u.problem}` : `On${u.active ? ', and in use right now' : ''}. While it works, ${name} shows that Teknik is in control. ${u.hotkey || 'The stop key'}, pushing the mouse into the top-left corner of the screen, or Stop in the chat ends it.` }));
+        out.push(el('div', { class: 'eng-row' }, el('button', { class: 'btn eng-cu-turn-off', onclick: () => act({ action: 'computer_use_off' }, 'Computer use is off', `Turn computer use off on ${name}? Turning it on again needs someone at that computer.`) }, 'Turn computer use off')));
+      }
+      card.replaceChildren(...out);
+    }
+    async function load() {
+      try { render(await request('GET', `/api/computers/${enc(name)}/browser`)); } catch (err) { card.replaceChildren(el('h4', { text: 'Browser and computer use' }), el('p', { class: 'eng-muted', text: /404|not connected/i.test(err.message) ? `${name} is offline.` : `This computer's Teknik Core is too old for the browser and computer use, or did not answer (${err.message}).` })); }
+    }
+    load();
+    return card;
   }
 
   async function job(name, id, into, label) {

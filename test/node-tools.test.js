@@ -98,7 +98,9 @@ test.after(() => {
 test('hello carries version, models and capabilities', () => {
   assert.equal(hello.version, require('../node/package.json').version);
   assert.deepEqual(hello.models, ['whisper']);
-  assert.deepEqual(hello.capabilities.tools, ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir']);
+  // Phase 18: the AI's own browser comes with tools (installed on first use); computer use is off by default.
+  assert.deepEqual(hello.capabilities.tools, ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir', ...nodeLib.BROWSER_TOOLS]);
+  assert.equal(hello.capabilities.computer_use.on, false);
   assert.equal(hello.capabilities.workspace, fs.realpathSync(ws));
   assert.equal(hello.capabilities.sandbox, 'none');
 });

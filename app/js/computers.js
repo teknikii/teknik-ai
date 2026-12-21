@@ -21,7 +21,7 @@ const enc = encodeURIComponent;
 export function createComputers(ctx) {
   let view = null; // {kind, id, sub, detail}
   let pageEl = null; let listEl = null; let detailEl = null; let detail = null;
-  let engines = []; let providers = []; let here = null; let hereState = null; let enabled = true;
+  let engines = []; let providers = []; let browsers = null; let here = null; let hereState = null; let enabled = true;
   const local = () => backendKind() === 'local';
   const toast = (m, k) => ctx.toast(m, k);
   const isOpen = () => document.body.classList.contains('models-view');
@@ -85,13 +85,20 @@ export function createComputers(ctx) {
 
   async function load() {
     if (!local()) {
-      const [e, p] = await Promise.all([listEngines().catch(() => null), api.get('/api/providers').catch(() => null)]);
+      // Paired browsers only when this Core has the extension endpoint (status features.browser_endpoints).
+      const pairedBrowsers = async () => {
+        const st = ctx.getStatus() || await api.get('/api/status').catch(() => null);
+        return st && st.features && st.features.browser_endpoints ? api.get('/api/browser/endpoints').catch(() => null) : null;
+      };
+      const [e, p, b] = await Promise.all([listEngines().catch(() => null), api.get('/api/providers').catch(() => null), pairedBrowsers()]);
+      // Browsers paired through the Teknik extension (core/browser-endpoint.js); null when this Core has none.
+      browsers = b && Array.isArray(b.data) ? b.data : null;
       // Not the owner, or an older Core: the computers it reports in its status, still openable.
       if (!e && !ctx.getStatus() && !load.retried) { load.retried = true; setTimeout(() => { if (pageEl && pageEl.isConnected) load(); }, 800); }
       engines = (e && e.data) || ((ctx.getStatus() || {}).nodes || []).map((n) => ({ name: n.name, version: n.version, models: n.models || [] })); providers = (p && p.data) || [];
     } else {
       providers = localCfg.load().providers.map((x) => ({ ...x, local: true }));
-      engines = [];
+      engines = []; browsers = null;
     }
     if (hereAvailable() && !hereState) { const st = await hereStatus(); hereState = st ? { status: st } : null; }
     renderList();
@@ -138,6 +145,21 @@ export function createComputers(ctx) {
       rows.push(row({ kind: 'pc', id: e.name, title: e.name, sub: e.offline ? 'Offline' : `${(e.models || []).length} ${(e.models || []).length === 1 ? 'model' : 'models'}${e.update_available ? ', update available' : ''}`, state: e.offline ? '' : 'on', icon: ICONS.server }));
     }
     if (!local() && !engines.length && !hereAvailable() && !nativeHere()) rows.push(el('p', { class: 'cm-empty', text: 'No computer is linked to this Teknik Core yet.' }));
+    if (browsers && browsers.length) {
+      rows.push(el('div', { class: 'cm-sh', text: 'Your browsers' }));
+      for (const b of browsers) {
+        const forget = el('button', { type: 'button', class: 'cm-forget', text: 'Unpair', title: `Unpair ${b.name}: it can no longer be used by Teknik until you pair it again` });
+        forget.addEventListener('click', async () => {
+          if (!confirm(`Unpair ${b.name}? Teknik can no longer use this browser until you pair the extension again.`)) return;
+          try { await api.del(`/api/browser/endpoints/${encodeURIComponent(b.id)}`); toast(`${b.name} unpaired`); load(); } catch (err) { toast(err.message, 'error'); }
+        });
+        rows.push(el('div', { class: 'cm-row cm-browser', 'data-kind': 'browser', 'data-id': String(b.id) },
+          el('span', { class: 'cm-ico', html: ICONS.globe }),
+          el('span', { class: 'cm-txt' }, el('span', { class: 'cm-t' }, el('span', { class: 'cm-name', text: b.name })),
+            el('span', { class: 'cm-sub' }, b.connected ? el('span', { class: 'cm-dot on' }) : null, el('span', { text: b.connected ? 'Connected' : 'Not connected' }))),
+          forget));
+      }
+    }
     rows.push(el('div', { class: 'cm-sh', text: 'Providers' }));
     for (const p of providers) {
       const sub = p.local ? `${p.model || 'no model'}${p.apiKey ? ', your key' : ''}` : `${p.default_model || 'no model'}${p.has_key ? `, key ending ${p.key_last4}` : ''}${p.enabled === false ? ', off' : ''}`;

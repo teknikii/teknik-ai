@@ -185,7 +185,7 @@ test('the default computer: settings and PUT /api/computers/default, listed by G
   assert.equal(r.status, 200);
   assert.equal(r.json.default, 'laptop');
   assert.deepEqual(r.json.data.map((c) => [c.name, c.online, c.tools, c.workspace, c.version]), [['laptop', true, true, '/home/me/laptop-work', '9.9.9'], ['vps', true, true, '/home/me/vps-work', '9.9.9']]);
-  assert.deepEqual(Object.keys(r.json.data[0]).sort(), ['connected_at', 'files', 'name', 'online', 'roots', 'sandbox', 'sessions', 'tools', 'version', 'workspace']);
+  assert.deepEqual(Object.keys(r.json.data[0]).sort(), ['browser', 'computer_use', 'connected_at', 'files', 'name', 'online', 'roots', 'sandbox', 'sessions', 'tools', 'version', 'workspace']);
   // A key with only the conversations scope can read the list (the chat picker) but not change the default.
   assert.equal((await call('GET', '/api/computers', undefined, convKey)).status, 200);
   const denied = await call('PUT', '/api/computers/default', { name: 'vps' }, convKey);
@@ -227,7 +227,7 @@ test('the chosen computer is offline: no fallback to the other one, the prompt a
   await stopPc('vps');
   const list = await call('GET', '/api/computers');
   assert.deepEqual(list.json.data.map((x) => [x.name, x.online]), [['laptop', true], ['vps', false]]);
-  assert.deepEqual(list.json.data[1], { name: 'vps', online: false, version: null, workspace: null, sandbox: null, tools: false, files: false, roots: [], sessions: false, connected_at: null });
+  assert.deepEqual(list.json.data[1], { name: 'vps', online: false, version: null, workspace: null, sandbox: null, tools: false, files: false, roots: [], sessions: false, browser: null, computer_use: null, connected_at: null });
   const d = await newConv();
   events = await stream(d.id, 'please run ls');
   assert.match(ev(events, 'tool_result').data.result, /^your computer vps is offline/);

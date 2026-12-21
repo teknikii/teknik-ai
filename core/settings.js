@@ -4,7 +4,7 @@ const db = require('./db');
 // word for word (0 = all of them); summarize = older ones are replaced by a rolling summary made by the Quick
 // model (off: they are left out). Tool approvals are always sent word for word.
 const HISTORY_DEFAULTS = { recent: 0, summarize: false };
-const DEFAULTS = { instructions: '', auto_approve: [], default_model: 'main', aliases: {}, history: HISTORY_DEFAULTS, default_computer: null, share_computer_models: true };
+const DEFAULTS = { instructions: '', auto_approve: [], default_model: 'main', aliases: {}, history: HISTORY_DEFAULTS, default_computer: null, share_computer_models: true, browser_sites: [] };
 // Old role ids saved before the 2026-12 rename read as the new ones.
 const OLD_ROLE = { teknik: 'main', 'teknik-code': 'coder', 'teknik-fast': 'quick' };
 const APPROVABLE = ['pc_shell', 'pc_write_file'];
@@ -17,6 +17,10 @@ function approvable(entry) {
   if (at < 0) return APPROVABLE.includes(entry);
   return APPROVABLE.includes(entry.slice(0, at)) && COMPUTER_NAME.test(entry.slice(at + 1));
 }
+// browser_sites (Phase 18): hosts where the browser_* tools act without asking (a new-site visit, a submit button).
+// A password or card field still asks. Lower-case host names, a subdomain counts as its site.
+const SITE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
+function cleanSite(v) { const h = String(v || '').trim().toLowerCase().replace(/^\*\./, '').replace(/\.$/, ''); return SITE.test(h) ? h : null; }
 // Whether a call of `tool` on computer `computer` (or null) runs without asking.
 function autoApproved(s, tool, computer) {
   const list = (s && s.auto_approve) || [];
@@ -57,6 +61,7 @@ async function patch(userId, body) {
   const next = { ...cur };
   if (typeof body.instructions === 'string') next.instructions = body.instructions.slice(0, 8000);
   if (Array.isArray(body.auto_approve)) next.auto_approve = [...new Set(body.auto_approve.filter(approvable))];
+  if (Array.isArray(body.browser_sites)) next.browser_sites = [...new Set(body.browser_sites.map(cleanSite).filter(Boolean))].slice(0, 500);
   if ('default_computer' in body) {
     const v = body.default_computer;
     if (v !== null && (typeof v !== 'string' || !COMPUTER_NAME.test(v))) throw Object.assign(new Error('default_computer is a computer name (letters, numbers, . _ @ -, up to 80) or null'), { status: 400, type: 'invalid_request' });
@@ -104,4 +109,4 @@ async function patch(userId, body) {
   return next;
 }
 
-module.exports = { get, patch, modelSharing, modelSharingNow, DEFAULTS, HISTORY_DEFAULTS, APPROVABLE, COMPUTER_NAME, approvable, autoApproved };
+module.exports = { get, patch, modelSharing, modelSharingNow, DEFAULTS, HISTORY_DEFAULTS, APPROVABLE, COMPUTER_NAME, approvable, autoApproved, cleanSite };

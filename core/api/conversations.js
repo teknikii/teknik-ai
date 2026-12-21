@@ -37,7 +37,9 @@ function cleanTools(t) {
 // Returns {ok:true, patch} where patch is an object to merge (a null value removes that key; patch null = no change),
 // or {ok:false, message}. Unknown keys are ignored.
 // `computer` (contracts section 31): which computer Hands-on uses for this chat; null or absent = the default.
-const META_KEYS = ['folder', 'computer'];
+// `browser` (Phase 18): which browser the browser_* tools use in this chat: computer (the AI's own browser on the
+// Hands-on computer, the default) or your-browser (the owner's browser through the Teknik extension).
+const META_KEYS = ['folder', 'computer', 'browser'];
 const CONTROL = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex
 const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
 function cleanMeta(m) {
@@ -48,6 +50,10 @@ function cleanMeta(m) {
     if (!(k in m)) continue;
     const v = m[k];
     if (v === null) { patch[k] = null; continue; }
+    if (k === 'browser') {
+      if (!['computer', 'your-browser'].includes(v)) return { ok: false, message: 'meta.browser must be computer or your-browser' };
+      patch[k] = v; continue;
+    }
     if (k === 'computer') {
       if (typeof v !== 'string' || !settings.COMPUTER_NAME.test(v)) return { ok: false, message: 'meta.computer must be a computer name: 1 to 80 letters, numbers, dots, dashes, underscores or @' };
       patch[k] = v; continue;
