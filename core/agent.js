@@ -10,6 +10,7 @@ const nodes = require('./nodes');
 const dyntools = require('./dyntools');
 const projects = require('./projects');
 const { parseSSE } = require('./sse');
+const contextFit = require('./context-fit');
 
 const MAX_ROUNDS = 8;
 const APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
@@ -116,7 +117,9 @@ async function buildMessages(user, conv, { history, target } = {}) {
       out.push(msg);
     } else if (m.role === 'tool') {
       out.push({ role: 'tool', tool_call_id: m.tool_call_id, content: partsText(m.content) });
-    }
+    } else continue;
+    // The stored row, for a summary of the turns left out to fit the context (not sent: not enumerable).
+    Object.defineProperty(out[out.length - 1], '_row', { value: m });
   }
   // Drop tool calls that never got a result (e.g. the turn was cancelled), or the model server rejects the history.
   const answered = new Set(out.filter((m) => m.role === 'tool').map((m) => m.tool_call_id));
@@ -201,9 +204,31 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
   const messages = await buildMessages(user, conv, { target });
   const toolEvents = [];
   let started = false; let last = null; let totalUsage = null;
+  // The model's real context (context-fit.js): from the computer that runs it, else from the model server's refusal.
+  let ctx = await upstream.contextFor(model, user.userId);
+  let overflowRetry = false; let shrink = 1; // shrink < 1: our estimate was low for this model, keep more room
+  const tooLong = (f) => Object.assign(new Error(contextFit.tooLongMessage({ tokens: f.tokens, limit: f.limit, ctx, model })), { status: 400, type: 'context_too_long' });
+  const fitted = async () => {
+    if (!ctx) return messages;
+    const fopts = { ctx: Math.floor(ctx * shrink), tools: toolSchema.length ? toolSchema : null, maxTokens: options.max_tokens || options.max_completion_tokens || null };
+    let f = contextFit.fitMessages(messages, fopts);
+    const hasSummary = /Summary of the earlier part of this chat/.test(String(messages[0] && messages[0].content));
+    if (f.dropped.length && !hasSummary && s.history && s.history.summarize) {
+      const rows = f.dropped.map((m) => m._row).filter(Boolean);
+      const sum = rows.length ? await rollingSummary(user, conv, rows).catch((e) => { console.error('[agent] summary', e.message); return null; }) : null;
+      if (sum) { const g = contextFit.fitMessages(messages, { ...fopts, summary: sum }); if (g.fits) f = g; }
+    }
+    if (!f.fits) throw tooLong(f);
+    return f.messages;
+  };
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const body = { ...options, model, messages, stream: true, stream_options: { include_usage: true } };
+    let sendMessages;
+    try { sendMessages = await fitted(); } catch (e) {
+      if (!started) throw e;
+      emit('error', { message: e.message }); return { ...(last || {}), partial: true, error: e.message, tool_events: toolEvents };
+    }
+    const body = { ...options, model, messages: sendMessages, stream: true, stream_options: { include_usage: true } };
     if (toolSchema.length) body.tools = toolSchema;
     let up;
     try { up = await upstream.send('/v1/chat/completions', body, signal, { userId: user.userId }); } catch (e) {
@@ -211,8 +236,13 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
       emit('error', { message: e.message }); return { ...(last || {}), partial: true, error: e.message, tool_events: toolEvents };
     }
     if (up.status >= 400) {
-      const msg = `model backend error: ${await readError(up)}`.slice(0, 2000);
-      if (!started) throw Object.assign(new Error(msg), { status: up.status, type: 'upstream_error' });
+      const raw = await readError(up);
+      // Too big for the model: now its context is known, fit the request and try once more.
+      const over = contextFit.parseOverflow(raw);
+      if (over && over.ctx && !overflowRetry) { overflowRetry = true; if (ctx && ctx <= over.ctx) shrink = 0.75; ctx = over.ctx; round--; continue; }
+      const msg = over ? contextFit.tooLongMessage({ tokens: over.needed || contextFit.estimateTokens(sendMessages, body.tools), limit: over.ctx, ctx: over.ctx, model })
+        : `model backend error: ${raw}`.slice(0, 2000);
+      if (!started) throw Object.assign(new Error(msg), { status: over ? 400 : up.status, type: over ? 'context_too_long' : 'upstream_error' });
       emit('error', { message: msg }); return { ...(last || {}), partial: true, error: msg, tool_events: toolEvents };
     }
     if (!started) { started = true; if (onStart) onStart(up); }
