@@ -86,6 +86,8 @@ const lastUserContent = () => { const b = mock.seen.filter((x) => x.stream).at(-
 test.before(async () => {
   await db.migrate();
   key = await auth.createApiKey('owner', 'cli test');
+  // Permission modes: new chats default to Auto; these checks are about approvals as Ask mode (today's behaviour) makes them.
+  await require('../core/settings').patch((await db.query("SELECT id FROM users WHERE name = 'owner'")).rows[0].id, { permissions: { default_mode: 'ask' } });
   uid = (await db.query("SELECT id FROM users WHERE name = 'owner'")).rows[0].id;
   mock = await mockModel.start(0);
   core = createServer();

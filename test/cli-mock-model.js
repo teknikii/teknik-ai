@@ -6,6 +6,7 @@
 //   "please run <command>" asks for pc_shell (whether or not a computer offers it), "please write <path>" for pc_write_file,
 //   "please think" streams reasoning first, "please list schedules" calls teknik_schedule (an outward tool OpenCode asks
 //   about first: the live-session nightly check answers that from the API), and text is streamed in small pieces.
+//   The permission model check (Auto, settings.permissions.model_check) gets SAFE only for a command naming lowrisk-tool.
 //   With OpenCode's own tools (the Code view agent, test/code-agent-opencode.test.js): "create <file> with <text> and
 //   run <command>" writes the file, then runs the command, then says so; "change <a> to <b> in <file>" edits it.
 const http = require('http');
@@ -13,6 +14,8 @@ const text = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) =>
 function reply(b) {
   const msgs = b.messages || []; const last = msgs[msgs.length - 1] || {};
   const names = (b.tools || []).map((t) => t.function && t.function.name);
+  // The permission model check (packages/permissions modelCheckMessages): SAFE only for a command naming lowrisk-tool.
+  if (msgs[0] && /You check one shell command/.test(text(msgs[0].content))) return { text: /lowrisk-tool/.test(text(last.content)) ? 'SAFE' : 'RISKY' };
   const own = agentReply(msgs, names);
   if (own) return own;
   if (last.role === 'tool') return { text: 'Done: ' + text(last.content).slice(0, 80) };

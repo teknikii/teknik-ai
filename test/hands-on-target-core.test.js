@@ -88,6 +88,8 @@ const setSettings = (body, key = ownerKey) => call('PATCH', '/api/settings', bod
 test.before(async () => {
   await db.migrate();
   ownerKey = await auth.createApiKey('owner', 'target test');
+  // Permission modes: new chats default to Auto; these checks are about approvals as Ask mode (today's behaviour) makes them.
+  await require('../core/settings').patch((await db.query("SELECT id FROM users WHERE name = 'owner'")).rows[0].id, { permissions: { default_mode: 'ask' } });
   convKey = await auth.createApiKey('owner', 'chat picker only', ['conversations']);
   bobKey = await auth.createApiKey('bob', 'bob key');
   ownerId = String((await db.query("SELECT id FROM users WHERE name = 'owner'")).rows[0].id);

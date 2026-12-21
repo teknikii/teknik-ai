@@ -6,6 +6,7 @@ const upstream = require('./upstream');
 const tools = require('./tools');
 const files = require('./files');
 const settings = require('./settings');
+const permissions = require('./permissions');
 const nodes = require('./nodes');
 const dyntools = require('./dyntools');
 const projects = require('./projects');
@@ -197,8 +198,13 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
   // The computer Hands-on uses, chosen once per turn (contracts section 31): pc_* tools are offered only for it.
   const target = nodes.resolveTarget({ userId: user.userId, conv, settings: s });
   const computerOf = (name, extra) => (!extra && tools.PC_TOOLS.includes(name) ? target.name : null);
+  // Permission mode (docs/plans/permission-modes.md): the project's, else this chat's, else the owner's default.
+  const P = await permissions.load();
+  const perm = await permissions.modeFor(conv, s);
+  const mode = perm.mode;
   const toolSchema = [...tools.schemaFor(enabled, { node: target.node, userId: user.userId }), ...dyn.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))];
   const messages = await buildMessages(user, conv, { target });
+  if (mode === 'plan' && messages[0] && messages[0].role === 'system') messages[0].content = `${messages[0].content}\n\n${P.PLAN_PROMPT}`;
   const toolEvents = [];
   let started = false; let last = null; let totalUsage = null;
 
@@ -257,15 +263,21 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
     for (const call of toolCalls) {
       const extra = dynByName.get(call.name);
       const computer = computerOf(call.name, extra);
-      // Auto-approve: `pc_shell` for every computer, `pc_shell@<computer>` for this one only.
-      let needs = extra ? extra.needsApproval : (tools.NEEDS_APPROVAL.has(call.name) && !settings.autoApproved(s, call.name, computer));
-      let policy = needs ? 'ask' : 'allow';
-      if (approvalPolicy && call.bad === null) { policy = await approvalPolicy(call, needs); needs = policy === 'ask'; }
-      emit('tool_call', { call_id: call.id, name: call.name, arguments: call.arguments, needs_approval: needs, computer, ...(extra ? { source: extra.source } : {}) });
+      // The mode decides (packages/permissions); "Always allow here" (`pc_shell` for every computer, `pc_shell@<computer>`
+      // for this one) settles what would ask. MCP, plugin and Crew tools say whether they need approval themselves.
+      const pctx = { root: (target.node && target.node.workspace) || null, alwaysAllowed: !extra && settings.autoApproved(s, call.name, computer) };
+      if (extra) { pctx.needsApproval = !!extra.needsApproval; pctx.readOnly = !!extra.readOnly; }
+      let verdict = P.explain(mode, { tool: call.name, args: call.arguments }, pctx);
+      if (mode === 'auto' && verdict.decision === 'ask' && verdict.verdict === 'unknown' && s.permissions && s.permissions.model_check && call.bad === null
+        && await permissions.modelCheck(user.userId, call.arguments && call.arguments.command, pctx.root)) verdict = { ...verdict, decision: 'allow', reason: 'the model check found it lower-risk' };
+      let policy = verdict.decision;
+      let needs = policy === 'ask';
+      if (approvalPolicy && call.bad === null && policy !== 'deny') { policy = await approvalPolicy(call, needs); needs = policy === 'ask'; }
+      emit('tool_call', { call_id: call.id, name: call.name, arguments: call.arguments, needs_approval: needs, computer, permission: { mode, decision: policy, reason: verdict.reason }, ...(extra ? { source: extra.source } : {}) });
       let result;
       if (call.bad !== null) result = { ok: false, result: `Your arguments were not valid JSON: ${String(call.bad).slice(0, 200)}` };
       else if (!extra && (!enabled.includes(call.name) || !tools.DEFS[call.name])) result = { ok: false, result: `Tool ${call.name} is not available here.` };
-      else if (policy === 'deny') result = { ok: false, result: 'This action is not allowed here. It was not run.' };
+      else if (policy === 'deny') result = { ok: false, result: mode === 'plan' && verdict.decision === 'deny' ? P.PLAN_DENIED : 'This action is not allowed here. It was not run.' };
       else if (needs && !allowApprovals) result = { ok: false, result: 'This action needs the owner to approve it, which is not possible here. It was not run.' };
       else {
         let approved = true;

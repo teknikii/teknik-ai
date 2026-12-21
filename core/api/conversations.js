@@ -5,6 +5,7 @@ const audit = require('../audit');
 const settings = require('../settings');
 const agent = require('../agent');
 const tools = require('../tools');
+const permissions = require('../permissions');
 const { json, error, readJson, clientGone } = require('../http');
 const { startSSE, sendEvent } = require('../sse');
 
@@ -37,7 +38,9 @@ function cleanTools(t) {
 // Returns {ok:true, patch} where patch is an object to merge (a null value removes that key; patch null = no change),
 // or {ok:false, message}. Unknown keys are ignored.
 // `computer` (contracts section 31): which computer Hands-on uses for this chat; null or absent = the default.
-const META_KEYS = ['folder', 'computer'];
+// `permission_mode` (docs/plans/permission-modes.md): the mode of a chat outside a project (ask, edits, auto, plan,
+// bypass); a chat in a project uses the project's mode. null = the owner's default.
+const META_KEYS = ['folder', 'computer', 'permission_mode'];
 const CONTROL = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex
 const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
 function cleanMeta(m) {
@@ -48,6 +51,10 @@ function cleanMeta(m) {
     if (!(k in m)) continue;
     const v = m[k];
     if (v === null) { patch[k] = null; continue; }
+    if (k === 'permission_mode') {
+      if (!permissions.isMode(v)) return { ok: false, message: `meta.permission_mode is one of ${permissions.MODE_IDS.join(', ')}` };
+      patch[k] = v; continue;
+    }
     if (k === 'computer') {
       if (typeof v !== 'string' || !settings.COMPUTER_NAME.test(v)) return { ok: false, message: 'meta.computer must be a computer name: 1 to 80 letters, numbers, dots, dashes, underscores or @' };
       patch[k] = v; continue;
@@ -63,6 +70,10 @@ const metaParam = (meta) => (meta.patch ? JSON.stringify(meta.patch) : null);
 const mergeMeta = (n) => `jsonb_strip_nulls(COALESCE(meta, '{}'::jsonb) || COALESCE($${n}::jsonb, '{}'::jsonb))`;
 
 function withTools(c) { return { ...c, tools: Array.isArray(c.tools) ? c.tools : tools.defaultTools(c.mode) }; }
+// The conversation plus `permission`: {mode, source: 'project' | 'chat' | 'default', project_id}.
+async function withPermission(user, c) {
+  return { ...withTools(c), permission: await permissions.modeFor(c, await settings.get(user.userId)) };
+}
 
 function validContent(c) {
   if (typeof c === 'string') return c.length > 0;
@@ -106,7 +117,7 @@ async function create(req, res) {
     [req.user.userId, b.title || null, b.model || s.default_model || 'main', b.system_prompt || null, String(b.source || 'api').slice(0, 32),
       modeOf(b.mode) || 'chat', cleanTools(b.tools), projectId, metaParam(meta)]);
   if (projectId) await db.query('UPDATE projects SET updated_at = now() WHERE id = $1', [projectId]);
-  json(res, 201, withTools(r.rows[0]));
+  json(res, 201, await withPermission(req.user, r.rows[0]));
 }
 
 async function get(req, res, { id }) {
@@ -114,7 +125,7 @@ async function get(req, res, { id }) {
   if (!c) return error(res, 404, 'conversation not found', 'not_found');
   const m = await db.query(
     'SELECT id, role, content, reasoning, tool_calls, tool_call_id, name, ok, model, usage, partial, created_at FROM messages WHERE conversation_id = $1 ORDER BY id', [id]);
-  json(res, 200, { ...withTools(c), messages: m.rows });
+  json(res, 200, { ...(await withPermission(req.user, c)), messages: m.rows });
 }
 
 async function update(req, res, { id }) {
@@ -134,7 +145,7 @@ async function update(req, res, { id }) {
      WHERE id = $1 RETURNING *`,
     [id, b.title ?? null, b.model ?? null, 'system_prompt' in b, b.system_prompt ?? null,
       modeOf(b.mode), 'tools' in b, cleanTools(b.tools), moveProject, projectId, metaParam(meta)]);
-  json(res, 200, withTools(r.rows[0]));
+  json(res, 200, await withPermission(req.user, r.rows[0]));
 }
 
 async function remove(req, res, { id }) {
@@ -184,6 +195,33 @@ async function approve(req, res, { id }) {
   json(res, 200, { ok: true, approved: b.approve === true });
 }
 
+// PUT /api/conversations/:id/permission {mode}: sets the mode where it lives (the project, or this chat).
+async function setPermission(req, res, { id }) {
+  const conv = await getConv(req.user, id);
+  if (!conv) return error(res, 404, 'conversation not found', 'not_found');
+  const b = await readJson(req);
+  const s = await settings.get(req.user.userId);
+  const p = await permissions.setModeFor(conv, b.mode, s);
+  audit.event(req, 'permission.mode', `conversation:${id}`, { mode: p.mode, source: p.source });
+  json(res, 200, p);
+}
+
+// POST /api/conversations/:id/plan {mode?='auto'}: the owner approves the plan; the chat (or its project) leaves Plan
+// for the mode chosen when approving. Only from Plan mode.
+async function approvePlan(req, res, { id }) {
+  const conv = await getConv(req.user, id);
+  if (!conv) return error(res, 404, 'conversation not found', 'not_found');
+  const b = await readJson(req);
+  const s = await settings.get(req.user.userId);
+  const cur = await permissions.modeFor(conv, s);
+  if (cur.mode !== 'plan') return error(res, 409, 'this chat is not in Plan mode', 'conflict');
+  const mode = b.mode === undefined ? 'auto' : b.mode;
+  if (mode === 'plan') return error(res, 400, 'pick the mode to work in after the plan (ask, edits, auto or bypass)', 'invalid_request');
+  const p = await permissions.setModeFor(conv, mode, s);
+  audit.event(req, 'permission.plan_approved', `conversation:${id}`, { mode: p.mode });
+  json(res, 200, p);
+}
+
 function register(router) {
   router.add('GET', '/api/conversations', list);
   router.add('POST', '/api/conversations', create);
@@ -192,6 +230,8 @@ function register(router) {
   router.add('DELETE', '/api/conversations/:id', remove);
   router.add('POST', '/api/conversations/:id/messages', send);
   router.add('POST', '/api/conversations/:id/approvals', approve);
+  router.add('PUT', '/api/conversations/:id/permission', setPermission);
+  router.add('POST', '/api/conversations/:id/plan', approvePlan);
 }
 
 module.exports = { register, titleFrom, cleanMeta, metaParam, mergeMeta };

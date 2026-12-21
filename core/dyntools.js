@@ -35,7 +35,7 @@ async function forUser(userId) {
       out.push({
         name: toolName('mcp', r.slug, t.name), source: { kind: 'mcp', server: r.name, tool: t.name },
         description: `${t.description || t.name} (MCP server: ${r.name})`.slice(0, 1024),
-        parameters: cleanSchema(t.input_schema), needsApproval: !st.auto,
+        parameters: cleanSchema(t.input_schema), needsApproval: !st.auto, readOnly: !!((t.annotations && t.annotations.readOnlyHint) || t.read_only),
         run: (args) => mcp.callTool(userId, r, t.name, args),
       });
     }
@@ -49,7 +49,7 @@ async function forUser(userId) {
       out.push({
         name: toolName('plugin', row.slug, t.name), source: { kind: 'plugin', plugin: row.name, tool: t.name },
         description: `${t.description || t.name} (plugin: ${row.name})`.slice(0, 1024),
-        parameters: cleanSchema(t.parameters), needsApproval: !(t.read_only || st.auto),
+        parameters: cleanSchema(t.parameters), needsApproval: !(t.read_only || st.auto), readOnly: !!t.read_only,
         run: (args) => plugins.runTool(row, t, args),
       });
     }

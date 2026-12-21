@@ -77,6 +77,8 @@ const textOf = (events) => events.filter((e) => e.type === 'text').map((e) => e.
 test.before(async () => {
   await db.migrate();
   key = await auth.createApiKey('owner', 'cli live test');
+  // Permission modes: new chats default to Auto; these checks are about approvals as Ask mode (today's behaviour) makes them.
+  await require('../core/settings').patch((await db.query("SELECT id FROM users WHERE name = 'owner'")).rows[0].id, { permissions: { default_mode: 'ask' } });
   mock = await mockModel.start(0);
   core = createServer();
   await new Promise((r) => core.listen(0, '127.0.0.1', r));
