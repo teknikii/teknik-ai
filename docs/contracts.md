@@ -1755,3 +1755,50 @@ and no other setting. The engine passes non-empty instructions to the child as `
 Tests: `test/computer-sessions-core.test.js`, `test/engine-sessions.test.js` (fake `teknik`,
 `test/fixtures/fake-teknik.js`), `test/teknik-cli-sessions.test.js` (fake `opencode serve`),
 `test/computer-sessions-app.test.js` (390x844), and the nightly OpenCode workflow step against real OpenCode.
+
+## 37. Native OS features of the desktop app (2026-12-21, one-app plan S8, WP-U2b)
+
+Desktop builds only (`desktop/src-tauri/src/os`, `#[cfg(desktop)]`). Settings in `<app config>/os.json`:
+`{"notifications": false, "badge": true, "quickAsk": "", "openWith": false}` (missing file: these defaults). Shown in
+the app under Settings > Desktop (tab `desktop`, `data-desktop-only`, visible only when `teknikNative.os` exists).
+
+**Shim additions (section 28 stays valid).** `window.teknikNative` gains, all by navigation, never IPC:
+```js
+os,                              // null without the app's data; else frozen {notifications, badge, quickAsk, quickAskError,
+                                 //   openWith, can: {notifications, badge, quickAsk, openWith, jumpList}}
+setOs(key, value),               // key: notifications|badge|openWith (bool) or quickAsk (combo string, '' = off)
+notify(kind, body, target),      // kind: approval|reply|session|download; body <= 300 chars
+setBadge(count),                 // waiting approvals
+quickReport(id, state, conv, text),  // state: started|answering|done|error; text <= 12000 chars
+takePending(), ack(seq),         // items the app hands over: [{seq, kind: open|attach|quick, payload}]
+```
+Addresses: `<local>__native/os/set?<key>=<1|0|combo>`, `os/notify?kind=&body=&target=`, `os/badge?count=`,
+`os/quick?id=&state=&conv=&text=`, `os/ack?seq=`. The shim visits them one at a time (60 ms apart) so a burst does
+not cancel itself. The app hands items over with `window.__teknikNativeDeliver([{seq, kind, payload}])` (fired again
+after every page load until acknowledged; the page hears `teknik-native-pending`) and pushes new settings with the
+existing `__teknikNativeSync` (`os` key).
+- `open` payload `{target}`: `new` | `crew` | `c/<id>` | `live/<id>` (`computer/<section>` is handled in Rust).
+- `attach` payload `{name, type, data}` (picture, base64, png/jpeg/gif/webp up to 10 MB), `{name, text}` (UTF-8 text up
+  to 512 KB) or `{name, error: too_big|not_supported|unreadable}`. The page opens a new chat with it.
+- `quick` payload `{id, text}`: the page opens a new chat, sends the text and reports with `quickReport`.
+
+**Rust rules.**
+- Notifications: shown only when `notifications` is on and the main window is not focused; the title comes from the
+  kind (a page cannot choose it); body cleaned to one line of 180 characters; at most 6 a minute. A click focuses the
+  main window and hands `open` to the page (`tap` from tauri-plugin-notification). Turning the setting on sends one
+  notification at once (macOS asks for permission then).
+- Badge: macOS dock badge, Linux launcher count (where the desktop supports it), Windows taskbar overlay icon.
+- Quick ask: global shortcut (tauri-plugin-global-shortcut, Rust only) in canonical form `Mod+...+Key` (modifiers
+  CmdOrCtrl, Ctrl, Alt, Super, Shift; at least one of the first four; keys A-Z, 0-9, F1-F12, Space, Enter, Tab and
+  punctuation by name). Setting a combination from a page shows a native confirmation first. The window: label
+  `quick`, bundled `quick/index.html`, always on top, Esc hides it; commands `os_quick_send(text) -> id`,
+  `os_quick_continue()`, `os_quick_hide()` (capabilities/quick.json); progress as `teknik-quick` events
+  `{id, state, conv, text}`. Only reports for the last question pass.
+- Open in Teknik: turning it on from a page shows a native confirmation, then writes per-user entries (Linux: hidden
+  `.desktop` for `inode/directory`, Nautilus script, Dolphin service menus for KDE 5 and 6; Windows:
+  `HKCU\Software\Classes\{Directory,Directory\Background,*}\shell\Teknik`); turning it off removes them. Folders run
+  `--code <dir>`, files `--attach <file>`. macOS: not available.
+- Arguments (first launch or single instance): `--attach <file>`, `--new-chat`, `--quick-ask`, `--open-code` (the
+  folder picker), `--computer`, next to `--code` and `--minimized` from section 28. The Windows jump list and the
+  Linux launcher actions (deb/AppImage desktop file) use them: New chat, Quick ask, Open Code, This computer.
+- `os_notify(kind, body)` for the This computer window (capabilities/notify.json): `download` only.

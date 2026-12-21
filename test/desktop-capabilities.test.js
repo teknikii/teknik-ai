@@ -77,6 +77,7 @@ test('app commands are under the ACL: build.rs manifest matches the registered c
 });
 
 const isCoreHere = (c) => c.startsWith('core_here_');
+const isOs = (c) => c.startsWith('os_'); // native OS features (src/os, WP-U2b): quick and notify capabilities
 
 test('Code commands are granted to code-* windows only', () => {
   const code = cap('code');
@@ -85,12 +86,12 @@ test('Code commands are granted to code-* windows only', () => {
   for (const other of ['main', 'computer', 'connect']) assert.ok(!globMatch('code-*', other), other);
   assert.ok(globMatch('code-1a2b3c4d', 'code-1a2b3c4d') && globMatch('code-*', 'code-1a2b3c4d'));
   assert.deepEqual(code.platforms.sort(), ['linux', 'macOS', 'windows'], 'no Code view on Android or iOS');
-  const want = registeredCommands().filter((c) => !isCoreHere(c)).map((c) => `allow-${kebab(c)}`).sort();
+  const want = registeredCommands().filter((c) => !isCoreHere(c) && !isOs(c)).map((c) => `allow-${kebab(c)}`).sort();
   const appPerms = code.permissions.filter((p) => !p.includes(':')).sort();
-  assert.deepEqual(appPerms, want, 'code.json grants exactly the registered Code commands, none of core_here_*');
+  assert.deepEqual(appPerms, want, 'code.json grants exactly the registered Code commands, none of core_here_* or os_*');
   assert.ok(code.permissions.includes('dialog:allow-open'), 'folder picker');
   for (const c of caps) {
-    if (c.identifier === 'code' || c.identifier === 'computer') continue;
+    if (['code', 'computer', 'quick', 'notify'].includes(c.identifier)) continue;
     const granted = c.permissions.filter((p) => typeof p === 'string' ? !p.includes(':') : true);
     assert.deepEqual(granted, [], `${c.file} grants app commands outside code-* and computer windows`);
   }
@@ -165,4 +166,56 @@ test('remote folders: desktop only, system ssh with BatchMode, no host key overr
   const registered = new Set(registeredCommands());
   for (const c of calls) assert.ok(registered.has(c), `${c} is called by adapter-remote.js but not registered`);
   for (const local of ['list_dir', 'read_file', 'write_file', 'search', 'git_run', 'lsp_start', 'pty_spawn']) assert.ok(!calls.includes(local), `adapter-remote.js must not call ${local}`);
+});
+
+test('native OS features: the Quick ask window and the download notice only, desktop only, no plugin access for pages', () => {
+  const quick = cap('quick');
+  assert.ok(quick, 'capabilities/quick.json exists');
+  assert.deepEqual(quick.windows, ['quick'], 'one window, exact label');
+  assert.deepEqual(quick.platforms.sort(), ['linux', 'macOS', 'windows']);
+  const osCmds = registeredCommands().filter(isOs).sort();
+  assert.deepEqual(osCmds, ['os_notify', 'os_quick_continue', 'os_quick_hide', 'os_quick_send']);
+  assert.deepEqual(quick.permissions.filter((p) => !p.includes(':')).sort(), ['allow-os-quick-continue', 'allow-os-quick-hide', 'allow-os-quick-send']);
+  assert.deepEqual(quick.permissions.filter((p) => p.includes(':')), ['core:default'], 'events for the answer, nothing else');
+  const notify = cap('notify');
+  assert.deepEqual(notify.windows, ['computer'], 'only the bundled This computer window');
+  assert.deepEqual(notify.permissions, ['allow-os-notify']);
+  assert.deepEqual(notify.platforms.sort(), ['linux', 'macOS', 'windows']);
+  for (const c of caps) {
+    for (const p of c.permissions) {
+      assert.ok(!/^(notification|global-shortcut):/.test(String(p)), `${c.file}: pages never get the notification or global-shortcut plugin (${p})`);
+      if (String(p).startsWith('allow-os-')) assert.ok(['quick', 'notify'].includes(c.identifier), `${c.file} grants ${p}`);
+    }
+  }
+  const lib = read('src', 'lib.rs');
+  assert.match(lib, /#\[cfg\(desktop\)\]\s*mod os;/, 'native OS features are left out of Android builds');
+  const cargo = read('Cargo.toml');
+  const desktopDeps = cargo.split("[target.'cfg(not(any(target_os = \"android\", target_os = \"ios\")))'.dependencies]")[1].split('\n[')[0];
+  for (const dep of ['tauri-plugin-notification', 'tauri-plugin-global-shortcut']) assert.match(desktopDeps, new RegExp(`^${dep} = `, 'm'), `${dep} is a desktop-only dependency`);
+  assert.match(cargo, /\[target\.'cfg\(windows\)'\.dependencies\]\s*\nwindows = /, 'the windows crate is for Windows builds only');
+  // The quick window stays on the bundled origin and is a bundled page.
+  const quickRs = read('src', 'os', 'quick.rs');
+  assert.match(quickRs, /WebviewUrl::App\("quick\/index\.html"\.into\(\)\)/);
+  assert.match(quickRs, /\.on_navigation\(\|url\| crate::code::is_local\(url\)\)/);
+  const copy = fs.readFileSync(path.join(__dirname, '..', 'desktop', 'scripts', 'copy-app.mjs'), 'utf8');
+  assert.match(copy, /cpSync\(join\(desktop, 'quick'\), join\(dist, 'quick'\)/, 'the Quick ask page is bundled');
+  // Every command the Quick ask page and the This computer page call is registered and granted to them.
+  const quickJs = fs.readFileSync(path.join(__dirname, '..', 'desktop', 'quick', 'quick.js'), 'utf8');
+  const calls = [...quickJs.matchAll(/invoke\('([a-z_]+)'/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(calls)].sort(), ['os_quick_continue', 'os_quick_hide', 'os_quick_send']);
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'desktop', 'computer', 'ui.js'), 'utf8');
+  assert.match(ui, /tauri\.invoke\('os_notify'/);
+});
+
+test('native OS features: the main window asks only by navigation (__native/os/...)', () => {
+  const native = read('src', 'native.rs');
+  assert.match(native, /r if r\.starts_with\("os\/"\) => Action::Os\(url\.clone\(\)\)/);
+  const os = read('src', 'os', 'mod.rs');
+  // Turning on the global shortcut or the file manager entries needs a native yes from the owner.
+  const set = os.slice(os.indexOf('fn set(app: &AppHandle, key: SetKey)'), os.indexOf('/// A native yes/no question'));
+  assert.match(set, /SetKey::QuickAsk[\s\S]*?confirm\(/);
+  assert.match(set, /SetKey::OpenWith[\s\S]*?confirm\(/);
+  // The Windows entries are per user (HKCU) only.
+  const win = read('src', 'os', 'win.rs');
+  assert.ok(!/HKEY_LOCAL_MACHINE|HKEY_CLASSES_ROOT/.test(win), 'no machine-wide registry keys');
 });

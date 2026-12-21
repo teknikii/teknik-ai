@@ -42,6 +42,9 @@ pub struct Init {
     pub features: Features,
     #[serde(rename = "recentFolders")]
     pub recent_folders: Vec<RecentName>,
+    /// Desktop settings for Settings > Desktop (src/os, contract section 37). Absent on Android.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os: Option<serde_json::Value>,
 }
 
 /// What a `__native/*` address asks for. Anything else is `None` (and is still cancelled when it is `__native`).
@@ -55,6 +58,8 @@ pub enum Action {
     Computer(&'static str),
     /// `core-here?...`: Teknik Core on this computer (core_here::parse_native reads it, WP-D6b).
     CoreHere(tauri::Url),
+    /// `os/...`: notifications, badge, Quick ask, desktop settings (os::parse reads it, WP-U2b).
+    Os(tauri::Url),
     /// A `__native` address that means nothing: cancel and do nothing.
     Nothing,
 }
@@ -92,6 +97,7 @@ pub fn parse(url: &tauri::Url) -> Option<Action> {
             Action::Computer(SECTIONS.iter().copied().find(|x| *x == s).unwrap_or("home"))
         }
         "core-here" => Action::CoreHere(url.clone()),
+        r if r.starts_with("os/") => Action::Os(url.clone()),
         _ => Action::Nothing,
     })
 }
@@ -142,6 +148,10 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> Init {
         version: app.package_info().version.to_string(),
         features: Features { code: cfg!(desktop), core_here: cfg!(desktop), core_here_on: core_here_on(app) },
         recent_folders: recent,
+        #[cfg(desktop)]
+        os: Some(crate::os::init_value(app)),
+        #[cfg(not(desktop))]
+        os: None,
     }
 }
 
@@ -177,6 +187,8 @@ pub fn main_window<'a, R: Runtime, M: Manager<R>>(
                 sync(&w);
                 #[cfg(desktop)]
                 crate::migrate::on_page_load(&w); // old Teknik Code settings, once (WP-D7)
+                #[cfg(desktop)]
+                crate::os::on_page_load(&w); // a clicked notification, a file to attach, a Quick ask (WP-U2b)
             }
         })
 }
@@ -214,6 +226,12 @@ fn run<R: Runtime>(app: &AppHandle<R>, action: Action) {
             if let (Some(app), Some(action)) = (crate::core_here::wry(app), crate::core_here::parse_native(&url)) {
                 let current = app.get_webview_window("main").and_then(|w| w.url().ok());
                 crate::core_here::on_native(app, action, current.as_ref());
+            }
+        }
+        #[cfg(desktop)]
+        Action::Os(url) => {
+            if let Some(app) = crate::core_here::wry(app) {
+                crate::os::on_native(app, &url);
             }
         }
         _ => {}
@@ -294,6 +312,10 @@ mod tests {
         let ch = "tauri://localhost/__native/core-here?use=local";
         assert_eq!(p(ch), Some(Action::CoreHere(tauri::Url::parse(ch).unwrap())));
         assert_eq!(p("https://core.example.com/__native/core-here?use=local"), None);
+        let os = "tauri://localhost/__native/os/badge?count=2";
+        assert_eq!(p(os), Some(Action::Os(tauri::Url::parse(os).unwrap())));
+        assert_eq!(p("https://core.example.com/__native/os/badge?count=2"), None, "only the bundled origin");
+        assert_eq!(p("tauri://localhost/__native/osx"), Some(Action::Nothing));
     }
 
     #[test]
@@ -325,6 +347,7 @@ mod tests {
             version: "1.2.3".into(),
             features: Features { code: true, core_here: true, core_here_on: false },
             recent_folders: names(vec![("/a/<b>".to_string(), "t".to_string())]),
+            os: None,
         };
         let s = shim_with(&init);
         assert!(!s.contains(PLACEHOLDER));

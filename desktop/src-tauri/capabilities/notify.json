@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "notify",
+  "description": "The This computer window (bundled origin only) may show a notification when a model download finishes, through os_notify (download kind only, and only when the owner turned notifications on). Never granted to the main window or any remote URL.",
+  "windows": ["computer"],
+  "platforms": ["linux", "macOS", "windows"],
+  "permissions": ["allow-os-notify"]
+}

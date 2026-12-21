@@ -544,6 +544,23 @@
       }
     },
     {
+      "id": "settings.desktop",
+      "ref": "S8",
+      "name": "Settings > Desktop (notifications, Quick ask shortcut, Open in Teknik, approvals badge)",
+      "lives": [
+        "chat"
+      ],
+      "app": {
+        "tabs": [
+          "desktop"
+        ]
+      },
+      "terminal": {
+        "status": "n/a",
+        "reason": "Desktop app features; the terminal hands folders and chats to the app with teknik code --desktop and teknik open."
+      }
+    },
+    {
       "id": "mode.own-ai",
       "ref": "A33",
       "name": "Own-AI mode (no Core)",

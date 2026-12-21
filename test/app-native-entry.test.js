@@ -241,7 +241,8 @@ test('app: Code entry points only with the v2 shim, and they only navigate', { s
       ret: [window.teknikNative.openCode('/x'), window.teknikNative.openRecent(0), window.teknikNative.openComputer('models')],
     }));
     assert.equal(seen.tauri, 'undefinedundefined');
-    assert.deepEqual(seen.keys, ['apiVersion', 'app', 'changeServer', 'features', 'openCode', 'openComputer', 'openRecent', 'platform', 'recentFolders', 'version']);
+    // Section 37 (WP-U2b) adds the native OS actions; they too only navigate.
+    assert.deepEqual(seen.keys, ['ack', 'apiVersion', 'app', 'changeServer', 'features', 'notify', 'openCode', 'openComputer', 'openRecent', 'os', 'platform', 'quickReport', 'recentFolders', 'setBadge', 'setOs', 'takePending', 'version']);
     assert.deepEqual(seen.ret, [null, null, null]);
     await ctx.close();
   }

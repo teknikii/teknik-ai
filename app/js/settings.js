@@ -10,6 +10,7 @@ import { auditPanel } from './audit.js';
 import { enginesPanel } from './engines.js';
 import { cloudPanel, backupsPanel } from './cloud-panel.js';
 import { pendingLinksSection } from './link.js';
+import { nativeOs, desktopPanel } from './native-os.js';
 
 // This Core's own address, as the browser sees it (install commands and API base URLs use it).
 const ORIGIN = location.origin;
@@ -41,6 +42,8 @@ export class Settings {
     this.onLocalChanged = onLocalChanged || (() => {}); this.onUseCore = onUseCore || (() => {}); this.coreAvailable = coreAvailable || (() => false);
     this.panels = dialog.querySelector('#settings-panels');
     this.tabs = [...dialog.querySelectorAll('[role="tab"]')];
+    // Settings > Desktop exists only in the desktop app (native-os.js).
+    this.tabs.forEach((t) => { if (t.hasAttribute('data-desktop-only')) t.hidden = !nativeOs(); });
     this.tabs.forEach((t) => t.addEventListener('click', () => this.show(t.dataset.tab)));
     dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
     dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
@@ -52,7 +55,7 @@ export class Settings {
   get local() { return backendKind() === 'local'; }
 
   show(tab) {
-    const allowed = (t) => (this.local ? !t.hasAttribute('data-core-only') : !t.hasAttribute('data-local-only'));
+    const allowed = (t) => (this.local ? !t.hasAttribute('data-core-only') : !t.hasAttribute('data-local-only')) && (!t.hasAttribute('data-desktop-only') || !!nativeOs());
     const want = this.tabs.find((t) => t.dataset.tab === tab);
     if (!want || !allowed(want)) tab = 'general';
     this.tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
@@ -548,6 +551,9 @@ export class Settings {
     return el('div', { class: 'panel' }, ...items);
   }
 }
+
+// Desktop tab (desktop app only: notifications, Quick ask shortcut, Open in Teknik, badge) lives in native-os.js.
+Settings.prototype.panel_desktop = function () { return desktopPanel({ toast: this.toast }); };
 
 // Security tab (two-step sign-in, passkeys, devices) lives in security.js.
 Settings.prototype.panel_security = function panelSecurity() { return securityPanel(this); };

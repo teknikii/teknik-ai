@@ -42,6 +42,15 @@ Code view and Core here are compiled out. User guide: [docs/desktop.md](../docs/
 - **Change server:** Teknik > Change server... (desktop) or `window.teknikNative.changeServer()`
   (the only way on Android).
 
+## Native OS features (Settings > Desktop)
+
+Built in `src-tauri/src/os` (docs/contracts.md section 37): notifications (off until turned on), waiting approvals on
+the app icon, a Quick ask shortcut and window (off until a combination is set; `quick/`), "Open in Teknik" in the
+file manager (off until turned on; per user, removed again when turned off), the Windows jump list and the Linux
+launcher actions (`src-tauri/linux/teknik.desktop`). Command line: `--code <dir>`, `--attach <file>`, `--new-chat`,
+`--quick-ask`, `--open-code`, `--computer`. On Wayland, global shortcuts cannot be taken by apps: bind
+`teknik --quick-ask` in the desktop's keyboard settings instead.
+
 ## Releases (GitHub Actions)
 
 `.github/workflows/apps.yml` builds on a `v*` tag, by hand (Actions tab > "Teknik (desktop and Android apps)" > Run
