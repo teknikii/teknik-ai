@@ -13,9 +13,8 @@ name: Teknik Code editor
 on:
   push:
     tags: ['v*']
-    # Build-only check (no release) when the native side changes on main, so a compile error shows before a tag.
-    branches: [main, 'wp/**']
-    paths: ['editor/**', 'desktop/code/**', 'desktop/scripts/build-code.mjs', 'desktop/scripts/updater-manifest.mjs', 'packages/providers/**', '.github/workflows/editor.yml']
+    # Farewell builds only: made for releases (tags) and by hand. Branch pushes no longer build them (they took the
+    # few free macOS runners from the main app). Deleted in v0.11.0.
   workflow_dispatch:
     inputs:
       platforms:
