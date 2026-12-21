@@ -6,6 +6,7 @@ const path = require('path');
 const { forProfile, CoreError } = require('../core');
 const { dirs } = require('../config');
 const { EXIT, notSetUp } = require('../errors');
+const { computerModels } = require('../lib/model-count');
 
 // Teknik Core installed on this computer (node/teknik-engine.js keeps engine.json, or node.json before the rename).
 function thisComputer(env) {
@@ -20,7 +21,7 @@ function thisComputer(env) {
 
 function computers(st) {
   return ((st && (st.engines || st.nodes)) || []).map((n) => ({
-    name: n.name, version: n.version || null, models: (n.models || []).length,
+    name: n.name, version: n.version || null, models: computerModels(n).count, // model files, not roles (lib/model-count.js)
     workspace: (n.capabilities && n.capabilities.workspace) || null,
     sandbox: (n.capabilities && n.capabilities.sandbox) || null,
   }));

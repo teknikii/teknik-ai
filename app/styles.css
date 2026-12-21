@@ -123,6 +123,7 @@ kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid 
   content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: var(--r-chip); background: var(--accent);
 }
 .nv .t, .conv-item .t, .proj-name, .code-recent-name, .pc-nav-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pc-nav-here { flex: none; margin-left: auto; font-size: var(--fs-xs); color: var(--ink-3); white-space: nowrap; }
 .nv .ct, .proj-count, .proj-where, .conv-item .src { margin-left: auto; padding-left: 6px; font-size: var(--fs-xs); color: var(--ink-3); font-weight: var(--w-regular); flex: none; }
 .nv .badge, .crew-badge, .live-badge { margin-left: auto; min-width: 18px; padding: 0 6px; border-radius: var(--r-ctl); background: var(--accent); color: var(--on-accent); font-size: var(--fs-xs); font-weight: var(--w-strong); line-height: 16px; text-align: center; vertical-align: 0; }
 .nv-muted { color: var(--ink-3); font-size: var(--fs-sm); }
@@ -404,6 +405,11 @@ body.handson-working .tool-approve { box-shadow: 0 0 0 4px var(--accent-soft); }
 .cowork-banner.offline { background: var(--warn-soft); }
 .cowork-banner.offline > svg { color: var(--warn); }
 .cowork-banner.offline #cowork-text { color: var(--warn); }
+/* One line: the folder takes what is left and ends in an ellipsis; the flag and Browse keep their size. */
+.cowork-banner #cowork-text { flex: 1 1 auto; min-width: 0; }
+.cowork-banner #cowork-text code { white-space: nowrap; }
+.cowork-banner .sandbox-flag { flex: none; margin-left: 0; padding: 1px 7px; border-radius: var(--r-chip); background: var(--warn-soft); color: var(--warn); font-size: var(--fs-xs, 11px); font-weight: var(--w-medium); }
+.cowork-banner .sandbox-flag + .cowork-browse, .cowork-banner #cowork-text + .cowork-browse { margin-left: 0; }
 .cowork-pick { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .cowork-pick > span { color: var(--ink); font-weight: var(--w-medium); }
 .cowork-pick[hidden] { display: none; }

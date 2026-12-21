@@ -9,6 +9,7 @@ import { request } from './backend-core.js';
 import { el, ICONS } from './render.js';
 import { projectUrl } from './web-projects.js';
 import { isCompact } from './mobile.js'; // WP-M1: read first on a phone
+import { isThisComputer } from './this-computer.js';
 
 const NAME = /^[\w.@-]{1,80}$/;
 const enc = encodeURIComponent;
@@ -38,7 +39,7 @@ export function createComputerFiles(ctx) {
     const cur = view && view.name;
     nav.replaceChildren(el('div', { class: 'pc-nav-head', text: 'Your computers' }),
       ...computers.map((c) => {
-        const a = el('a', { class: `pc-nav-link${c.name === cur ? ' active' : ''}`, href: pathOf(c.name) }, el('span', { html: ICONS.folder }), el('span', { class: 'pc-nav-name', text: c.name }));
+        const a = el('a', { class: `pc-nav-link${c.name === cur ? ' active' : ''}`, href: pathOf(c.name) }, el('span', { html: ICONS.folder }), el('span', { class: 'pc-nav-name', text: c.name }), isThisComputer(c) ? el('span', { class: 'pc-nav-here', text: 'this computer' }) : null);
         a.addEventListener('click', (e) => { e.preventDefault(); open(pathOf(c.name)); });
         return a;
       }));

@@ -39,10 +39,22 @@ seed('Set up llama.cpp with Vulkan', 3600e3);
 seed('Bash backup script', 30 * 3600e3, 'cli');
 seed('Summarize this article', 4 * 86400e3, 'chrome');
 
+// MOCK_MAC=1: the desktop app on a Mac with one model, as Teknik Core reports it: the model server's ids hold the one
+// model file, its roles and the services (8 ids), the computer's store holds 1 model, loaded; it runs next to its
+// Core (local) and has no sandbox. The app must say 1 model everywhere.
+const MAC = !!process.env.MOCK_MAC;
+const NODE_NAME = MAC ? 'Mac-mini.local' : 'my-computer';
+const node = () => (MAC
+  ? { name: NODE_NAME, version: '0.10.3', models: ['qwen3-8b-q4_k_m', 'main', 'coder', 'fast', 'vision', 'whisper', 'tts', 'image'],
+    capabilities: { tools: ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir'], workspace: '/Users/someone/TeknikWork', sandbox: 'none', local: true, installed: { count: 1, names: ['Qwen3 8B'], loaded: 1 } },
+    installed: { count: 1, names: ['Qwen3 8B'], loaded: 1 }, local: true, connected_at: now(), busy: 0 }
+  : { name: NODE_NAME, version: '0.2.0', models: ['main', 'fast', 'whisper', 'tts', 'image'], capabilities: { tools: ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir'], workspace: '/home/teknik/TeknikWork', sandbox: 'bwrap', installed: { count: 2, names: ['Qwen3 8B', 'Qwen3 1.7B'], loaded: 1 } },
+    installed: { count: 2, names: ['Qwen3 8B', 'Qwen3 1.7B'], loaded: 1 }, local: false, connected_at: now(), busy: 0 });
 const status = (online = true) => ({
   version: '0.4.0-mock', default_model: 'main',
-  nodes: online ? [{ name: 'my-computer', version: '0.2.0', models: ['main', 'fast', 'whisper', 'tts', 'image'], capabilities: { tools: ['pc_shell', 'pc_read_file', 'pc_write_file', 'pc_list_dir'], workspace: '/home/teknik/TeknikWork', sandbox: 'bwrap' }, connected_at: now(), busy: 0 }] : [],
+  nodes: online ? [node()] : [],
   models: [
+    ...(MAC ? [{ id: 'qwen3-8b-q4_k_m', available: online, group: 'teknik-engine' }] : []),
     { id: 'main', label: 'Main', role: 'main', available: online, description: 'Main: the everyday brain' },
     { id: 'coder', label: 'Coder', role: 'coder', available: false, description: 'Coder: coding' },
     { id: 'quick', label: 'Quick', role: 'quick', available: online, description: 'Quick: fast replies' },
@@ -72,7 +84,7 @@ async function streamReply(req, res, conv, body) {
   conv.updated_at = now();
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
   let closed = false; res.on('close', () => { closed = true; });
-  sse(res, 'start', { conversation_id: conv.id, user_message_id: userMsg.id, model: body.model || conv.model, via: 'my-computer' });
+  sse(res, 'start', { conversation_id: conv.id, user_message_id: userMsg.id, model: body.model || conv.model, via: NODE_NAME });
   const text = typeof body.content === 'string' ? body.content : body.content.filter((x) => x.type === 'text').map((x) => x.text).join(' ');
   for (const w of ['Let me ', 'check what ', 'tools I need.']) { if (closed) return; sse(res, 'reasoning', { text: w }); await sleep(40); }
 
@@ -113,7 +125,7 @@ async function streamReply(req, res, conv, body) {
   const final = { id: msgId++, role: 'assistant', content: closed ? reply.slice(0, 40) : reply, reasoning: 'Let me check what tools I need.', model: 'main', partial: closed, usage: { prompt_tokens: 40, completion_tokens: 80 }, created_at: now() };
   list.push(final);
   if (closed) return;
-  sse(res, 'done', { message_id: final.id, content: reply, usage: final.usage, partial: false, model: 'main', via: 'my-computer' });
+  sse(res, 'done', { message_id: final.id, content: reply, usage: final.usage, partial: false, model: 'main', via: NODE_NAME });
   res.end();
 }
 
@@ -123,7 +135,7 @@ const mockTree = { workspace: { 'notes.md': '# Notes\n', 'site/index.html': '<h1
 const mockSha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 async function mockFiles(req, res, url, name, what) {
   const m = req.method; const q = (k) => url.searchParams.get(k) || '';
-  if (name !== 'my-computer') return err(res, 404, `${name} is not connected`, 'not_found');
+  if (name !== NODE_NAME) return err(res, 404, `${name} is not connected`, 'not_found');
   if (what === 'roots') return send(res, 200, { data: MOCK_ROOTS });
   const b = m === 'GET' ? {} : await readJson(req);
   const root = q('root') || b.root; const tree = mockTree[root];
@@ -164,7 +176,7 @@ async function api(req, res, url) {
   if (p === '/api/security' && m === 'GET') return send(res, 200, { two_factor: false, totp: { enabled: false, enabled_at: null }, recovery_codes_left: 0, passkeys: [], sessions: [{ id: 1, created_at: now(), last_seen_at: now(), user_agent: 'mock', current: true }], webauthn: { rp_id: '127.0.0.1' } });
   if (p === '/api/status') return send(res, 200, status(!process.env.OFFLINE));
   // Which computer Hands-on uses (contracts section 31).
-  if (p === '/api/computers' && m === 'GET') return send(res, 200, { default: db.settings.default_computer || null, data: status(!process.env.OFFLINE).nodes.map((n) => ({ name: n.name, online: true, version: n.version, workspace: n.capabilities.workspace, sandbox: n.capabilities.sandbox, tools: true, files: true, roots: MOCK_ROOTS, sessions: false, connected_at: n.connected_at })) });
+  if (p === '/api/computers' && m === 'GET') return send(res, 200, { default: db.settings.default_computer || null, data: status(!process.env.OFFLINE).nodes.map((n) => ({ name: n.name, online: true, version: n.version, workspace: n.capabilities.workspace, sandbox: n.capabilities.sandbox, tools: true, files: true, roots: MOCK_ROOTS, sessions: false, local: n.local, installed: n.installed, connected_at: n.connected_at })) });
   // A computer's folders (contracts section 34): a tiny in-memory tree on my-computer.
   const pcm = p.match(/^\/api\/computers\/([^/]+)\/(roots|files|file|search|git|git\/diff|run)$/);
   if (pcm) return mockFiles(req, res, url, decodeURIComponent(pcm[1]), pcm[2]);

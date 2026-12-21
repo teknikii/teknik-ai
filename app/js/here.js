@@ -21,10 +21,16 @@ export const NATIVE = {
 };
 const tauri = () => (window.__TAURI__ && window.__TAURI__.core) || null;
 export const native = (name, args) => tauri().invoke(NATIVE[name], args);
+// A page that a Teknik Core serves (also the one on 127.0.0.1 in the desktop app) can see window.__TAURI__ (the app
+// sets withGlobalTauri for the Code view), but every core_here_* call from it is refused (native.rs command_allowed).
+// Treating it as the bundled page left This computer at "Starting Teknik Core..." forever and hid Start with my
+// computer. app.js tells this module once it knows (detect()).
+let servedByCore = false;
+export function setServedByCore(v) { servedByCore = !!v; }
 /** True in the desktop app's bundled page, where This computer can be shown. */
 export function hereAvailable() {
   const n = window.teknikNative;
-  return !!(tauri() && (!n || !n.features || n.features.coreHere !== false));
+  return !!(tauri() && !servedByCore && (!n || !n.features || n.features.coreHere !== false));
 }
 
 /**
@@ -77,6 +83,28 @@ export function sectionOf(name) {
   if (h === 'folders') return { page: 'settings', anchor: 'shared-folders' };
   return { page: SECTIONS.includes(h) ? h : 'home', anchor: null };
 }
+
+// ---------- the Core pack: Teknik Core here is updated with the app ----------
+// After an app update, the runtime starts the newest older pack while the app's own version downloads
+// (core_here/runtime.rs prepare); it is used from the next start of Teknik Core. core_here_status says which pack
+// runs (packVersion), the app's version and whether the new pack is ready (updateReady).
+export function cmpVersion(a, b) {
+  const p = (v) => String(v || '').split(/[.+-]/).map((x) => (/^\d+$/.test(x) ? Number(x) : -1));
+  const x = p(a); const y = p(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? 0) - (y[i] ?? 0); if (d) return d > 0 ? 1 : -1; }
+  return 0;
+}
+/** {from, to, ready} when Teknik Core here runs an older pack than the app, else null. */
+export function packUpdate(st) {
+  if (!st || !st.on || !st.packVersion || !st.appVersion) return null;
+  return cmpVersion(st.packVersion, st.appVersion) < 0 ? { from: st.packVersion, to: st.appVersion, ready: !!st.updateReady } : null;
+}
+export function packUpdateText(u) {
+  return u.ready ? `Version ${u.from}. Version ${u.to} is downloaded: restart Teknik Core to use it.`
+    : `Version ${u.from}. Version ${u.to} is downloading and is used from the next start. If it does not arrive, restart Teknik Core to try again.`;
+}
+/** Restart the whole runtime (it starts the newest pack). */
+export function restartCore() { return native('engine', { action: 'restart-core' }); }
 
 /** The control API client for {control, token}. */
 export function controlApi(C) {
@@ -199,7 +227,7 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
     const status = el('div', { class: 'hc-status', 'data-action': 'status' },
       el('div', { class: 'hc-big', text: running ? 'Your AI is running' : e.status === 'starting' ? 'Starting your AI' : e.status === 'error' ? 'Your AI stopped' : settingUp ? 'Setting up your AI' : 'Your AI is stopped' }),
       el('div', { class: 'mmuted small', text: m ? m.name : 'No model yet. Add one under Models.' }),
-      prob ? problemCard(prob) : null);
+      prob ? problemCard(prob) : null, packSlot());
     const unifiedMem = (s.hardware.gpu && s.hardware.gpu.vendor === 'apple') || s.hardware.backend === 'metal';
     const stats = el('div', { class: 'hc-stats' },
       // Apple Silicon: one memory shared by the CPU and GPU (WP-U5: no made-up "GPU memory" figure).
@@ -220,6 +248,17 @@ export function mountHere(root, { section = 'home', toast: rawToast = () => {}, 
           el('button', { type: 'button', class: 'btn', 'data-action': 'server.restart', text: 'Restart', disabled: !running, onclick: act(() => api('POST', '/engine/restart'), 'Restarted') }),
           s.mode === 'local' ? el('button', { type: 'button', class: 'btn', text: 'Open its chats', title: 'Conversations on this Teknik Core, signed in', onclick: act(() => native('openTeknik')) }) : null)),
       status, stats, tabs);
+  }
+  // A newer Teknik Core for this app (the pack): what runs, what comes, and Restart.
+  function packSlot() {
+    const slot = el('div', { class: 'hc-pack', 'data-pack-update': '' });
+    hereStatus().then((st) => {
+      const u = packUpdate(st); if (!u) return;
+      slot.dataset.packUpdate = u.ready ? 'ready' : 'downloading';
+      slot.replaceChildren(el('p', { class: 'mmuted small', text: `Teknik Core update. ${packUpdateText(u)}` }),
+        el('button', { type: 'button', class: 'btn btn-sm', text: 'Restart Teknik Core', onclick: async () => { await restartCore().catch(() => {}); setTimeout(refresh, 1500); } }));
+    });
+    return slot;
   }
   // The one place a problem with Teknik Core here is shown: what happened and the next step.
   function problemCard(p) {

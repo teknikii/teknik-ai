@@ -11,6 +11,8 @@ import { el, ICONS, copyText } from './render.js';
 import * as localCfg from './local/config.js';
 import { providerForm } from './local/provider-form.js';
 import { hereAvailable, hereStatus, mountHere, sectionOf } from './here.js';
+import { computerModels, modelsText } from './model-count.js';
+import { isThisComputer } from './this-computer.js';
 import { listEngines, engineDetail } from './engines.js';
 import { sheet as openSheet } from './models-ui.js';
 import { connectCore, isBundled, currentChoice, savedChoice } from './connect.js';
@@ -88,7 +90,7 @@ export function createComputers(ctx) {
       const [e, p] = await Promise.all([listEngines().catch(() => null), api.get('/api/providers').catch(() => null)]);
       // Not the owner, or an older Core: the computers it reports in its status, still openable.
       if (!e && !ctx.getStatus() && !load.retried) { load.retried = true; setTimeout(() => { if (pageEl && pageEl.isConnected) load(); }, 800); }
-      engines = (e && e.data) || ((ctx.getStatus() || {}).nodes || []).map((n) => ({ name: n.name, version: n.version, models: n.models || [] })); providers = (p && p.data) || [];
+      engines = (e && e.data) || ((ctx.getStatus() || {}).nodes || []).map((n) => ({ name: n.name, version: n.version, models: n.models || [], installed: n.installed || (n.capabilities && n.capabilities.installed) || null, local: !!(n.local || (n.capabilities && n.capabilities.local)) })); providers = (p && p.data) || [];
     } else {
       providers = localCfg.load().providers.map((x) => ({ ...x, local: true }));
       engines = [];
@@ -105,11 +107,11 @@ export function createComputers(ctx) {
     return { kind: 'add' };
   }
 
-  function row({ kind, id, title, badge, sub, state, icon }) {
+  function row({ kind, id, title, badge, sub, state, icon, here = false }) {
     const on = view && view.kind === kind && (kind === 'this' || String(view.id) === String(id));
     const a = el('a', { class: `cm-row${on ? ' on' : ''}`, href: pathOf({ kind, id }), 'aria-current': on ? 'page' : null, 'data-kind': kind, 'data-id': id || '' },
       el('span', { class: 'cm-ico', html: icon }),
-      el('span', { class: 'cm-txt' }, el('span', { class: 'cm-t' }, el('span', { class: 'cm-name', text: title }), badge ? el('span', { class: 'cm-badge', text: badge }) : null),
+      el('span', { class: 'cm-txt' }, el('span', { class: 'cm-t' }, el('span', { class: 'cm-name', text: title }), here ? el('span', { class: 'cm-here', text: 'this computer' }) : null, badge ? el('span', { class: 'cm-badge', text: badge }) : null),
         el('span', { class: 'cm-sub' }, state ? el('span', { class: `cm-dot ${state}` }) : null, el('span', { text: sub || '' }))));
     a.addEventListener('click', (e) => { e.preventDefault(); select({ kind, id, sub: kind === 'this' ? 'home' : kind === 'pc' ? 'overview' : undefined }); });
     return a;
@@ -135,7 +137,8 @@ export function createComputers(ctx) {
       rows.push(a);
     }
     for (const e of engines) {
-      rows.push(row({ kind: 'pc', id: e.name, title: e.name, sub: e.offline ? 'Offline' : `${(e.models || []).length} ${(e.models || []).length === 1 ? 'model' : 'models'}${e.update_available ? ', update available' : ''}`, state: e.offline ? '' : 'on', icon: ICONS.server }));
+      // Model files on that computer (js/model-count.js): the same count as the sidebar and Settings.
+      rows.push(row({ kind: 'pc', id: e.name, title: e.name, here: isThisComputer(e), sub: e.offline ? 'Offline' : `${modelsText(computerModels(e))}${e.update_available ? ', update available' : ''}`, state: e.offline ? '' : 'on', icon: ICONS.server }));
     }
     if (!local() && !engines.length && !hereAvailable() && !nativeHere()) rows.push(el('p', { class: 'cm-empty', text: 'No computer is linked to this Teknik Core yet.' }));
     rows.push(el('div', { class: 'cm-sh', text: 'Providers' }));

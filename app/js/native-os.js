@@ -207,9 +207,8 @@ export function desktopPanel({ toast, parts = ['notifications', 'badge', 'quickA
     // Quick ask shortcut: record a combination, Rust checks it and asks before taking it.
     if (want.has('quickAsk')) quickAskRow(rows);
     if (want.has('openWith')) openWithRow(rows);
-    root.replaceChildren(
-      title ? el('h3', { text: title }) : null,
-      el('div', { class: 'row-list' }, ...rows));
+    // replaceChildren writes a null child as the text "null" (Settings > General showed it under Startup).
+    root.replaceChildren(...[title ? el('h3', { text: title }) : null, el('div', { class: 'row-list' }, ...rows)].filter(Boolean));
   }
   function quickAskRow(rows) {
     const os = n.os;

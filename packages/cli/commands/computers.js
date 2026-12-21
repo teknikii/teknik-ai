@@ -9,6 +9,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const A = require('../admin');
 const { usage, CliError } = require('../errors');
+const { modelNames } = require('../lib/model-count');
 
 const ACTIONS = ['list', 'default', 'show', 'models', 'search', 'repo', 'add-model', 'assign', 'swap', 'tune', 'remove-model', 'job', 'update', 'rollback',
   'components', 'model-server', 'autostart', 'logs', 'doctor', 'bench', 'bugreport', 'restart', 'pair', 'files', 'cat', 'edit', 'run', 'session'];
@@ -364,7 +365,7 @@ Anything that changes a computer asks first (or --yes). Only the Core's owner ca
     const act = ctx.args[0] || 'list';
     if (act === 'list') {
       if (!r.data.length) return 'No computer is joined to this Core. Get a code with `teknik computers pair`.';
-      const rows = r.data.map((c) => [c.name, c.offline ? paint.yellow('restarting') : 'online', c.version || '-', (c.models || []).join(', ') || '-',
+      const rows = r.data.map((c) => [c.name, c.offline ? paint.yellow('restarting') : 'online', c.version || '-', modelNames(c).join(', ') || '-',
         c.sandbox === 'none' ? paint.yellow('none') : (c.sandbox || '-'), c.update_available ? paint.cyan(`${c.latest_version} available`) : '']);
       const warn = r.data.filter((c) => c.sandbox === 'none').map((c) => paint.yellow(`Warning: ${c.name} has no sandbox. Hands-on commands run with your full user access.`));
       const hasHands = r.data.some((c) => c.tools !== undefined);
