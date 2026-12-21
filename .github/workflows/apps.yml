@@ -454,7 +454,14 @@ jobs:
 
   release:
     name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Every desktop build, both Android jobs and the Core pack must succeed. The sideload IPA may be missing only when
+    # GitHub cancelled its job (no Mac runner came: "The job was not acquired by Runner"); a failed iOS build still
+    # stops the release. Without this, one cancelled extra held back the whole release (v0.10.3, three tag runs).
+    if: >-
+      always() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.linux.result == 'success' && needs.windows.result == 'success' && needs.macos.result == 'success' &&
+      needs.android.result == 'success' && needs.android-smoke.result == 'success' && needs.core-pack.result == 'success' &&
+      (needs.ios.result == 'success' || needs.ios.result == 'cancelled')
     needs: [linux, windows, macos, android, android-smoke, ios, core-pack]
     runs-on: ubuntu-latest
     permissions:
@@ -475,6 +482,8 @@ jobs:
       # Stable names (no version) so https://github.com/teknikii/teknik-ai/releases/latest/download/<name>
       # always points at the newest build. teknik.sh/download links to these.
       - name: Rename to stable names and checksum
+        env:
+          IOS_RESULT: ${{ needs.ios.result }}
         run: |
           set -euo pipefail
           mkdir -p out
@@ -485,7 +494,8 @@ jobs:
           pick '*.AppImage' Teknik-linux-x86_64.AppImage
           pick '*.deb'      Teknik-linux-amd64.deb
           pick '*.apk'      Teknik-android-arm64.apk
-          pick '*-ios-unsigned.ipa' Teknik-ios-unsigned.ipa
+          if [ "$IOS_RESULT" = success ]; then pick '*-ios-unsigned.ipa' Teknik-ios-unsigned.ipa
+          else echo "::warning title=iOS IPA::not in this release: GitHub cancelled the iOS job (no Mac runner)"; fi
           # updater files (desktop auto-update; Android has no updater)
           pick '*.msi.sig'        Teknik-windows-x64.msi.sig
           pick '*setup.exe.sig'   Teknik-windows-x64-setup.exe.sig
@@ -539,5 +549,7 @@ jobs:
             - iPhone and iPad: open your own Teknik Core's address (or the web app) in Safari, Share, Add to Home Screen.
               Or sideload Teknik-ios-unsigned.ipa with a sideloading tool and your own free Apple ID (for example AltStore,
               SideStore or Sideloadly); the tool signs it for your device, and a free Apple ID needs a refresh every 7 days.
+
+            ${{ needs.ios.result != 'success' && 'This release has no Teknik-ios-unsigned.ipa: GitHub had no Mac runner for the iOS build. The IPA from the previous release still works.' || '' }}
 
             Verify downloads with SHA256SUMS.
