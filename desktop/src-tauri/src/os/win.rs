@@ -28,7 +28,7 @@ pub fn set_values(values: &[RegValue]) -> Result<(), String> {
             let bytes: Vec<u8> = wide(data).iter().flat_map(|u| u.to_le_bytes()).collect();
             let value_name = HSTRING::from(*name);
             let name_ptr = if name.is_empty() { PCWSTR::null() } else { PCWSTR(value_name.as_ptr()) };
-            let r = RegSetValueExW(h, name_ptr, None, REG_SZ, Some(&bytes));
+            let r = RegSetValueExW(h, name_ptr, None, REG_SZ, Some(bytes.as_slice()));
             let _ = RegCloseKey(h);
             if r != ERROR_SUCCESS {
                 return Err(format!("{key}: error {}", r.0));

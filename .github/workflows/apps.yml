@@ -58,7 +58,7 @@ jobs:
       # Compile errors and failed tests also become annotations (readable without signing in to see the log).
       - run: |
           set -o pipefail
-          cargo test --manifest-path src-tauri/Cargo.toml --lib 2>&1 | tee ../cargo-test.log || {
+          CARGO_TERM_COLOR=never cargo test --manifest-path src-tauri/Cargo.toml --lib 2>&1 | tee ../cargo-test.log || {
             grep -E -A6 '^(error(\[E[0-9]+\])?:|---- .* stdout ----)' ../cargo-test.log | head -150 | awk '{ printf "%s%%0A", $0 }' | sed 's/^/::error title=cargo test::/'; echo; exit 1; }
       - run: npx tauri build --bundles deb,appimage
         env:
@@ -93,7 +93,7 @@ jobs:
       - shell: bash
         run: |
           set -o pipefail
-          npx tauri build --bundles msi,nsis 2>&1 | tee ../tauri-build.log || {
+          CARGO_TERM_COLOR=never npx tauri build --bundles msi,nsis 2>&1 | tee ../tauri-build.log || {
             grep -E -A6 '^error(\[E[0-9]+\])?:' ../tauri-build.log | head -150 | awk '{ printf "%s%%0A", $0 }' | sed 's/^/::error title=tauri build::/'; echo; exit 1; }
         env:
           # Signs the updater files (*.sig) so installed apps accept the update. Key: secrets/tauri-updater.key on the server.
