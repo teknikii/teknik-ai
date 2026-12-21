@@ -182,7 +182,11 @@ jobs:
       - run: npm run icons
       - run: npm run android:init
       # Release build for arm64 only (every phone from the last ~8 years): optimized and stripped.
-      - run: npm run android:release
+      - name: Build the release APK (errors shown as annotations)
+        run: |
+          set -o pipefail
+          CARGO_TERM_COLOR=never npm run android:release 2>&1 | tee ../android-release.log || {
+            grep -E -A6 '(^error(\[E[0-9]+\])?:|^e: |FAILURE:|What went wrong|npm ERR!)' ../android-release.log | head -150 | awk '{ printf "%s%%0A", $0 }' | sed 's/^/::error title=android release build::/'; echo; exit 1; }
       - name: Sign the APK with the Teknik release key
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
