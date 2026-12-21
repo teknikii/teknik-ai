@@ -61,6 +61,9 @@ jobs:
           # Signs the updater files (*.sig) so installed apps accept the update. Key: secrets/tauri-updater.key on the server.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      # Remote folders ask for ssh passwords through teknik-askpass, found next to the app binary.
+      - name: The bundle carries teknik-askpass next to the app
+        run: dpkg -c src-tauri/target/release/bundle/deb/*.deb | grep -E 'usr/bin/teknik-askpass$'
       - uses: actions/upload-artifact@v4
         with:
           name: teknik-linux
@@ -91,6 +94,13 @@ jobs:
           # Signs the updater files (*.sig) so installed apps accept the update. Key: secrets/tauri-updater.key on the server.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: The installers carry teknik-askpass.exe next to the app
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f src-tauri/target/release/teknik-askpass.exe
+          n=$(find src-tauri/target/release -name '*.nsi' -o -name '*.wxs' | xargs grep -l 'teknik-askpass' | wc -l)
+          echo "installer sources naming teknik-askpass: $n"; test "$n" -ge 2
       - uses: actions/upload-artifact@v4
         with:
           name: teknik-windows
@@ -126,6 +136,14 @@ jobs:
           # Signs the updater files (*.sig) so installed apps accept the update. Key: secrets/tauri-updater.key on the server.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: The app carries a universal teknik-askpass next to the app
+        run: |
+          set -euo pipefail
+          A="$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app)"
+          ls -la "$A/Contents/MacOS"
+          test -x "$A/Contents/MacOS/teknik-askpass"
+          lipo -info "$A/Contents/MacOS/teknik-askpass" | grep -q arm64
+          lipo -info "$A/Contents/MacOS/teknik-askpass" | grep -q x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: teknik-macos
