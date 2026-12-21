@@ -43,8 +43,8 @@ test('a folder on this computer in the browser, the installed app\'s shortcuts, 
     await page.context().grantPermissions(['notifications'], { origin: h.base });
     await h.login(page);
 
-    // 1. Open a project, This computer, Choose a folder.
-    await page.click('.proj-add');
+    // 1. Open a project (Ctrl+O), This computer, Choose a folder.
+    await page.keyboard.press('Control+o');
     await page.waitForSelector('.op-sheet');
     assert.match(await page.textContent('.op-foot'), /The folder stays on this computer/);
     await h.shot(page, 'w1-open-sheet-browser');
@@ -75,7 +75,7 @@ test('a folder on this computer in the browser, the installed app\'s shortcuts, 
     await page.waitForSelector('#shell:not([hidden])');
     await page.waitForSelector('.proj-folder:has-text("myproj")');
     assert.match(await page.textContent('.proj-folder:has-text("myproj")'), /this browser/);
-    await page.click('.proj-add');
+    await page.keyboard.press('Control+o');
     await page.click('.op-go');
     await page.waitForURL(/\/code\/\?local=/);
     assert.strictEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('teknik.web.projects')).length), 1, 'the same folder once');

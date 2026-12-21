@@ -1087,7 +1087,8 @@ projectsUI = createProjects({
   folderProjects: () => folderProjects(),
   // Without the desktop app and without a linked computer sharing folders there is nothing to open: "+" makes a
   // project for notes and files, as before.
-  openSheet: () => (nativeCode() || linkedFolders().length || (backendKind() !== 'local' && webProjects.canPickFolders()) ? openProjectChooser() : projectsUI.startCreate()),
+  // In a browser, a folder on this computer is opened from Open a project (Ctrl+O, the app icon's shortcut) or /code/.
+  openSheet: () => (nativeCode() || linkedFolders().length ? openProjectChooser() : projectsUI.startCreate()),
 });
 crewUI = createCrew({
   toast, thread: ui.thread, scroll: ui.scroll, setTitle, setDrawer, navEl: $('#crew-nav'), onSpeak: speak,
