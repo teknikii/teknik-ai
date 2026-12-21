@@ -15,13 +15,19 @@ import { session as coreSession, normCore } from '../core-link.js';
 import { providerFrom } from '../settings.js';
 import { aiSetup, setupLabel } from './setup.js';
 import { AGENTS } from './config.js';
+// Permission modes (docs/plans/permission-modes.md): the same picker as the app's composer, and the same decision.
+import { permissionPicker, planBar } from '../../../../app/js/permission-picker.js';
+import { explain, normalizeMode, DEFAULT_MODE, MODE_INFO } from '../../../../packages/permissions/index.js';
 import { AgentRunner, OPENCODE_VERSION } from './runner.js';
 import { emptyState, applyEvent, fromMessages, describeTool, toolDiffs, changedFiles, historyMessages, beforeFromPatch, quoteText, splitQuote } from './model.js';
 // RD3: the one approval card, shared with the app (Hands-on, live sessions, Waiting for you).
 import { approvalCard } from '../../../../app/js/approval-card.js';
 
 const DIFF_LINES = 40;
-const LS = { session: (folder) => `teknik.code.agent.session:${folder}`, conv: (sid) => `teknik.code.agent.conv:${sid}`, mode: 'teknik.code.agent.mode' };
+// perm: the mode each project folder remembers; permDefault: the mode for folders that never picked one;
+// bypassOk: the Bypass warning was accepted once. mode: the old Build/Ask switch (Ask was the plan agent).
+const LS = { session: (folder) => `teknik.code.agent.session:${folder}`, conv: (sid) => `teknik.code.agent.conv:${sid}`, mode: 'teknik.code.agent.mode',
+  perm: (folder) => `teknik.code.agent.perm:${folder}`, permDefault: 'teknik.code.agent.perm.default', bypassOk: 'teknik.code.agent.bypassOk' };
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* storage off */ } };
 
@@ -38,7 +44,7 @@ export class AgentPanel {
     this.project = project || {};
     this.quotes = [];
     this.onFilesChanged = onFilesChanged || (() => {});
-    this.mode = lsGet(LS.mode) === 'ask' ? 'ask' : 'build';
+    this.mode = this.savedMode();
     this.state = null; this.sessions = []; this.nodes = new Map(); this.done = new Set(); this.polls = new Map();
     this.events = null; this.simple = null;
     // WP-W1: in a browser the agent runs on a linked computer (agent/live-client.js) and brings its own runner.
@@ -53,8 +59,12 @@ export class AgentPanel {
     this.statusBox = el('div', { class: 'agent-status' });
     this.input = el('textarea', { class: 'ai-input', rows: '3', 'aria-label': 'Message' });
     this.sendBtn = el('button', { class: 'btn primary icon-btn', title: 'Send', 'aria-label': 'Send', onclick: () => (this.busy() ? this.stop() : this.send()) }, icon('send'));
-    this.buildBtn = el('button', { type: 'button', class: 'seg', text: 'Build', title: 'The agent changes files and runs commands (it asks before each command)', onclick: () => this.setMode('build') });
-    this.askBtn = el('button', { type: 'button', class: 'seg', text: 'Ask', title: 'The agent only reads and explains; it changes nothing', onclick: () => this.setMode('ask') });
+    this.picker2 = permissionPicker({
+      getMode: () => this.mode, setMode: (m) => this.setMode(m),
+      canBypass: () => lsGet(LS.bypassOk) === '1', acceptBypass: () => lsSet(LS.bypassOk, '1'),
+    });
+    this.picker2.bindShortcut(this.input);
+    this.plan = planBar({ onApprove: (m) => this.approvePlan(m) });
     this.input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!this.busy()) this.send(); } });
     this.quoteBox = el('div', { class: 'ai-quotes', hidden: true });
     this.input.addEventListener('focus', () => this.activate());
@@ -64,11 +74,12 @@ export class AgentPanel {
         el('button', { class: 'icon-btn ghost', title: 'AI settings', 'aria-label': 'AI settings', onclick: () => this.openSettings() }, icon('gear'))),
       el('div', { class: 'agent-bar' }, this.picker),
       this.statusBox, this.list,
-      el('div', { class: 'ai-composer' }, this.quoteBox, el('div', { class: 'ai-row' }, this.input, this.sendBtn), el('div', { class: 'ai-composer-bar' }, el('div', { class: 'segs small' }, this.buildBtn, this.askBtn))));
+      el('div', { class: 'ai-composer' }, this.plan.node, this.quoteBox, el('div', { class: 'ai-row' }, this.input, this.sendBtn), el('div', { class: 'ai-composer-bar' }, this.picker2.node)));
     host.append(this.root);
     // A session on a computer always uses the build agent: no Build and Ask switch there.
-    if (adapter.agent && adapter.agent.modes === false) { this.buildBtn.parentElement.hidden = true; this.mode = 'build'; }
-    this.setMode(this.mode);
+    // A session on a computer answers its own questions there (the Teknik plugin): no picker here.
+    if (adapter.agent && adapter.agent.modes === false) { this.picker2.node.hidden = true; this.mode = 'ask'; this.remote = true; }
+    this.setMode(this.mode, { save: false });
     this.refresh();
   }
 
@@ -83,20 +94,61 @@ export class AgentPanel {
     return undefined;
   }
   onReviewChange() { if (this.simple) this.simple.onReviewChange(); }
-  setMode(m) {
+  // The permission mode this project folder remembers, else the default (Auto). The old Ask switch was Plan.
+  savedMode() {
+    const root = this.getRoot && this.getRoot();
+    const own = root ? normalizeMode(lsGet(LS.perm(root))) : null;
+    if (own) return own;
+    if (lsGet(LS.mode) === 'ask') return 'plan';
+    return normalizeMode(lsGet(LS.permDefault)) || DEFAULT_MODE;
+  }
+  // m: a permission mode (ask, edits, auto, plan, bypass); 'build' from older callers means the default.
+  setMode(m, { save = true } = {}) {
     if (this.simple) return this.simple.setMode(m);
-    this.mode = m === 'ask' ? 'ask' : 'build';
-    lsSet(LS.mode, this.mode);
-    this.buildBtn.setAttribute('aria-pressed', String(this.mode === 'build'));
-    this.askBtn.setAttribute('aria-pressed', String(this.mode === 'ask'));
-    this.input.placeholder = this.mode === 'build' ? 'Ask the agent to build, change, fix or run anything in this project' : 'Ask about the project (the agent reads, it changes nothing)';
+    const mode = normalizeMode(m) || (m === 'build' ? (normalizeMode(lsGet(LS.permDefault)) || DEFAULT_MODE) : null);
+    if (!mode) return undefined;
+    this.mode = this.remote ? 'ask' : mode;
+    const root = this.getRoot && this.getRoot();
+    if (save && root && !this.remote) { lsSet(LS.perm(root), this.mode); lsSet(LS.mode, null); }
+    this.modeRoot = root;
+    this.input.placeholder = this.mode === 'plan' ? 'Ask about the project: the agent reads and plans, it changes nothing yet' : 'Ask the agent to build, change, fix or run anything in this project';
+    if (this.picker2) this.picker2.render();
+    this.renderPlan();
+    // Questions already waiting may be settled by the new mode.
+    if (this.state) for (const p of this.state.items) if (p.kind === 'permission' && !p.decision) this.autoAnswer(p);
     return undefined;
+  }
+  // Another project folder was opened: its own mode.
+  folderChanged() { if (!this.remote && this.getRoot() !== this.modeRoot) this.setMode(this.savedMode(), { save: false }); }
+
+  // Answers an OpenCode permission request by the mode: allowed ones once at once, refused ones rejected, the rest
+  // wait for the card. Never Bypass a password, card or payment (packages/permissions).
+  autoAnswer(p) {
+    if (this.remote || p.decision || p.auto || !this.client || !this.state || !this.state.sessionID) return;
+    const v = explain(this.mode, { tool: p.action, resources: p.resources || [] }, { source: 'opencode', root: this.getRoot() });
+    if (v.decision === 'ask') return;
+    p.auto = { decision: v.decision, reason: v.reason, mode: this.mode };
+    this.decide(p, v.decision === 'allow' ? 'once' : 'reject').catch(() => { p.auto = null; this.scheduleRender(); });
+    this.scheduleRender();
+  }
+
+  // Plan: once the agent has answered, approve the plan and work on in the mode picked (Auto unless changed).
+  renderPlan() {
+    if (!this.plan) return;
+    const answered = !!(this.state && this.state.items.some((i) => i.kind === 'text'));
+    this.plan.show(this.mode === 'plan' && !this.remote && answered && !this.busy());
+  }
+  async approvePlan(m) {
+    this.setMode(m);
+    this.input.value = 'Go ahead with the plan.';
+    await this.send();
   }
   clear() { return this.newSession(); }
 
   // The panel was opened (or the input focused): start the agent for this folder.
   async activate() {
     if (this.simple) return null;
+    this.folderChanged();
     this.started = true;
     const client = await this.runner.ensure();
     if (client && client !== this.client) await this.attach(client);
@@ -164,7 +216,7 @@ export class AgentPanel {
   // Questions the agent is waiting on, for Waiting for you.
   pendingApprovals() {
     if (!this.state) return [];
-    return this.state.items.filter((p) => p.kind === 'permission' && !p.decision).map((p) => ({
+    return this.state.items.filter((p) => p.kind === 'permission' && !p.decision && !p.auto).map((p) => ({
       id: p.id, question: this.permissionText(p), resources: p.resources || [], where: `In ${this.title()}`,
       decide: (d) => this.decide(p, d === 'refuse' ? 'reject' : d),
     }));
@@ -186,6 +238,7 @@ export class AgentPanel {
       st.title = meta && meta.title;
       for (const it of st.items) if (it.kind === 'tool') this.done.add(it.id);
       this.show(st);
+      for (const p of st.items) if (p.kind === 'permission' && !p.decision) this.autoAnswer(p);
       lsSet(LS.session(this.getRoot()), id);
       this.bindHistory(id);
     } catch (e) { toast(`Could not open that conversation: ${e.message || e}`, 'bad'); }
@@ -211,6 +264,7 @@ export class AgentPanel {
     this.polls.clear();
     this.renderPicker();
     this.render();
+    this.renderPlan();
     if (this.project.onPending) this.project.onPending();
   }
 
@@ -222,8 +276,10 @@ export class AgentPanel {
     if (ev.type === 'session.renamed') { const s = this.sessions.find((x) => x.id === this.state.sessionID); if (s) { s.title = this.state.title; this.renderPicker(); } }
     this.scheduleRender();
     if (wasBusy !== this.state.busy) this.notifySessions();
+    if (ev.type === 'permission.asked') { const p = this.state.items.find((i) => i.kind === 'permission' && i.id === (ev.data && ev.data.id)); if (p) this.autoAnswer(p); }
     if (ev.type === 'permission.asked' || ev.type === 'permission.replied') { if (this.project.onPending) this.project.onPending(); }
     if (wasBusy && !this.state.busy) this.turnEnded();
+    if (wasBusy !== this.state.busy) this.renderPlan();
   }
 
   scheduleRender() {
@@ -418,7 +474,7 @@ export class AgentPanel {
   sig(it) {
     if (it.kind === 'form') return it.state;
     if (it.kind === 'tool') return `${it.status}|${this.waitingOn(it) ? 1 : 0}|${it.input ? JSON.stringify(it.input).length : 0}|${(it.live || '').length}|${it.output.length}|${it.shellRunning ? 1 : 0}|${it.open ? 1 : 0}`;
-    if (it.kind === 'permission') return String(it.decision);
+    if (it.kind === 'permission') return `${it.decision}|${it.auto ? it.auto.decision : ''}`;
     return `${(it.text || '').length}|${it.done ? 1 : 0}`;
   }
 
@@ -524,6 +580,13 @@ export class AgentPanel {
   // The one approval card (app/js/approval-card.js): Allow once (Enter), Always allow here, Refuse (Esc).
   renderPermission(it) {
     const what = this.permissionText(it);
+    if (it.auto) {
+      const label = MODE_INFO[it.auto.mode] ? MODE_INFO[it.auto.mode].label : it.auto.mode;
+      const reason = it.auto.reason && it.auto.reason !== it.auto.mode && it.auto.reason !== label ? `: ${it.auto.reason}` : '';
+      const note = `${it.auto.decision === 'allow' ? 'Allowed' : 'Refused'} by ${label}${reason}`;
+      return el('div', { class: `agent-card permission answered auto ${it.auto.decision}`, role: 'note', 'aria-label': what, 'data-auto': it.auto.decision },
+        el('span', { class: 'agent-auto-what', text: what }), ...(it.resources || []).slice(0, 3).map((r) => el('code', { class: 'agent-resource', text: r })), el('span', { class: 'agent-decision', text: note }));
+    }
     const always = it.save && it.save.length ? `Always allow ${it.save.join(', ')} in this project` : 'Always allow this in this project';
     const card = approvalCard({
       question: what, resources: it.resources || [], alwaysTitle: always,

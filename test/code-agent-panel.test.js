@@ -6,7 +6,7 @@
 // Covers: OpenCode missing, the size shown and installed only after "Install OpenCode"; the server started with the
 // config from the AI setup and the key in its environment only; a request that creates a file (diff card), asks
 // before a command (Allow once), runs it (output card) and answers; the file shows in the tree; a follow-up continues
-// the same session and edits the file, and the open tab is refreshed (no rewriting of the earlier answer); Ask mode
+// the same session and edits the file, and the open tab is refreshed (no rewriting of the earlier answer); Plan mode
 // switches to OpenCode's plan agent; the conversation is saved to Teknik's chat history; a reload reopens the session.
 // Skips if playwright-core or Chromium is missing.
 const test = require('node:test');
@@ -86,7 +86,10 @@ test('the server gets the provider config, and the key only in its environment',
   assert.strictEqual(s.config.model, 'teknik-own/gpt-test');
   assert.strictEqual(s.config.providers['teknik-own'].settings.baseURL, 'https://api.example.com/v1');
   assert.strictEqual(s.config.providers['teknik-own'].settings.apiKey, '{env:TEKNIK_PROVIDER_KEY}');
-  assert.deepStrictEqual(s.config.permissions, [{ action: 'shell', resource: '*', effect: 'ask' }]);
+  // Permission modes: OpenCode asks before edits, commands, fetches and outside folders; the panel answers by the mode.
+  const { opencodeRules } = await import('../packages/permissions/index.js');
+  assert.deepStrictEqual(s.config.permissions, opencodeRules('auto'));
+  assert.ok(s.config.permissions.some((r) => r.action === 'edit' && r.resource === '*' && r.effect === 'ask'));
   assert.ok(fake.seen.auth.every(Boolean), 'every call used the password');
   assert.ok(fake.seen.calls.every((c) => c.dir === '/demo'), 'every call names the folder');
 });
@@ -154,13 +157,15 @@ test('a follow-up continues the session and the open tab shows the edit', { skip
   await shot('04-follow-up');
 });
 
-test('Ask mode uses OpenCode\'s read-only plan agent', { skip, timeout: 45000 }, async () => {
-  await page.click(`${panel} .seg:has-text("Ask")`);
+test('Plan mode uses OpenCode\'s read-only plan agent', { skip, timeout: 45000 }, async () => {
+  await page.click(`${panel} [data-testid="permission-chip"]`);
+  await page.click(`${panel} .pm-menu .pm-item[data-mode="plan"]`);
   await page.fill(`${panel} .ai-input`, 'what does hello.js do');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => [...document.querySelectorAll('#ai .ai-msg.assistant')].some((n) => /It prints a number\./.test(n.textContent)));
   assert.deepStrictEqual(fake.seen.agents, ['build', 'plan']);
-  await page.click(`${panel} .seg:has-text("Build")`);
+  await page.click(`${panel} [data-testid="permission-chip"]`);
+  await page.click(`${panel} .pm-menu .pm-item[data-mode="auto"]`);
 });
 
 test('the conversation is saved to Teknik\'s chat history', { skip, timeout: 45000 }, async () => {
