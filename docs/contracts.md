@@ -1982,3 +1982,65 @@ shim fires a cancelable `teknik-command` event with `detail.id`, and when no pag
 Rust keeps for itself: `check-updates`, `auto-updates`, `recent:<n>` (File > Open recent, by index), zoom, full
 screen and the system's Edit and Window items. There is no Reload item and no Change server item; Change server is in
 Settings and in Search everything.
+
+## 40. Projects in one window: the project page, cross-links and one approval card (2026-12-21, redesign RD3)
+
+A project is a folder (on this computer, a linked computer, or over SSH) plus its conversations, files and terminals.
+In the desktop app the folders opened as projects and Teknik's own projects (instructions and files, section 9) are
+one Projects list in the chat's sidebar. Opening a folder project shows the project page: the bundled Code view
+(`code/index.html`) in the main window, laid out as the project (its sidebar with the project's conversations and
+files, the project conversation, the editor beside it on demand, terminals). The chat page never hosts the editor:
+it can be a remote Teknik Core page, and remote pages get no code, file or terminal IPC (sections 28 and 38). Pages
+move between each other only through `window.teknikNative` navigations.
+
+**Projects list.** `teknikNative.recentFolders` lists both kinds of folder, newest first, at most 10:
+`{name, opened_at}` for a folder on this computer, `{name, opened_at, where:'ssh', host}` for one over SSH (`host` is
+the server's name only: never a user, a port or a path). Rust merges `code-recent.json` and `code-remotes.json`
+(section 33) into one list (`code::projects`); File > Open recent and `__native/code?recent=<i>` use the same list.
+No new file and no migration: both files already existed.
+
+**`teknikNative.openProject(opts)`** (navigation only, returns nothing):
+
+| opts | address | Rust |
+|---|---|---|
+| `{recent:i, file?, line?}` | `__native/code?file=&line=&recent=<i>` | opens that project, at the file |
+| `{folder, remote?, file?, line?}` | `__native/code?file=&line=&open=<folder>&remote=<target>` | opens it at once only when it is in the person's Projects list (same folder, same target); otherwise the folder picker starts there (this computer) or the Open a project sheet opens filled in (SSH) |
+| `{ssh:true}` or `{remote?, folder?, ask:true}` | `__native/code?sheet=ssh&target=&folder=` | the Code view's Open a project sheet on its SSH tab; nothing connects before the person clicks Connect and open |
+
+All also take `link` (the one-time Code sign-in, section 28). `file` is a path inside the folder: at most 1024
+characters, relative, no `..` part, no drive or `:`, no control characters (checked by the shim and again by
+`native::valid_file`); a bad file is dropped and the project still opens. `line` is 1 to 9999999. `target` and
+`folder` hints are at most 255 and 1024 characters, no control characters, and only fill fields. The Code view reads
+`?file=&line=` after the folder opens and opens that file beside the conversation.
+
+**Cross-links.**
+- Chat to project: a conversation with `meta.folder` (section 27) has "Open in project" (title button and menu),
+  `openProject({folder, remote})`. In its messages, inline code that names a file in that folder (`src/a.ts`,
+  `src/a.ts:14`, or the full path under the folder) becomes a link (`.md code.file-link`, Enter or click) to
+  `openProject({folder, remote, file, line})`. Only with the desktop app's Code feature; plain text otherwise.
+- Project to chat: the project sidebar lists the project conversation (the coding agent's sessions, section 38), the
+  Core's conversations with this `meta.folder` (`source` other than `editor`; those are the agent's own, already
+  listed), and the rest under Other conversations. A chat opens with `openChat(id)`; a Code conversation of another
+  folder with `openProject({folder, remote})`. Read with the Code view's own key, only in the main window.
+- Search everything (Ctrl+K) in both pages finds conversations, projects (with where they are), commands, and in the
+  project page the project's files too.
+- The project conversation: Ctrl+L quotes the editor selection into the next message as
+  `[<file>, line <n>]` or `[<file>, lines <a> to <b>]`, then the selection in a fence, a blank line and the message;
+  the message shows the quote's file and lines as a link. A tool card links to the file it touched (opens beside the
+  conversation, with the change marked) or, for a command, to the AI terminal at that command. The AI terminal names
+  the conversation that ran each command. The editor's review bar names the conversation that made a change ("Changed
+  in <title>. Review it in place.", Keep with Ctrl+Enter, Undo writes the file back or removes a file it created).
+  Changes not yet kept add up against the file as it was before the first. The file menu lists the conversations
+  that changed a file (kept per folder in the page's local storage, titles and session ids only).
+
+**One approval card.** `app/js/approval-card.js` (no imports, shared by the app and the bundled Code view) draws every
+question that waits for the owner: Hands-on calls in a conversation, the coding agent's permission requests, live
+sessions, and Waiting for you. Buttons in this order: Allow once (Enter), Always allow here (only when offered),
+Refuse (Esc), whatever order the caller lists them in. `approvalPreview(arguments)` and `questionFor(item)` word an
+inbox item (section 26) the same everywhere. Styles: `app/components.css` (copied next to the Code view).
+
+**Waiting for you.** The app's `/waiting` page lists every inbox item (section 26) grouped as Conversations, Crew and
+Terminal sessions, each answered with `POST /api/approvals/:id/decide`; 404 says "Already answered or no longer
+waiting". The project page's Waiting for you sheet lists the project agent's own questions (they live in the Code
+view: its agent stops when the page goes) and the Core's inbox, read and answered with the Code view's key; the
+sidebar badge counts both.

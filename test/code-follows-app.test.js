@@ -25,6 +25,9 @@ const DATA = { version: '0.9.0', features: { code: true, coreHere: true, coreHer
 
 const WIN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 const seen = [];
+// One step waiting for the owner's yes (contract section 26), answered from the Code view's Waiting for you (RD3).
+const STEP = { id: 'conv:c1111111-1111-4111-8111-111111111111:call_1', kind: 'conversation', tool: 'pc_shell', arguments: { command: 'ls -la /srv' }, title: 'Plan the launch', conversation_id: 'c1111111-1111-4111-8111-111111111111', call_id: 'call_1', decisions: ['refuse', 'once'] };
+let waiting = [STEP];
 // A stand-in Teknik Core: the device token for the code the chat approved, the chat's models, chats, an answer.
 function fakeCore() {
   return http.createServer((req, res) => {
@@ -50,6 +53,8 @@ function fakeCore() {
         return res.end('data: [DONE]\n\n');
       }
       if (url.pathname.startsWith('/api/conversations/')) return json(200, { id: 'c2222222-2222-4222-8222-222222222222' });
+      if (url.pathname === '/api/approvals' && req.method === 'GET') return json(200, { data: waiting, count: waiting.length });
+      if (url.pathname.startsWith('/api/approvals/') && url.pathname.endsWith('/decide')) { waiting = []; return json(200, { id: STEP.id, decision: JSON.parse(body).decision, status: 'allowed' }); }
       return json(404, { error: { type: 'not_found' } });
     });
   });
@@ -115,11 +120,32 @@ test('signed in to a Teknik Core in the chat: Code collects its key, offers the 
   await page.waitForFunction(() => /It starts the web server/.test(document.querySelector('.ai-msg.assistant:last-of-type')?.textContent || ''), null, { timeout: 15000 });
   const chat = seen.filter((r) => r.url === '/v1/chat/completions').at(-1);
   assert.equal(chat.auth, 'Bearer tk_from_chat'); assert.equal(chat.body.model, 'main');
-  // The Teknik sidebar: the Core's chats, This computer, and a chat opens back in the chat view.
-  await page.waitForSelector('#tk-rail .tk-chat:has-text("Plan the launch")');
-  assert.equal(await page.locator('#tk-rail .tk-item', { hasText: 'This computer' }).count(), 1);
+  // The project sidebar (RD3): the Core's other chats under Other conversations, This computer, and a chat opens
+  // back in the chat view.
+  await page.waitForSelector('#ps-other:not([hidden]) #ps-other-list .ps-conv:has-text("Plan the launch")', { state: 'attached' });
+  assert.equal(await page.locator('#ps-computer:not([hidden])', { hasText: 'This computer' }).count(), 1);
   if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: path.join(SHOTS, 'code-in-main-window.png') }); }
-  await page.click('#tk-rail .tk-chat:has-text("Plan the launch")');
+  // Waiting for you (RD3): the Core's waiting step counts in the project sidebar and is answered in the sheet with
+  // the one approval card, through the inbox route.
+  await page.waitForSelector('#ps-waiting-count:not([hidden])');
+  assert.equal(await page.textContent('#ps-waiting-count'), '1');
+  await page.click('#ps-waiting');
+  await page.waitForSelector('.waiting-sheet .ap-card[data-state="waiting"]');
+  assert.match(await page.textContent('.waiting-sheet'), /Teknik wants to use pc_shell/);
+  assert.equal(await page.textContent('.waiting-sheet .ap-code'), 'ls -la /srv');
+  assert.equal(await page.locator('.waiting-sheet .ap-always').count(), 0, 'no Always allow when the Core leaves it out');
+  await page.click('.waiting-sheet .ap-once');
+  await page.waitForFunction(() => !document.querySelector('.waiting-sheet .ap-card[data-state="waiting"]'));
+  const decided = seen.filter((r) => r.url.endsWith('/decide'));
+  assert.equal(decided.length, 1);
+  assert.equal(decodeURIComponent(decided[0].url), `/api/approvals/${STEP.id}/decide`);
+  assert.deepEqual(decided[0].body, { decision: 'once' });
+  assert.equal(decided[0].auth, 'Bearer tk_from_chat');
+  await page.waitForSelector('#ps-waiting-count[hidden]', { state: 'attached' });
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.waiting-sheet', { state: 'detached' });
+  await page.click('#ps-other summary');
+  await page.click('#ps-other-list .ps-conv:has-text("Plan the launch")');
   for (let i = 0; i < 40 && !nav.length; i++) await page.waitForTimeout(50);
   assert.deepEqual(nav, ['/__native/chat?c=c1111111-1111-4111-8111-111111111111']);
   assert.deepEqual(errors, []);

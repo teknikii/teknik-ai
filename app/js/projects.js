@@ -22,12 +22,22 @@ export function createProjects(ctx) {
 
   function byId(id) { return state.projects.find((p) => p.id === id) || null; }
 
+  // One Projects list (RD3): the folders opened as projects in the desktop app (this computer or over SSH, from
+  // ctx.folderProjects()) and the projects kept by Teknik Core or own-AI storage (instructions and files).
   function render() {
     const cur = ctx.getCurrent();
     const activeId = cur.projectPageId || cur.convProjectId;
-    const add = el('button', { type: 'button', class: 'icon-btn proj-add', 'aria-label': 'New project', title: 'New project', html: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>' });
-    add.addEventListener('click', () => startCreate());
+    const add = el('button', { type: 'button', class: 'icon-btn proj-add', 'aria-label': 'Open a project', title: 'Open a project', html: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>' });
+    add.addEventListener('click', () => (ctx.openSheet ? ctx.openSheet() : startCreate()));
     const head = el('div', { class: 'proj-head' }, el('span', { text: 'Projects' }), add);
+    const folders = (ctx.folderProjects ? ctx.folderProjects() : []).map((f) => {
+      const b = el('button', { type: 'button', class: 'proj-item proj-folder', title: f.title || f.name },
+        el('span', { class: 'proj-icon', html: f.where === 'ssh' ? ICONS.globe : ICONS.folder }), el('span', { class: 'proj-name', text: f.name }),
+        el('span', { class: 'proj-where', text: f.label || '' }));
+      b.addEventListener('click', () => f.open());
+      if (f.menu) b.addEventListener('contextmenu', (e) => { e.preventDefault(); f.menu(e); });
+      return b;
+    });
     const items = state.projects.map((p) => {
       const a = el('a', { href: `/p/${p.id}`, class: 'proj-item' + (activeId === p.id ? ' active' : ''), title: p.name },
         el('span', { class: 'proj-icon', html: ICONS.folder }), el('span', { class: 'proj-name', text: p.name }),
@@ -35,7 +45,7 @@ export function createProjects(ctx) {
       a.addEventListener('click', (e) => { e.preventDefault(); open(p.id); });
       return a;
     });
-    ctx.listEl.replaceChildren(head, ...items);
+    ctx.listEl.replaceChildren(head, ...folders, ...items);
     ctx.listEl.hidden = false;
   }
 

@@ -2,8 +2,9 @@
 import { el, icon, dialog, toast, baseName } from './ui.js';
 
 export class FileTree {
-  constructor({ host, adapter, onOpen, onRenamed, onRemoved, decorate }) {
+  constructor({ host, adapter, onOpen, onRenamed, onRemoved, decorate, moreMenu }) {
     this.host = host; this.adapter = adapter; this.onOpen = onOpen; this.onRenamed = onRenamed; this.onRemoved = onRemoved;
+    this.moreMenu = moreMenu || (() => []); // RD3: the project's own items (ask about the file, the conversations that changed it)
     this.decorate = decorate || (() => null);
     this.root = null; this.expanded = new Set(); this.selected = null; this.menu = null;
     document.addEventListener('mousedown', (e) => { if (this.menu && !this.menu.contains(e.target)) this.closeMenu(); });
@@ -82,6 +83,8 @@ export class FileTree {
     this.menu = el('div', { class: 'menu', role: 'menu', style: `left:${e.clientX}px;top:${e.clientY}px` },
       item('New file', () => this.newFile(dir)), item('New folder', () => this.newFolder(dir)),
       item('Rename', () => this.rename(it)), item('Delete', () => this.remove(it)));
+    const more = this.moreMenu(it.path, !!it.dir);
+    if (more.length) this.menu.prepend(...more.map((m) => item(m.label, m.run)), el('div', { class: 'menu-sep', role: 'separator' }));
     document.body.append(this.menu);
   }
   closeMenu() { if (this.menu) { this.menu.remove(); this.menu = null; } }

@@ -215,3 +215,50 @@ export function historyMessages(state) {
   flush();
   return out.map((m) => (m.role === 'assistant' && !m.tool_calls.length ? { role: 'assistant', content: m.content } : m));
 }
+
+// RD3: what a file was before OpenCode's change, from the file after it and the unified patch it reported (the
+// patch run backwards). Null when the patch does not fit the file (changed again since), so the caller skips the
+// review marks rather than showing a wrong one.
+export function beforeFromPatch(after, patch) {
+  const lines = String(after).split('\n');
+  const hunks = [];
+  let cur = null;
+  for (const line of String(patch).split('\n')) {
+    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (m) { cur = { newStart: Number(m[3]), body: [] }; hunks.push(cur); continue; }
+    if (!cur || /^(Index:|====|--- |\+\+\+ )/.test(line) || line.startsWith('\\')) continue;
+    if (line.startsWith('+')) cur.body.push(['+', line.slice(1)]);
+    else if (line.startsWith('-')) cur.body.push(['-', line.slice(1)]);
+    else if (line.startsWith(' ') || line === '') cur.body.push([' ', line.slice(1)]);
+  }
+  if (!hunks.length) return null;
+  // Apply from the bottom so earlier line numbers stay right.
+  for (const h of hunks.reverse()) {
+    while (h.body.length && h.body[h.body.length - 1][0] === ' ' && h.body[h.body.length - 1][1] === '' && h.body.length > 1) {
+      // a trailing blank context line from the split; keep it only if the file has it
+      const at = Math.max(0, h.newStart - 1) + h.body.filter((b) => b[0] !== '-').length - 1;
+      if (lines[at] === '') break;
+      h.body.pop();
+    }
+    const start = Math.max(0, h.newStart - 1);
+    const newSide = h.body.filter((b) => b[0] !== '-').map((b) => b[1]);
+    const oldSide = h.body.filter((b) => b[0] !== '+').map((b) => b[1]);
+    for (let i = 0; i < newSide.length; i++) if (lines[start + i] !== newSide[i]) return null;
+    lines.splice(start, newSide.length, ...oldSide);
+  }
+  return lines.join('\n');
+}
+
+// Ctrl+L quotes: "[file, lines a to b]" and the selection in a fence, then the message. splitQuote reads it back
+// for the bubble (one quote shown as a link; further quotes stay in the text).
+export function quoteText(q) {
+  const where = q.from === q.to ? `line ${q.from}` : `lines ${q.from} to ${q.to}`;
+  const fence = q.text.includes('```') ? '````' : '```';
+  return `[${q.file}, ${where}]\n${fence}\n${q.text}\n${fence}`;
+}
+export function splitQuote(text) {
+  const m = /^\[([^\]\n]+), (?:line (\d+)|lines (\d+) to (\d+))\]\n(`{3,4})\n([\s\S]*?)\n\5(?:\n\n)?([\s\S]*)$/.exec(String(text));
+  if (!m) return null;
+  const from = Number(m[2] || m[3]); const to = Number(m[2] || m[4]);
+  return { file: m[1], from, to, quoted: m[6], rest: m[7] };
+}

@@ -307,3 +307,24 @@ All CSS custom properties, set on `:root` by OS and theme. The Rust side reads O
 
 - `desktop/computer/*`: retired. Models, GPU, folders, startup and tuning live in Computers and models; logs and health are actions on a computer; memory and connections move into Settings.
 - `desktop/connect/*`: retired. First run is the four-step sheet (where your AI runs, models, folders, shortcuts) inside the main window; "Change server" is a field in Settings > Data and backups and an "Add a computer or provider" action.
+
+---
+
+## RD3 as built (2026-12-21)
+
+- **Where the editor lives.** The mockup draws the editor as a pane beside the project conversation in the main page.
+  It is built that way, but on the bundled Code view page, not inside the chat page: the chat page can be a remote
+  Teknik Core origin, and remote origins never get code, file or terminal IPC (the invoke gate allows Code commands
+  only from the bundled `code/` page). So `code/index.html` wears the project layout (project sidebar with its
+  conversations, Waiting for you and files; title bar crumbs, folder and branch chips; the conversation, with the
+  editor pane opening beside it for a file, a review or a terminal) and links both ways with the chat through
+  `window.teknikNative` navigations (contract section 40). Moving between them is one window, one sidebar look.
+- **Projects** are one list: folders here and over SSH (Rust merges its two recent files) and Teknik's own projects.
+  "+" opens the Open a project sheet (this computer, a linked computer, over SSH; or a project without a folder).
+- **The project conversation** is the coding agent (OpenCode, WP-U3); its sessions are the project's conversations
+  in the sidebar. Ctrl+L quotes the selection, tool cards open the file or the AI terminal, the review bar names the
+  conversation that made the change, the file menu lists the conversations that changed a file.
+- **One approval card** (`app/js/approval-card.js`) for Hands-on, the coding agent, live sessions and Waiting for you;
+  Waiting for you is a page in the chat (`/waiting`) and a sheet in the project page.
+- **Ctrl+K** is Search everything in both pages. In the project page the keyboard shortcuts list moved to Ctrl+/ and
+  the palette, Ctrl+N is New conversation (New file is Ctrl+Alt+N), Ctrl+E shows or hides the editor.
