@@ -771,7 +771,7 @@ mod tests {
     #[test]
     fn only_names_leave_rust() {
         let n = names(vec![("/home/me/site".to_string(), "t1".to_string()), (r"C:\src\proj\".to_string(), "t2".to_string())]);
-        assert_eq!(n, vec![RecentName { name: "site".into(), opened_at: "t1".into() }, RecentName { name: "proj".into(), opened_at: "t2".into() }]);
+        assert_eq!(n, vec![RecentName { name: "site".into(), opened_at: "t1".into(), place: None, host: None }, RecentName { name: "proj".into(), opened_at: "t2".into(), place: None, host: None }]);
         let many: Vec<_> = (0..15).map(|i| (format!("/p/{i}"), String::new())).collect();
         assert_eq!(names(many).len(), 10);
     }
