@@ -386,9 +386,18 @@ function startNode(cfg, opts = {}) {
     isOn: () => !!cfg.tools && require('./engine/sessions').switchFrom(cfg.cfgFile, cfg.sessions)(), ...(opts.sessions || {}) });
   // Phase 18: the AI's browser and desktop computer use (node/engine/browser.js, node/engine/computer-use.js).
   let capsChanged = () => {};
+  // An engine with no config file (the desktop app) keeps the switches in its own settings: opts.onSwitch(key, value).
+  const save = (k, v) => { saveSwitch(cfg, k, v); if (!cfg.cfgFile && typeof opts.onSwitch === 'function') { try { opts.onSwitch(k, v); } catch { /* listener error */ } } };
   const browser = require('./engine/browser').createBrowser({ wsReal, log, sandbox: () => state.sandbox,
-    settings: () => ({ showWindow: liveSwitches(cfg).browserWindow }), saveSetting: (k, v) => saveSwitch(cfg, k, v), onChange: () => capsChanged(), ...(opts.browser || {}) });
+    settings: () => ({ showWindow: liveSwitches(cfg).browserWindow }), saveSetting: save, onChange: () => capsChanged(), ...(opts.browser || {}) });
   const computer = require('./engine/computer-use').createComputerUse({ log, isOn: () => !!cfg.tools && liveSwitches(cfg).computerUse, onChange: () => capsChanged(), ...(opts.computerUse || {}) });
+  // Turning desktop control on, with the tools or permissions it needs (node/engine/computer-use-setup.js). Only on
+  // the object startNode returns, for code on this computer (the desktop app's control API); no frame from Core
+  // reaches it.
+  const cuSetup = require('./engine/computer-use-setup').createComputerUseSetup({ log, computer, getOn: () => !!cfg.tools && liveSwitches(cfg).computerUse,
+    setOn: (v) => { if (!cfg.tools) throw Object.assign(new Error('tools are turned off on this computer'), { status: 400 }); save('computerUse', v); if (!v) computer.stop('turned off at this computer'); },
+    macRequest: (ids) => require('./engine/computer-use-setup').defaultRun(['/usr/bin/osascript', '-l', 'JavaScript', '-e', require('./engine/computer-use-setup').macRequestScript(ids)], { timeout: 20000 }),
+    onChange: () => capsChanged(), ...(opts.computerUseSetup || {}) });
   const toolList = () => {
     if (!cfg.tools) return [];
     const sw = liveSwitches(cfg);
@@ -552,7 +561,7 @@ function startNode(cfg, opts = {}) {
         case 'install': await browser.install(); result = { browser: browser.status() }; break;
         case 'clear': result = await browser.clear(); break;
         case 'show_window': result = { browser: await browser.setShowWindow(!!(msg.args && msg.args.on)) }; break;
-        case 'computer_use_off': saveSwitch(cfg, 'computerUse', false); computer.stop('turned off from Teknik'); result = { computer_use: computer.status() }; break;
+        case 'computer_use_off': save('computerUse', false); computer.stop('turned off from Teknik'); result = { computer_use: computer.status() }; break;
         default: throw new Error(`unknown op ${msg.op}`);
       }
       log(`browser admin ${msg.op} ok`);
@@ -650,6 +659,9 @@ function startNode(cfg, opts = {}) {
       if (JSON.stringify(now) !== JSON.stringify(capabilities.roots)) { capabilities.roots = now; if (st.connected) send({ t: 'hello', name: cfg.name, version: VERSION, models: await localModels(), capabilities }); }
       return now;
     },
+    // Desktop control at this computer (the desktop app's This computer page): status, turn on (installs or opens
+    // the permission panes), turn off, install again, check again, open a macOS pane.
+    computerUse: cuSetup,
     stop() {
       stopped = true; clearTimeout(reconnectTimer); clearInterval(modelTimer);
       for (const kill of state.running) kill();

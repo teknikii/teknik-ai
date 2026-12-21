@@ -9,6 +9,19 @@ const local = require('./local');
 const { ask, canAsk, close, B } = require('./tty');
 
 const BOOL = new Set(['read-only', 'json', 'check', 'rollback', 'force', 'fix', 'yes', 'keep-models', 'delete-models', 'keep-config', 'delete-old', 'skip-models', 'help', 'keep-conversations']);
+// `settings set computer-use on` on Linux: what the app does on its switch, in the terminal (computer-use-setup.js).
+async function cuSetupCli() {
+  const setup = require('./computer-use-setup');
+  const cu = setup.createComputerUseSetup({ platform: 'linux', getOn: () => true, setOn: () => {} });
+  let s = cu.status();
+  if (s.state === 'needs_permission' && s.action === 'install') {
+    console.log(`Installing ${s.missing.join(', ')}. Linux asks for your password.`);
+    s = await cu.install();
+  }
+  if (s.state === 'ready') console.log('Desktop control is ready on this computer.');
+  else { console.log(s.message); if (s.command) console.log(`  ${s.command}`); }
+}
+
 function parse(argv) {
   const pos = []; const flags = {};
   for (let i = 0; i < argv.length; i++) {
@@ -168,7 +181,13 @@ const COMMANDS = {
     if (pos[0] === 'set' && pos[1] === 'computer-use' && /^(on|true|1|yes)$/i.test(String(pos[2] || '')) && !flags.json) {
       console.log('Computer use lets the AI in a Hands-on chat see this whole screen and use the mouse and keyboard, in any app,\nwith your sign-ins. Only turn it on if you watch it work. Stop it any time: Stop in the chat, Ctrl+Alt+Shift+Esc\n(macOS: Control+Option+Shift+Esc), or push the mouse into the top-left corner of the screen.');
     }
-    if (pos[0] === 'set' && pos[1]) { const r = await local.settingsSet(pos[1], pos[2] ?? '', { deleteOld: !!flags['delete-old'] }); return print(flags, r, Object.entries(r).map(([k, v]) => `${k}: ${v}`).join('\n')); }
+    if (pos[0] === 'set' && pos[1]) {
+      const r = await local.settingsSet(pos[1], pos[2] ?? '', { deleteOld: !!flags['delete-old'] });
+      print(flags, r, Object.entries(r).map(([k, v]) => `${k}: ${v}`).join('\n'));
+      // Linux: install what desktop control needs now, the same way the app does (Linux asks for the password).
+      if (pos[1] === 'computer-use' && /^(on|true|1|yes)$/i.test(String(pos[2] || '')) && !flags.json && process.platform === 'linux') await cuSetupCli();
+      return undefined;
+    }
     throw new Error('teknik-core settings [get] | settings set <name|workspace|hf-token|backend|core|tools|mcp|admin|sessions|browser|browser-window|computer-use|models-dir> <value> | settings folders [list|add <path> [--label L] [--read-only]|rm <path>]');
   },
 

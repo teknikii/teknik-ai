@@ -80,6 +80,10 @@ function createControl(app) {
     ['PUT', /^\/phone-link\/relay$/, async (m, b) => { const p = await app.phoneLink(); return { relay: await p.mod.setRelay(b.url || null) }; }],
     ['POST', /^\/phone-link\/asks\/([\w-]+)\/(allow|deny)$/, async (m) => { const p = await app.phoneLink(); return p.mod.decideAsk(p.uid, m[1], m[2] === 'allow'); }],
     ['DELETE', /^\/phone-link\/devices\/([\w-]+)$/, async (m) => { const p = await app.phoneLink(); if (!(await p.mod.unlink(p.uid, m[1]))) throw Object.assign(new Error('no such phone'), { status: 404 }); return { unlinked: true }; }],
+    // Desktop control (contracts section 44): on, off, install the Linux tools, open a macOS pane, check again.
+    // Turning it on exists only here (this computer); Teknik Core can only turn it off.
+    ['GET', /^\/computer-use$/, async (m, b, url) => app.computerUse('status', { recheck: url.searchParams.get('recheck') === '1' })],
+    ['POST', /^\/computer-use$/, async (m, b) => app.computerUse(b.on === true ? 'on' : b.on === false ? 'off' : String(b.action || ''), b)],
     ['GET', /^\/health$/, async () => app.health()],
     ['GET', /^\/core-settings$/, async () => app.coreSettings()],
     ['POST', /^\/core-settings$/, async (m, b) => app.setCoreSettings(b)],
