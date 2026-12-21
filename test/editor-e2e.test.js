@@ -363,7 +363,14 @@ test('command palette, quick open and the shortcuts list', { skip }, async () =>
   await shot('08-quick-open');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('.tab.active .tab-name').textContent === 'report.py');
+  // RD3: Ctrl+K is Search everything (as in the chat); the shortcuts list moved to Ctrl+/ and the palette.
   await page.keyboard.press('Control+k');
+  await page.waitForSelector('.pal-input[placeholder^="Search everything"]');
+  await page.keyboard.type('report.py');
+  assert.match(await page.textContent('.pal-item.sel'), /tools\/report\.py\s*File/);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.pal-overlay', { state: 'detached' });
+  await page.keyboard.press('Control+/');
   await page.waitForSelector('.dlg.shortcuts');
   const keys = await page.textContent('.dlg.shortcuts');
   for (const k of ['Ctrl+P', 'Ctrl+Shift+P', 'Ctrl+Shift+G', 'Go to file', 'Show source control']) assert.ok(keys.includes(k), k);
@@ -466,7 +473,7 @@ test('Teknik Core: sign in by device link, then the conversation is saved to the
   assert.match(await page.textContent('#st-ai'), /Teknik Core, coder/);
   assert.ok(!(await page.evaluate(() => Object.values(localStorage).some((v) => v.includes('tk_linked')))), 'the linked key is not in localStorage');
   await page.click('.seg:has-text("Ask")');
-  await page.click('button[aria-label="New conversation"]');
+  await page.click('#ps-conv-new'); // RD3: the project sidebar's New conversation
   const n = await page.locator('.ai-msg.assistant').count();
   await page.fill('.ai-input', 'What does this file do?');
   await page.keyboard.press('Enter');

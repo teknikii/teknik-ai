@@ -371,7 +371,10 @@ else if(m.id!==undefined)w({jsonrpc:'2.0',id:m.id,result:null});}});`);
 
   // Connected: the folder opened at hello.home + /app, with the remote in the title and status bar.
   await page.waitForSelector(`.tree-row[data-path="${path.join(app, 'src')}"]`);
-  assert.equal(await page.textContent('#folder-name'), 'app on vps');
+  // RD3: the project sidebar names the folder and where it is; the title bar chip has the path on that server.
+  assert.equal(await page.textContent('#folder-name'), 'app');
+  assert.equal(await page.textContent('#ps-where'), 'vps');
+  assert.match(await page.textContent('#chip-folder'), / on vps$/);
   assert.match(await page.title(), /^app on vps - Teknik Code$/);
   assert.equal(await page.getAttribute('#st-remote', 'data-state'), 'ready');
   const argv = JSON.parse(fs.readFileSync(argvLog, 'utf8').trim().split('\n')[0]);

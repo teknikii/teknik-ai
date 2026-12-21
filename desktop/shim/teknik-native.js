@@ -24,7 +24,11 @@
       for (var i = 0; i < list.length && out.length < 10; i++) {
         var r = list[i];
         if (!r || typeof r.name !== 'string') continue;
-        out.push(Object.freeze({ name: r.name, opened_at: typeof r.opened_at === 'string' ? r.opened_at : '' }));
+        // RD3: one Projects list, folders on this computer and over SSH. A folder over SSH adds where: 'ssh' and the
+        // server's host name (no user, no path).
+        var item = { name: r.name, opened_at: typeof r.opened_at === 'string' ? r.opened_at : '' };
+        if (r.where === 'ssh') { item.where = 'ssh'; item.host = typeof r.host === 'string' && /^[\w.:\[\]-]{1,255}$/.test(r.host) ? r.host : null; }
+        out.push(Object.freeze(item));
       }
     }
     return Object.freeze(out);
@@ -120,6 +124,29 @@
       openRecent: function (index, opts) {
         var i = Number(index);
         if (Number.isInteger(i) && i >= 0) go('__native/code?recent=' + i + (opts && opts.newWindow ? '&window=new' : '') + linkPart(opts));
+      },
+      // RD3: a folder as a project in this window, the Code view's editor beside its conversation.
+      //   {folder, remote?, file?, line?}: a project the person already has (Rust's own list) opens at once, at that
+      //     file (a path inside the folder, no ".."); any other folder opens the folder picker there (or, over SSH,
+      //     the Open a project sheet filled in). Nothing opens without the person's choice.
+      //   {recent: i, file?, line?}: one of recentFolders at that file.
+      //   {ssh: true} or {remote, folder, ask: true}: the Open a project sheet on its SSH tab (WP-U4's password,
+      //     fingerprint and key dialogs run there).
+      openProject: function (opts) {
+        opts = opts && typeof opts === 'object' ? opts : {};
+        var file = typeof opts.file === 'string' && opts.file.length <= 1024 && !/(^|[\\/])\.\.([\\/]|$)/.test(opts.file) && !/^([\\/]|[A-Za-z]:)/.test(opts.file) ? opts.file : null;
+        var line = Number.isInteger(opts.line) && opts.line > 0 ? opts.line : null;
+        var str = function (v, max) { return typeof v === 'string' && v && v.length <= max ? v : null; };
+        var p = { file: file, line: line };
+        if (opts.ssh === true || opts.ask === true) {
+          go('__native/code?' + qs({ sheet: 'ssh', target: str(opts.remote, 255), folder: str(opts.folder, 1024) }) + linkPart(opts));
+        } else if (Number.isInteger(opts.recent) && opts.recent >= 0) {
+          p.recent = opts.recent;
+          go('__native/code?' + qs(p) + linkPart(opts));
+        } else if (str(opts.folder, 1024)) {
+          p.open = opts.folder; p.remote = str(opts.remote, 255);
+          go('__native/code?' + qs(p) + linkPart(opts));
+        }
       },
       // Back to the chat this window showed last (from the Code view or This computer). conversation: an id.
       openChat: function (conversation) {

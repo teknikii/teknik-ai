@@ -105,16 +105,22 @@ fn normalize(folder: &Path) -> Option<PathBuf> {
 /// Open `folder` in the Code view in the main window (in place of the chat), or focus its own window when the
 /// person opened it in one. Also records the folder in the recent list.
 pub fn open_window<R: Runtime>(app: &AppHandle<R>, folder: &Path) {
+    open_window_with(app, folder, "");
+}
+
+/// `open_window` with more of the address after the folder (RD3: `&file=<path in the folder>&line=<n>`, built by
+/// `file_query` from checked values), so the Code view opens that file beside the project conversation.
+pub fn open_window_with<R: Runtime>(app: &AppHandle<R>, folder: &Path, extra: &str) {
     let Some(path) = normalize(folder) else {
         eprintln!("Code: {} is not a folder", folder.display());
         return;
     };
     let path = path.to_string_lossy().into_owned();
     remember(app, &path);
-    if focus_existing(app, &window_label(&path)) {
+    if extra.is_empty() && focus_existing(app, &window_label(&path)) {
         return;
     }
-    crate::native::show_bundled(app, &format!("{}{}", window_url(&path), crate::native::code_ai_now(app)));
+    crate::native::show_bundled(app, &format!("{}{}{}", window_url(&path), extra, crate::native::code_ai_now(app)));
 }
 
 /// "Open in new window": `folder` in a Code window of its own (or that window focused). Window creation runs on the
@@ -143,11 +149,16 @@ fn focus_existing<R: Runtime>(app: &AppHandle<R>, label: &str) -> bool {
 /// `remote::code_open_remote`) in the main window, or in a window of its own when `new_window`. The page connects
 /// itself when it loads (`remote_connect`).
 pub fn open_remote_window<R: Runtime>(app: &AppHandle<R>, target: &str, host: &str, path: &str, new_window: bool) {
+    open_remote_window_with(app, target, host, path, new_window, "");
+}
+
+/// `open_remote_window` with more of the address (RD3: the file to open, see `open_window_with`).
+pub fn open_remote_window_with<R: Runtime>(app: &AppHandle<R>, target: &str, host: &str, path: &str, new_window: bool, extra: &str) {
     let label = remote_window_label(target, path);
-    if focus_existing(app, &label) {
+    if (extra.is_empty() || new_window) && focus_existing(app, &label) {
         return;
     }
-    let url = format!("{}{}", remote_window_url(target, path), crate::native::code_ai_now(app));
+    let url = format!("{}{}{}", remote_window_url(target, path), extra, crate::native::code_ai_now(app));
     if new_window {
         show_window(app, label, url, format!("{} on {} - Teknik", folder_name(path), host));
     } else {
@@ -316,6 +327,65 @@ fn remember<R: Runtime>(app: &AppHandle<R>, path: &str) {
     let _ = std::fs::write(&f, serde_json::to_string_pretty(&list).unwrap_or_default());
 }
 
+/// RD3: where a project's folder is. One Projects list holds folders on this computer (`code-recent.json`) and over
+/// SSH (`code-remotes.json`, contract section 33).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    Local { path: String },
+    Ssh { target: String, host: String, path: String },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Project {
+    pub place: Place,
+    pub opened_at: String,
+}
+
+/// Both lists as one, newest first, at most `MAX_RECENT`. `remote` is `(target, host, path, opened_at)`.
+pub fn merge_projects(local: Vec<Recent>, remote: Vec<(String, String, String, String)>) -> Vec<Project> {
+    let mut all: Vec<Project> = local.into_iter().map(|r| Project { place: Place::Local { path: r.path }, opened_at: r.opened_at }).collect();
+    all.extend(remote.into_iter().map(|(target, host, path, opened_at)| Project { place: Place::Ssh { target, host, path }, opened_at }));
+    // ISO times sort as text; equal times keep this computer's folders first (stable sort).
+    all.sort_by(|a, b| b.opened_at.cmp(&a.opened_at));
+    all.truncate(MAX_RECENT);
+    all
+}
+
+/// The person's projects right now (the page sees only `crate::native::project_names` of them).
+pub fn projects<R: Runtime>(app: &AppHandle<R>) -> Vec<Project> {
+    let remote = crate::remote::recent::list(app)
+        .into_iter()
+        .map(|r| {
+            let host = crate::remote::ssh::parse(&r.target).map(|(t, _)| t.host).unwrap_or_else(|_| r.target.clone());
+            (r.target, host, r.path, r.opened_at)
+        })
+        .collect();
+    merge_projects(recent(app), remote)
+}
+
+/// Same folder, written with or without a trailing separator.
+pub(crate) fn same_folder(a: &str, b: &str) -> bool {
+    let t = |s: &str| if s.len() > 1 { s.trim_end_matches(&['/', '\\'][..]).to_string() } else { s.to_string() };
+    t(a) == t(b)
+}
+
+/// Open a project (this computer or over SSH) in the main window, or a window of its own, at a file (`extra`).
+pub fn open_project<R: Runtime>(app: &AppHandle<R>, p: &Project, new_window: bool, extra: &str) {
+    match &p.place {
+        Place::Local { path } => {
+            if new_window {
+                open_new_window(app, Path::new(path));
+            } else {
+                open_window_with(app, Path::new(path), extra);
+            }
+        }
+        Place::Ssh { target, host, path } => {
+            crate::remote::recent::remember(app, target, path);
+            open_remote_window_with(app, target, host, path, new_window, extra);
+        }
+    }
+}
+
 /// Seconds since 1970 as `YYYY-MM-DDTHH:MM:SSZ` (days to date: Howard Hinnant's civil_from_days).
 pub(crate) fn iso_utc(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
@@ -346,6 +416,25 @@ mod tests {
         assert!(a["code-".len()..].chars().all(|c| c.is_ascii_hexdigit()));
         // sha256("") starts with e3b0c442
         assert_eq!(window_label(""), "code-e3b0c442");
+    }
+
+    #[test]
+    fn one_projects_list_newest_first() {
+        let local = vec![
+            Recent { path: "/home/me/garden".into(), opened_at: "2026-12-20T10:00:00Z".into() },
+            Recent { path: "/home/me/old".into(), opened_at: "2026-11-01T10:00:00Z".into() },
+        ];
+        let remote = vec![("me@vps:2222".to_string(), "vps".to_string(), "/srv/shop".to_string(), "2026-12-21T09:00:00Z".to_string())];
+        let all = merge_projects(local, remote);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].place, Place::Ssh { target: "me@vps:2222".into(), host: "vps".into(), path: "/srv/shop".into() });
+        assert_eq!(all[1].place, Place::Local { path: "/home/me/garden".into() });
+        assert_eq!(all[2].place, Place::Local { path: "/home/me/old".into() });
+        let many: Vec<Recent> = (0..12).map(|i| Recent { path: format!("/p{i}"), opened_at: format!("2026-12-{:02}T00:00:00Z", i + 1) }).collect();
+        assert_eq!(merge_projects(many, vec![]).len(), MAX_RECENT);
+        assert!(same_folder("/a/b/", "/a/b"));
+        assert!(same_folder("/", "/"));
+        assert!(!same_folder("/a/b", "/a/bc"));
     }
 
     #[test]

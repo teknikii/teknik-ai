@@ -1,4 +1,5 @@
 // Rendering: markdown, messages, assistant turns (thinking, text, tool cards).
+import { approvalCard } from './approval-card.js';
 export const ICONS = {
   copy: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
@@ -287,28 +288,25 @@ export class TurnView {
     this.setToolState(t, 'approval');
     const info = toolInfo(t.name, t.source);
     const on = computer || t.computer;
-    const box = el('div', { class: 'tool-approve' },
-      el('p', { text: `Teknik wants to ${info.ask || `use ${info.label}`}. ${on ? `Run on ${on}?` : 'Allow it?'}` }));
-    // Enter and Esc answer the newest waiting card (the conversation.allow and conversation.deny commands, app.js).
-    const allow = el('button', { type: 'button', class: 'btn btn-primary btn-sm', 'data-approve': 'allow', 'aria-keyshortcuts': 'Enter' }, 'Allow', el('kbd', { text: 'Enter' }));
-    const deny = el('button', { type: 'button', class: 'btn btn-sm', 'data-approve': 'deny', 'aria-keyshortcuts': 'Escape' }, 'Deny', el('kbd', { text: 'Esc' }));
-    const decide = async (approve) => {
-      allow.disabled = deny.disabled = true;
-      try {
-        await this.onApproval(call_id, approve);
-        box.remove();
-        this.setToolState(t, approve ? 'running' : 'denied');
-      } catch (e) {
-        allow.disabled = deny.disabled = false;
-        throw e;
-      }
-    };
-    allow.addEventListener('click', () => decide(true).catch(() => {}));
-    deny.addEventListener('click', () => decide(false).catch(() => {}));
-    box.append(allow, deny);
+    const what = argSummary(t.name, t.args);
+    // The one approval card (js/approval-card.js): Allow once (Enter), Always allow here, Refuse (Esc). "Always"
+    // needs the approvals inbox (Teknik Core), so it shows only when the app says it can (this.canAlways).
+    const card = approvalCard({
+      question: `Teknik wants to ${info.ask || `use ${info.label}`}. ${on ? `Run on ${on}?` : 'Allow it?'}`,
+      resources: what ? [what] : [],
+      decisions: this.canAlways ? ['once', 'always', 'refuse'] : ['once', 'refuse'],
+      alwaysTitle: on ? `Allow ${info.label} on ${on} from now on without asking` : `Allow ${info.label} from now on without asking`,
+      onDecide: async (decision) => {
+        await this.onApproval(call_id, decision !== 'refuse', decision);
+        box.remove(); t.approveBox = null;
+        this.setToolState(t, decision === 'refuse' ? 'denied' : 'running');
+        return false;
+      },
+    });
+    const box = el('div', { class: 'tool-approve' }, card.node);
     t.bodyEl.append(box);
     t.approveBox = box;
-    allow.focus({ preventScroll: true });
+    card.buttons.once.focus({ preventScroll: true });
   }
 
   toolResult({ call_id, name, ok, result, file, denied }) {

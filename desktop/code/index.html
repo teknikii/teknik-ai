@@ -4,95 +4,134 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost https: http:; font-src 'self' data:">
-  <title>Teknik Code</title>
+  <title>Teknik</title>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="xterm.css">
+  <link rel="stylesheet" href="components.css">
   <link rel="stylesheet" href="styles.css">
   <script src="frame.js" defer></script>
 </head>
-<body>
-  <header class="titlebar" data-teknik-titlebar data-teknik-drag>
-    <div class="brand"><span class="logo-mark" aria-hidden="true"></span><span>Teknik Code</span></div>
-    <span class="folder-name" id="folder-name"></span>
-    <div class="title-actions">
-      <button class="icon-btn ghost" id="btn-palette" title="Commands (Ctrl+Shift+P)" aria-label="Command palette"></button>
-      <button class="icon-btn ghost" id="btn-open" title="Open folder (Ctrl+O)" aria-label="Open folder"></button>
-      <button class="icon-btn ghost" id="btn-terminal" title="Terminal (Ctrl+`)" aria-label="Toggle terminal"></button>
-      <button class="icon-btn ghost" id="btn-ai" title="AI panel (Ctrl+L)" aria-label="Toggle AI panel"></button>
-      <button class="icon-btn ghost" id="btn-settings" title="Settings" aria-label="Settings"></button>
+<body class="project">
+  <!-- RD3: a project is a folder plus its conversations, files and terminals. One page: the project's sidebar, the
+       project conversation (the coding agent) and the editor pane beside it, opened on demand. -->
+  <aside class="psidebar" id="psidebar" aria-label="Project">
+    <div class="ps-top" data-teknik-drag>
+      <button type="button" class="ps-brand" id="ps-home" title="All conversations and projects"><span class="logo-mark" aria-hidden="true"></span><span>Teknik</span></button>
     </div>
-  </header>
-
-  <div class="workbench">
-    <aside class="sidebar" aria-label="Sidebar">
-      <div class="side-head">
-        <div class="side-tabs" role="tablist">
-          <button class="side-tab" role="tab" data-side="files" aria-selected="true">Files</button>
-          <button class="side-tab" role="tab" data-side="search" aria-selected="false">Search</button>
-          <button class="side-tab" role="tab" data-side="git" aria-selected="false">Git<span class="side-count" id="git-count" hidden></span></button>
+    <div class="ps-act">
+      <button type="button" class="ps-new" id="ps-new" title="New conversation in this project"><span class="ps-ico" data-icon="edit"></span><span>New conversation</span><kbd id="ps-new-keys">Ctrl N</kbd></button>
+      <button type="button" class="ps-square" id="ps-search" title="Search everything (Ctrl+K)" aria-label="Search everything"><span class="ps-ico" data-icon="search"></span></button>
+    </div>
+    <nav class="ps-places" aria-label="Places">
+      <button type="button" class="ps-nv" id="ps-waiting"><span class="ps-ico" data-icon="inbox"></span><span class="t">Waiting for you</span><span class="ps-badge" id="ps-waiting-count" hidden></span></button>
+    </nav>
+    <div class="ps-project" id="ps-project">
+      <button type="button" class="ps-back" id="ps-back" title="All projects and conversations" aria-label="All projects and conversations"><span class="ps-ico" data-icon="chevleft"></span></button>
+      <span class="ps-pname" id="folder-name">No project open</span><span class="ps-where" id="ps-where"></span>
+    </div>
+    <div class="ps-scroll">
+      <section class="ps-section" aria-labelledby="ps-convs-h">
+        <div class="ps-sh"><span id="ps-convs-h">Conversations</span><button type="button" class="ps-add" id="ps-conv-new" title="New conversation in this project" aria-label="New conversation in this project"><span class="ps-ico" data-icon="plus"></span></button></div>
+        <nav class="ps-convs" id="ps-convs" aria-label="This project's conversations"></nav>
+        <details class="ps-other" id="ps-other" hidden><summary>Other conversations</summary><nav class="ps-convs" id="ps-other-list" aria-label="Other conversations"></nav></details>
+      </section>
+      <section class="ps-section ps-files" aria-label="Files">
+        <div class="side-head">
+          <div class="side-tabs" role="tablist">
+            <button class="side-tab" role="tab" data-side="files" aria-selected="true">Files</button>
+            <button class="side-tab" role="tab" data-side="search" aria-selected="false">Search</button>
+            <button class="side-tab" role="tab" data-side="git" aria-selected="false">Git<span class="side-count" id="git-count" hidden></span></button>
+          </div>
+          <div class="side-actions" id="tree-actions">
+            <button class="icon-btn ghost small" id="tree-new-file" title="New file" aria-label="New file"></button>
+            <button class="icon-btn ghost small" id="tree-new-folder" title="New folder" aria-label="New folder"></button>
+            <button class="icon-btn ghost small" id="tree-refresh" title="Refresh" aria-label="Refresh"></button>
+          </div>
         </div>
-        <div class="side-actions" id="tree-actions">
-          <button class="icon-btn ghost small" id="tree-new-file" title="New file (Ctrl+N)" aria-label="New file"></button>
-          <button class="icon-btn ghost small" id="tree-new-folder" title="New folder" aria-label="New folder"></button>
-          <button class="icon-btn ghost small" id="tree-refresh" title="Refresh" aria-label="Refresh"></button>
-        </div>
-      </div>
-      <div class="side-body" id="tree"></div>
-      <div class="side-body" id="search" hidden></div>
-      <div class="side-body" id="git" hidden></div>
-    </aside>
+        <div class="side-body" id="tree"></div>
+        <div class="side-body" id="search" hidden></div>
+        <div class="side-body" id="git" hidden></div>
+      </section>
+    </div>
+    <div class="ps-foot" id="ps-foot">
+      <button type="button" class="ps-where-strip" id="ps-computer" hidden><span class="dot"></span><span class="t">This computer</span></button>
+    </div>
+  </aside>
 
-    <main class="center">
-      <div class="tabs" id="tabs" role="tablist" aria-label="Open files"></div>
-      <div class="review-bar" id="review-bar" hidden>
-        <span id="review-text"></span>
-        <button class="btn small primary" id="review-accept">Accept all</button>
-        <button class="btn small" id="review-reject">Reject all</button>
+  <div class="pmain">
+    <header class="titlebar" data-teknik-titlebar data-teknik-drag>
+      <div class="crumbs" id="crumbs"><span class="crumb" id="crumb-project"></span><span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-conv" id="crumb-conv">New conversation</span></div>
+      <span class="tchip" id="chip-folder" hidden></span>
+      <button type="button" class="tchip" id="chip-branch" hidden title="Source control"></button>
+      <span class="title-model" id="title-model"></span>
+      <div class="title-actions">
+        <button class="icon-btn ghost" id="btn-palette" title="Search everything (Ctrl+K)" aria-label="Search everything"></button>
+        <button class="icon-btn ghost" id="btn-open" title="Open a project (Ctrl+O)" aria-label="Open a project"></button>
+        <button class="icon-btn ghost" id="btn-terminal" title="Terminal (Ctrl+`)" aria-label="Toggle terminal"></button>
+        <button class="icon-btn ghost" id="btn-ai" title="Editor beside the conversation (Ctrl+Shift+E)" aria-label="Show or hide the editor"></button>
+        <button class="icon-btn ghost" id="btn-settings" title="Editor settings" aria-label="Settings"></button>
       </div>
-      <div class="review-bar diff-bar" id="diff-bar" hidden>
-        <span id="diff-text">Changes since the last commit</span>
-        <button class="btn small" id="diff-close">Close diff</button>
-      </div>
-      <div class="editor-wrap">
-        <div class="editor-host" id="editor-host"></div>
-        <div class="editor-empty" id="editor-empty">
+    </header>
+
+    <div class="split" id="split" data-editor="0">
+      <section class="convo" aria-label="Conversation">
+        <div class="no-project" id="no-project">
           <section class="welcome" id="welcome-main">
             <span class="logo-mark big" aria-hidden="true"></span>
-            <h1>Teknik Code</h1>
-            <p>An open-source editor that works with your own AI.</p>
+            <h1>Open a project</h1>
+            <p>A folder becomes a project: its files, its conversations and a terminal, beside the AI that works in it.</p>
             <div class="welcome-actions">
               <button class="btn primary" id="welcome-open">Open folder</button>
-              <button class="btn" id="welcome-remote" title="A folder on another computer, over your own ssh">Open remote folder</button>
+              <button class="btn" id="welcome-remote" title="A folder on another computer, over your own ssh">Open over SSH</button>
             </div>
             <p class="welcome-note" id="welcome-note"></p>
             <div class="welcome-recent" id="welcome-recent"></div>
             <div class="welcome-recent welcome-remotes" id="welcome-remotes" hidden></div>
-            <dl class="keys">
-              <dt>Ctrl+O</dt><dd>Open folder</dd><dt>Ctrl+Shift+F</dt><dd>Search in files</dd>
-              <dt>Ctrl+`</dt><dd>Terminal</dd><dt>Ctrl+L</dt><dd>Ask the AI</dd><dt>Ctrl+S</dt><dd>Save</dd>
-              <dt>Ctrl+P</dt><dd>Go to file</dd><dt>Ctrl+Shift+P</dt><dd>All commands</dd>
-            </dl>
           </section>
           <div id="remote-problem" hidden></div>
         </div>
-      </div>
-      <section class="terminal-panel" id="terminal-panel" hidden aria-label="Terminal">
-        <div class="panel-head"><span class="panel-title">Terminal</span>
-          <button class="btn small ghost" id="term-restart">Restart</button>
-          <button class="icon-btn ghost small" id="term-close" aria-label="Close terminal"></button></div>
-        <div class="terminal" id="terminal"></div>
+        <aside class="ai-panel" id="ai" aria-label="AI"></aside>
       </section>
-    </main>
 
-    <aside class="ai-panel" id="ai" aria-label="AI"></aside>
+      <main class="center" id="editor-pane" aria-label="Editor">
+        <div class="tabs-row">
+          <div class="tabs" id="tabs" role="tablist" aria-label="Open files"></div>
+          <button class="icon-btn ghost small" id="pane-close" title="Close the editor" aria-label="Close the editor"></button>
+        </div>
+        <div class="review-bar" id="review-bar" hidden>
+          <span id="review-text"></span>
+          <button class="btn small primary" id="review-accept">Accept all</button>
+          <button class="btn small" id="review-reject">Reject all</button>
+        </div>
+        <div class="review-bar diff-bar" id="diff-bar" hidden>
+          <span id="diff-text">Changes since the last commit</span>
+          <button class="btn small" id="diff-close">Close diff</button>
+        </div>
+        <div class="editor-wrap">
+          <div class="editor-host" id="editor-host"></div>
+          <div class="editor-empty" id="editor-empty"><p>Open a file from the sidebar, or from a card in the conversation.</p></div>
+          <div class="ask-pill" id="ask-pill" hidden><button type="button" class="btn small" id="ask-pill-btn"><span class="ps-ico" data-icon="spark"></span><span>Add to the conversation</span><kbd>Ctrl L</kbd></button></div>
+        </div>
+        <section class="terminal-panel" id="terminal-panel" hidden aria-label="Terminal">
+          <div class="panel-head">
+            <div class="term-tabs" role="tablist">
+              <button type="button" class="term-tab" role="tab" id="term-tab-ai" data-term="ai" aria-selected="false"><span class="ps-ico" data-icon="spark"></span>AI terminal</button>
+              <button type="button" class="term-tab" role="tab" id="term-tab-shell" data-term="shell" aria-selected="true">Terminal</button>
+            </div>
+            <button class="btn small ghost" id="term-restart">Restart</button>
+            <button class="icon-btn ghost small" id="term-close" aria-label="Close terminal"></button></div>
+          <div class="terminal" id="terminal"></div>
+          <div class="ai-terminal" id="ai-terminal" hidden role="log" aria-label="Commands the AI ran"></div>
+        </section>
+      </main>
+    </div>
+    <footer class="statusbar">
+      <span id="st-remote" class="st-remote" hidden role="button" tabindex="0"></span><span id="st-path"></span><span class="grow"></span>
+      <span id="st-large" hidden title="Large file mode: bracket matching, autocomplete, folding and the language server are off for this file">Large file mode</span>
+      <span id="st-branch" hidden></span><span id="st-lsp"></span><span id="st-lang"></span><span id="st-pos"></span><span id="st-ai"></span>
+    </footer>
   </div>
-
-  <footer class="statusbar">
-    <span id="st-remote" class="st-remote" hidden role="button" tabindex="0"></span><span id="st-path"></span><span class="grow"></span>
-    <span id="st-large" hidden title="Large file mode: bracket matching, autocomplete, folding and the language server are off for this file">Large file mode</span>
-    <span id="st-branch" hidden></span><span id="st-lsp"></span><span id="st-lang"></span><span id="st-pos"></span><span id="st-ai"></span>
-  </footer>
   <script type="module" src="main.js"></script>
 </body>
 </html>

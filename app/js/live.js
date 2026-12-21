@@ -4,6 +4,7 @@
 // The sidebar shows a "Live" list while GET /api/live is not empty (polled every 10 s). Core mode only.
 import { api } from './api.js';
 import { el, ICONS, TurnView, renderUserMessage } from './render.js';
+import { approvalCard } from './approval-card.js';
 
 const POLL_MS = 10000;
 const STATE_TEXT = { busy: 'Working', idle: 'Waiting for you', ended: 'Ended' };
@@ -150,45 +151,41 @@ export function createLive(ctx) {
       form.hidden = s.mode !== 'full' || s.state === 'ended';
     }
 
+    // The one approval card (js/approval-card.js). Only a full share can answer from the app.
     function permissionCard(ev) {
       const t = turnView();
       const box = el('div', { class: 'live-perm', 'data-state': 'waiting' });
-      const what = ev.resources && ev.resources.length ? ev.resources.join(', ') : '';
-      box.append(el('p', { class: 'live-perm-q' }, el('b', { text: `OpenCode asks to ${ev.action || 'continue'}` }), what ? el('span', { text: `: ${what}` }) : ''));
-      if (ev.metadata_preview && ev.metadata_preview !== '{}') {
-        box.append(el('details', { class: 'live-perm-more' }, el('summary', { text: 'Details' }), el('pre', { text: ev.metadata_preview })));
-      }
-      const row = el('div', { class: 'live-perm-actions' });
-      const buttons = [];
-      if (s && s.mode === 'full') {
-        for (const [decision, label, cls] of [['once', 'Allow once', 'btn-primary'], ['always', 'Always allow', ''], ['refuse', 'Refuse', 'btn-danger']]) {
-          const b = el('button', { type: 'button', class: `btn btn-sm ${cls}`.trim(), text: label });
-          b.addEventListener('click', () => decide(ev.request_id, decision));
-          buttons.push(b); row.append(b);
-        }
-      } else row.append(el('span', { class: 'muted', text: 'Answer it in the terminal.' }));
-      box.append(row);
+      const full = !!(s && s.mode === 'full');
+      const card = approvalCard({
+        question: `OpenCode asks to ${ev.action || 'continue'}${ev.resources && ev.resources.length ? `: ${ev.resources.join(', ')}` : ''}`,
+        details: ev.metadata_preview && ev.metadata_preview !== '{}' ? ev.metadata_preview : null,
+        decisions: full ? ['once', 'always', 'refuse'] : [],
+        keys: full,
+        where: full ? null : 'Answer it in the terminal.',
+        onDecide: (decision) => decide(ev.request_id, decision),
+      });
+      if (!full) card.node.querySelector('.ap-actions').remove();
+      box.append(card.node);
       t.body.append(box);
-      perms.set(ev.request_id, { box, buttons, row });
+      perms.set(ev.request_id, { box, card });
     }
 
     function resolvePerm(requestId, text) {
       const p = perms.get(requestId);
       if (!p) return;
       p.box.dataset.state = 'done';
-      p.row.replaceChildren(el('span', { class: 'live-perm-done', text }));
+      p.card.settle(text);
     }
 
     async function decide(requestId, decision) {
-      const p = perms.get(requestId);
-      if (p) p.buttons.forEach((b) => { b.disabled = true; });
       try {
         await api.post(`/api/approvals/${encodeURIComponent(`live:${id}:${requestId}`)}/decide`, { decision });
         resolvePerm(requestId, decision === 'refuse' ? 'Refused, sent to the terminal' : 'Allowed, sent to the terminal');
       } catch (e) {
         if (e.status === 404) resolvePerm(requestId, 'Already answered');
-        else { ctx.toast(e.message, 'error'); if (p) p.buttons.forEach((b) => { b.disabled = false; }); }
+        else { ctx.toast(e.message, 'error'); throw e; }
       }
+      return false;
     }
 
     function onEvent(type, ev, seq) {

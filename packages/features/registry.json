@@ -120,6 +120,11 @@
         "status": "has",
         "command": "teknik approvals",
         "note": "Inline prompt in `teknik chat`; inbox uses GET /api/approvals."
+      },
+      "app": {
+        "pages": [
+          "waiting"
+        ]
       }
     },
     {
