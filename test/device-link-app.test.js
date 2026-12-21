@@ -94,7 +94,7 @@ test('approve a device in the browser, then the script gets a working scoped key
     await page.goto(base + '/');
     await page.waitForSelector('#shell:not([hidden])');
     await page.click('#open-settings');
-    await page.click('[data-tab="keys"]');
+    await page.click('#settings-nav .sn-item[data-group="keys"]'); // RD2: Keys, SSH and devices
     const row = page.locator('.link-waiting .row', { hasText: 'Unknown laptop' });
     await row.waitFor();
     assert.match(await row.innerText(), new RegExp(s2.json.user_code));

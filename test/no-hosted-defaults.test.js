@@ -12,7 +12,7 @@ const ROOT = path.join(__dirname, '..');
 // deleted in v0.10.0. '.github/workflows' holds the release notes people read.
 const DIRS = ['core', 'app', 'extension', 'core-app', 'desktop', 'editor', 'node', 'packages', 'cloud', 'computer', 'install', 'store', 'migrations', '.github/workflows'];
 // Folders of the one app that must be scanned (each lies inside one of DIRS; docs/plans/one-app.md 4.9).
-const MUST_COVER = ['desktop/code', 'desktop/computer', 'desktop/connect', 'packages/cli', 'packages/core-runtime', 'packages/connect',
+const MUST_COVER = ['desktop/code', 'desktop/computer', 'desktop/redirect', 'packages/cli', 'packages/core-runtime', 'packages/connect',
   // Remote work (docs/plans/remote.md): ssh, the remote folder helper, the desktop's remote folders.
   'packages/cli/ssh', 'packages/cli/remote', 'desktop/src-tauri/src/remote'];
 // Remote work names no Teknik server at all, not even teknik.sh itself: the remote only ever reaches the user's own

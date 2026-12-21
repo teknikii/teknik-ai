@@ -1105,6 +1105,18 @@ window.teknikNative = Object.freeze({
   window, tray only).
 - Code windows talk to Rust through their own capability (`capabilities/code.json`) and are not covered by this shim.
   Their "Continue in chat" navigates the main window to `<core>/c/<id>` (Core mode) or `index.html#/c/<id>` (own AI).
+- **RD2 (2026-12-21) supersedes the page names above.** The start page (`connect.html`) and This computer
+  (`computer/index.html`) are no longer pages of their own: both are parts of the one app (`index.html`, section 41).
+  `changeServer()` still goes to `connect.html?change=1`, which now only redirects to `index.html#/setup/change` (the
+  first-run sheet in change mode); `computer/index.html#<section>` redirects to `index.html#/models/this/<section>`.
+  `openComputer(s)` -> `__native/computer#<s>` as before (sections gain `folders`); Rust shows the bundled
+  `index.html#/models/this/<s>` in the main window (setting `location.hash` when the app page is already shown).
+  The invoke gate is as strict as before, only the page moved: `core_here_*` and `os_notify` only from the bundled
+  app page (`native::page_kind` = `Page::App`: not `code/`, `quick/`, `computer/`, `shell/`, `__native` or
+  `connect.html`) in the main window; never from a remote origin, a local Core on 127.0.0.1 included.
+- **Updates (RD2).** `autoUpdates` (bool, or `null` without the app's data), `checkUpdates()` ->
+  `__native/updates?check=1` (asks before anything is downloaded), `setAutoUpdates(on)` -> `__native/updates?auto=1|0`
+  (the same switch as the Teknik menu item; `updates.json`). Shown in Settings > General.
 
 ## 29. Core pack: Teknik Core for the desktop app, downloaded on demand (2026-12-20, one-app plan)
 
@@ -1851,7 +1863,8 @@ Tests: `test/computer-sessions-core.test.js`, `test/engine-sessions.test.js` (fa
 
 Desktop builds only (`desktop/src-tauri/src/os`, `#[cfg(desktop)]`). Settings in `<app config>/os.json`:
 `{"notifications": false, "badge": true, "quickAsk": "", "openWith": false}` (missing file: these defaults). Shown in
-the app under Settings > Desktop (tab `desktop`, `data-desktop-only`, visible only when `teknikNative.os` exists).
+the app (RD2) in Settings > Notifications (notifications, badge), Settings > Shortcuts (Quick ask) and Settings >
+General (Open in Teknik, Start Teknik when I sign in), each part shown only when `teknikNative.os` exists.
 
 **Shim additions (section 28 stays valid).** `window.teknikNative` gains, all by navigation, never IPC:
 ```js
@@ -2044,3 +2057,43 @@ Terminal sessions, each answered with `POST /api/approvals/:id/decide`; 404 says
 waiting". The project page's Waiting for you sheet lists the project agent's own questions (they live in the Code
 view: its agent stops when the page goes) and the Core's inbox, read and answered with the Code view's key; the
 sidebar badge counts both.
+
+## 41. One Settings page, Computers and models, and the first-run sheet (2026-12-21, redesign RD2)
+
+One app (`app/`) for every host; these are routes of its router (`pushState` paths; a `#/...` hash of the same path is
+turned into the path, so the desktop app and old links can use either).
+
+**Settings** (`app/js/settings.js`, `/settings/<group>`) is a page, not a dialog. The sidebar becomes "< Settings", a
+search box and the groups: `general` (desktop startup, updates, about, server address), `appearance` (theme,
+look and feel), `ai` (providers, default model and instructions, memory), `computers` (Computers and models,
+Hands-on default computer and sharing), `permissions`, `tools` (tools, connections, schedules; Core only),
+`notifications`, `shortcuts` (Quick ask, every command's keys), `editor` (points to the Code view's own settings), and
+under "You": `account` (account, two-step sign-in, passkeys, devices), `keys` (API keys and device links, install,
+activity), `data` (server, your data, sync and backup, backups). Each group is made of sections
+(`[data-section]`); a section is what used to be a tab, and the old tab names still open their group
+(`settings.open('cloud')` opens `data`). Moving between groups replaces one history entry, so Back leaves Settings.
+Look choices are kept in `localStorage['teknik.look']` `{accent: system|teal|blue|violet|orange|slate, solidSidebar,
+density: compact|comfortable}` and written on `<html>` as `data-accent-pick`, `data-solid-side`, `data-density`.
+
+**Computers and models** (`app/js/computers.js`, `/models`) lists where answers come from: This computer (desktop
+app, bundled page only), the Core's linked computers (`/api/engines`, or the status list), and Providers; "+ Add a
+computer or provider" opens a sheet (connect to a Teknik Core, link a computer with a pairing code, run Teknik Core
+here, add a provider). Paths: `/models/this[/<section>]`, `/models/pc/<name>[/<tab>]`, `/models/provider/<id|new>`,
+`/models/add`. One model component (`app/js/models-ui.js`: Hugging Face search, sizes, fit, download progress)
+serves This computer (control API), linked computers (`/api/engines/:name/...`) and the first-run sheet. The model
+menu's "Manage models...", the "where your AI runs" strip and Settings > Computers open it. On a Teknik Core page in
+the desktop app This computer is a row that calls `teknikNative.openComputer('home')`.
+
+**First run** (`app/js/setup-sheet.js`) is a sheet over the main window with four steps: Where your AI runs, Models,
+Your folders, Shortcuts. Opened by `#/setup` (first), `#/setup/change`, `#/setup/here` (straight to Teknik Core on this
+computer) and `#/setup/lend` (lend this GPU to a Teknik Core). Choices: On this computer (desktop app only), Sign in
+to the Teknik Core on this site (when one serves the page), On another computer that runs Teknik Core, With a
+provider or model server you already use. Nothing is preselected and nothing is turned on or downloaded before the
+person says so: `core_here_enable` only after Continue on "On this computer", only the models picked in step 2 are
+downloaded (with plain names), add-ons (voice, spoken replies, pictures) are offered unticked after setup, Quick ask
+and "Start with my computer" are unticked, and the pill says "Setting up" from Continue until the download is done.
+Signed in to a Core, lending the GPU comes first and names that Core, and the chat stays on it. The choice is kept in
+`localStorage['teknik.coreUrl']` (an address, `local` or `here`) as before; on the next start the bundled app opens
+the saved Core, or `__native/core-here?open=1` for `here`. The address checks are `packages/connect`, served as
+`/connect-form.js` by Core and copied into the desktop bundle. Sign-in (`#login`) is shown as a sheet.
+

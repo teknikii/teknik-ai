@@ -45,8 +45,9 @@ test('Teknik Cloud sync between two browsers', { skip: !have && 'playwright-core
     return page;
   }
   async function openCloud(page) {
+    // RD2: Sync and backup is a part of Settings > Data and backups.
     await page.click('#open-settings');
-    await page.click('[role="tab"][data-tab="cloud"]');
+    await page.click('#settings-nav .sn-item[data-group="data"]');
   }
   // Nothing is chosen for the user: three equal targets, none checked; then pick "A Teknik Cloud server".
   async function pickCloud(page) {
@@ -83,16 +84,16 @@ test('Teknik Cloud sync between two browsers', { skip: !have && 'playwright-core
     await A.click('#cl-submit');
     await A.waitForSelector('.cl-err:not([hidden])');
     assert.match(await A.textContent('.cl-err'), /Choose a Teknik Cloud server/);
-    const tabText = await A.textContent('.panel');
+    const tabText = await A.textContent('[data-section="cloud"]');
     assert.match(tabText, /cannot be recovered/);
     assert.match(tabText, /100 MB/);
     await fillForm(A, { create: true, passphrase: 'shared phrase 123' });
     await A.waitForSelector('#cl-sync-now', { timeout: 20000 });
-    await A.waitForFunction(() => /Signed in as browseruser/.test(document.querySelector('.panel .lead').textContent));
+    await A.waitForFunction(() => /Signed in as browseruser/.test(document.querySelector('[data-section="cloud"] .panel .lead').textContent));
     await A.click('#cl-sync-now');
     await A.waitForFunction(() => /Synced just now/.test(document.querySelector('#cl-status').textContent), null, { timeout: 15000 });
     if (SHOTS) await A.screenshot({ path: path.join(SHOTS, 'cloud-settings.png') });
-    assert.ok(!/\bnull\b|undefined/.test(await A.textContent('.panel')), 'no stray null/undefined text');
+    assert.ok(!/\bnull\b|undefined/.test(await A.textContent('[data-section="cloud"]')), 'no stray null/undefined text');
     const rows = JSON.stringify((await cloud.pool.query('SELECT * FROM items')).rows);
     assert.ok(rows.length > 100, 'items were uploaded');
     assert.ok(!rows.includes(MARK) && !rows.includes('hello from A') && !rows.includes('dark mode') && !rows.includes('key-A'), 'server holds only ciphertext');
@@ -131,7 +132,7 @@ test('Teknik Cloud sync between two browsers', { skip: !have && 'playwright-core
     // provider (with its key) and stays on it.
     assert.deepEqual(got.keys, [['pA', ''], ['pB', 'key-B']]);
     assert.equal(got.active, 'pB');
-    await B.click('[data-close]').catch(() => {});
+    await B.click('#settings-nav .sn-back').catch(() => {});
     await B.waitForSelector(`text=${MARK}`, { timeout: 5000 });
     // Devices list shows both browsers.
     await openCloud(B);
@@ -160,8 +161,9 @@ test('Teknik Cloud sync between two browsers', { skip: !have && 'playwright-core
     await page.press('#login-password', 'Enter');
     await page.waitForSelector('#shell:not([hidden])');
     await page.click('#open-settings');
-    assert.equal(await page.isVisible('[role="tab"][data-tab="cloud"]'), false, 'the sync tab is for own-AI mode');
-    await page.click('[role="tab"][data-tab="backups"]');
+    await page.click('#settings-nav .sn-item[data-group="data"]');
+    await page.waitForSelector('[data-section="backups"]');
+    assert.equal(await page.locator('[data-section="cloud"]').count(), 0, 'sync is for own-AI mode');
     await pickCloud(page);
     // The same Cloud account as the browsers above (one account can hold browser sync and Core backups).
     await fillForm(page, { create: false, passphrase: 'shared phrase 123' });

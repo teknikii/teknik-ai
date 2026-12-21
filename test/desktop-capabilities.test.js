@@ -63,9 +63,10 @@ test('no capability covers remote URLs, and the config opens no remote IPC', () 
 });
 
 test('the main window: bundled pages only, and every app command goes through the page gate', () => {
-  // One window (WP-U1): the Code view and This computer open in the main window, so their capabilities name it.
+  // One window (WP-U1): the Code view and This computer live in the main window, so their capabilities name it.
   // Capabilities apply to bundled pages only (no `remote`, checked above), and the invoke gate in lib.rs checks each
-  // call against the calling page: Code commands on a bundled code/ page, core_here_* on the bundled computer/ page.
+  // call against the calling page: Code commands on a bundled code/ page, core_here_* on the bundled app (RD2: This
+  // computer is a row of its Computers and models, and the first-run sheet lives there too).
   const main = caps.filter((c) => c.windows.some((w) => globMatch(w, 'main')));
   assert.deepEqual(main.map((c) => c.identifier).sort(), ['code', 'computer', 'default', 'notify'], 'notify: the download notice from This computer (WP-U2b)');
   assert.deepEqual(cap('default').permissions, ['core:default']);
@@ -74,9 +75,12 @@ test('the main window: bundled pages only, and every app command goes through th
   assert.match(lib, /fn gate<R: tauri::Runtime>[\s\S]*?native::command_allowed\(invoke\.message\.command\(\), webview\.label\(\), &u\)[\s\S]*?invoke\.resolver\.reject/, 'the gate refuses before the command runs');
   const native = read('src', 'native.rs');
   assert.match(native, /pub fn command_allowed\(cmd: &str, label: &str, url: &tauri::Url\) -> bool \{\s*let page = page_kind\(url\);/);
-  assert.match(native, /if cmd\.starts_with\("core_here_"\) \{\s*return label == "main" && page == Page::Computer;/, 'core_here_* only on This computer in the main window');
+  assert.match(native, /if cmd\.starts_with\("core_here_"\) \{\s*return label == "main" && page == Page::App;/, 'core_here_* only on the bundled app in the main window');
+  assert.match(native, /if cmd == "os_notify" \{\s*return label == "main" && page == Page::App;/, 'the download notice likewise');
+  // The bundled app is every bundled path except the Code view, Quick ask and the redirect pages.
+  assert.match(native, /if path\.starts_with\("\/code\/"\) \{\s*Page::Code\s*\} else if \["\/quick\/", "\/computer\/", "\/shell\/", "\/__native"\]\.iter\(\)\.any\(\|p\| path\.starts_with\(p\)\) \|\| path == "\/connect\.html" \{\s*Page::Other\s*\} else \{\s*Page::App/);
   assert.match(native, /_ => ours && page == Page::Code,/, 'every other command only on a Code page');
-  assert.match(native, /pub fn page_kind\(url: &tauri::Url\) -> Page \{\s*if !is_local\(url\) \{\s*return Page::Other;/, 'a remote page is never a Code or This computer page');
+  assert.match(native, /pub fn page_kind\(url: &tauri::Url\) -> Page \{\s*if !is_local\(url\) \{\s*return Page::Other;/, 'a remote page is never a Code page or the bundled app');
   // A remote page cannot send the main window to a bundled tool page (and so cannot pick a folder): Rust's pass only.
   assert.match(native, /let ok = main_may_navigate\(url, current\.as_ref\(\), pending\.as_deref\(\)\);/);
   assert.match(native, /crate::code::release_owned_by\(w\.app_handle\(\), "main"\)/, 'leaving the Code view ends its terminals and ssh');
@@ -115,7 +119,7 @@ test('Code commands are granted to code-* windows only', () => {
   }
 });
 
-test('Teknik Core on this computer: core_here_* commands go to the main window only (This computer page, gated)', () => {
+test('Teknik Core on this computer: core_here_* commands go to the main window only (the bundled app, gated)', () => {
   const comp = cap('computer');
   assert.ok(comp, 'capabilities/computer.json exists');
   assert.deepEqual(comp.windows, ['main'], 'no second window: the page opens in the main window');
@@ -196,12 +200,12 @@ test('native OS features: the Quick ask window and the download notice only, des
   assert.deepEqual(quick.permissions.filter((p) => !p.includes(':')).sort(), ['allow-os-quick-continue', 'allow-os-quick-hide', 'allow-os-quick-send']);
   assert.deepEqual(quick.permissions.filter((p) => p.includes(':')), ['core:default'], 'events for the answer, nothing else');
   const notify = cap('notify');
-  assert.deepEqual(notify.windows, ['main'], 'This computer shows in the main window (bundled pages only, no remote)');
+  assert.deepEqual(notify.windows, ['main'], 'This computer shows in the main window (the bundled app only, no remote)');
   assert.ok(!('remote' in notify), 'never a remote page');
-  // The invoke gate: os_notify only from the This computer page, os_quick_* only from the quick window's own page.
+  // The invoke gate: os_notify only from the bundled app (This computer), os_quick_* only from the quick window's own page.
   const native = read('src', 'native.rs');
   assert.match(native, /if cmd\.starts_with\("os_quick_"\) \{\s*return label == "quick" && is_local\(url\) && url\.path\(\)\.starts_with\("\/quick\/"\);/);
-  assert.match(native, /if cmd == "os_notify" \{\s*return label == "main" && page == Page::Computer;/);
+  assert.match(native, /if cmd == "os_notify" \{\s*return label == "main" && page == Page::App;/);
   assert.deepEqual(notify.permissions, ['allow-os-notify']);
   assert.deepEqual(notify.platforms.sort(), ['linux', 'macOS', 'windows']);
   for (const c of caps) {
@@ -226,8 +230,9 @@ test('native OS features: the Quick ask window and the download notice only, des
   const quickJs = fs.readFileSync(path.join(__dirname, '..', 'desktop', 'quick', 'quick.js'), 'utf8');
   const calls = [...quickJs.matchAll(/invoke\('([a-z_]+)'/g)].map((m) => m[1]);
   assert.deepEqual([...new Set(calls)].sort(), ['os_quick_continue', 'os_quick_hide', 'os_quick_send']);
-  const ui = fs.readFileSync(path.join(__dirname, '..', 'desktop', 'computer', 'ui.js'), 'utf8');
-  assert.match(ui, /tauri\.invoke\('os_notify'/);
+  // RD2: This computer is part of the app (app/js/here.js), which sends the download notice.
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'app', 'js', 'here.js'), 'utf8');
+  assert.match(ui, /invoke\('os_notify'/);
 });
 
 test('native OS features: the main window asks only by navigation (__native/os/...)', () => {

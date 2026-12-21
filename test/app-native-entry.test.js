@@ -221,9 +221,12 @@ test('app: Code entry points only with the v2 shim, and they only navigate', { s
     assert.deepEqual(await page.locator('.op-sheet .op-row-name').allInnerTexts(), ['site', 'teknik-ai']);
     await page.click('.op-sheet .op-go'); await settle();
     await folders.nth(1).click(); await settle();
-    // One window (WP-U1): This computer is in the sidebar too (RD1: the "where the AI runs" strip at its foot); a
-    // project opens in a new window only when asked.
-    await page.locator('#status-pill').click(); await settle();
+    // One window (WP-U1): the "where the AI runs" strip at the sidebar's foot opens Computers and models (RD2), where
+    // This computer is a row that asks the desktop app for its own page; a project opens in a new window only when asked.
+    await page.locator('#status-pill').click();
+    await page.waitForSelector('.cm-page .cm-row[data-kind="this-native"]');
+    assert.match(new URL(page.url()).pathname, /^\/models(\/|$)/);
+    await page.locator('.cm-row[data-kind="this-native"]').click(); await settle();
     await folders.nth(0).click({ button: 'right' });
     await page.locator('.code-recent-menu [role=menuitem]', { hasText: 'Open in new window' }).click(); await settle();
     // Over SSH: the sheet hands the server and folder to the Code view's own SSH flow (fingerprint, password once).
@@ -285,8 +288,8 @@ test('app: Code entry points only with the v2 shim, and they only navigate', { s
     assert.equal(seen.tauri, 'undefinedundefined');
     // Section 37 (WP-U2b) adds the native OS actions; they too only navigate.
     // Section 39 (RD1) adds the window frame and its actions; they only navigate as well.
-    // Section 40 (RD3) adds openProject; it only navigates too.
-    assert.deepEqual(seen.keys, ['ack', 'apiVersion', 'app', 'changeServer', 'codeCore', 'features', 'frame', 'notify', 'openChat', 'openCode', 'openComputer', 'openProject', 'openRecent', 'os', 'platform', 'quickReport', 'recentFolders', 'setBadge', 'setOs', 'takePending', 'version', 'window']);
+    // Section 40 (RD3) adds openProject; it only navigates too. Section 41 (RD2) adds the update switches.
+    assert.deepEqual(seen.keys, ['ack', 'apiVersion', 'app', 'autoUpdates', 'changeServer', 'checkUpdates', 'codeCore', 'features', 'frame', 'notify', 'openChat', 'openCode', 'openComputer', 'openProject', 'openRecent', 'os', 'platform', 'quickReport', 'recentFolders', 'setAutoUpdates', 'setBadge', 'setOs', 'takePending', 'version', 'window']);
     assert.deepEqual(seen.ret, [null, null, null]);
     await ctx.close();
   }
@@ -323,10 +326,14 @@ test('app: Code entry points only with the v2 shim, and they only navigate', { s
     await page.selectOption('#model-select', { label: 'Run models on this computer' }); await settle();
     assert.deepEqual(nav, ['http://tauri.localhost/__native/computer']);
     assert.notEqual(await page.locator('#model-select').inputValue(), '__teknik_run_here', 'the menu goes back to the model');
-    await page.locator('#status-pill').click(); await settle();
+    // RD2: the pill opens Computers and models, where This computer is a row.
+    await page.locator('#status-pill').click();
+    await page.locator('.cm-row[data-kind="this-native"]').click(); await settle();
     assert.deepEqual(nav, ['http://tauri.localhost/__native/computer', 'http://tauri.localhost/__native/computer']);
+    await page.click('#new-chat');
     await page.selectOption('#model-select', { label: 'Add a provider' });
-    await page.waitForSelector('dialog[open] [data-tab="providers"][aria-selected="true"]', { timeout: 5000 });
+    await page.waitForSelector('.cm-page .cm-row[data-kind="provider"][aria-current="page"], .cm-page .provider-form', { timeout: 5000 });
+    assert.equal(new URL(page.url()).pathname, '/models/provider/new');
     await ctx.close();
   }
   assert.deepEqual(errors, []);

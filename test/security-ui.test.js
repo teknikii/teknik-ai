@@ -12,7 +12,7 @@ const CHROME = process.env.CHROMIUM || '/usr/bin/chromium';
 const have = fs.existsSync(PW) && fs.existsSync(CHROME);
 
 const envFile = fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8');
-process.env.DATABASE_URL = envFile.match(/DATABASE_URL=(.*)/)[1].replace(/\/teknik_ai$/, '/teknik_ai_test_sec');
+process.env.DATABASE_URL = envFile.match(/DATABASE_URL=(.*)/)[1].replace(/\/teknik_ai$/, `/${process.env.TEKNIK_TEST_DB || 'teknik_ai_test_sec'}`);
 process.env.NODE_ENV = 'test';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -63,7 +63,8 @@ test('sandbox warning and key scopes in the app', { skip: !have && 'playwright-c
 
     // Settings > API keys: create a chat-only key
     await page.evaluate(() => document.querySelector('[data-open-settings], #settings-btn, .settings-btn, button[aria-label="Settings"]').click());
-    await page.locator('button, [role="tab"]', { hasText: /^API keys$/ }).first().click();
+    // RD2: Settings is one page of groups; API keys are under Keys, SSH and devices.
+    await page.click('#settings-nav .sn-item[data-group="keys"]');
     await page.locator('.scope-picker input[type=checkbox]').first().uncheck();
     await page.locator('.scope-picker input[value="chat"]').check();
     await page.fill('input[aria-label="Key name"]', 'ui-chat-only');

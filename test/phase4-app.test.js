@@ -179,7 +179,7 @@ test('phase 4 in the app', { skip: !have && 'playwright-core or chromium missing
 
   await t.test('Settings > Tools: add an MCP server and install a plugin', async () => {
     await page.click('#open-settings');
-    await page.click('[data-tab="tools"]');
+    await page.click('#settings-nav .sn-item[data-group="tools"]'); // RD2: Settings > Tools and connections
     await page.waitForSelector('.tools-panel');
     await page.click('.tp-add summary');
     await page.fill('.tp-add input[aria-label="Server name"]', 'HTTP Tools');
@@ -191,7 +191,7 @@ test('phase 4 in the app', { skip: !have && 'playwright-core or chromium missing
     await page.waitForSelector('.tp-card b:has-text("Unit Converter 1.0.0")');
     assert.match(await page.textContent('.tools-panel'), /Quick prompts: \/convert/);
     await shot(page, 'desktop-settings-tools');
-    await page.click('#settings [data-close]');
+    await page.click('#settings-nav .sn-back');
   });
 
   await t.test('"/" opens plugin quick prompts', async () => {
@@ -252,12 +252,14 @@ test('phase 4 in the app', { skip: !have && 'playwright-core or chromium missing
     const H = await start('static-host.js');
     const { page: lp } = await newPage();
     await lp.goto(`http://127.0.0.1:${H}/`);
-    await lp.waitForSelector('#setup:not([hidden])');
+    await lp.waitForSelector('#setup-sheet .setup-sheet');
+    await lp.click('#choice-provider'); await lp.click('#setup-next');
     await lp.selectOption('#setup-form select', 'custom');
     await lp.fill('#setup-form input[placeholder^="https://example"]', `http://127.0.0.1:${P}/v1`);
     await lp.fill('#setup-form input[placeholder="Name shown in the app"]', 'My llama');
     await lp.fill('#setup-form input[list]', 'mock-llama');
-    await lp.click('#setup-form button:has-text("Start chatting")');
+    await lp.click('#setup-form button:has-text("Continue")');
+    await lp.click('#setup-next'); await lp.click('#setup-next');
     await lp.waitForSelector('#shell:not([hidden])');
     await lp.click('#project-list .proj-add');
     await lp.fill('.proj-new input', 'Local Project');
@@ -279,7 +281,9 @@ test('phase 4 in the app', { skip: !have && 'playwright-core or chromium missing
     await lp.reload();
     await lp.waitForSelector('#project-list .proj-item');
     assert.match(await lp.textContent('#project-list'), /Local Project/);
-    assert.equal(await lp.locator('#settings [data-tab="tools"]').isVisible(), false, 'no Tools tab without a Core');
+    await lp.click('#open-settings');
+    await lp.waitForSelector('#settings-nav .sn-item');
+    assert.equal(await lp.locator('#settings-nav .sn-item[data-group="tools"]').count(), 0, 'no Tools without a Core');
   });
 
   assert.deepEqual(errors, [], 'no page or console errors');

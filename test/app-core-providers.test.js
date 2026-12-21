@@ -44,20 +44,22 @@ test('Core mode: add a provider in Settings and chat with it (no PC)', { skip: !
     await page.goto(base + '/');
     await page.fill('#login-password', 'providers-test-pass'); await page.keyboard.press('Enter');
     await page.waitForSelector('#open-settings');
+    // RD2: Settings > AI and models lists the providers; adding one opens Computers and models.
     await page.click('#open-settings');
-    await page.click('[role="tab"][data-tab="providers"]');
-    await page.getByText('No provider yet').waitFor();
-    await page.getByRole('button', { name: 'Add provider' }).click();
+    await page.click('#settings-nav .sn-item[data-group="ai"]');
+    await page.click('[data-section="providers"] [data-action="add-provider"]');
+    await page.waitForSelector('.cm-page .provider-form');
+    await page.locator('.cm-list .cm-empty', { hasText: 'None yet.' }).waitFor();
     await page.selectOption('.provider-form select', 'llamacpp');
     await page.fill('.provider-form input[inputmode="url"]', `${mockBase}/v1`);
     await page.getByRole('button', { name: 'Load models' }).click();
     await page.waitForFunction(() => /Connected|Could|rejected/.test(document.querySelector('.provider-form .form-msg').textContent), null, { timeout: 10000 });
     assert.equal(await page.textContent('.provider-form .form-msg'), 'Connected. 2 models found.');
     assert.equal(await page.inputValue('.provider-form input[list]'), 'mock-llama');
-    await page.getByRole('button', { name: 'Save provider' }).click();
+    await page.getByRole('button', { name: 'Add provider' }).click();
     await page.getByText('Used for Teknik').waitFor();
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'core-providers.png') });
-    await page.keyboard.press('Escape');
+    await page.click('#new-chat');
     await page.fill('#input', 'hello from the app');
     await page.keyboard.press('Enter');
     await page.getByText('You said: hello from the app').waitFor({ timeout: 15000 });

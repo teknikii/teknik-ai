@@ -42,6 +42,27 @@ export function applyTheme() {
   root.dataset.theme = choice === 'light' || choice === 'dark' ? choice : (os === 'light' || os === 'dark' ? os : media);
   const meta = [...document.querySelectorAll('meta[name="theme-color"]')];
   meta.forEach((m) => m.setAttribute('content', root.dataset.theme === 'dark' ? '#0d1f1c' : '#f4f7f6'));
+  applyLook();
+}
+
+// Settings > Appearance (RD2): accent ('system' follows the OS accent when the app knows it, else Teknik teal; or a
+// fixed one), a solid sidebar even where the window is see-through, and density. tokens.css reads the attributes.
+const LOOK_KEY = 'teknik.look';
+const ACCENTS = ['system', 'teal', 'blue', 'violet', 'orange', 'slate'];
+export function lookChoice() {
+  let v = {}; try { v = JSON.parse(localStorage.getItem(LOOK_KEY) || '{}') || {}; } catch { v = {}; }
+  return { accent: ACCENTS.includes(v.accent) ? v.accent : 'system', solidSidebar: v.solidSidebar === true, density: v.density === 'comfortable' ? 'comfortable' : 'compact' };
+}
+export function setLook(patch) {
+  const next = { ...lookChoice(), ...patch };
+  try { localStorage.setItem(LOOK_KEY, JSON.stringify(next)); } catch { /* private mode */ }
+  applyLook();
+}
+export function applyLook() {
+  const root = document.documentElement; const l = lookChoice();
+  if (l.accent === 'system') delete root.dataset.accentPick; else root.dataset.accentPick = l.accent;
+  if (l.solidSidebar) root.dataset.solidSide = ''; else delete root.dataset.solidSide;
+  if (l.density === 'comfortable') root.dataset.density = 'comfortable'; else delete root.dataset.density;
 }
 
 function interactive(t) { return !!(t && t.closest && t.closest('button, a, input, select, textarea, label, [role="menu"], [contenteditable], .no-drag')); }

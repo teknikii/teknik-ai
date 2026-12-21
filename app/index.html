@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="/link.css">
   <link rel="stylesheet" href="/live.css">
   <link rel="stylesheet" href="/computer.css">
+  <link rel="stylesheet" href="/settings.css">
   <link rel="stylesheet" href="/components.css">
   <script src="/vendor/marked.js" defer></script>
   <script src="/vendor/purify.js" defer></script>
@@ -34,8 +35,8 @@
 <body>
   <div id="boot" class="boot"><div class="boot-mark" aria-hidden="true"></div></div>
 
-  <!-- Login -->
-  <section id="login" class="login" hidden>
+  <!-- Sign in: a sheet (RD2) -->
+  <section id="login" class="login login-sheet" hidden>
     <form id="login-form" class="login-card" autocomplete="on">
       <div class="login-logo" aria-hidden="true"><span class="logo-mark" aria-hidden="true"></span></div>
       <h1>Welcome back</h1>
@@ -51,21 +52,7 @@
     </form>
   </section>
 
-  <!-- First run in local mode: pick your own AI -->
-  <section id="setup" class="setup" hidden>
-    <div class="setup-inner">
-      <div class="setup-head">
-        <div class="login-logo" aria-hidden="true"><span class="logo-mark" aria-hidden="true"></span></div>
-        <h1>Use your own AI</h1>
-        <p class="muted">Teknik runs in your browser and talks straight to the AI you pick: a model on your own computer (Ollama, llama.cpp, LM Studio) or a cloud provider with your own key. Your chats and keys stay in this browser.</p>
-      </div>
-      <div class="setup-card" id="setup-form"></div>
-      <div class="setup-card setup-alt" id="setup-core" hidden>
-        <div><b>Have a Teknik Core?</b><p class="muted">This site runs one. Sign in to use its models, tools and your synced history.</p></div>
-        <button class="btn" id="use-core" type="button">Sign in to Teknik Core</button>
-      </div>
-    </div>
-  </section>
+  <!-- First run: a four-step sheet over the app (js/setup-sheet.js, RD2). -->
 
   <!-- App shell: one window. The title bar runs across the top of both columns (data-teknik-titlebar); on the
        desktop app it carries the window controls and moves the window (data-teknik-drag, see js/shell.js). -->
@@ -100,6 +87,7 @@
         <div id="studio-nav" class="studio-nav" hidden></div>
         <div id="crew-nav" class="crew-nav" hidden></div>
       </nav>
+      <nav id="settings-nav" class="settings-nav" aria-label="Settings" hidden></nav>
       <div class="side-scroll">
         <nav id="live-nav" class="live-nav" aria-label="Live sessions" hidden></nav>
         <nav id="project-list" class="project-list" aria-label="Projects" hidden></nav>
@@ -218,39 +206,7 @@
   <div id="palette-scrim" class="pal-scrim" hidden></div>
   <div id="palette" class="pal" role="dialog" aria-modal="true" aria-label="Search everything" hidden></div>
 
-  <!-- Settings -->
-  <dialog id="settings" class="settings" aria-labelledby="settings-title">
-    <div class="settings-inner">
-      <header class="settings-head">
-        <h2 id="settings-title">Settings</h2>
-        <button class="icon-btn" type="button" data-close aria-label="Close settings">
-          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
-        </button>
-      </header>
-      <div class="settings-body">
-        <nav class="settings-tabs" role="tablist">
-          <button role="tab" data-tab="general" aria-selected="true">General</button>
-          <button role="tab" data-tab="providers" aria-selected="false">Providers</button>
-          <button role="tab" data-tab="permissions" aria-selected="false" data-core-only>Permissions</button>
-          <button role="tab" data-tab="engines" aria-selected="false" data-core-only>Computers</button>
-          <button role="tab" data-tab="tools" aria-selected="false" data-core-only>Tools</button>
-          <button role="tab" data-tab="connections" aria-selected="false" data-core-only>Connections</button>
-          <button role="tab" data-tab="memory" aria-selected="false">Memory</button>
-          <button role="tab" data-tab="schedules" aria-selected="false" data-core-only>Schedules</button>
-          <button role="tab" data-tab="keys" aria-selected="false" data-core-only>API keys</button>
-          <button role="tab" data-tab="security" aria-selected="false" data-core-only>Security</button>
-          <button role="tab" data-tab="activity" aria-selected="false" data-core-only>Activity</button>
-          <button role="tab" data-tab="data" aria-selected="false" data-local-only>Your data</button>
-          <button role="tab" data-tab="cloud" aria-selected="false" data-local-only>Sync and backup</button>
-          <button role="tab" data-tab="backups" aria-selected="false" data-core-only>Backups</button>
-          <button role="tab" data-tab="install" aria-selected="false" data-core-only>Install</button>
-          <button role="tab" data-tab="desktop" aria-selected="false" data-desktop-only hidden>Desktop</button>
-          <button role="tab" data-tab="account" aria-selected="false">Account</button>
-        </nav>
-        <div class="settings-panels" id="settings-panels"></div>
-      </div>
-    </div>
-  </dialog>
+  <!-- Settings is a page (js/settings.js, RD2): /settings/<group>, with the groups in the sidebar. -->
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
 </body>

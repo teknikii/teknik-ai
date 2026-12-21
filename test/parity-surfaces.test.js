@@ -31,11 +31,13 @@ const APP_KEYS = ['tabs', 'pages', 'modes'];
 // ---------- what the app really has (derived from code, so a new tab/page/mode needs a registry entry) ----------
 
 function appTabs() {
-  const html = read('app/index.html');
-  const nav = html.match(/<nav class="settings-tabs"[^>]*>([\s\S]*?)<\/nav>/);
-  assert.ok(nav, 'app/index.html has no settings-tabs nav');
-  const tabs = [...nav[1].matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
-  assert.ok(tabs.length >= 10, `expected the Settings tabs, found ${tabs.length}`);
+  // RD2: Settings is one page of groups (app/js/settings.js GROUPS); each group is made of sections, and a section is
+  // what used to be a tab. Every section needs a registry entry.
+  const js = read('app/js/settings.js');
+  const groups = js.match(/export const GROUPS = \[([\s\S]*?)\n\];/);
+  assert.ok(groups, 'app/js/settings.js has no GROUPS');
+  const tabs = [...groups[1].matchAll(/sections: \[([^\]]*)\]/g)].flatMap((m) => [...m[1].matchAll(/'([a-z-]+)'/g)].map((x) => x[1]));
+  assert.ok(tabs.length >= 10, `expected the Settings sections, found ${tabs.length}`);
   return tabs;
 }
 

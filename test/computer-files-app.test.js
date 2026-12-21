@@ -151,14 +151,15 @@ test('a computer\'s folders in the app at 390x844: browse, edit with conflict, c
     assert.equal(await page.inputValue('.pc-root'), 'f1');
     await page.goto(base + '/');
     await page.waitForSelector('#shell:not([hidden])');
+    // RD2: Computers and models (the "where your AI runs" strip) shows vps with Open files.
     await page.click('#open-drawer');
-    await page.click('#open-settings');
-    await page.click('[data-tab="engines"]');
+    await page.click('#status-pill');
+    await page.click('.cm-row[data-kind="pc"][data-id="vps"]');
     await page.waitForSelector('[data-open-files="vps"]');
     await page.click('[data-open-files="vps"]');
     await page.waitForSelector('.pc-page .pc-row');
     assert.equal(new URL(page.url()).pathname, '/computers/vps');
-    assert.ok(!(await page.evaluate(() => document.querySelector('#settings').open)), 'Settings closed');
+    assert.equal(await page.locator('.cm-page').count(), 0, 'Computers and models gave way');
     // The sidebar lists it under "Your computers"; an old #/computers/<name> link lands on the page.
     await page.goto(base + '/#/computers/vps');
     await page.waitForSelector('.pc-page .pc-row');

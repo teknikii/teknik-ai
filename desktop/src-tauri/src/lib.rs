@@ -1,14 +1,15 @@
-//! Teknik native shell. The window opens a small bundled start page (connect.html) that
-//! remembers which Teknik Core to use and then loads that core's own web app in the window.
+//! Teknik native shell. The window opens the bundled app (`index.html`), which remembers which Teknik Core
+//! to use and then loads that core's own web app in the window, or runs on your own AI, or shows the first-run sheet
+//! (RD2; the old start page connect.html is only a redirect now).
 //! Running the app from the core's origin keeps the session cookie, images and streaming
 //! working exactly as in a browser, with no CORS issues.
 //!
-//! Desktop builds also hold the Code view (`code`, moved from editor/src-tauri) and "This computer" (`core_here`).
-//! Both open in the main window, in place of the chat (WP-U1: one window); a folder gets a `code-*` window of its own
-//! only when the person asks for one. Their commands run only for their own bundled page: the capabilities grant
-//! them to the main and `code-*` windows for bundled pages only (never a remote URL), and the invoke gate below
-//! checks every call against the calling page (`native::command_allowed`). A remote Teknik Core page shown in the
-//! main window, and the bundled chat, can call no app command at all.
+//! Desktop builds also hold the Code view (`code`, moved from editor/src-tauri) and Teknik Core on this computer
+//! (`core_here`, shown as This computer in the bundled app's Computers and models). Both live in the main window (WP-U1:
+//! one window); a folder gets a `code-*` window of its own only when the person asks for one. Their commands run only
+//! for their own bundled page: the capabilities grant them to the main and `code-*` windows for bundled pages only
+//! (never a remote URL), and the invoke gate below checks every call against the calling page
+//! (`native::command_allowed`). A remote Teknik Core page shown in the main window can call no app command at all.
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(desktop)]
@@ -251,7 +252,7 @@ pub fn run() {
                 app.manage(os_theme::ThemeState::default());
                 app.manage(frame::FrameState::default());
             }
-            let builder = native::main_window(app.handle(), WebviewWindowBuilder::new(app, "main", WebviewUrl::App("connect.html".into())))
+            let builder = native::main_window(app.handle(), WebviewWindowBuilder::new(app, "main", WebviewUrl::App(native::START.into())))
                 .title("Teknik")
                 .inner_size(1200.0, 800.0)
                 .min_inner_size(380.0, 600.0);
@@ -300,6 +301,9 @@ pub fn run() {
                     if event.id().as_ref() == "auto-updates" {
                         let on = auto_updates.is_checked().unwrap_or(true);
                         let _ = prefs::set_auto_check(app, on);
+                        if let Some(main) = app.get_webview_window("main") {
+                            native::sync(&main); // Settings > General shows the same setting (RD2)
+                        }
                         return;
                     }
                     if event.id().as_ref() == "check-updates" {

@@ -271,7 +271,16 @@
       ],
       "app": {
         "tabs": [
-          "general"
+          "defaults",
+          "updates",
+          "about",
+          "theme",
+          "look",
+          "editor",
+          "server"
+        ],
+        "pages": [
+          "settings"
         ]
       },
       "terminal": {
@@ -305,7 +314,8 @@
       ],
       "app": {
         "tabs": [
-          "permissions"
+          "permissions",
+          "handson"
         ]
       },
       "terminal": {
@@ -324,6 +334,9 @@
       "app": {
         "tabs": [
           "engines"
+        ],
+        "pages": [
+          "models"
         ]
       },
       "terminal": {
@@ -557,7 +570,10 @@
       ],
       "app": {
         "tabs": [
-          "desktop"
+          "desktop",
+          "notify",
+          "quickask",
+          "keys-list"
         ]
       },
       "terminal": {

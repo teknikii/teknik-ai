@@ -11,7 +11,7 @@ const CHROME = process.env.CHROMIUM || '/usr/bin/chromium';
 const have = fs.existsSync(PW) && fs.existsSync(CHROME);
 
 const envFile = fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8');
-process.env.DATABASE_URL = envFile.match(/DATABASE_URL=(.*)/)[1].replace(/\/teknik_ai$/, '/teknik_ai_test_sec2');
+process.env.DATABASE_URL = envFile.match(/DATABASE_URL=(.*)/)[1].replace(/\/teknik_ai$/, `/${process.env.TEKNIK_TEST_DB || 'teknik_ai_test_sec2'}`);
 process.env.NODE_ENV = 'test';
 process.env.TEKNIK_FILES_DIR = path.join(require('os').tmpdir(), `teknik-sec2ui-files-${process.pid}`);
 
@@ -42,7 +42,8 @@ test('Settings > Activity lists sign-ins and shows storage', { skip: !have && 'p
       await page.waitForSelector('#shell:not([hidden])');
       await page.evaluate(() => fetch('/api/files?name=note.txt', { method: 'POST', headers: { 'content-type': 'text/plain', 'x-teknik-app': '1' }, body: 'hello' }));
       await page.evaluate(() => document.querySelector('[data-open-settings], #settings-btn, .settings-btn, button[aria-label="Settings"]').click());
-      await page.locator('[role="tab"][data-tab="activity"]').click();
+      // RD2: Settings is one page of groups; Activity is under Keys, SSH and devices (a list on phones).
+      if (await page.locator('.sp-pick').isVisible()) await page.selectOption('.sp-pick', 'keys'); else await page.click('#settings-nav .sn-item[data-group="keys"]');
       await page.waitForSelector('.act-row');
       const text = await page.locator('.panel').last().innerText();
       assert.match(text, /Activity/);

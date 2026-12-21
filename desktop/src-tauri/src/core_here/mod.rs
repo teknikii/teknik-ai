@@ -10,11 +10,11 @@
 //! only `core_here_enable` writes (the owner's choice on the "This computer" page). Turning it off stops the
 //! runtime, removes the tray and the login entry, and asks whether to keep the data and models (default keep).
 //!
-//! "This computer" (bundled `computer/index.html`) opens in the main window, in place of the chat (WP-U1: one
-//! window, no second OS window). Only that page may call the `core_here_*` commands: capabilities/computer.json
-//! grants them to the main window for bundled pages only, and the invoke gate in lib.rs
-//! (`native::command_allowed`) refuses any other page, the bundled chat included. Remote Core pages get none, and the
-//! main window opens this page only when Rust sends it there (`native::show_bundled`).
+//! RD2: "This computer" is a row of Computers and models in the bundled app (`index.html#/models/this`), in the
+//! main window (no page or window of its own; `computer/index.html` is only a redirect for old links). Only the
+//! bundled app may call the `core_here_*` commands: capabilities/computer.json grants them to the main window for
+//! bundled pages only, and the invoke gate in lib.rs (`native::command_allowed`) refuses any other page (the Code
+//! view, Quick ask, the redirect pages). Remote Core pages, the local Core's own page included, get none.
 pub mod autostart;
 pub mod pack;
 pub mod runtime;
@@ -24,13 +24,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use tauri::{menu::MenuItemBuilder, AppHandle, Manager, WindowEvent, Wry};
+use tauri::{AppHandle, Manager, WindowEvent, Wry};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
-/// Sections of the "This computer" page (contract section 28, `openComputer(section)`).
-pub const SECTIONS: [&str; 9] = ["home", "models", "context", "extras", "connections", "memory", "health", "logs", "settings"];
-/// The app menu's "This computer..." item.
-pub const MENU_ID: &str = "core-here-computer";
+/// Sections of This computer (contract section 28, `openComputer(section)`).
+pub const SECTIONS: [&str; 10] = ["home", "models", "context", "extras", "folders", "connections", "memory", "health", "logs", "settings"];
 
 /* ------------------------------------------------------------------ settings ----------------------------------- */
 
@@ -160,23 +158,23 @@ pub fn status(app: &AppHandle) -> Status {
 
 /* ------------------------------------------------------------------ the page --------------------------------- */
 
-/// The "This computer" page address for a section (unknown or missing: home).
+/// This computer in Computers and models, at a section (unknown or missing: home). The section is one of SECTIONS.
 pub fn computer_url(section: Option<&str>) -> String {
-    format!("computer/index.html#{}", section_or_home(section))
+    format!("index.html#/models/this/{}", section_or_home(section))
 }
 
 fn section_or_home(section: Option<&str>) -> &'static str {
     section.and_then(|s| SECTIONS.iter().find(|x| **x == s).copied()).unwrap_or("home")
 }
 
-/// Shows "This computer" at `section` in the main window (only a section change when it is there already). When
-/// Core here is off the page offers to turn it on.
+/// Shows This computer at `section` in Computers and models, in the main window (only a change of the address's
+/// fragment when the bundled app is there already). When Core here is off the row offers to turn it on.
 pub fn open_computer(app: &AppHandle, section: Option<&str>) {
     let section = section_or_home(section);
     if let Some(w) = app.get_webview_window("main") {
-        let here = w.url().ok().map_or(false, |u| crate::native::page_kind(&u) == crate::native::Page::Computer);
+        let here = w.url().ok().map_or(false, |u| crate::native::page_kind(&u) == crate::native::Page::App);
         if here {
-            let _ = w.eval(&format!("location.hash = '{section}'")); // a fixed section name, never page input
+            let _ = w.eval(&format!("location.hash = '/models/this/{section}'")); // a fixed section name, never page input
             show_main(app);
             return;
         }
@@ -190,6 +188,7 @@ pub fn wry<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<&AppHandle> {
 }
 
 /// The bundled origin for this platform.
+#[cfg(test)]
 fn local_base() -> &'static str {
     crate::native::local_base()
 }
@@ -200,9 +199,9 @@ fn local_base() -> &'static str {
 /// cancels the navigation and acts; the page gets nothing back).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeAction {
-    /// `?use=local|attach`: the first-run choice "Run Teknik Core on this computer". The main window goes on to
-    /// "This computer" at `computer/index.html?use=<x>#home`, even while off (that page calls `core_here_enable`
-    /// itself). Honoured only while the main window shows the bundled connect.html.
+    /// `?use=local|attach`: "Run Teknik Core on this computer" (or lend its GPU to another Teknik Core). The main
+    /// window shows the first-run sheet with that choice made (`index.html#/setup/here` or `#/setup/lend`); the
+    /// person still presses Continue there. Honoured only while the main window shows the bundled app.
     Use(&'static str),
     /// `?open=1`: on, open Teknik signed in (as `core_here_open_teknik`); off, the first-run choice.
     Open,
@@ -227,21 +226,21 @@ pub fn parse_native(url: &tauri::Url) -> Option<NativeAction> {
     Some(action)
 }
 
-/// True when the page that asked is the bundled start page (connect.html), never a remote Core page.
-pub fn is_connect_page(current: Option<&tauri::Url>) -> bool {
-    current.map_or(false, |u| crate::code::is_local(u) && u.path() == "/connect.html")
+/// True when the page that asked is the bundled app (RD2: the first-run sheet lives there), never a remote Core page.
+pub fn is_app_page(current: Option<&tauri::Url>) -> bool {
+    current.map_or(false, |u| crate::native::page_kind(u) == crate::native::Page::App)
 }
 
-/// The "This computer" page address for a first-run choice.
+/// The first-run sheet with a choice made (`local`: Teknik Core here; `attach`: lend this GPU to another one).
 pub fn computer_use_url(kind: &str) -> String {
-    format!("computer/index.html?use={kind}#home")
+    format!("index.html#/setup/{}", if kind == "attach" { "lend" } else { "here" })
 }
 
 /// Runs a `__native/core-here` action. `current` is the main window's address when the page asked.
 pub fn on_native(app: &AppHandle, action: NativeAction, current: Option<&tauri::Url>) {
     match action {
         NativeAction::Use(kind) => {
-            if !is_connect_page(current) {
+            if !is_app_page(current) {
                 return; // a remote Core page can never start a download
             }
             crate::native::show_bundled(app, &computer_use_url(kind));
@@ -259,14 +258,9 @@ pub fn on_native(app: &AppHandle, action: NativeAction, current: Option<&tauri::
     }
 }
 
-/// The first-run choice to run Teknik Core here, in the main window.
+/// Teknik Core is off here: This computer in Computers and models, which offers to turn it on (RD2: one place).
 fn offer_choice(app: &AppHandle) {
-    if let Some(main) = app.get_webview_window("main") {
-        if let Ok(url) = format!("{}connect.html?change=1&choice=here", local_base()).parse::<tauri::Url>() {
-            let _ = main.navigate(url);
-        }
-        show_main(app);
-    }
+    open_computer(app, Some("home"));
 }
 
 /// Shows the main (chat) window.
@@ -327,34 +321,14 @@ pub fn setup(app: &AppHandle) {
             }
         });
     }
-    add_menu_item(app);
     if is_on(app) {
         runtime::turn_on(app);
     }
 }
 
-/// "This computer..." in the app's Teknik menu.
-fn add_menu_item(app: &AppHandle) {
-    let Some(menu) = app.menu() else { return };
-    let Ok(item) = MenuItemBuilder::with_id(MENU_ID, "This computer...").build(app) else { return };
-    let Ok(items) = menu.items() else { return };
-    for kind in items {
-        if let Some(sub) = kind.as_submenu() {
-            if sub.text().ok().as_deref() == Some("Teknik") {
-                let _ = sub.insert(&item, 1);
-                break;
-            }
-        }
-    }
-    app.on_menu_event(|app, event| {
-        if event.id().as_ref() == MENU_ID {
-            open_computer_or_offer(app, None);
-        }
-    });
-}
-
-/// Same rule as the chat page's `openComputer` (native.rs): with Core here on, the "This computer" page;
-/// otherwise the first-run choice to run it here. Both in the main window.
+/// Same rule as the chat page's `openComputer` (native.rs): This computer in Computers and models, on or off (off,
+/// it offers to turn it on). In the main window. (The app menu's View > Computers and models replaces the old
+/// "This computer..." item.)
 pub fn open_computer_or_offer(app: &AppHandle, section: Option<&str>) {
     if is_on(app) {
         open_computer(app, section);
@@ -363,7 +337,7 @@ pub fn open_computer_or_offer(app: &AppHandle, section: Option<&str>) {
     offer_choice(app);
 }
 
-/* ------------------------------------------------------------------ commands (This computer page only) --------- */
+/* ------------------------------------------------------------------ commands (the bundled app only) ------------ */
 
 #[tauri::command]
 pub fn core_here_status(app: AppHandle) -> Status {
@@ -550,11 +524,12 @@ mod tests {
 
     #[test]
     fn sections() {
-        assert_eq!(computer_url(None), "computer/index.html#home");
-        assert_eq!(computer_url(Some("models")), "computer/index.html#models");
-        assert_eq!(computer_url(Some("x'; alert(1); '")), "computer/index.html#home", "unknown sections are home");
+        assert_eq!(computer_url(None), "index.html#/models/this/home");
+        assert_eq!(computer_url(Some("models")), "index.html#/models/this/models");
+        assert_eq!(computer_url(Some("x'; alert(1); '")), "index.html#/models/this/home", "unknown sections are home");
         let u = tauri::Url::parse("tauri://localhost/").unwrap().join(&computer_url(Some("logs"))).unwrap();
-        assert_eq!((u.path(), u.fragment()), ("/computer/index.html", Some("logs")));
+        assert_eq!((u.path(), u.fragment()), ("/index.html", Some("/models/this/logs")));
+        assert_eq!(crate::native::page_kind(&u), crate::native::Page::App, "the page the invoke gate lets run Core here");
     }
 
     #[test]
@@ -570,21 +545,22 @@ mod tests {
         }
         assert_eq!(p("https://core.example.com/__native/core-here?use=local"), None, "remote origins are not internal addresses");
         assert_eq!(p("tauri://evil.com/__native/core-here?use=local"), None);
-        assert_eq!(computer_use_url("attach"), "computer/index.html?use=attach#home");
+        assert_eq!(computer_use_url("attach"), "index.html#/setup/lend");
+        assert_eq!(computer_use_url("anything"), "index.html#/setup/here");
         let u = tauri::Url::parse(local_base()).unwrap().join(&computer_use_url("local")).unwrap();
-        assert_eq!((u.path(), u.query(), u.fragment()), ("/computer/index.html", Some("use=local"), Some("home")));
+        assert_eq!((u.path(), u.query(), u.fragment()), ("/index.html", None, Some("/setup/here")));
     }
 
     #[test]
-    fn use_is_honoured_only_from_the_bundled_start_page() {
-        let ok = |s: &str| is_connect_page(Some(&tauri::Url::parse(s).unwrap()));
-        assert!(ok("tauri://localhost/connect.html"));
-        assert!(ok("http://tauri.localhost/connect.html?change=1&choice=here"));
-        assert!(!ok("https://core.example.com/connect.html"), "a remote Core page");
-        assert!(!ok("http://127.0.0.1:8080/connect.html"), "the local Core's own page");
-        assert!(!ok("tauri://localhost/index.html"), "own-AI chat");
-        assert!(!ok("tauri://localhost/connect.html.evil"));
-        assert!(!is_connect_page(None));
+    fn use_is_honoured_only_from_the_bundled_app() {
+        let ok = |s: &str| is_app_page(Some(&tauri::Url::parse(s).unwrap()));
+        assert!(ok("tauri://localhost/index.html#/setup"));
+        assert!(ok("http://tauri.localhost/index.html"));
+        assert!(!ok("https://core.example.com/index.html"), "a remote Core page");
+        assert!(!ok("http://127.0.0.1:8080/index.html"), "the local Core's own page");
+        assert!(!ok("tauri://localhost/connect.html"), "the old start page is only a redirect");
+        assert!(!ok("tauri://localhost/code/index.html"), "the Code view");
+        assert!(!is_app_page(None));
     }
 
     #[test]

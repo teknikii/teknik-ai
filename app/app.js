@@ -1,6 +1,5 @@
 // Teknik (the app): entry point.
 import { api, streamMessage, setUnauthorizedHandler, setBackend, backendKind, savedMode, saveMode, detect } from './js/api.js';
-import { providerForm } from './js/local/provider-form.js';
 import * as localCfg from './js/local/config.js';
 import { el, ICONS, TurnView, renderUserMessage, renderStored } from './js/render.js';
 import { Recorder, toWav16k } from './js/voice.js';
@@ -19,6 +18,10 @@ import * as nos from './js/native-os.js'; // WP-U2b: desktop notifications, badg
 import * as commands from './js/commands.js'; // RD1: one command registry (palette, app menu, shortcuts, right-click)
 import { createPalette } from './js/palette.js';
 import { setupShell, setTheme, themeChoice, native as nativeDesktop } from './js/shell.js';
+import { createComputers } from './js/computers.js'; // RD2: Computers and models
+import { createSetup } from './js/setup-sheet.js'; // RD2: first run as a sheet in this window
+import { hereAvailable } from './js/here.js';
+import { isBundled, savedChoice, nativeGo, connectCore } from './js/connect.js';
 
 const $ = (sel) => document.querySelector(sel);
 let projectsUI = null; // set once the projects module is wired (below)
@@ -49,7 +52,7 @@ const state = {
 };
 
 const ui = {
-  boot: $('#boot'), login: $('#login'), shell: $('#shell'), setup: $('#setup'), hint: $('#composer-hint'),
+  boot: $('#boot'), login: $('#login'), shell: $('#shell'), hint: $('#composer-hint'),
   convList: $('#conv-list'), thread: $('#thread'), scroll: $('#thread-scroll'),
   input: $('#input'), send: $('#send-btn'), composer: $('#composer'), attachments: $('#attachments'),
   fileInput: $('#file-input'), attach: $('#attach-btn'), mic: $('#mic-btn'), rec: $('#rec-indicator'), recTime: $('#rec-time'),
@@ -75,33 +78,28 @@ setUnauthorizedHandler(() => showLogin());
 function showLogin() {
   stopStreaming();
   setBackend('core'); document.body.classList.remove('local-mode');
-  ui.boot.hidden = true; ui.shell.hidden = true; ui.setup.hidden = true; ui.login.hidden = false;
+  ui.boot.hidden = true; ui.shell.hidden = true; ui.login.hidden = false; setupUI.close();
   setTimeout(() => $('#login-password').focus(), 50);
 }
 
 /* ---------- local mode: your own AI ---------- */
-function enterLocal() {
+function enterLocal({ quiet = false } = {}) {
   stopStreaming();
   setBackend('local');
   document.body.classList.add('local-mode');
-  ui.hint.textContent = 'Answers come from the AI you set up. Chats stay in this browser.';
+  ui.hint.textContent = 'Answers come from the AI you set up. Conversations stay on this device.';
   const cfg = localCfg.load();
-  if (!cfg.providers.length) { showSetup(); return; }
+  if (!cfg.providers.length && !quiet) { showSetup(); return; }
   startApp();
 }
 
-function showSetup() {
-  ui.boot.hidden = true; ui.shell.hidden = true; ui.login.hidden = true; ui.setup.hidden = false;
-  $('#setup-core').hidden = !state.coreAvailable;
-  $('#setup-form').replaceChildren(providerForm({ saveLabel: 'Start chatting', toast, onSave: async (p) => {
-    localCfg.update((c) => { c.providers.push(p); c.activeProvider = p.id; c.settings.default_model = localCfg.modelId(p.id, p.model); });
-    ui.setup.hidden = true;
-    await startApp();
-  } }));
+// No AI yet (RD2): the app opens behind the first-run sheet, which asks where the AI runs.
+function showSetup(mode = 'first', opts) {
+  startApp();
+  setupUI.open(mode, opts);
 }
 
 $('#use-local').addEventListener('click', () => { saveMode('local'); ui.login.hidden = true; enterLocal(); });
-$('#use-core').addEventListener('click', () => { saveMode(null); showLogin(); });
 
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -218,22 +216,34 @@ function renderModelSelect() {
     g.append(el('option', { value: HELP_PROVIDER, text: 'Add a provider' }));
     ui.modelSelect.append(g);
   }
+  // Model picker > Manage models: Computers and models, at the computer that runs the models (RD2).
+  ui.modelSelect.append(el('option', { value: HELP_MANAGE, text: 'Manage models...' }));
   ui.modelSelect.value = want;
 }
-// "No computer online" in the desktop app: the pill opens This computer at its models.
-// The "where your AI runs" strip: This computer in the desktop app (Computers and models comes in RD2), else Settings.
-ui.pill.addEventListener('click', () => commands.run('view.computers'));
-function openComputers() {
-  const pc = nativeComputer();
-  const offline = ui.pill.dataset.state === 'offline' && backendKind() !== 'local' && !(state.status && state.status.offlineCore);
-  if (pc) { setDrawer(false); pc.openComputer(offline ? 'models' : 'home'); return; }
-  settings.open(backendKind() === 'local' ? 'providers' : 'engines');
+function manageModelsPath() {
+  if (hereAvailable()) return '/models/this/models';
+  const node = state.status && (state.status.nodes || [])[0];
+  return node && backendKind() !== 'local' ? `/models/pc/${encodeURIComponent(node.name)}/models` : '/models';
 }
-const HELP_RUN_HERE = '__teknik_run_here'; const HELP_PROVIDER = '__teknik_add_provider';
+// The "where your AI runs" strip at the foot of the sidebar opens Computers and models (RD2).
+ui.pill.addEventListener('click', () => commands.run('view.computers'));
+function openComputers(path = '/models') {
+  setDrawer(false);
+  if (computersUI.open(path)) return;
+  // A Teknik Core's web app in the desktop app: This computer is in the app's own page.
+  const pc = nativeComputer(); if (pc) pc.openComputer('home');
+}
+// This computer: here in the desktop app's own page, else the app shows it (a Teknik Core's page cannot).
+function openThisComputer(section = 'home') {
+  if (hereAvailable()) { openComputers(`/models/this${section === 'home' ? '' : `/${section}`}`); return; }
+  const pc = nativeComputer(); if (pc) { setDrawer(false); pc.openComputer(section); }
+}
+const HELP_RUN_HERE = '__teknik_run_here'; const HELP_PROVIDER = '__teknik_add_provider'; const HELP_MANAGE = '__teknik_manage_models';
 // The menu's help entries are actions, not models: run them and put the menu back.
 function modelHelp(value) {
-  if (value === HELP_RUN_HERE) { const pc = nativeComputer(); if (pc) pc.openComputer('models'); }
-  else if (value === HELP_PROVIDER) settings.open('providers');
+  if (value === HELP_RUN_HERE) openThisComputer('models');
+  else if (value === HELP_PROVIDER) openComputers('/models/provider/new');
+  else if (value === HELP_MANAGE) openComputers(manageModelsPath());
   else return false;
   ui.modelSelect.value = currentModel();
   return true;
@@ -717,10 +727,16 @@ function newChat({ push = true, project = null } = {}) {
 }
 document.querySelector('[data-nav="home"]').addEventListener('click', (e) => { e.preventDefault(); newChat(); });
 window.addEventListener('popstate', () => routeFromLocation(false));
+window.addEventListener('hashchange', () => { if (/^#\/(models|settings|setup)(\/|$)/.test(location.hash) && !ui.shell.hidden) routeFromLocation(false); });
 
 function routeFromLocation(push) {
   // WP-R4: an old #/computers/<name> link opens the page /computers/<name>.
   if (/^#\/computers\//.test(location.hash)) history.replaceState(history.state, '', location.hash.slice(1));
+  // RD2: the desktop app opens This computer, Settings and the first-run sheet as index.html#/models/..., #/settings/...
+  // and #/setup[/here|lend|change] (Rust and the redirect pages for old links).
+  if (/^#\/(models|settings)(\/|$)/.test(location.hash)) history.replaceState(history.state, '', location.hash.slice(1));
+  const setupHash = location.hash.match(/^#\/setup(?:\/(here|lend|change))?$/);
+  if (setupHash) { history.replaceState(history.state, '', location.pathname.replace(/\/(models|settings)(\/.*)?$/, '/') ); setupUI.open(setupHash[1] || 'first'); }
   // The desktop app comes back from the Code view to a chat of the own-AI app as index.html#/c/<id>.
   const h = location.hash.match(/^#\/c\/([A-Za-z0-9_-]{1,80})$/);
   if (h) { history.replaceState(history.state, '', location.pathname); openConversation(h[1], { push: false }); return; }
@@ -734,6 +750,8 @@ function routeFromLocation(push) {
   else if (/^\/live\/[A-Za-z0-9_-]{22}\/?$/.test(location.pathname) && liveUI && backendKind() !== 'local') liveUI.open(location.pathname, { push }); // WP-R5a
   else if (/^\/waiting\/?$/.test(location.pathname) && backendKind() !== 'local') waitingUI.open({ push: false }); // RD3
   else if (/^\/computers\/[^/]+\/?$/.test(location.pathname) && filesUI && backendKind() !== 'local' && filesUI.open(location.pathname + location.search, { push })) { /* WP-R4 */ }
+  else if (/^\/settings(\/|$)/.test(location.pathname) && settings.route(location.pathname, { push: false })) { /* RD2 */ }
+  else if (/^\/models(\/|$)/.test(location.pathname) && computersUI.open(location.pathname, { push: false })) { /* RD2 */ }
   else newChat({ push: false });
 }
 
@@ -981,8 +999,10 @@ async function speak(text, btn) {
 }
 
 /* ---------- settings ---------- */
+// Opening Settings or Computers and models: no conversation is open; those pages have their own controls.
+const leavePages = () => { if (crewUI) crewUI.leave(); if (studioUI) studioUI.leave(); if (linkUI) linkUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); };
 const settings = new Settings({
-  dialog: $('#settings'), toast,
+  thread: ui.thread, nav: $('#settings-nav'), setTitle, setDrawer, onEnter: leavePages, openComputers: (p) => openComputers(p), toast,
   getStatus: () => state.status,
   onLogout: () => { clearInterval(statusTimer); showLogin(); },
   onSettingsChanged: (s) => {
@@ -993,6 +1013,24 @@ const settings = new Settings({
   onLocalChanged: () => { refreshStatus(); loadConversations(); state.settings = null; api.get('/api/settings').then((x) => { state.settings = x; renderModelSelect(); }).catch(() => {}); },
   onUseCore: () => { saveMode(null); showLogin(); },
   coreAvailable: () => state.coreAvailable,
+});
+const computersUI = createComputers({
+  thread: ui.thread, setTitle, setDrawer, onEnter: leavePages, toast,
+  getStatus: () => state.status,
+  coreServesThis: () => state.coreAvailable,
+  openFiles: (name) => { if (filesUI) filesUI.open(computerPath(name)); },
+  openSetup: (mode) => setupUI.open(mode),
+  onSettingsChanged: (s) => { state.settings = s; renderModelSelect(); },
+  onProvidersChanged: () => { refreshStatus(); state.settings = null; api.get('/api/settings').then((x) => { state.settings = x; renderModelSelect(); }).catch(() => {}); },
+});
+const setupUI = createSetup({
+  toast,
+  bundled: () => isBundled(state.coreAvailable),
+  coreAvailable: () => state.coreAvailable,
+  onProvider: () => { if (backendKind() !== 'local') { saveMode('local'); enterLocal(); return; } refreshStatus(); loadConversations(); api.get('/api/settings').then((x) => { state.settings = x; renderModelSelect(); }).catch(() => {}); newChat(); },
+  onUseCore: () => { saveMode(null); showLogin(); },
+  onKeep: () => launch({ again: true }),
+  openComputers: (p) => openComputers(p),
 });
 
 /* ---------- projects + plugin prompts ---------- */
@@ -1044,7 +1082,7 @@ filesUI = createComputerFiles({
   onEnter: () => { if (crewUI) crewUI.leave(); if (studioUI) studioUI.leave(); if (linkUI) linkUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); },
 });
 // Settings > Computers "Open files".
-window.addEventListener('teknik:open-computer', (e) => { if (filesUI && e.detail && e.detail.name) { $('#settings').close?.(); filesUI.open(computerPath(e.detail.name)); } });
+window.addEventListener('teknik:open-computer', (e) => { if (filesUI && e.detail && e.detail.name) filesUI.open(computerPath(e.detail.name)); });
 attachPrompts({ input: ui.input, composer: ui.composer, onChange: () => { autosize(); updateSend(); }, enabled: () => backendKind() !== 'local' });
 
 /* ---------- desktop app: native OS features (WP-U2b, docs/contracts.md section 37) ---------- */
@@ -1147,10 +1185,14 @@ commands.registerAll([
   { id: 'view.sidebar', title: 'Show or hide the sidebar', keys: 'mod+b', icon: ICONS.sidebar, run: () => shell.toggleSidebar() },
   { id: 'waiting.open', title: 'Waiting for you', hint: 'Approvals and finished work', icon: ICONS.inbox, when: inCore, run: openWaiting },
   { id: 'view.computers', title: 'Computers and models', hint: 'Where your AI runs', icon: ICONS.pc, run: openComputers },
-  { id: 'app.thisComputer', title: 'This computer', hint: 'Teknik Core on this computer', icon: ICONS.pc, when: () => !!nativeComputer(), run: () => nativeComputer().openComputer('home') },
+  { id: 'app.thisComputer', title: 'This computer', hint: 'Teknik Core on this computer', icon: ICONS.pc, when: () => hereAvailable() || !!nativeComputer(), run: () => openThisComputer('home') },
+  { id: 'models.add', title: 'Add a model', hint: 'Download one from Hugging Face', aliases: 'download model hugging face', icon: ICONS.plus, when: () => hereAvailable() || !!(backendKind() !== 'local' && state.status && (state.status.nodes || []).length), run: () => openComputers(manageModelsPath()) },
+  { id: 'computers.add', title: 'Add a computer or provider', aliases: 'connect core provider pair', icon: ICONS.plus, run: () => { openComputers('/models'); computersUI.openAdd(); } },
   { id: 'go.images', title: 'Images', icon: ICONS.image, when: () => inCore() && !!studioUI, run: () => studioUI.open('/images') },
   { id: 'go.crew', title: 'Crew', icon: ICONS.inbox, when: () => inCore() && !!crewUI, run: () => crewUI.open('/crew') },
   { id: 'settings.open', title: 'Settings', keys: 'mod+comma', icon: ICONS.gear, run: () => { setDrawer(false); settings.open('general'); } },
+  ...[['appearance', 'Appearance'], ['ai', 'AI and models'], ['permissions', 'Permissions'], ['tools', 'Tools and connections'], ['notifications', 'Notifications'], ['shortcuts', 'Shortcuts'], ['account', 'Account and sign-in'], ['keys', 'Keys, SSH and devices'], ['data', 'Data and backups']]
+    .map(([g, t]) => ({ id: `settings.${g}`, title: `Settings: ${t}`, icon: ICONS.gear, menu: false, run: () => settings.open(g) })),
   { id: 'server.change', title: 'Change server', hint: 'Use another Teknik Core', icon: ICONS.server, when: () => { const n = window.teknikNative; return !!(n && n.apiVersion >= 2 && typeof n.changeServer === 'function'); }, run: () => window.teknikNative.changeServer() },
   { id: 'theme.system', title: 'Look: match the system', icon: ICONS.sparkle, when: () => themeChoice() !== 'system', run: () => setTheme('system') },
   { id: 'theme.light', title: 'Look: light', icon: ICONS.sparkle, when: () => themeChoice() !== 'light', run: () => setTheme('light') },
@@ -1198,7 +1240,7 @@ ui.scroll.addEventListener('contextmenu', (e) => {
 
 /* ---------- boot ---------- */
 async function startApp() {
-  ui.boot.hidden = true; ui.login.hidden = true; ui.setup.hidden = true; ui.shell.hidden = false;
+  ui.boot.hidden = true; ui.login.hidden = true; ui.shell.hidden = false;
   crewUI.setEnabled(backendKind() !== 'local');
   studioUI.setEnabled(backendKind() !== 'local');
   linkUI.setEnabled(backendKind() !== 'local');
@@ -1223,10 +1265,33 @@ async function startApp() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStatus(); });
 }
 
+// The desktop app's own page (RD2, replaces desktop/connect): the first start shows the first-run sheet; later starts
+// go where the person chose: a Teknik Core's address, Teknik Core on this computer (Rust opens it), or own AI here.
+// Once per session, so coming back to this page (Change server, This computer) does not jump away again.
+const LAUNCHED = 'teknik.launched';
+async function launch({ again = false } = {}) {
+  const hash = location.hash;
+  if (/^#\/(setup|models|settings)(\/|$)/.test(hash) && !again) { try { sessionStorage.setItem(LAUNCHED, '1'); } catch { /* ignore */ } enterLocal({ quiet: true }); return; }
+  let first = false; try { first = !sessionStorage.getItem(LAUNCHED); sessionStorage.setItem(LAUNCHED, '1'); } catch { first = true; }
+  const last = savedChoice();
+  if (first || again) {
+    if (last === 'here') { enterLocal({ quiet: true }); nativeGo('core-here?open=1'); return; }
+    if (last && last !== 'local') {
+      ui.boot.hidden = false;
+      const ok = await connectCore(last, () => {});
+      if (!ok) { saveMode('local'); setBackend('local'); showSetup('change', { error: `Could not reach ${last}. Check that it is running, or pick another way.`, address: last }); }
+      return;
+    }
+  }
+  if (!last) { setBackend('local'); document.body.classList.add('local-mode'); showSetup('first'); return; }
+  enterLocal();
+}
+
 async function boot() {
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
   const det = await detect();
   state.coreAvailable = det.core;
+  if (isBundled(det.core)) { saveMode('local'); await launch(); return; }
   // A Teknik Core serves this page: its sign-in is the default, unless this browser chose its own AI.
   // /link (approving a device) always needs the Core sign-in, even in a browser that chose its own AI.
   if (det.core && (savedMode() !== 'local' || /^\/link(\/|$)/.test(location.pathname))) {
