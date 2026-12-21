@@ -117,6 +117,10 @@ button.srow { width: 100%; text-align: left; font: inherit; color: inherit; back
 .cm-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border-radius: var(--r-ctl); color: var(--ink); text-decoration: none; }
 .cm-row:hover { background: var(--hover); }
 .cm-row.on, .cm-row[aria-current="page"] { background: var(--sel); }
+.cm-row.cm-browser { align-items: center; }
+.cm-row.cm-browser .cm-txt { flex: 1; min-width: 0; }
+.cm-forget { flex: none; font: inherit; font-size: 12px; color: var(--muted, inherit); background: none; border: 1px solid var(--line, currentColor); border-radius: var(--r-ctl); padding: 3px 8px; cursor: pointer; }
+.cm-forget:hover { color: var(--ink); background: var(--hover); }
 .cm-ico { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-top: 2px; color: var(--ink-2); flex: none; }
 .cm-ico svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .cm-txt { min-width: 0; display: flex; flex-direction: column; }

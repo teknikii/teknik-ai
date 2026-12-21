@@ -66,7 +66,7 @@ function availability({ node, userId, conv } = {}) {
     ...Object.fromEntries(COMPUTER_TOOLS.map((t) => [t, pc(t)])),
   };
 }
-function safeAvailable(ep, userId) { try { return !!ep.available({ userId }); } catch { return false; } }
+function safeAvailable(ep, userId) { try { return !!ep.available(userId); } catch { return false; } }
 
 function defaultTools(mode) { return (mode === 'cowork' || mode === 'hands-on') ? [...CHAT_TOOLS, ...PC_TOOLS, ...HANDS_TOOLS] : [...CHAT_TOOLS]; }
 
@@ -165,6 +165,8 @@ async function run(name, args, ctx) {
 // core/browser.js from the page the chat last saw (a new site, a control that submits, a password or card field).
 function approvalFor(name, args, { settings: s, computer, convId, conv, target } = {}) {
   if (!HANDS_TOOLS.includes(name)) return { needs: NEEDS_APPROVAL.has(name) && !require('./settings').autoApproved(s, name, computer) };
+  // The owner's own browser: core/browser-endpoint.js asks the owner itself (same rules), so asking here too would ask twice.
+  if (BROWSER_TOOLS.includes(name) && browser.whereOf(conv) === 'your-browser') return { needs: false, endpoint: true };
   const onComputer = !BROWSER_TOOLS.includes(name) || browser.whereOf(conv) === 'computer';
   return browser.classify(name, args, { convId, settings: s, target: onComputer ? browserTarget(target) : null });
 }
@@ -177,21 +179,26 @@ function browserTarget(target) {
 }
 
 /**
- * The seam between the B0 contract and its two targets. Routes one browser_* call to the chat's browser and
- * resolves the raw result (see core/browser.js): the AI's own browser on the Hands-on computer (the engine answers
- * a tool frame with the raw result as JSON), or the owner's browser through core/browser-endpoint.js when that module
- * is installed and the chat is set to your-browser. computer_* always go to the Hands-on computer.
- * Never rejects: {ok:false, error} on any failure.
+ * The seam between the B0 contract and its two targets. Routes one browser_* call to the chat's browser:
+ * - the AI's own browser on the Hands-on computer: the engine answers a tool frame with the raw result as JSON
+ *   (see core/browser.js), which runHands turns into what the model sees; approvals were asked in core/agent.js.
+ * - the owner's own browser, when the chat is set to your-browser and core/browser-endpoint.js is installed
+ *   (wp/extension-v3): endpoint.execute(name, args, {userId, convId, conv, signal, emit}) resolves the finished
+ *   result {ok, result, file?} and never throws. It asks the owner itself, wraps page text as untrusted, honours
+ *   the signal (Stop in the chat) and writes its own audit entries. The result is marked {endpoint: true}.
+ * computer_* always go to the Hands-on computer. Never rejects: {ok:false, error} on any failure.
  */
 async function routeBrowser(name, args, ctx) {
   const where = BROWSER_TOOLS.includes(name) ? browser.whereOf(ctx.conv) : 'computer';
   if (where === 'your-browser') {
     const ep = browser.endpoint();
-    if (!ep) return { ok: false, error: 'Using your own browser needs the Teknik extension endpoint, which this Teknik Core does not have yet. Switch this chat to the browser on your computer.' };
-    if (!safeAvailable(ep, ctx.userId)) return { ok: false, error: 'Your browser is not connected. Open the Teknik extension and pair it in Settings > Computers, or switch this chat to the browser on your computer.' };
-    const onAbort = () => { try { ep.stop({ userId: ctx.userId, convId: ctx.convId }); } catch { /* endpoint gone */ } };
-    if (ctx.signal) ctx.signal.addEventListener('abort', onAbort, { once: true });
-    try { return (await ep.run(name, args, { userId: ctx.userId, convId: ctx.convId, signal: ctx.signal })) || { ok: false, error: `${name} returned nothing` }; } catch (e) { return { ok: false, error: e.message }; } finally { if (ctx.signal) ctx.signal.removeEventListener('abort', onAbort); }
+    if (!ep) return { ok: false, endpoint: true, result: 'Using your own browser needs the Teknik extension endpoint, which this Teknik Core does not have yet. Switch this chat to the browser on your computer.' };
+    if (!safeAvailable(ep, ctx.userId)) return { ok: false, endpoint: true, result: 'Your browser is not connected. Open the Teknik extension and turn on "Let Teknik use this browser", or switch this chat to the browser on your computer.' };
+    try {
+      const r = await ep.execute(name, args, { userId: ctx.userId, convId: ctx.convId, conv: ctx.conv, signal: ctx.signal, emit: ctx.emit });
+      if (!r || typeof r.result !== 'string') return { ok: false, endpoint: true, result: `${name} returned nothing` };
+      return { ok: !!r.ok, endpoint: true, result: r.result, ...(r.file ? { file: r.file } : {}) };
+    } catch (e) { return { ok: false, endpoint: true, result: String(e.message || e) }; }
   }
   const target = ctx.target;
   const failed = targetProblem(target, name);
@@ -208,6 +215,12 @@ async function runHands(name, args, ctx) {
   const c = { ...ctx, conv, target };
   if (ctx.signal && ctx.signal.aborted) return { ok: false, result: 'Stopped by the owner.' };
   const raw = await routeBrowser(name, args && typeof args === 'object' ? args : {}, c);
+  if (raw && raw.endpoint) {
+    // The owner's browser: already shown, asked and logged by the endpoint. A screenshot that was asked for goes to the model.
+    const out = { ok: raw.ok, result: raw.result };
+    if (raw.file) { out.file = raw.file; if (name === 'browser_screenshot') out.see = true; }
+    return out;
+  }
   if (BROWSER_TOOLS.includes(name)) browser.remember(ctx.convId, raw);
   const shown = browser.present(name, raw);
   const out = { ok: shown.ok, result: shown.result };

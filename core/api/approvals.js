@@ -48,7 +48,9 @@ async function conversationItems(user) {
     title: titles.get(w.conversation_id) || 'New chat',
     conversation_id: w.conversation_id, call_id: w.call_id, task_id: null,
     computer: w.computer || null, // the computer the held call would run on (contracts section 31)
-    reason: w.reason || null, // why a browser_* or computer_* call asks (a new site, a submit, a password field)
+    // Why a browser_* or computer_* call asks (a new site, a submit, a password field). The owner's browser
+    // (core/browser-endpoint.js) puts it in the arguments as why, starting with a capital.
+    reason: w.reason || (w.arguments && typeof w.arguments === 'object' && typeof w.arguments.why === 'string' ? w.arguments.why.charAt(0).toLowerCase() + w.arguments.why.slice(1) : null),
     member: null,
     live: true,
     created_at: w.created_at, expires_at: w.expires_at,

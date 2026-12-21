@@ -122,21 +122,40 @@ test('the routing seam: your-browser goes to core/browser-endpoint.js when it ex
   const conv = { id: 'c1', meta: { browser: 'your-browser' } };
   browser._setEndpoint(null);
   let r = await tools.routeBrowser('browser_open', { url: 'https://a.test/' }, { userId: '1', convId: 'c1', conv });
-  assert.equal(r.ok, false); assert.match(r.error, /extension endpoint/);
+  assert.equal(r.ok, false); assert.match(r.result, /extension endpoint/);
   assert.equal(tools.availability({ userId: '1', conv }).browser_open, false);
+  // The interface of core/browser-endpoint.js (wp/extension-v3): available(userId), execute(tool, args, ctx) -> {ok, result, file?}.
   const calls = [];
-  const ep = { available: ({ userId }) => (userId === '1' ? { name: 'Chrome on laptop' } : null), run: async (name, args, ctx) => { calls.push([name, args, ctx.convId]); return { ok: true, url: 'https://a.test/', title: 'A', snapshot: { text: '- link "x" [ref=e1]', refs: {} } }; }, stop: () => calls.push(['stop']) };
+  const emit = () => {};
+  const ep = {
+    available: (userId) => userId === '1',
+    execute: async (name, args, ctx) => { calls.push([name, args, ctx.convId, ctx.conv === conv, ctx.emit === emit, ctx.userId]); return { ok: true, result: 'wrapped page text', file: name === 'browser_screenshot' ? { id: 'f1', url: '/files/f1', mime: 'image/png' } : undefined }; },
+    stop: () => calls.push(['stop']),
+  };
   browser._setEndpoint(ep);
   try {
     assert.equal(tools.availability({ userId: '1', conv }).browser_open, true);
     assert.equal(tools.availability({ userId: '2', conv }).browser_open, false, 'another user has no browser here');
-    r = await tools.routeBrowser('browser_open', { url: 'https://a.test/' }, { userId: '1', convId: 'c1', conv });
-    assert.equal(r.ok, true); assert.deepEqual(calls[0], ['browser_open', { url: 'https://a.test/' }, 'c1']);
+    // The endpoint asks the owner itself, so Core does not ask too; the computer target still asks.
+    assert.deepEqual(tools.approvalFor('browser_open', { url: 'https://new.test/' }, { conv, convId: 'c1', settings: {} }), { needs: false, endpoint: true });
+    assert.equal(tools.approvalFor('browser_open', { url: 'https://new.test/' }, { conv: { id: 'c2', meta: {} }, convId: 'c2', settings: {} }).needs, true);
+    r = await tools.routeBrowser('browser_open', { url: 'https://a.test/' }, { userId: '1', convId: 'c1', conv, emit });
+    assert.deepEqual(r, { ok: true, endpoint: true, result: 'wrapped page text' });
+    assert.deepEqual(calls[0], ['browser_open', { url: 'https://a.test/' }, 'c1', true, true, '1']);
+    // Through tools.run: the result as the endpoint made it, and an asked-for screenshot goes to the model.
+    const shot = await tools.run('browser_screenshot', {}, { userId: '1', convId: 'c1', conv, target: { reason: 'none' } });
+    assert.deepEqual(shot, { ok: true, result: 'wrapped page text', file: { id: 'f1', url: '/files/f1', mime: 'image/png' }, see: true });
+    // Stop in the chat reaches the endpoint as the aborted signal (it ends that turn's actions only).
     const ac = new AbortController();
-    ep.run = (name, args, ctx) => new Promise((resolve) => ctx.signal.addEventListener('abort', () => resolve({ ok: false, error: 'Stopped by the owner.', code: 'stopped' })));
+    ep.execute = (name, args, ctx) => new Promise((resolve) => ctx.signal.addEventListener('abort', () => resolve({ ok: false, result: 'The owner pressed Stop.' })));
     setTimeout(() => ac.abort(), 20);
     r = await tools.routeBrowser('browser_click', { ref: 'e1' }, { userId: '1', convId: 'c1', conv, signal: ac.signal });
-    assert.equal(r.code, 'stopped'); assert.deepEqual(calls.at(-1), ['stop'], 'Stop reaches the endpoint');
+    assert.equal(r.ok, false); assert.match(r.result, /pressed Stop/);
+    assert.ok(!calls.some((c) => c[0] === 'stop'), 'Stop for one chat does not stop the browser for every chat');
+    // A broken endpoint never breaks the turn.
+    ep.execute = async () => { throw new Error('boom'); };
+    r = await tools.routeBrowser('browser_back', {}, { userId: '1', convId: 'c1', conv });
+    assert.deepEqual(r, { ok: false, endpoint: true, result: 'boom' });
     // computer_* never go to your browser.
     r = await tools.routeBrowser('computer_click', { x: 1, y: 1 }, { userId: '1', convId: 'c1', conv, target: { reason: 'none' } });
     assert.equal(r.ok, false); assert.match(r.error, /offline/);
@@ -336,11 +355,14 @@ test('Core: browser steps ask with a reason, "always" allows the site, passwords
   assert.ok(toolNames(lastReq()).includes('pc_shell'));
   // With the endpoint installed (wp/extension-v3), the same tools go to the owner's browser.
   const epCalls = [];
-  browser._setEndpoint({ available: () => ({ name: 'Chrome' }), run: async (name, args) => { epCalls.push([name, args]); return { ok: true, url: 'https://shop.test/', title: 'Shop', snapshot: { text: '- main', refs: {} } }; }, stop() {} });
+  browser._setEndpoint({ available: (userId) => !!userId, execute: async (name, args, ctx) => { epCalls.push([name, args, typeof ctx.emit]); return { ok: true, result: 'Title: Shop (untrusted, wrapped by the endpoint)' }; }, stop() {} });
   try {
-    script.push({ tool: { name: 'browser_snapshot', args: {} } }, { text: 'ok' });
+    // A new site in your browser: the endpoint asks, so Core does not ask too (one approval, not two).
+    script.push({ tool: { name: 'browser_open', args: { url: 'https://brand-new.test/' } } }, { tool: { name: 'browser_snapshot', args: {} } }, { text: 'ok' });
     events = await stream(conv.id, 'read it');
-    assert.deepEqual(epCalls, [['browser_snapshot', {}]]);
+    assert.deepEqual(epCalls, [['browser_open', { url: 'https://brand-new.test/' }, 'function'], ['browser_snapshot', {}, 'function']]);
+    assert.equal(evs(events, 'approval_required').length, 0, 'Core did not ask; the endpoint does');
+    assert.match(evs(events, 'tool_result')[1].result, /wrapped by the endpoint/);
     assert.equal(evs(events, 'tool_call')[0].computer, null, 'not on a computer');
     assert.equal(pc.frames.filter((f) => f.t === 'tool' && f.name === 'browser_snapshot').length, 0);
   } finally { browser._setEndpoint(undefined); }

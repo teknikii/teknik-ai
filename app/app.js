@@ -286,6 +286,21 @@ function renderBrowserPick() {
   const meta = (state.conv && state.conv.meta) || {};
   sel.parentElement.hidden = backendKind() === 'local';
   sel.value = (state.conv ? meta.browser : state.draftBrowser) || 'computer';
+  if (!sel.parentElement.hidden) loadBrowserEndpoints().then(() => {
+    const opt = sel.querySelector('option[value="your-browser"]');
+    if (!opt) return;
+    const eps = state.browserEndpoints;
+    const on = (eps || []).filter((e) => e.connected);
+    opt.textContent = eps === null ? 'Yours (needs the Teknik extension)' : on.length ? `Yours: ${on.map((e) => e.name).join(', ')}` : eps.length ? 'Yours (your browser is not connected)' : 'Yours (pair the Teknik extension first)';
+  });
+}
+// The owner's browsers paired through the extension (GET /api/browser/endpoints); null when this Core has none.
+let endpointsAt = 0;
+async function loadBrowserEndpoints() {
+  if (Date.now() - endpointsAt < 30000) return;
+  endpointsAt = Date.now();
+  try { const r = await api.get('/api/browser/endpoints'); state.browserEndpoints = (r && Array.isArray(r.data)) ? r.data : []; }
+  catch { state.browserEndpoints = null; }
 }
 document.getElementById('cowork-browser')?.addEventListener('change', async (e) => {
   const v = e.target.value;

@@ -310,6 +310,11 @@ export class TurnView {
   }
 
   requireApproval({ call_id, name, arguments: args, computer, reason, decisions, site, sensitive }) {
+    // The owner's browser (core/browser-endpoint.js) asks with its reason and site inside the arguments, and only once or no.
+    if (!reason && args && typeof args === 'object' && typeof args.why === 'string') {
+      reason = args.why.charAt(0).toLowerCase() + args.why.slice(1); site = site || args.site || null; decisions = decisions || ['once', 'refuse'];
+      const { why: _w, site: _s, ...rest } = args; args = rest;
+    }
     let t = this.tools.get(call_id);
     if (!t) t = this.addToolCall({ call_id, name, arguments: args, needs_approval: true, computer });
     this.setToolState(t, 'approval');
