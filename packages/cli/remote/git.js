@@ -13,8 +13,10 @@ function gitCheckArgs(args) {
   const first = args[0];
   if (!GIT_ALLOWED.includes(first)) throw failed(`git ${first} is not allowed here`);
   if (args.some((a) => a.includes('\0'))) throw failed('bad argument');
-  // `switch <branch>`: the branch must not look like an option.
-  if (first === 'switch' && args.slice(1).some((a) => a.startsWith('-') && a !== '--')) throw failed('bad branch name');
+  // `switch <branch>`: the branch must not look like an option. The one exception is the History view's "Check out"
+  // of a commit: exactly `switch --detach <commit id>`.
+  const detach = args.length === 3 && args[1] === '--detach' && /^[0-9a-f]{7,40}$/.test(args[2]);
+  if (first === 'switch' && !detach && args.slice(1).some((a) => a.startsWith('-') && a !== '--')) throw failed('bad branch name');
 }
 
 function gitRun(cwd, args, { env = process.env, bin = 'git' } = {}) {

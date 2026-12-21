@@ -24,11 +24,19 @@ pub(crate) fn git_check_args(args: &[String]) -> Result<(), String> {
     if args.iter().any(|a| a.contains('\0')) {
         return Err("bad argument".into());
     }
-    // `switch <branch>`: the branch must not look like an option.
-    if first == "switch" && args.iter().skip(1).any(|a| a.starts_with('-') && a != "--") {
+    // `switch <branch>`: the branch must not look like an option. The one exception is the History view's
+    // "Check out" of a commit: exactly `switch --detach <commit id>`.
+    if first == "switch" && !is_detach_commit(args) && args.iter().skip(1).any(|a| a.starts_with('-') && a != "--") {
         return Err("bad branch name".into());
     }
     Ok(())
+}
+
+fn is_detach_commit(args: &[String]) -> bool {
+    args.len() == 3
+        && args[1].as_str() == "--detach"
+        && (7..=40).contains(&args[2].len())
+        && args[2].bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn git_blocking(cwd: String, args: Vec<String>) -> Result<GitOut, String> {
@@ -73,6 +81,7 @@ mod tests {
             v(&["switch", "feature"]),
             v(&["switch", "--", "feature"]),
             v(&["rev-parse", "--abbrev-ref", "HEAD"]),
+            v(&["switch", "--detach", "0123abc"]),
         ] {
             assert!(git_check_args(&a).is_ok(), "{a:?} should pass");
         }
@@ -91,5 +100,7 @@ mod tests {
         assert!(git_check_args(&v(&["switch", "--orphan", "x"])).is_err());
         assert!(git_check_args(&v(&["switch", "-c", "x"])).is_err());
         assert!(git_check_args(&v(&["switch", "--detach"])).is_err());
+        assert!(git_check_args(&v(&["switch", "--detach", "main"])).is_err());
+        assert!(git_check_args(&v(&["switch", "--detach", "0123abc", "-c"])).is_err());
     }
 }

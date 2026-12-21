@@ -104,7 +104,8 @@ test('a folder on a linked computer as a project in the browser: files, search, 
     const lines = fs.readFileSync(h.LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     assert.ok(lines.some((l) => l.command && l.command.type === 'permission_reply' && l.command.reply === 'once'), 'the agent on vps got Allow once');
     assert.ok(lines.some((l) => l.argv && l.argv.includes('--headless') && l.cwd), 'teknik code --headless ran on vps');
-    // The session is this project's conversation in the sidebar.
+    // The session is this project's conversation in the sidebar (in Chat).
+    await page.click('#mode-chat');
     await page.waitForSelector('#ps-convs .ps-conv');
     // A follow-up goes to the same session.
     await page.fill('#ai .ai-input', 'and another');

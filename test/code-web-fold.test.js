@@ -67,7 +67,7 @@ test('resizing from 412 to 884 wide keeps the draft, the open file and its scrol
     assert.ok(Math.abs(after - scrolled) < 40, `the scroll position survives (${scrolled} -> ${after})`);
     await h.shot(page, 'w1-fold-884');
     // Close the editor: the conversation with its draft is back.
-    await page.click('#pane-close');
+    await page.click('#mode-chat'); // back to Chat: the conversation with its draft
     assert.ok(await page.isVisible('#ai .ai-input'));
     assert.strictEqual(await page.inputValue('#ai .ai-input'), 'a draft I have not sent yet');
     // Fold again: one pane, still the same draft.

@@ -17,6 +17,7 @@
   <!-- RD3: a project is a folder plus its conversations, files and terminals. One page: the project's sidebar, the
        project conversation (the coding agent) and the editor pane beside it, opened on demand. -->
   <aside class="psidebar" id="psidebar" aria-label="Project">
+    <div class="rsz rsz-x" id="rsz-left" role="separator" aria-orientation="vertical" aria-label="Resize the files dock" tabindex="0"></div>
     <div class="ps-top" data-teknik-drag>
       <button type="button" class="ps-brand" id="ps-home" title="All conversations and projects"><span class="logo-mark" aria-hidden="true"></span><span>Teknik</span></button>
     </div>
@@ -42,7 +43,7 @@
           <div class="side-tabs" role="tablist">
             <button class="side-tab" role="tab" data-side="files" aria-selected="true">Files</button>
             <button class="side-tab" role="tab" data-side="search" aria-selected="false">Search</button>
-            <button class="side-tab" role="tab" data-side="git" aria-selected="false">Git<span class="side-count" id="git-count" hidden></span></button>
+            <button class="side-tab" role="tab" data-side="git" aria-selected="false">Changes<span class="side-count" id="git-count" hidden></span></button>
           </div>
           <div class="side-actions" id="tree-actions">
             <button class="icon-btn ghost small" id="tree-new-file" title="New file" aria-label="New file"></button>
@@ -62,22 +63,33 @@
 
   <div class="pmain">
     <header class="titlebar" data-teknik-titlebar data-teknik-drag>
-      <button type="button" class="icon-btn ghost side-toggle" id="btn-side" title="Project sidebar" aria-label="Show the project sidebar" aria-controls="psidebar" aria-expanded="false"></button>
-      <div class="crumbs" id="crumbs"><span class="crumb" id="crumb-project"></span><span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-conv" id="crumb-conv">New conversation</span></div>
-      <span class="tchip" id="chip-folder" hidden></span>
-      <button type="button" class="tchip" id="chip-branch" hidden title="Source control"></button>
-      <span class="title-model" id="title-model"></span>
+      <div class="tb-left">
+        <button type="button" class="icon-btn ghost side-toggle" id="btn-side" title="Project sidebar" aria-label="Show the project sidebar" aria-controls="psidebar" aria-expanded="false"></button>
+        <div class="crumbs" id="crumbs"><span class="crumb" id="crumb-project"></span><span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-conv" id="crumb-conv">New conversation</span></div>
+        <span class="tchip" id="chip-folder" hidden></span>
+        <button type="button" class="tchip" id="chip-branch" hidden title="History of this project"></button>
+        <span class="title-model" id="title-model"></span>
+      </div>
+      <div class="mode-switch" id="mode-switch" role="tablist" aria-label="View" title="Ctrl+E swaps between Chat and Code">
+        <button type="button" class="mode-tab" role="tab" id="mode-chat" data-mode="chat" aria-selected="true" aria-controls="split" tabindex="0"><span class="ps-ico" data-icon="chat"></span><span>Chat</span></button>
+        <button type="button" class="mode-tab" role="tab" id="mode-code" data-mode="code" aria-selected="false" aria-controls="split" tabindex="-1"><span class="ps-ico" data-icon="code"></span><span>Code</span></button>
+      </div>
       <div class="title-actions">
         <button class="icon-btn ghost" id="btn-palette" title="Search everything (Ctrl+K)" aria-label="Search everything"></button>
         <button class="icon-btn ghost" id="btn-open" title="Open a project (Ctrl+O)" aria-label="Open a project"></button>
-        <button class="icon-btn ghost" id="btn-terminal" title="Terminal (Ctrl+`)" aria-label="Toggle terminal"></button>
-        <button class="icon-btn ghost" id="btn-ai" title="Editor beside the conversation (Ctrl+Shift+E)" aria-label="Show or hide the editor"></button>
         <button class="icon-btn ghost" id="btn-settings" title="Editor settings" aria-label="Settings"></button>
       </div>
     </header>
 
+    <!-- Chat: the project conversation fills the page. Code: the files dock (the sidebar) on the left, two editor groups
+         in the middle with the terminal dock under them, and the conversation as the AI dock on the right. -->
     <div class="split" id="split" data-editor="0">
-      <section class="convo" aria-label="Conversation">
+      <section class="convo" id="convo" aria-label="Conversation">
+        <div class="rsz rsz-x" id="rsz-right" role="separator" aria-orientation="vertical" aria-label="Resize the AI dock" tabindex="0"></div>
+        <div class="dock-head" id="dock-head">
+          <span class="dock-title">Ask about this project</span>
+          <button type="button" class="btn small" id="dock-open-chat" title="Show this conversation full width (Ctrl+E)">Open in Chat</button>
+        </div>
         <div class="no-project" id="no-project">
           <section class="welcome" id="welcome-main">
             <span class="logo-mark big" aria-hidden="true"></span>
@@ -97,41 +109,76 @@
       </section>
 
       <main class="center" id="editor-pane" aria-label="Editor">
-        <div class="tabs-row">
-          <div class="tabs" id="tabs" role="tablist" aria-label="Open files"></div>
-          <button class="icon-btn ghost small" id="pane-close" title="Close the editor" aria-label="Close the editor"></button>
-        </div>
-        <div class="review-bar" id="review-bar" hidden>
-          <span id="review-text"></span>
-          <button class="btn small primary" id="review-accept">Accept all</button>
-          <button class="btn small" id="review-reject">Reject all</button>
-        </div>
-        <div class="review-bar diff-bar" id="diff-bar" hidden>
-          <span id="diff-text">Changes since the last commit</span>
-          <button class="btn small" id="diff-close">Close diff</button>
-        </div>
-        <div class="editor-wrap">
-          <div class="editor-host" id="editor-host"></div>
-          <div class="editor-empty" id="editor-empty"><p>Open a file from the sidebar, or from a card in the conversation.</p></div>
-          <div class="ask-pill" id="ask-pill" hidden><button type="button" class="btn small" id="ask-pill-btn"><span class="ps-ico" data-icon="spark"></span><span>Add to the conversation</span><kbd>Ctrl L</kbd></button></div>
+        <div class="groups" id="groups" data-split="0">
+          <section class="egroup focused" id="group-1" data-group="1" aria-label="Editor group 1">
+            <div class="tabs-row">
+              <div class="tabs" id="tabs" role="tablist" aria-label="Open files"></div>
+            </div>
+            <div class="crumbbar" id="crumbbar-1"><div class="gcrumbs" id="gcrumbs-1"></div>
+              <button type="button" class="icon-btn ghost small" id="split-right" title="Split right: move this tab to a second group" aria-label="Split right"></button>
+              <button type="button" class="icon-btn ghost small g-move" id="g1-move" title="Move this tab to the other group" aria-label="Move this tab to the other group" hidden></button>
+            </div>
+            <div class="review-bar" id="review-bar" hidden>
+              <span id="review-text"></span>
+              <button class="btn small primary" id="review-accept">Accept all</button>
+              <button class="btn small" id="review-reject">Reject all</button>
+            </div>
+            <div class="review-bar diff-bar" id="diff-bar" hidden>
+              <span id="diff-text">Changes since the last commit</span>
+              <button class="btn small" id="diff-close">Close diff</button>
+            </div>
+            <div class="editor-wrap" id="wrap-1">
+              <div class="editor-host" id="editor-host"></div>
+              <div class="editor-empty" id="editor-empty"><p>Open a file from the sidebar, or from a card in the conversation.</p></div>
+              <div class="ask-pill" id="ask-pill" hidden><button type="button" class="btn small" id="ask-pill-btn"><span class="ps-ico" data-icon="spark"></span><span>Add to the conversation</span><kbd>Ctrl L</kbd></button></div>
+              <div class="gview" id="gview-1" hidden></div>
+              <div class="drop-zone" id="drop-split" hidden><span>Drop to split right</span></div>
+            </div>
+          </section>
+          <div class="rsz rsz-x gsplit" id="gsplit" role="separator" aria-orientation="vertical" aria-label="Resize the editor groups" tabindex="0" hidden></div>
+          <section class="egroup" id="group-2" data-group="2" aria-label="Editor group 2" hidden>
+            <div class="tabs-row">
+              <div class="tabs" id="tabs-2" role="tablist" aria-label="Open files in the second group"></div>
+            </div>
+            <div class="crumbbar" id="crumbbar-2"><div class="gcrumbs" id="gcrumbs-2"></div>
+              <button type="button" class="icon-btn ghost small g-move" id="g2-move" title="Move this tab to the other group" aria-label="Move this tab to the other group"></button>
+              <button type="button" class="icon-btn ghost small" id="group-close" title="Close this group (its tabs move back)" aria-label="Close this group"></button>
+            </div>
+            <div class="editor-wrap" id="wrap-2">
+              <div class="editor-host" id="editor-host-2"></div>
+              <div class="editor-empty" id="editor-empty-2"><p>Drag a tab here, or open a file while this group is in focus.</p></div>
+              <div class="gview" id="gview-2" hidden></div>
+            </div>
+          </section>
         </div>
         <section class="terminal-panel" id="terminal-panel" hidden aria-label="Terminal">
+          <div class="rsz rsz-y" id="rsz-bottom" role="separator" aria-orientation="horizontal" aria-label="Resize the terminal dock" tabindex="0"></div>
           <div class="panel-head">
-            <div class="term-tabs" role="tablist">
-              <button type="button" class="term-tab" role="tab" id="term-tab-ai" data-term="ai" aria-selected="false"><span class="ps-ico" data-icon="spark"></span>AI terminal</button>
+            <div class="term-tabs" role="tablist" aria-label="Terminal dock">
               <button type="button" class="term-tab" role="tab" id="term-tab-shell" data-term="shell" aria-selected="true">Terminal</button>
+              <button type="button" class="term-tab" role="tab" id="term-tab-ai" data-term="ai" aria-selected="false"><span class="ps-ico" data-icon="spark"></span>AI terminal</button>
+              <button type="button" class="term-tab" role="tab" id="term-tab-problems" data-term="problems" aria-selected="false">Problems<span class="side-count" id="problems-count" hidden></span></button>
             </div>
             <button class="btn small ghost" id="term-restart">Restart</button>
             <button class="icon-btn ghost small" id="term-close" aria-label="Close terminal"></button></div>
           <div class="terminal" id="terminal"></div>
           <div class="ai-terminal" id="ai-terminal" hidden role="log" aria-label="Commands the AI ran"></div>
+          <div class="problems" id="problems" hidden role="list" aria-label="Problems in open files"></div>
         </section>
       </main>
     </div>
     <footer class="statusbar">
-      <span id="st-remote" class="st-remote" hidden role="button" tabindex="0"></span><span id="st-path"></span><span class="grow"></span>
+      <div class="st-docks" id="st-docks">
+        <button type="button" class="st-dock" id="dock-left" aria-pressed="true" title="Files dock (Ctrl+B)" aria-label="Files dock"></button>
+        <button type="button" class="st-dock" id="btn-terminal" aria-pressed="false" title="Terminal dock (Ctrl+`)" aria-label="Terminal dock"></button>
+        <button type="button" class="st-dock" id="dock-right" aria-pressed="true" title="AI dock (Ctrl+L)" aria-label="AI dock"></button>
+      </div>
+      <span id="st-remote" class="st-remote" hidden role="button" tabindex="0"></span>
+      <button type="button" class="st-btn" id="st-branch" hidden title="Show the history"></button>
+      <button type="button" class="st-btn" id="st-problems" hidden title="Show the problems">0 problems</button>
+      <span id="st-path"></span><span class="grow"></span>
       <span id="st-large" hidden title="Large file mode: bracket matching, autocomplete, folding and the language server are off for this file">Large file mode</span>
-      <span id="st-branch" hidden></span><span id="st-lsp"></span><span id="st-lang"></span><span id="st-pos"></span><span id="st-ai"></span>
+      <span id="st-lsp"></span><span id="st-pos"></span><span id="st-lang"></span><span id="st-indent"></span><span id="st-ai"></span>
     </footer>
   </div>
   <div class="side-scrim" id="side-scrim" aria-hidden="true"></div>

@@ -48,9 +48,7 @@ export class ProjectShell {
     $('ps-search').addEventListener('click', () => this.searchEverything());
     $('ps-waiting').addEventListener('click', () => this.openWaiting());
     $('ps-computer').addEventListener('click', () => this.leave(() => host().openComputer('home')));
-    $('pane-close').append(icon('x'));
-    $('pane-close').addEventListener('click', () => this.showEditor(false));
-    $('chip-branch').addEventListener('click', () => { this.showEditor(true); ctx.showSide('git'); });
+    $('chip-branch').addEventListener('click', () => ctx.openHistory());
     $('ask-pill-btn').addEventListener('mousedown', (e) => e.preventDefault());
     $('ask-pill-btn').addEventListener('click', () => this.quoteSelection());
     for (const b of document.querySelectorAll('.term-tab')) b.addEventListener('click', () => ctx.openTerminal(b.dataset.term));
@@ -165,17 +163,10 @@ export class ProjectShell {
     this.loadWaiting();
   }
 
-  /* ---------- the editor beside the conversation ---------- */
+  /* ---------- Chat and Code (workspace.js has the layout) ---------- */
 
-  showEditor(on) {
-    const split = $('split');
-    const show = on === undefined ? split.dataset.editor !== '1' : !!on;
-    split.dataset.editor = show ? '1' : '0';
-    $('btn-ai').setAttribute('aria-pressed', String(show));
-    document.body.classList.toggle('editor-open', show);
-    if (show && this.ctx.editor.view) requestAnimationFrame(() => this.ctx.editor.view.requestMeasure());
-  }
-  editorShown() { return $('split').dataset.editor === '1'; }
+  showEditor(on) { const ws = this.ctx.workspace; ws.setMode(on === undefined ? (ws.mode === 'code' ? 'chat' : 'code') : on ? 'code' : 'chat'); }
+  editorShown() { return this.ctx.workspace.mode === 'code'; }
 
   // Ctrl+L: the selection (or the line at the cursor) goes into the conversation as a quote.
   quoteSelection() {

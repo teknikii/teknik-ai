@@ -4,8 +4,9 @@ import { badge } from './git.js';
 import { el, icon, toast, dialog } from './ui.js';
 
 export class GitPanel {
-  constructor({ host, adapter, getRoot, onOpenDiff, onChanged }) {
+  constructor({ host, adapter, getRoot, onOpenDiff, onChanged, onHistory }) {
     this.host = host; this.git = adapter.git; this.getRoot = getRoot; this.onOpenDiff = onOpenDiff; this.onChanged = onChanged || (() => {});
+    this.onHistory = onHistory || (() => {});
     this.status = { branch: null, files: [] }; this.byPath = new Map(); this.repo = false; this.busy = false;
     this.branchSel = el('select', { class: 'git-branch', 'aria-label': 'Branch' });
     this.branchSel.addEventListener('change', () => this.switchTo(this.branchSel.value));
@@ -17,10 +18,11 @@ export class GitPanel {
     this.empty = el('div', { class: 'git-empty' });
     host.append(
       el('div', { class: 'git-head' }, icon('branch'), this.branchSel,
+        el('button', { class: 'icon-btn ghost small', id: 'git-history', title: 'History: every branch as a graph', 'aria-label': 'Show the history', onclick: () => this.onHistory() }, icon('history')),
         el('button', { class: 'icon-btn ghost small', title: 'Refresh', 'aria-label': 'Refresh git status', onclick: () => this.refresh() }, icon('refresh'))),
       el('div', { class: 'git-commit' }, this.msg, el('div', { class: 'git-commit-row' },
         el('button', { class: 'btn small', text: 'Stage all', onclick: () => this.stageAll() }), this.commitBtn)),
-      this.empty, this.list, el('div', { class: 'git-sub', text: 'Recent commits' }), this.logBox);
+      this.empty, this.list, el('div', { class: 'git-sub git-sub-row' }, el('span', { text: 'Recent commits' }), el('button', { type: 'button', class: 'git-all', text: 'Show the history', onclick: () => this.onHistory() })), this.logBox);
   }
 
   rel(p) { const r = this.getRoot(); return r && p.startsWith(r) ? p.slice(r.length + 1).replace(/\\/g, '/') : p; }
