@@ -231,6 +231,16 @@ fn window_target<R: Runtime>(webview: &Webview<R>) -> Result<Target, String> {
     ssh::target(&remote)
 }
 
+/// Key setup runs from the Code view only (a local or remote folder, or its welcome page), like `window_target`.
+fn code_view<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
+    let label = webview.label();
+    let url = webview.url().map_err(code::err)?;
+    if !(label.starts_with(code::LABEL_PREFIX) || label == "main") || crate::native::page_kind(&url) != crate::native::Page::Code {
+        return Err("only the Code view can set up SSH keys".into());
+    }
+    Ok(())
+}
+
 /// Open the helper for this window. Returns `{hello, target, host}`.
 #[tauri::command]
 pub async fn remote_connect(app: AppHandle, webview: Webview, remotes: State<'_, Remotes>, target: String) -> Result<Value, ConnectError> {
@@ -559,7 +569,8 @@ fn ssh_dir() -> Result<PathBuf, String> {
 
 /// The public keys on this computer (`~/.ssh/*.pub` only) and where a new one would go.
 #[tauri::command]
-pub fn remote_key_status() -> Result<Value, String> {
+pub fn remote_key_status(webview: Webview) -> Result<Value, String> {
+    code_view(&webview)?;
     let dir = ssh_dir()?;
     let default = dir.join(keys::DEFAULT_KEY);
     Ok(json!({
@@ -574,7 +585,8 @@ pub fn remote_key_status() -> Result<Value, String> {
 /// Make `~/.ssh/id_ed25519` with the system ssh-keygen. A passphrase, when given, reaches ssh-keygen through the
 /// askpass program (never on a command line) and is not kept. Never replaces an existing file.
 #[tauri::command]
-pub async fn remote_key_create(passphrase: Option<String>) -> Result<keys::KeyInfo, String> {
+pub async fn remote_key_create(webview: Webview, passphrase: Option<String>) -> Result<keys::KeyInfo, String> {
+    code_view(&webview)?;
     let dir = ssh_dir()?;
     let path = dir.join(keys::DEFAULT_KEY);
     let pubp = dir.join(format!("{}.pub", keys::DEFAULT_KEY));
@@ -619,6 +631,7 @@ pub async fn remote_key_create(passphrase: Option<String>) -> Result<keys::KeyIn
 /// ssh asks for the password (and an unknown host key) in this window. Returns `{added, already, method, key}`.
 #[tauri::command]
 pub async fn remote_key_install(app: AppHandle, webview: Webview, target: String, pub_path: String) -> Result<Value, String> {
+    code_view(&webview)?;
     let t = ssh::target(&target)?;
     let dir = ssh_dir()?;
     let key = keys::find_keys(&dir).into_iter().find(|k| k.pub_path == pub_path).ok_or("Pick one of the public keys in ~/.ssh.")?;
