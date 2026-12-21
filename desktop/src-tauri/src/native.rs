@@ -219,9 +219,12 @@ pub fn show_bundled<R: Runtime>(app: &AppHandle<R>, path: &str) {
         *nav.pending.lock().unwrap() = Some(without_fragment(&url));
     }
     let _ = main.navigate(url);
-    let _ = main.unminimize();
-    let _ = main.show();
-    let _ = main.set_focus();
+    #[cfg(desktop)]
+    {
+        let _ = main.unminimize();
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
 }
 
 /// The AI the chat uses, for the Code view's address: `&ai=own`, `&ai=core&core=<origin>` or nothing (no chat
@@ -273,8 +276,11 @@ fn back_to_chat<R: Runtime>(app: &AppHandle<R>, conversation: Option<String>, ne
     if let Ok(url) = chat_target(last.as_ref(), conversation.as_deref(), new).parse::<tauri::Url>() {
         let _ = main.navigate(url);
     }
-    let _ = main.show();
-    let _ = main.set_focus();
+    #[cfg(desktop)]
+    {
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
 }
 
 /// A folder suggestion from a page: absolute-looking, not too long, no control characters. It is only ever the
@@ -317,11 +323,10 @@ fn core_here_on<R: Runtime>(app: &AppHandle<R>) -> bool {
 #[allow(unused_variables)]
 fn code_core<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     #[cfg(desktop)]
-    {
-        return crate::code::credentials::signed_in_core(app);
-    }
-    #[allow(unreachable_code)]
-    None
+    let core = crate::code::credentials::signed_in_core(app);
+    #[cfg(not(desktop))]
+    let core = None;
+    core
 }
 
 /// The data for the shim right now.
