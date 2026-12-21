@@ -507,6 +507,7 @@ const OPENCODE = {
 const BROWSER_READ = /^(screenshot|snapshot|read|get|text|content|html|tabs|list_tabs|find|query|wait|scroll|hover|page|title|url|console|network_requests|accessibility|extract)/;
 const BROWSER_NAV = /^(navigate|open|goto|go_to|visit|back|forward|reload|refresh|new_tab|switch_tab|select_tab|close_tab|close)/;
 const BROWSER_SUBMIT = /^(submit|send|post)/;
+const SUBMIT_WORDS = /\b(submit|send|post|publish|reply|comment|delete|remove|save|apply|confirm|sign up|register|update settings|unsubscribe)\b/i;
 const COMPUTER_READ = /^(screenshot|cursor_position|zoom|get_screen|screen_size|list_windows|list_apps|read)/;
 
 function pathArg(args) { return args && (args.path || args.file || args.filePath || args.file_path || args.target || args.filename); }
@@ -539,7 +540,10 @@ export function classifyTool(call = {}, ctx = {}) {
     if (sens || /pay|purchase|checkout|password|credential/.test(verb)) return { category: 'browser-sensitive', action: verb, sensitive: sens || 'payment' };
     if (BROWSER_READ.test(verb)) return { category: 'browser', action: 'read' };
     if (BROWSER_NAV.test(verb)) return { category: 'browser', action: 'navigate' };
-    if (BROWSER_SUBMIT.test(verb)) return { category: 'browser', action: 'submit' };
+    // Submitting: a submit verb, `submit: true` on a type step (docs/plans/browser-control.md B0), the browser side's
+    // own knowledge (ctx.submits) or a control whose words send, post, delete or change settings.
+    if (BROWSER_SUBMIT.test(verb) || args.submit === true || ctx.submits === true
+      || (!/^(type|fill|select)/.test(verb) && SUBMIT_WORDS.test(String(args.button || args.element || args.label || '')))) return { category: 'browser', action: 'submit' };
     return { category: 'browser', action: 'act' };
   }
   if (/^computer_/.test(name)) {

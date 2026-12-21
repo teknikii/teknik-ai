@@ -130,6 +130,14 @@ test('browser: reading pages always; navigation and clicks by mode; submit asks 
   assert.deepStrictEqual(table({ tool: 'browser_navigate', args: { url: 'https://example.com' } }), { ask: 'ask', edits: 'ask', auto: 'allow', plan: 'allow', bypass: 'allow' });
   assert.deepStrictEqual(table({ tool: 'browser_click', args: { element: 'Next page' } }), { ask: 'ask', edits: 'ask', auto: 'allow', plan: 'deny', bypass: 'allow' });
   assert.deepStrictEqual(table({ tool: 'browser_submit', args: {} }), { ask: 'ask', edits: 'ask', auto: 'ask', plan: 'deny', bypass: 'allow' });
+  // B0 contract (docs/plans/browser-control.md): `submit: true` on a type step, a control that sends, posts or
+  // deletes, or the browser side saying so (ctx.submits) all count as submitting.
+  const submits = { ask: 'ask', edits: 'ask', auto: 'ask', plan: 'deny', bypass: 'allow' };
+  assert.deepStrictEqual(table({ tool: 'browser_type', args: { ref: 'e1', text: 'hi', submit: true } }), submits);
+  assert.deepStrictEqual(table({ tool: 'browser_type', args: { ref: 'e1', text: 'hi' } }).auto, 'allow', 'typing alone is a click-level step');
+  assert.deepStrictEqual(table({ tool: 'browser_click', args: { ref: 'e2', element: 'Send message' } }), submits);
+  assert.deepStrictEqual(table({ tool: 'browser_click', args: { ref: 'e3', element: 'Delete repository' } }), submits);
+  assert.equal(P.decide('auto', { tool: 'browser_click', args: { ref: 'e4' } }, { submits: true }), 'ask');
 });
 
 test('browser-sensitive: passwords, card numbers and payments ask in every mode, Bypass included', () => {
