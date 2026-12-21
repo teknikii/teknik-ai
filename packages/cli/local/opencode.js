@@ -12,23 +12,14 @@ const path = require('path');
 const { files, dirs } = require('../config');
 const { storeModulePath, storeDir } = require('./index');
 
-const PROVIDER_ID = 'teknik-own';
-const PACKAGES = {
-  openai: '@opencode/ai/providers/openai-compatible',
-  anthropic: '@opencode/ai/providers/anthropic',
-};
+const { ownProvider, OWN_PROVIDER_ID: PROVIDER_ID, OWN_PACKAGES: PACKAGES } = require('../opencode-providers');
 
 // profile: a resolved own-AI profile. Returns {providerId, provider, model, plugin} for opencode.json.
 function opencodeLocal(profile, { env = process.env, pluginSpec } = {}) {
   const pv = profile.provider || {};
-  const kind = pv.kind === 'anthropic' ? 'anthropic' : 'openai';
   const keyFile = files(env).providerKey;
   const hasKey = !!profile.provider_key;
-  const settings = { baseURL: pv.base_url, headerTimeout: 600000 };
-  if (hasKey) settings.apiKey = `{file:${tildeOf(keyFile)}}`;
-  const models = {};
-  if (pv.model) models[pv.model] = { name: pv.model, capabilities: { tools: true, input: ['text'], output: ['text'] } };
-  const provider = { name: `Your own AI (${profile.name || pv.preset || 'provider'})`, package: PACKAGES[kind], settings, models };
+  const provider = ownProvider({ kind: pv.kind, baseUrl: pv.base_url, model: pv.model, name: profile.name || pv.preset }, hasKey ? `{file:${tildeOf(keyFile)}}` : null);
   const options = { mode: 'local', store: storeModulePath(), dir: storeDir(env), mirror: true, tools: true, context: true, commands: true, websearch: false };
   return {
     providerId: PROVIDER_ID,

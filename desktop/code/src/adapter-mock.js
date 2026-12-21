@@ -146,7 +146,35 @@ export function createMockAdapter() {
       onMessage() { return () => {}; },
     },
     fileUri(path) { return `file://${path}`; },
+    // The coding agent, only when a test points it at a fake OpenCode server (test/code-agent-panel.test.js):
+    // localStorage teknik.code.agentMock = {"url":"http://127.0.0.1:<port>","installed":true|false}.
+    agent: mockAgent(),
     // test hook
     _files: files,
+  };
+}
+
+function mockAgent() {
+  let cfg = null;
+  try { cfg = JSON.parse(localStorage.getItem('teknik.code.agentMock') || 'null'); } catch { cfg = null; }
+  if (!cfg || !cfg.url) return undefined;
+  const on = { exit: new Set(), progress: new Set() };
+  let installed = cfg.installed !== false;
+  const post = (path, body) => fetch(`${cfg.url}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return {
+    async find() { return installed ? { path: '/mock/opencode', version: '2.6.4' } : null; },
+    async plan(version) { return { package: '@opencode/cli-linux-x64', version, size: 91226112, unpacked: 270481856 }; },
+    async install() {
+      for (const done of [0, 45613056, 91226112]) for (const cb of on.progress) cb({ done, total: 91226112 });
+      installed = true;
+      try { localStorage.setItem('teknik.code.agentMock', JSON.stringify({ ...cfg, installed: true })); } catch { /* storage off */ }
+      return { path: '/mock/opencode', version: '2.6.4' };
+    },
+    // The fake server learns the password (so it can check basic auth) and what the app would start it with.
+    async start(folder, config, password, env) { await post('/__test/start', { folder, config: JSON.parse(config), password, env }); return { id: 1, url: cfg.url, version: '2.6.4' }; },
+    async stop() { await post('/__test/stop', {}); },
+    async log() { return ''; },
+    onInstallProgress(cb) { on.progress.add(cb); return () => on.progress.delete(cb); },
+    onExit(cb) { on.exit.add(cb); return () => on.exit.delete(cb); },
   };
 }

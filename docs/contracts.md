@@ -1755,3 +1755,49 @@ and no other setting. The engine passes non-empty instructions to the child as `
 Tests: `test/computer-sessions-core.test.js`, `test/engine-sessions.test.js` (fake `teknik`,
 `test/fixtures/fake-teknik.js`), `test/teknik-cli-sessions.test.js` (fake `opencode serve`),
 `test/computer-sessions-app.test.js` (390x844), and the nightly OpenCode workflow step against real OpenCode.
+
+## 37. The Code view's coding agent (2026-12-21, WP-U3)
+
+The Code view's AI panel is an agent powered by OpenCode, the engine `teknik code` runs, so the terminal and the app
+behave the same. Files: `desktop/code/src/agent/*` (web side), `desktop/src-tauri/src/code/agent.rs` (process
+manager), `packages/cli/opencode-providers.js` (provider entries shared with `teknik code`).
+
+**AI setup.** `agent/setup.js` `aiSetup(settings)` is the only place the agent reads the app's AI setup:
+`{mode:'core', core, key, model}` or `{mode:'own', kind, baseUrl, apiKey, model, name}` or null.
+
+**Config.** `agent/config.js` `agentConfig(setup)` returns `{config, env}`. `config` goes to `OPENCODE_CONFIG_CONTENT`:
+the `teknik` provider (Core, key `{env:TEKNIK_API_KEY}`, model `teknik/<coder|main|quick>`, plus `"-teknik"` and the
+Teknik plugin with `mirror:false`) or `teknik-own` (own AI, key `{env:TEKNIK_PROVIDER_KEY}` when there is one), and
+`permissions: [{action:'shell', resource:'*', effect:'ask'}]`. `env` holds the key; it reaches the server's
+environment only (Rust passes on `TEKNIK_API_KEY`, `TEKNIK_PROVIDER_KEY`, `TEKNIK_CORE` and nothing else).
+
+**Process (Rust commands, `code-*` windows only).**
+
+| Command | Does |
+|---|---|
+| `agent_opencode_find` | `{path, version}` or null: `TEKNIK_OPENCODE_BIN`, `<teknik data>/opencode/bin/opencode[.exe]`, `~/.opencode/bin`, the npm install under `<teknik data>/opencode`, the PATH |
+| `agent_opencode_plan {version?}` | `{package, version, size, unpacked}` for `@opencode/cli-<linux|darwin|windows>-<x64|arm64>[-baseline][-musl]` from registry.npmjs.org (the panel shows the size before asking) |
+| `agent_opencode_install {version?}` | downloads that tarball, checks the registry's sha512 integrity, unpacks only `package/bin/opencode` into `<teknik data>/opencode/bin` (where `teknik code` also looks); events `agent-install-progress {done, total}` |
+| `agent_start {folder, config, password, env}` | `opencode serve --stdio --hostname 127.0.0.1 --port 0` in the folder with `OPENCODE_PASSWORD`; answers `{id, url, version}` once the first line `{"url"}` is read (90 s); event `agent-exit {id, code, log}` when it ends |
+| `agent_stop {id}`, `agent_log {id}` | closes stdin (the server exits), kills after 5 s; the last 80 stderr lines |
+
+Servers belong to the window that started them and stop when it closes. Default OpenCode version: 2.6.4.
+
+**Web side.** The panel talks to the server directly (OpenCode allows the `tauri://localhost` and
+`http://tauri.localhost` origins) with basic auth `opencode:<random password>` and `x-opencode-directory`. It follows
+`GET /api/event`; creates a session with `agent` `build` (Build) or `plan` (Ask); sends `POST
+/api/session/:id/prompt {text}` (follow-ups continue the session); switches with `POST /api/session/:id/agent`;
+answers `permission.asked` with `POST /api/session/:id/permission/:rid/reply {decision:'once'|'always'|'reject'}`;
+answers `form.created` with `.../form/:fid/reply {answer}` or `DELETE .../form/:fid`; stops with `POST
+/api/session/:id/interrupt`; reads a running command's output from `GET /api/shell/:id/output?cursor=`. Cards: read,
+write (content as added lines), edit (OpenCode's patch in `metadata.files`), shell (live output, exit code), search,
+web. After a write or edit the open tab is reloaded (unless it has unsaved edits) and the tree refreshes; the tree
+also refreshes when a run ends. Sessions: the picker lists OpenCode's sessions for the folder; the last one is
+reopened (`localStorage teknik.code.agent.session:<folder>`). Each session is saved to Teknik's chat history like
+section 27 (`source:'editor'`, `meta.folder`), one conversation per session (`teknik.code.agent.conv:<session id>`).
+Remote folders and the browser demo keep the simple assistant (`ai.js`); running OpenCode on a remote through the
+`teknik code --ssh` tunnel is the next step.
+
+Tests: `test/code-agent-opencode.test.js` (real OpenCode; nightly workflow; `RECORD_AGENT_FIXTURE` records
+`test/fixtures/opencode-agent-2.6.4.json`), `test/code-agent-panel.test.js` (Chromium against
+`test/fixtures/fake-opencode-agent.js`, which replays that recording), Rust unit tests in `code::agent::tests`.

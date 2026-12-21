@@ -275,3 +275,50 @@ body.ai-open .workbench { grid-template-columns: 250px minmax(0, 1fr) 360px; }
 .link-code { font-family: var(--mono, ui-monospace, monospace); font-size: 20px; letter-spacing: 2px; }
 .key-box summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .key-box[open] summary { margin-bottom: 8px; }
+
+/* Coding agent (src/agent/panel.js): conversation, tool cards, diffs, command output, permission and question cards. */
+.agent-panel { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.agent-panel[hidden] { display: none; }
+.agent-bar { padding: 0 12px 8px; border-bottom: 1px solid var(--border); }
+.agent-sessions { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; font: inherit; font-size: 12.5px; }
+.agent-status { padding: 10px 12px 0; }
+.agent-status[hidden] { display: none; }
+.agent-note { color: var(--muted); font-size: 12.5px; }
+.agent-hint { color: var(--muted); font-size: 13px; display: grid; gap: 6px; }
+.agent-hint p { margin: 0; }
+.agent-card { border: 1px solid var(--border); background: var(--panel-2); border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; font-size: 13px; }
+.agent-card p { margin: 0; }
+.agent-card.bad, .agent-card .bad { color: var(--bad); }
+.agent-card pre { margin: 0; max-height: 200px; overflow: auto; font: 11.5px/1.45 var(--mono); white-space: pre-wrap; }
+.agent-card.permission { border-color: var(--warn); }
+.agent-card.permission.answered { border-color: var(--border); }
+.agent-resource { font: 12.5px var(--mono); background: var(--editor-bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; overflow-wrap: anywhere; }
+.agent-decision { color: var(--muted); font-size: 12px; }
+.agent-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.agent-progress { height: 6px; background: var(--bg); border-radius: 999px; overflow: hidden; }
+.agent-progress span { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.agent-field { display: grid; gap: 4px; }
+.agent-field.check { display: flex; gap: 6px; align-items: center; }
+.agent-field input[type="text"], .agent-field input[type="number"] { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; }
+.agent-tool { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overflow: hidden; font-size: 12.5px; }
+.agent-tool-head { display: flex; align-items: center; gap: 6px; padding: 6px 10px; min-width: 0; }
+.agent-tool-head::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+.agent-tool.running .agent-tool-head::before, .agent-tool.pending .agent-tool-head::before { background: var(--warn); animation: blink 1s steps(1) infinite; }
+.agent-tool.error .agent-tool-head::before { background: var(--bad); }
+.agent-tool-verb { color: var(--muted); flex: none; }
+.agent-tool-target { font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.agent-tool-state { margin-left: auto; color: var(--muted); font-size: 11.5px; flex: none; }
+.agent-tool-state.error { color: var(--bad); }
+.agent-stats { margin-left: auto; font: 11.5px var(--mono); display: flex; gap: 4px; align-items: center; flex: none; }
+.agent-stats .add { color: var(--accent); } .agent-stats .del { color: var(--bad); }
+.agent-diff, .agent-output { margin: 0; border-top: 1px solid var(--border); background: var(--editor-bg); font: 11.5px/1.5 var(--mono); max-height: 260px; overflow: auto; padding: 6px 0; }
+.agent-output { padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-output:empty::before { content: 'No output yet'; color: var(--muted); }
+.agent-diff .dl { padding: 0 10px; white-space: pre; }
+.agent-diff .dl.add { background: rgba(79, 195, 173, .14); }
+.agent-diff .dl.del { background: rgba(240, 122, 107, .14); }
+.agent-diff .dl.hunk { color: var(--muted); }
+.agent-tool .agent-actions { padding: 6px 10px; border-top: 1px solid var(--border); }
+.agent-exit { padding: 4px 10px; color: var(--bad); border-top: 1px solid var(--border); }
+.agent-reasoning { color: var(--muted); font-size: 12.5px; }
+.agent-reasoning div { white-space: pre-wrap; padding-top: 4px; }

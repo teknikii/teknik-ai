@@ -44,6 +44,18 @@ export function createTauriAdapter() {
       onData: (cb) => on('pty-data', (p) => cb(p.id, p.data)),
       onExit: (cb) => on('pty-exit', (p) => cb(p.id)),
     },
+    // The coding agent (src-tauri/src/code/agent.rs): OpenCode found, installed only after a yes, and `opencode serve`
+    // started for the folder with the AI key in its environment only. agent/runner.js drives it.
+    agent: {
+      find: () => invoke('agent_opencode_find'),
+      plan: (version) => invoke('agent_opencode_plan', { version: version || null }),
+      install: (version) => invoke('agent_opencode_install', { version: version || null }),
+      start: (folder, config, password, env) => invoke('agent_start', { folder, config, password, env }),
+      stop: (id) => invoke('agent_stop', { id }),
+      log: (id) => invoke('agent_log', { id }),
+      onInstallProgress: (cb) => on('agent-install-progress', cb),
+      onExit: (cb) => on('agent-exit', cb),
+    },
     // git with an argument list (never a shell string), only whitelisted subcommands (see git_run in lib.rs)
     git: makeGit((cwd, args) => invoke('git_run', { cwd, args })),
     lsp: {

@@ -5,6 +5,7 @@
 //! they had in editor/src-tauri, so the web side (`adapter-tauri.js`) is unchanged. Only `code-*` windows may call
 //! them (capabilities/code.json and the app manifest in build.rs). The main window, which may show a remote Teknik
 //! Core page, gets none of them.
+pub mod agent;
 pub mod credentials;
 pub mod fs;
 pub mod git;
@@ -215,6 +216,9 @@ pub fn on_window_destroyed<R: Runtime>(app: &AppHandle<R>, label: &str) {
     }
     if let Some(l) = app.try_state::<lsp::Lsps>() {
         l.stop_owned_by(label);
+    }
+    if let Some(a) = app.try_state::<agent::Agents>() {
+        a.stop_owned_by(label);
     }
     crate::remote::close_owned_by(app, label);
 }
