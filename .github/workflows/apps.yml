@@ -208,6 +208,92 @@ jobs:
           path: desktop/out/*.apk
           if-no-files-found: error
 
+  # Android smoke test: the same app built for an x86_64 emulator (release build, signed with a throwaway key), started
+  # on a real Android emulator in the dark and light themes, through a theme change and a fold-like resize while it
+  # runs. It fails unless the WebView shows the page (text in the accessibility tree) and the screen is not mostly
+  # black, so an APK that opens to a black screen never reaches a release. desktop/scripts/android-smoke.sh saves
+  # the evidence; android-smoke-report.mjs writes it as annotations (readable without signing in).
+  android-smoke:
+    name: Android smoke test (emulator)
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'android'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults: { run: { working-directory: desktop } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: 'x86_64-linux-android' }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: desktop/src-tauri -> target, key: android-x86_64 }
+      - name: Use the runner's Android NDK
+        run: echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - run: npm install --no-audit --no-fund
+      - run: npm run icons
+      - run: npm run android:init
+      - name: Release build for the emulator (x86_64)
+        run: |
+          set -o pipefail
+          npm run prepare-app
+          CARGO_TERM_COLOR=never npx tauri android build --apk --target x86_64 2>&1 | tee ../android-build.log || {
+            grep -E -A6 '(^error(\[E[0-9]+\])?:|^e: |FAILURE:|What went wrong)' ../android-build.log | head -150 | awk '{ printf "%s%%0A", $0 }' | sed 's/^/::error title=android build::/'; echo; exit 1; }
+      - name: Sign it with a throwaway key
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          UNSIGNED="$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*.apk' | head -1)"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/smoke.jks" -storepass smokesmoke -keypass smokesmoke -alias smoke -keyalg RSA -keysize 2048 -validity 2 -dname CN=smoke
+          "$BT/zipalign" -f -p 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/smoke.jks" --ks-pass pass:smokesmoke --key-pass pass:smokesmoke --ks-key-alias smoke --out "$RUNNER_TEMP/teknik-x86_64.apk" "$RUNNER_TEMP/aligned.apk"
+          echo "SMOKE_APK=$RUNNER_TEMP/teknik-x86_64.apk" >> "$GITHUB_ENV"
+          echo "::notice title=smoke APK::$(basename "$UNSIGNED"), $(du -h "$RUNNER_TEMP/teknik-x86_64.apk" | cut -f1)"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Start Teknik on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 4G
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          working-directory: desktop
+          script: bash scripts/android-smoke.sh "$SMOKE_APK" "$GITHUB_WORKSPACE/smoke"
+      - name: 'Report: dark theme, cold start'
+        if: always()
+        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" dark-cold --logs
+      - name: 'Report: light theme while running'
+        if: always()
+        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" light-live
+      - name: 'Report: unfolded while running'
+        if: always()
+        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" unfolded-live --logs
+      - name: 'Report: folded again while running'
+        if: always()
+        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" folded-live
+      - name: 'Report: light theme, cold start'
+        if: always()
+        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" light-cold
+      - name: 'Report: unfolded, cold start'
+        if: always()
+        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" unfolded-cold
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-smoke
+          path: smoke
+          if-no-files-found: warn
+      - name: The app draws its page in every scenario
+        run: node scripts/android-smoke-report.mjs "$GITHUB_WORKSPACE/smoke" --assert
+
   # iOS: an unsigned IPA for sideloading, made without an Apple Developer account (desktop/IOS.md). Nothing is signed
   # here: a sideloading tool (AltStore, SideStore, Sideloadly and the like) signs it on the person's own computer with
   # their own Apple ID when they install it. `tauri ios build --no-sign` archives the app without code signing and
@@ -346,7 +432,7 @@ jobs:
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos, android, ios, core-pack]
+    needs: [linux, windows, macos, android, android-smoke, ios, core-pack]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -85,9 +85,9 @@ test('the names the release publishes are the ones the app and the pack script u
 
 test('apps.yml: a tag builds every OS and the pack, and the release publishes the pack beside latest.json', () => {
   const yml = read('.github/workflows/apps.yml');
-  for (const j of ['linux', 'windows', 'macos', 'android', 'ios', 'core-pack', 'release']) job(yml, j);
+  for (const j of ['linux', 'windows', 'macos', 'android', 'android-smoke', 'ios', 'core-pack', 'release']) job(yml, j);
   const rel = job(yml, 'release');
-  assert.match(rel, /needs: \[linux, windows, macos, android, ios, core-pack\]/);
+  assert.match(rel, /needs: \[linux, windows, macos, android, android-smoke, ios, core-pack\]/);
   assert.match(rel, /if: startsWith\(github\.ref, 'refs\/tags\/v'\)/);
   assert.match(rel, /-name 'TeknikCorePack-\*\.tar\.gz' -o -name 'core-pack\.json' -o -name 'core-pack\.json\.sig'/);
   assert.match(rel, /updater-manifest\.mjs out "\$TAG" --core-pack > out\/latest\.json/);
