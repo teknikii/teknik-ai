@@ -20,6 +20,8 @@ mod code;
 mod migrate; // one-time import from the old Teknik Code and Teknik Core apps (WP-D7)
 mod native; // window.teknikNative v2 and the main window's __native/* navigation handler (WP-D3)
 #[cfg(desktop)]
+mod os; // native OS features: notifications, Quick ask shortcut, Open in Teknik, badge, jump list (WP-U2b)
+#[cfg(desktop)]
 mod prefs;
 #[cfg(desktop)]
 mod remote; // remote folders over the system ssh in the Code view (contract section 33, WP-R3b)
@@ -69,6 +71,9 @@ pub fn run() {
     {
         // `--code <dir>` (from `teknik code --desktop`) opens a Code window for that folder instead.
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            if os::on_args(app, &args, std::path::Path::new(&cwd)) {
+                return; // --attach, --new-chat, --quick-ask, --open-code, --computer (src/os/shell.rs)
+            }
             if let Some(dir) = code::code_arg(&args, std::path::Path::new(&cwd)) {
                 code::open_window(app, &dir);
                 return;
@@ -83,6 +88,7 @@ pub fn run() {
             .plugin(tauri_plugin_updater::Builder::new().build())
             .plugin(tauri_plugin_dialog::init());
         builder = core_here::register(builder);
+        builder = os::register(builder);
         // Code view commands. Keep this list in sync with COMMANDS in build.rs and capabilities/code.json.
         builder = builder
             .manage(code::pty::Ptys::default())
@@ -133,6 +139,10 @@ pub fn run() {
                 core_here::core_here_open_teknik,
                 core_here::core_here_get_autostart,
                 core_here::core_here_set_autostart,
+                os::quick::os_quick_send,
+                os::quick::os_quick_continue,
+                os::quick::os_quick_hide,
+                os::notify::os_notify,
             ]))
             .on_window_event(|window, event| {
                 if let tauri::WindowEvent::Destroyed = event {
@@ -238,6 +248,7 @@ pub fn run() {
                     }
                 });
                 core_here::setup(app.handle());
+                os::setup(app.handle());
             }
             Ok(())
         })

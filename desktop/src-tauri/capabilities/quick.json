@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "quick",
+  "description": "The Quick ask window (bundled quick/index.html only): send a question to the main window's chat, continue it there, and hide itself. Never granted to the main window, Code windows or any remote URL.",
+  "windows": ["quick"],
+  "platforms": ["linux", "macOS", "windows"],
+  "permissions": [
+    "core:default",
+    "allow-os-quick-send",
+    "allow-os-quick-continue",
+    "allow-os-quick-hide"
+  ]
+}

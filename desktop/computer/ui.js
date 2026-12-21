@@ -716,7 +716,15 @@
     es.addEventListener('state', (e) => { if (state) { state.engine = { ...state.engine, ...JSON.parse(e.data) }; render(); } });
     es.addEventListener('progress', (e) => {
       const p = JSON.parse(e.data); progress[p.id] = p;
-      if (p.finished || p.error) { if (p.error && p.error !== 'cancelled') toast(`Download stopped: ${p.error}`, true); refresh(); } else render();
+      if (p.finished || p.error) {
+        if (p.error && p.error !== 'cancelled') toast(`Download stopped: ${p.error}`, true);
+        // Desktop notification while Teknik is in the background (os_notify, capabilities/notify.json, WP-U2b).
+        else if (!p.error && inTeknik && tauri && !document.hasFocus()) {
+          const m = models && models.data.find((x) => x.id === p.id);
+          tauri.invoke('os_notify', { kind: 'download', body: `${(m && m.name) || 'The model'} is ready to use.` }).catch(() => {});
+        }
+        refresh();
+      } else render();
     });
     es.addEventListener('log', (e) => { logs.push(JSON.parse(e.data)); if (logs.length > 2000) logs.shift(); if (page === 'logs') { const box = $('#logbox'); if (box) { const l = logs[logs.length - 1]; box.append(el('div', {}, el('span', { class: 'src', text: `${l.t.slice(11, 19)} ${l.src} ` }), l.line)); box.scrollTop = box.scrollHeight; } } });
     es.addEventListener('models', refresh); es.addEventListener('changed', refresh);

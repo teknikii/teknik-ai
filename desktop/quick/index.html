@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost">
+  <title>Quick ask - Teknik</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="quick.css">
+</head>
+<body>
+  <form id="ask" class="ask" autocomplete="off">
+    <span class="logo-mark" aria-hidden="true"></span>
+    <label class="sr" for="q">Ask Teknik</label>
+    <textarea id="q" rows="1" placeholder="Ask Teknik anything" spellcheck="true"></textarea>
+    <button id="send" class="btn primary" type="submit" disabled>Ask</button>
+  </form>
+  <section id="answer" class="answer" aria-live="polite" hidden></section>
+  <footer class="bar">
+    <span id="status" class="muted" role="status">Enter to ask, Shift+Enter for a new line, Esc to close</span>
+    <span class="grow"></span>
+    <button id="continue" class="btn" type="button" hidden>Continue in Teknik</button>
+    <button id="close" class="btn quiet" type="button">Close</button>
+  </footer>
+  <script src="quick.js"></script>
+</body>
+</html>

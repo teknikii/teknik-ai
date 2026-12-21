@@ -19,7 +19,7 @@ Code view and Core here are compiled out. User guide: [docs/desktop.md](../docs/
 | `src-tauri/src/code/` | The Code view's commands (files, search, git, PTY, LSP, Core sign-in by device link) |
 | `src-tauri/src/core_here/` | Core pack download and check (`pack.rs`), the runtime process (`runtime.rs`), tray, autostart |
 | `src-tauri/src/{prefs,updates}.rs` | The one updater and its settings (`updates.json`) |
-| `src-tauri/capabilities/` | `default.json` (bundled main window pages), `code.json` (`code-*` windows), `computer.json` (`computer` window). Remote Core pages get none |
+| `src-tauri/capabilities/` | `default.json` (bundled main window pages), `code.json` (`code-*` windows), `computer.json` (This computer in the main window), `quick.json` (Quick ask window), `notify.json` (download notice from This computer). Remote Core pages get none |
 | `scripts/` | `copy-app.mjs` + `build-code.mjs` (`npm run prepare-app`), `prepare-core-pack.mjs` + `fetch-node.mjs` (the Core pack, CI), `updater-manifest.mjs` (latest.json), `android-permissions.mjs` |
 
 ## How it works
@@ -41,6 +41,15 @@ Code view and Core here are compiled out. User guide: [docs/desktop.md](../docs/
   (WP-D7) imports it once. The Core app's data folder is adopted where it is, not copied.
 - **Change server:** Teknik > Change server... (desktop) or `window.teknikNative.changeServer()`
   (the only way on Android).
+
+## Native OS features (Settings > Desktop)
+
+Built in `src-tauri/src/os` (docs/contracts.md section 37): notifications (off until turned on), waiting approvals on
+the app icon, a Quick ask shortcut and window (off until a combination is set; `quick/`), "Open in Teknik" in the
+file manager (off until turned on; per user, removed again when turned off), the Windows jump list and the Linux
+launcher actions (`src-tauri/linux/teknik.desktop`). Command line: `--code <dir>`, `--attach <file>`, `--new-chat`,
+`--quick-ask`, `--open-code`, `--computer`. On Wayland, global shortcuts cannot be taken by apps: bind
+`teknik --quick-ask` in the desktop's keyboard settings instead.
 
 ## Releases (GitHub Actions)
 

@@ -1,0 +1,31 @@
+[Desktop Entry]
+Categories={{categories}}
+{{#if comment}}
+Comment={{comment}}
+{{/if}}
+Exec={{exec}}
+StartupWMClass={{exec}}
+Icon={{icon}}
+Name={{name}}
+Terminal=false
+Type=Application
+{{#if mime_type}}
+MimeType={{mime_type}}
+{{/if}}
+Actions=new-chat;quick-ask;open-code;this-computer;
+
+[Desktop Action new-chat]
+Name=New chat
+Exec={{exec}} --new-chat
+
+[Desktop Action quick-ask]
+Name=Quick ask
+Exec={{exec}} --quick-ask
+
+[Desktop Action open-code]
+Name=Open Code
+Exec={{exec}} --open-code
+
+[Desktop Action this-computer]
+Name=This computer
+Exec={{exec}} --computer

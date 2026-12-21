@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "notify",
+  "description": "This computer (bundled computer/index.html in the main window, never a remote URL) may show a notification when a model download finishes, through os_notify (download kind only, and only when the owner turned notifications on). The invoke gate in lib.rs (native::command_allowed) lets only the bundled computer/ page in the main window call it: not the chat, not the Code view, and a remote Teknik Core page gets nothing.",
+  "windows": ["main"],
+  "platforms": ["linux", "macOS", "windows"],
+  "permissions": ["allow-os-notify"]
+}

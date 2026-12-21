@@ -32,7 +32,8 @@
     },
     "linux": {
       "deb": {
-        "depends": []
+        "depends": [],
+        "desktopTemplate": "linux/teknik.desktop"
       }
     },
     "createUpdaterArtifacts": true

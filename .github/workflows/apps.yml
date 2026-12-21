@@ -22,7 +22,7 @@ on:
     tags: ['v*']
     # Build-only check (no release) when the native side changes on main, so a compile error shows before a tag.
     branches: [main, 'wp/**']
-    paths: ['desktop/src-tauri/**', 'desktop/package.json', 'desktop/code/**', 'desktop/computer/**', 'desktop/scripts/**', '.github/workflows/apps.yml', 'packages/core-runtime/**']
+    paths: ['desktop/src-tauri/**', 'desktop/package.json', 'desktop/code/**', 'desktop/computer/**', 'desktop/quick/**', 'desktop/shim/**', 'desktop/scripts/**', '.github/workflows/apps.yml', 'packages/core-runtime/**']
 
 permissions:
   contents: read
@@ -55,7 +55,11 @@ jobs:
       - run: npm run icons
       - run: npm run prepare-app
       # Rust unit tests (Code view path and git argument checks, window labels, recent folders).
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+      # Compile errors and failed tests also become annotations (readable without signing in to see the log).
+      - run: |
+          set -o pipefail
+          CARGO_TERM_COLOR=never cargo test --manifest-path src-tauri/Cargo.toml --lib 2>&1 | tee ../cargo-test.log || {
+            grep -E -A6 '^(error(\[E[0-9]+\])?:|---- .* stdout ----)' ../cargo-test.log | head -150 | awk '{ printf "%s%%0A", $0 }' | sed 's/^/::error title=cargo test::/'; echo; exit 1; }
       - run: npx tauri build --bundles deb,appimage
         env:
           # Signs the updater files (*.sig) so installed apps accept the update. Key: secrets/tauri-updater.key on the server.
@@ -89,7 +93,11 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run icons
       - run: npm run prepare-app
-      - run: npx tauri build --bundles msi,nsis
+      - shell: bash
+        run: |
+          set -o pipefail
+          CARGO_TERM_COLOR=never npx tauri build --bundles msi,nsis 2>&1 | tee ../tauri-build.log || {
+            grep -E -A6 '^error(\[E[0-9]+\])?:' ../tauri-build.log | head -150 | awk '{ printf "%s%%0A", $0 }' | sed 's/^/::error title=tauri build::/'; echo; exit 1; }
         env:
           # Signs the updater files (*.sig) so installed apps accept the update. Key: secrets/tauri-updater.key on the server.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

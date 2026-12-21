@@ -57,6 +57,9 @@ pub struct Init {
     pub features: Features,
     #[serde(rename = "recentFolders")]
     pub recent_folders: Vec<RecentName>,
+    /// Desktop settings for Settings > Desktop (src/os, contract section 37). Absent on Android.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os: Option<serde_json::Value>,
     /// The Teknik Core (origin only) the Code view is signed in to, if any. The chat page signs the Code view in to
     /// its own Core when this is another one.
     #[serde(rename = "codeCore")]
@@ -77,6 +80,8 @@ pub enum Action {
     Chat { conversation: Option<String>, new: bool },
     /// `core-here?...`: Teknik Core on this computer (core_here::parse_native reads it, WP-D6b).
     CoreHere(tauri::Url),
+    /// `os/...`: notifications, badge, Quick ask, desktop settings (os::parse reads it, WP-U2b).
+    Os(tauri::Url),
     /// A `__native` address that means nothing: cancel and do nothing.
     Nothing,
 }
@@ -118,6 +123,7 @@ pub fn parse(url: &tauri::Url) -> Option<Action> {
             conversation: query("c").filter(|c| valid_conversation(c)),
             new: query("new").as_deref() == Some("1"),
         },
+        r if r.starts_with("os/") => Action::Os(url.clone()),
         _ => Action::Nothing,
     })
 }
@@ -169,6 +175,13 @@ pub fn command_allowed(cmd: &str, label: &str, url: &tauri::Url) -> bool {
     let page = page_kind(url);
     let ours = label == "main" || label.starts_with("code-");
     if cmd.starts_with("core_here_") {
+        return label == "main" && page == Page::Computer;
+    }
+    // WP-U2b: the Quick ask window's own page, and the download notice from This computer.
+    if cmd.starts_with("os_quick_") {
+        return label == "quick" && is_local(url) && url.path().starts_with("/quick/");
+    }
+    if cmd == "os_notify" {
         return label == "main" && page == Page::Computer;
     }
     match cmd {
@@ -270,7 +283,7 @@ pub fn chat_target(last: Option<&tauri::Url>, conversation: Option<&str>, new: b
     }
 }
 
-fn back_to_chat<R: Runtime>(app: &AppHandle<R>, conversation: Option<String>, new: bool) {
+pub fn back_to_chat<R: Runtime>(app: &AppHandle<R>, conversation: Option<String>, new: bool) {
     let Some(main) = app.get_webview_window("main") else { return };
     let last = app.try_state::<MainNav>().and_then(|n| n.chat.lock().unwrap().clone());
     if let Ok(url) = chat_target(last.as_ref(), conversation.as_deref(), new).parse::<tauri::Url>() {
@@ -339,6 +352,10 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> Init {
         version: app.package_info().version.to_string(),
         features: Features { code: cfg!(desktop), core_here: cfg!(desktop), core_here_on: core_here_on(app) },
         recent_folders: recent,
+        #[cfg(desktop)]
+        os: Some(crate::os::init_value(app)),
+        #[cfg(not(desktop))]
+        os: None,
         code_core: code_core(app),
     }
 }
@@ -401,6 +418,8 @@ pub fn main_window<'a, R: Runtime, M: Manager<R>>(
                 sync(&w);
                 #[cfg(desktop)]
                 crate::migrate::on_page_load(&w); // old Teknik Code settings, once (WP-D7)
+                #[cfg(desktop)]
+                crate::os::on_page_load(&w); // a clicked notification, a file to attach, a Quick ask (WP-U2b)
             }
         })
 }
@@ -445,6 +464,12 @@ fn run<R: Runtime>(app: &AppHandle<R>, action: Action) {
             if let (Some(app), Some(action)) = (crate::core_here::wry(app), crate::core_here::parse_native(&url)) {
                 let current = app.get_webview_window("main").and_then(|w| w.url().ok());
                 crate::core_here::on_native(app, action, current.as_ref());
+            }
+        }
+        #[cfg(desktop)]
+        Action::Os(url) => {
+            if let Some(app) = crate::core_here::wry(app) {
+                crate::os::on_native(app, &url);
             }
         }
         _ => {}
@@ -493,6 +518,10 @@ mod tests {
         let ch = "tauri://localhost/__native/core-here?use=local";
         assert_eq!(p(ch), Some(Action::CoreHere(tauri::Url::parse(ch).unwrap())));
         assert_eq!(p("https://core.example.com/__native/core-here?use=local"), None);
+        let os = "tauri://localhost/__native/os/badge?count=2";
+        assert_eq!(p(os), Some(Action::Os(tauri::Url::parse(os).unwrap())));
+        assert_eq!(p("https://core.example.com/__native/os/badge?count=2"), None, "only the bundled origin");
+        assert_eq!(p("tauri://localhost/__native/osx"), Some(Action::Nothing));
     }
 
     #[test]
@@ -524,6 +553,7 @@ mod tests {
             version: "1.2.3".into(),
             features: Features { code: true, core_here: true, core_here_on: false },
             recent_folders: names(vec![("/a/<b>".to_string(), "t".to_string())]),
+            os: None,
             code_core: Some("https://core.example.com".into()),
         };
         let s = shim_with(&init);
@@ -561,6 +591,16 @@ mod tests {
         assert!(!command_allowed("read_file", "other", &code), "unknown webviews get nothing");
         assert!(command_allowed("check_updates", "main", &comp) && command_allowed("check_updates", "main", &code));
         assert!(!command_allowed("check_updates", "main", &chat));
+        // WP-U2b: Quick ask only from its own window and page; the download notice only from This computer.
+        let quick = u("tauri://localhost/quick/index.html");
+        assert!(command_allowed("os_quick_send", "quick", &quick) && command_allowed("os_quick_hide", "quick", &quick));
+        assert!(!command_allowed("os_quick_send", "main", &quick), "only the quick window");
+        assert!(!command_allowed("os_quick_send", "quick", &chat), "only its own page");
+        assert!(!command_allowed("os_quick_send", "quick", &u("https://core.example.com/quick/index.html")));
+        assert!(!command_allowed("read_file", "quick", &quick), "Quick ask gets no Code command");
+        assert!(command_allowed("os_notify", "main", &comp));
+        assert!(!command_allowed("os_notify", "main", &chat) && !command_allowed("os_notify", "main", &remote));
+        assert!(!command_allowed("os_notify", "code-1a2b3c4d", &comp));
     }
 
     #[test]

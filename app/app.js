@@ -13,6 +13,7 @@ import { createStudio } from './js/studio.js';
 import { createLinkPage } from './js/link.js';
 import { createLive } from './js/live.js'; // WP-R5a: live sessions page + sidebar list
 import { createComputerFiles, pathOf as computerPath } from './js/computer-files.js'; // WP-R4: a computer's folders
+import * as nos from './js/native-os.js'; // WP-U2b: desktop notifications, badge, Quick ask, Open in Teknik
 
 const $ = (sel) => document.querySelector(sel);
 let projectsUI = null; // set once the projects module is wired (below)
@@ -716,6 +717,9 @@ async function sendMessage(retryContent) {
   state.streaming = { controller, turn, convId: conv.id };
   setStreamingUI(true);
   let finished = false; let model = currentModel();
+  const startedAt = Date.now();
+  const qa = quickAsking; quickAsking = null; // a Quick ask question from the desktop app (native-os.js)
+  if (qa) qa.started(conv.id);
   try {
     await streamMessage(conv.id, { content, model }, {
       signal: controller.signal,
@@ -723,17 +727,19 @@ async function sendMessage(retryContent) {
         switch (name) {
           case 'start': if (d && d.model) model = d.model; break;
           case 'reasoning': turn.addReasoning(d.text || ''); break;
-          case 'delta': turn.addDelta(d.text || ''); break;
+          case 'delta': turn.addDelta(d.text || ''); if (qa) qa.progress(turn.fullText()); break;
           case 'tool_call': turn.addToolCall(d); break;
-          case 'approval_required': turn.requireApproval(d); if (!document.hasFocus()) notifyApproval(d); break;
+          case 'approval_required': turn.requireApproval(d); if (!document.hasFocus()) notifyApproval(d, conv); break;
           case 'tool_result': turn.toolResult(d); break;
           case 'done':
             finished = true;
             if (d && d.content && !turn.fullText() && !turn.tools.size) turn.setText(d.content);
             turn.finish({ meta: (d && d.model) || model });
+            if (qa) qa.done(turn.fullText()); else nos.replyFinished(conv, startedAt);
             break;
           case 'error':
             finished = true;
+            if (qa) qa.error(friendlyError(d && d.message));
             turn.error(friendlyError(d && d.message), () => { turn.root.remove(); sendMessage(content); });
             turn.finish({ meta: model });
             break;
@@ -744,6 +750,7 @@ async function sendMessage(retryContent) {
     });
     if (!finished) { turn.finish({ meta: model }); }
   } catch (e) {
+    if (qa) qa.error(e.name === 'AbortError' ? 'Stopped.' : friendlyError(e.message, e.type));
     if (e.name === 'AbortError') { turn.note('Stopped.'); turn.finish({ meta: model }); }
     else { turn.error(friendlyError(e.message, e.type), () => { turn.root.remove(); sendMessage(content); }); turn.finish(); }
   } finally {
@@ -760,7 +767,13 @@ function friendlyError(msg, type) {
   return msg || 'Something went wrong.';
 }
 
-function notifyApproval(d) {
+function notifyApproval(d, conv) {
+  // Desktop app: a system notification that opens this chat (native-os.js); the approvals poll will not repeat it.
+  if (nos.nativeOs()) {
+    if (conv) approvalWatch.markSeen(`conv:${conv.id}:${d.call_id}`);
+    nos.notify('approval', `Allow ${d.name}${d.computer ? ` on ${d.computer}` : ''}?`, conv ? `c/${conv.id}` : 'new');
+    return;
+  }
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   try { new Notification('Teknik needs your approval', { body: `Allow ${d.name}?`, icon: '/icons/icon-192.png' }); } catch { /* ignore */ }
 }
@@ -903,6 +916,38 @@ filesUI = createComputerFiles({
 window.addEventListener('teknik:open-computer', (e) => { if (filesUI && e.detail && e.detail.name) { $('#settings').close?.(); filesUI.open(computerPath(e.detail.name)); } });
 attachPrompts({ input: ui.input, composer: ui.composer, onChange: () => { autosize(); updateSend(); }, enabled: () => backendKind() !== 'local' });
 
+/* ---------- desktop app: native OS features (WP-U2b, docs/contracts.md section 37) ---------- */
+let quickAsking = null;
+let nativeReady = false;
+const approvalWatch = nos.createApprovalWatch({ get: (p) => api.get(p) });
+function nativeOpen(target) {
+  const t = String(target || '');
+  const local = backendKind() === 'local';
+  if (t.startsWith('c/')) openConversation(t.slice(2));
+  else if (t === 'crew' && !local && crewUI) crewUI.open('/crew', { push: true });
+  else if (t.startsWith('live/') && !local && liveUI) liveUI.open(`/${t}`, { push: true });
+  else newChat();
+}
+function nativeAttach(p) {
+  const a = nos.readAttachment(p);
+  if (a.error) { toast(a.error, 'error'); return; }
+  newChat();
+  if (a.file) addFiles([a.file]);
+  else { ui.input.value = nos.textForComposer(a.name, a.text) + ui.input.value; autosize(); updateSend(); ui.input.focus(); }
+}
+function nativeQuick(p) {
+  const rep = nos.createQuickReporter(String(p.id || ''));
+  const text = String(p.text || '').trim();
+  if (!text) { rep.error('The question was empty.'); return; }
+  if (state.streaming) { rep.error('Teknik is answering in the main window right now. Try again when it is done.'); return; }
+  newChat();
+  ui.input.value = text; autosize();
+  quickAsking = rep;
+  sendMessage().finally(() => { if (quickAsking === rep) { quickAsking = null; rep.error('Teknik could not start this chat.'); } });
+}
+function takeNative() { if (nativeReady) nos.drainPending({ open: (p) => nativeOpen(p.target), attach: nativeAttach, quick: nativeQuick }); }
+window.addEventListener('teknik-native-pending', takeNative);
+
 /* ---------- boot ---------- */
 async function startApp() {
   ui.boot.hidden = true; ui.login.hidden = true; ui.setup.hidden = true; ui.shell.hidden = false;
@@ -913,6 +958,8 @@ async function startApp() {
   filesUI.setEnabled(backendKind() !== 'local'); // WP-R4
   renderCodeNav();
   routeFromLocation(false);
+  nativeReady = true; takeNative(); // WP-U2b: a clicked notification, a file to attach, a Quick ask question
+  if (backendKind() !== 'local') approvalWatch.start(); else approvalWatch.stop();
   await Promise.all([
     refreshStatus(),
     projectsUI.load(),

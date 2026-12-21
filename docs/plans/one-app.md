@@ -90,6 +90,7 @@ Legend for the Terminal column: **has** = works in the terminal today, **gains**
 | S5 | Single instance, focus on second launch | Same, and passes `--code <dir>` and `--open <conv>` arguments | gains: `teknik open <conv>` and `teknik code --desktop <dir>` hand off to the desktop app |
 | S6 | Android build | Same crate, Code and "run Core here" left out at compile time | n/a |
 | S7 | `window.teknikNative` marker | v2: adds `openCode(folder?)`, `openComputer()`, `features` (section 4.3) | n/a |
+| S8 | (new) Native OS features: notifications, Quick ask shortcut and window, Open in Teknik from the file manager, approvals badge, jump list and launcher actions | Settings > Desktop (desktop app only; contracts section 37) | n/a (the terminal is already native; `teknik code --desktop` and `teknik open` hand off to the app) |
 
 ### 2.3 Teknik Code editor (`editor/`)
 
