@@ -22,11 +22,13 @@ let app; let ctl; let control; let files; let ui; let browser; const calls = [];
 process.env.TEKNIK_NO_SHARED_FOLDERS = '1'; // only the folders this test sets up
 
 function serve(dir) {
-  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
   return http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     // Teknik's start page and sidebar sit next to computer/ in the app bundle (desktop/dist).
-    const beside = { '/connect.html': 'desktop/connect/connect.html', '/connect.js': 'desktop/connect/connect.js', '/connect-form.js': 'packages/connect/index.js', '/shell/rail.js': 'desktop/shell/rail.js', '/shell/rail.css': 'desktop/shell/rail.css' }[u.pathname];
+    const beside = { '/connect.html': 'desktop/connect/connect.html', '/connect.js': 'desktop/connect/connect.js', '/connect-form.js': 'packages/connect/index.js', '/shell/rail.js': 'desktop/shell/rail.js', '/shell/rail.css': 'desktop/shell/rail.css',
+      // RD1: the one look (app/tokens.css and its font) and the window frame, as copy-app.mjs lays them out.
+      '/tokens.css': 'app/tokens.css', '/fonts/onest-latin.woff2': 'app/fonts/onest-latin.woff2', '/shell/frame.js': 'desktop/shell/frame.js', '/shell/frame.css': 'desktop/shell/frame.css' }[u.pathname];
     // Rust's part of "Run Teknik Core on this computer": it cancels the internal address and shows This computer in
     // the same window (core_here::on_native, native::show_bundled). Here a redirect does the same.
     if (u.pathname.startsWith('/icons/')) { res.writeHead(204); return res.end(); } // the start page's favicon (made at build time)

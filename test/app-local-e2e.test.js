@@ -82,7 +82,7 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
     await page.click('#setup-form button:has-text("Start chatting")');
     await page.waitForSelector('#shell:not([hidden])');
     assert.ok(await page.evaluate(() => document.body.classList.contains('local-mode')));
-    assert.equal(await page.isVisible('.mode-switch'), false, 'no Cowork in local mode');
+    assert.equal(await page.isVisible('#place'), false, 'no Hands-on mode in local mode (RD1: the composer place chip)');
     await page.waitForFunction(() => document.querySelector('#status-pill').dataset.state === 'online');
     assert.match(await page.textContent('#status-pill'), /My llama/);
   });
@@ -195,10 +195,14 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
   });
 
   await t.test('search, rename, delete', async () => {
-    await page.fill('#search', 'teal');
-    await page.waitForFunction(() => document.querySelectorAll('.conv-item').length === 1);
-    assert.match(await page.textContent('.conv-item'), /Hello local/);
-    await page.fill('#search', '');
+    // RD1: search moved from the sidebar field to Search everything (Ctrl+K); words inside a conversation still count.
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('#palette:not([hidden]) #palette-input');
+    await page.fill('#palette-input', 'teal');
+    await page.waitForSelector('#palette .po[data-kind="conv"]:has-text("Hello local")');
+    assert.equal(await page.locator('#palette .po[data-kind="conv"]').count(), 1);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#palette', { state: 'hidden' });
     await page.waitForFunction(() => document.querySelectorAll('.conv-item').length === 3);
     // rename the no-tools chat, then delete it
     const item = page.locator('.conv-item', { hasText: 'hi without tools' });
@@ -280,7 +284,7 @@ test('local mode end to end', { skip: !have && 'playwright-core or chromium miss
     await cp.fill('#login-password', 'teknik'); await cp.click('#login button[type=submit]');
     await cp.waitForSelector('#shell:not([hidden])');
     assert.equal(await cp.evaluate(() => document.body.classList.contains('local-mode')), false);
-    assert.ok(await cp.isVisible('.mode-switch'));
+    assert.ok(await cp.isVisible('#place'), 'Hands-on mode is in the composer place chip (RD1)');
     await cp.fill('#input', 'Write some code please'); await cp.press('#input', 'Enter');
     await waitIdle(cp);
     assert.ok((await lastTurn(cp).innerText()).length > 20);

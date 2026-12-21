@@ -326,13 +326,15 @@ fn current<R: Runtime>(app: &AppHandle<R>, fresh: bool) -> OsTheme {
         let last = s.last.lock().unwrap();
         if let Some((at, t)) = last.as_ref() {
             if !fresh && at.elapsed() < Duration::from_secs(3) {
-                return OsTheme { vibrancy: *s.vibrancy.lock().unwrap(), ..t.clone() };
+                let vibrancy = *s.vibrancy.lock().unwrap();
+                return OsTheme { vibrancy, ..t.clone() };
             }
         }
     }
     let t = read_os();
     *s.last.lock().unwrap() = Some((Instant::now(), t.clone()));
-    OsTheme { vibrancy: *s.vibrancy.lock().unwrap(), ..t }
+    let vibrancy = *s.vibrancy.lock().unwrap();
+    OsTheme { vibrancy, ..t }
 }
 
 /// The JavaScript that hands the theme to the page.

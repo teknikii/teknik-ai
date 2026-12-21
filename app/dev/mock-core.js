@@ -202,6 +202,8 @@ async function api(req, res, url) {
 
   // Phase 4: projects, MCP servers, plugins (empty in the mock).
   if (p === '/api/projects' && m === 'GET') return send(res, 200, { data: [] });
+  // The approvals inbox (contracts section 26): what the sidebar's "Waiting for you" lists. Nothing waits here.
+  if (p === '/api/approvals' && m === 'GET') return send(res, 200, { data: [] });
   if (p === '/api/crew' && m === 'GET') return send(res, 200, { members: [], room_id: null, waiting_approvals: 0, faces: ['hook'], templates: [], routine_templates: [] });
   if (p === '/api/plugins/prompts' && m === 'GET') return send(res, 200, { data: [] });
   if ((p === '/api/plugins' || p === '/api/mcp/servers') && m === 'GET') return send(res, 200, { data: [] });

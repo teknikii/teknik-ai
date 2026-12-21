@@ -242,6 +242,11 @@
   ],
   "shared": [
     {
+      "path": "app/fonts",
+      "project": "website",
+      "note": "copy of site/public/fonts (Onest, the brand font, bundled with the app so no font host is used; RD1)"
+    },
+    {
       "path": "node/engine/search.js",
       "project": "code-cli",
       "note": "copy of packages/cli/remote/search.js (test/remote-search-sync.test.js keeps them identical)"
