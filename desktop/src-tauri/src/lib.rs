@@ -313,8 +313,9 @@ pub fn run() {
                     }
                     // File > Open recent: Rust's own list, by index (the page never sees the paths).
                     if let Some(i) = event.id().as_ref().strip_prefix("recent:") {
-                        if let Some(r) = i.parse::<usize>().ok().and_then(|i| code::recent(app).into_iter().nth(i)) {
-                            code::open_window(app, std::path::Path::new(&r.path));
+                        // RD3: the one Projects list (this computer and over SSH).
+                        if let Some(p) = i.parse::<usize>().ok().and_then(|i| code::projects(app).into_iter().nth(i)) {
+                            code::open_project(app, &p, false, "");
                         }
                         return;
                     }

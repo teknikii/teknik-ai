@@ -120,7 +120,7 @@ kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid 
   content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: var(--r-chip); background: var(--accent);
 }
 .nv .t, .conv-item .t, .proj-name, .code-recent-name, .pc-nav-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.nv .ct, .proj-count, .conv-item .src { margin-left: auto; padding-left: 6px; font-size: var(--fs-xs); color: var(--ink-3); font-weight: var(--w-regular); flex: none; }
+.nv .ct, .proj-count, .proj-where, .conv-item .src { margin-left: auto; padding-left: 6px; font-size: var(--fs-xs); color: var(--ink-3); font-weight: var(--w-regular); flex: none; }
 .nv .badge, .crew-badge, .live-badge { margin-left: auto; min-width: 18px; padding: 0 6px; border-radius: var(--r-ctl); background: var(--accent); color: var(--on-accent); font-size: var(--fs-xs); font-weight: var(--w-strong); line-height: 16px; text-align: center; vertical-align: 0; }
 .nv-muted { color: var(--ink-3); font-size: var(--fs-sm); }
 .studio-nav, .crew-nav { display: block; }
@@ -579,3 +579,4 @@ body.local-mode [data-core-only], body:not(.local-mode) [data-local-only] { disp
 /* Pairing code (Settings > Install) */
 .pair-out { margin-top: 12px; }
 .pair-code { font: 700 28px/1.2 var(--mono, ui-monospace, monospace); letter-spacing: .12em; color: var(--accent); margin: 6px 0; }
+.md code.file-link { cursor: pointer; color: var(--accent); text-decoration: underline; text-decoration-color: var(--accent-line, currentColor); text-underline-offset: 2px; }

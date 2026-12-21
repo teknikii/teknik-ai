@@ -145,14 +145,15 @@ pub fn refresh_recent(app: &AppHandle) {
             let _ = m.recent.remove(&item);
         }
     }
-    let names = crate::native::names(crate::code::recent(app).into_iter().map(|r| (r.path, r.opened_at)));
+    let names = crate::native::project_names(&crate::code::projects(app));
     if names.is_empty() {
-        if let Ok(none) = MenuItemBuilder::with_id("recent-none", "No recent folders").enabled(false).build(app) {
+        if let Ok(none) = MenuItemBuilder::with_id("recent-none", "No recent projects").enabled(false).build(app) {
             let _ = m.recent.append(&none);
         }
     }
     for (i, n) in names.iter().enumerate() {
-        if let Ok(item) = MenuItemBuilder::with_id(format!("recent:{i}"), &n.name).build(app) {
+        let label = match &n.host { Some(h) => format!("{} on {}", n.name, h), None => n.name.clone() };
+        if let Ok(item) = MenuItemBuilder::with_id(format!("recent:{i}"), &label).build(app) {
             let _ = m.recent.append(&item);
         }
     }

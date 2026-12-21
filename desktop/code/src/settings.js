@@ -218,7 +218,7 @@ export function openSettings({ settings, onSave, adapter = null }) {
   if (canUpdate) adapter.getAutoUpdates().then((on) => { autoUpdates.checked = on !== false; }).catch(() => {});
   const updatesSection = canUpdate ? el('section', {}, el('h4', { text: 'Updates' }),
     el('label', { class: 'check' }, autoUpdates, 'Check for updates automatically'),
-    el('p', { class: 'field-hint', text: 'Teknik Code only checks for a new version. It always asks before installing anything.' }),
+    el('p', { class: 'field-hint', text: 'Teknik only checks for a new version. It always asks before installing anything.' }),
     typeof adapter.checkUpdates === 'function' ? el('button', { type: 'button', class: 'btn', text: 'Check for updates', onclick: () => adapter.checkUpdates() }) : null) : null;
 
   const close = () => { if (linkAbort) linkAbort.abort(); overlay.remove(); };

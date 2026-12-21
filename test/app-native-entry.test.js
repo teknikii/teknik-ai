@@ -126,7 +126,9 @@ function patchConversations(page) {
     const url = new URL(route.request().url());
     if (route.request().method() !== 'GET') return route.continue();
     if (url.pathname === `/api/conversations/${EDITOR_ID}`) {
-      return route.fulfill({ json: { id: EDITOR_ID, title: 'Fix the login form', model: 'main', source: 'editor', mode: 'chat', tools: [], meta: { folder: '/home/me/site' }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), messages: [] } });
+      return route.fulfill({ json: { id: EDITOR_ID, title: 'Fix the login form', model: 'main', source: 'editor', mode: 'chat', tools: [], meta: { folder: '/home/me/site' }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+        messages: [{ id: 1, role: 'user', content: 'Why does the login form fail?', created_at: new Date().toISOString() },
+          { id: 2, role: 'assistant', content: 'The check in `src/login.js:42` runs before the form loads. `README.md` has the setup; `npm test` and `1.2.3` are not files.', model: 'main', created_at: new Date().toISOString() }] } });
     }
     const res = await route.fetch();
     const j = await res.json();
@@ -178,7 +180,7 @@ test('app: Code entry points only with the v2 shim, and they only navigate', { s
     assert.equal(await page.locator('#topbar-title .src-badge').getAttribute('title'), 'Started in the Code view in site');
     assert.equal(await page.locator('.open-in-code').count(), 0);
     await page.locator('.conv-item', { hasText: 'Fix the login form' }).locator('.conv-menu-btn').click();
-    assert.equal(await page.locator('.menu [role=menuitem]', { hasText: 'Open in Code' }).count(), 0);
+    assert.equal(await page.locator('.menu [role=menuitem]', { hasText: 'Open in project' }).count(), 0);
     assert.deepEqual(nav, []);
     await ctx.close();
   }
@@ -202,58 +204,92 @@ test('app: Code entry points only with the v2 shim, and they only navigate', { s
     await ctx.close();
   }
 
-  // The desktop app: Code item, recent folders, "Open in Code".
+  // The desktop app (RD3): the folders opened as projects are in the one Projects list, "Open a project" offers this
+  // computer, a linked computer and SSH, chats with a folder "Open in project", and their file names open the file.
   {
     // codeCore: the Code view is already signed in to this Core, so nothing else is asked for.
     const { page, nav, ctx } = await open(withInit({ ...DATA, codeCore: base }));
-    const codeNav = page.locator('#code-nav');
-    await codeNav.waitFor({ state: 'visible' });
-    assert.deepEqual(await codeNav.locator('.code-recent-name').allInnerTexts(), ['site', 'teknik-ai']);
-    await codeNav.locator('.code-nav-link').click(); await settle();
-    await codeNav.locator('.code-recent').nth(1).click(); await settle();
+    const folders = page.locator('#project-list .proj-folder');
+    await folders.first().waitFor({ state: 'visible' });
+    assert.deepEqual(await folders.locator('.proj-name').allInnerTexts(), ['site', 'teknik-ai']);
+    assert.deepEqual(await folders.locator('.proj-where').allInnerTexts(), ['this computer', 'this computer']);
+    assert.equal(await page.locator('#code-nav').isVisible(), false, 'no second list of folders');
+    // Open a project: this computer's folder picker (only a navigation).
+    await page.click('#project-list .proj-add');
+    await page.waitForSelector('.op-sheet');
+    assert.deepEqual(await page.locator('.op-tab').allInnerTexts(), ['On this computer', 'On a linked computer', 'Over SSH']);
+    assert.deepEqual(await page.locator('.op-sheet .op-row-name').allInnerTexts(), ['site', 'teknik-ai']);
+    await page.click('.op-sheet .op-go'); await settle();
+    await folders.nth(1).click(); await settle();
     // One window (WP-U1): the "where the AI runs" strip at the sidebar's foot opens Computers and models (RD2), where
     // This computer is a row that asks the desktop app for its own page; a project opens in a new window only when asked.
     await page.locator('#status-pill').click();
     await page.waitForSelector('.cm-page .cm-row[data-kind="this-native"]');
     assert.match(new URL(page.url()).pathname, /^\/models(\/|$)/);
     await page.locator('.cm-row[data-kind="this-native"]').click(); await settle();
-    await codeNav.locator('.code-recent').nth(0).click({ button: 'right' });
+    await folders.nth(0).click({ button: 'right' });
     await page.locator('.code-recent-menu [role=menuitem]', { hasText: 'Open in new window' }).click(); await settle();
+    // Over SSH: the sheet hands the server and folder to the Code view's own SSH flow (fingerprint, password once).
+    await page.click('#project-list .proj-add');
+    await page.click('.op-tab[data-tab="ssh"]');
+    await page.fill('#op-server', 'vps.example.net'); await page.fill('#op-user', 'me'); await page.fill('#op-folder', '/srv/shop');
+    await page.click('.op-sheet .op-go'); await settle();
     assert.deepEqual(nav, ['http://tauri.localhost/__native/code', 'http://tauri.localhost/__native/code?recent=1', 'http://tauri.localhost/__native/computer',
-      'http://tauri.localhost/__native/code?recent=0&window=new']);
+      'http://tauri.localhost/__native/code?recent=0&window=new', 'http://tauri.localhost/__native/code?sheet=ssh&target=me%40vps.example.net&folder=%2Fsrv%2Fshop']);
     assert.equal(new URL(page.url()).origin, base, 'the page stays where it is');
 
-    // Code view chat: header button and menu item ask for the picker starting in its folder.
+    // The palette finds the projects too.
+    nav.length = 0;
+    await page.keyboard.press('Control+k');
+    await page.fill('#palette-input', 'teknik-ai');
+    await page.waitForSelector('.po[data-kind="proj"]');
+    assert.match(await page.locator('.po[data-kind="proj"]').first().innerText(), /teknik-ai[\s\S]*this computer[\s\S]*Project/);
+    await page.keyboard.press('Enter'); await settle();
+    assert.deepEqual(nav, ['http://tauri.localhost/__native/code?recent=1']);
+
+    // A Code chat: header button and menu item open its folder as a project (Rust opens it at once when it is one of
+    // the person's projects, else the picker asks); a file it names opens in the editor beside it.
     nav.length = 0;
     await page.locator('.conv-item', { hasText: 'Fix the login form' }).locator('a').click();
     await page.waitForSelector('.open-in-code');
+    assert.equal(await page.locator('.open-in-code').innerText(), 'Open in project');
     await page.click('.open-in-code'); await settle();
     await page.locator('.conv-item', { hasText: 'Bash backup script' }).locator('.conv-menu-btn').click();
-    await page.locator('.menu [role=menuitem]', { hasText: 'Open in Code' }).click(); await settle();
-    assert.deepEqual(nav, ['http://tauri.localhost/__native/code?folder=%2Fhome%2Fme%2Fsite', 'http://tauri.localhost/__native/code?folder=%2Fhome%2Fme%2Fteknik-ai']);
+    await page.locator('.menu [role=menuitem]', { hasText: 'Open in project' }).click(); await settle();
+    assert.deepEqual(nav, ['http://tauri.localhost/__native/code?open=%2Fhome%2Fme%2Fsite', 'http://tauri.localhost/__native/code?open=%2Fhome%2Fme%2Fteknik-ai']);
+    nav.length = 0;
+    await page.locator('.conv-item', { hasText: 'Fix the login form' }).locator('a').click();
+    await page.waitForSelector('.md code.file-link[data-file="src/login.js"]');
+    assert.deepEqual(await page.locator('.md code.file-link').evaluateAll((l) => l.map((c) => [c.dataset.file, c.dataset.line || ''])), [['src/login.js', '42'], ['README.md', '']]);
+    await page.click('.md code.file-link[data-file="src/login.js"]'); await settle();
+    await page.focus('.md code.file-link[data-file="README.md"]'); await page.keyboard.press('Enter'); await settle();
+    assert.deepEqual(nav, ['http://tauri.localhost/__native/code?file=src%2Flogin.js&line=42&open=%2Fhome%2Fme%2Fsite', 'http://tauri.localhost/__native/code?file=README.md&open=%2Fhome%2Fme%2Fsite']);
 
-    // A chat without a folder has no "Open in Code".
+    // A chat without a folder has no "Open in project".
     await page.locator('.conv-item', { hasText: 'Set up llama.cpp' }).locator('.conv-menu-btn').click();
-    assert.equal(await page.locator('.menu [role=menuitem]', { hasText: 'Open in Code' }).count(), 0);
+    assert.equal(await page.locator('.menu [role=menuitem]', { hasText: 'Open in project' }).count(), 0);
     await page.keyboard.press('Escape');
 
     // The app refreshes the data (window focus, page load): the list follows; Code off hides everything.
-    await page.evaluate(() => window.__teknikNativeSync({ features: { code: true }, recentFolders: [{ name: 'new-project', opened_at: '' }] }));
-    assert.deepEqual(await codeNav.locator('.code-recent-name').allInnerTexts(), ['new-project']);
+    await page.evaluate(() => window.__teknikNativeSync({ features: { code: true }, recentFolders: [{ name: 'new-project', opened_at: '' }, { name: 'shop', opened_at: '', where: 'ssh', host: 'vps.example.net' }] }));
+    assert.deepEqual(await folders.locator('.proj-name').allInnerTexts(), ['new-project', 'shop']);
+    assert.deepEqual(await folders.locator('.proj-where').allInnerTexts(), ['this computer', 'vps.example.net, ssh']);
     await page.evaluate(() => window.__teknikNativeSync({ features: { code: false }, recentFolders: [] }));
-    assert.equal(await codeNav.isVisible(), false);
+    assert.equal(await folders.count(), 0);
     assert.equal(await page.locator('.open-in-code').count(), 0);
+    assert.equal(await page.locator('.md code.file-link').count(), 0, 'no file links without Code');
 
     // A remote page gets nothing native: no IPC bridge, no paths, no return values.
     const seen = await page.evaluate(() => ({
       tauri: typeof window.__TAURI__ + typeof window.__TAURI_INTERNALS__,
       keys: Object.keys(window.teknikNative).sort(),
-      ret: [window.teknikNative.openCode('/x'), window.teknikNative.openRecent(0), window.teknikNative.openComputer('models')],
+      ret: [window.teknikNative.openCode('/x'), window.teknikNative.openRecent(0), window.teknikNative.openComputer('models')].concat(window.teknikNative.openProject({ folder: '/x' }) === undefined ? [] : ['returned']),
     }));
     assert.equal(seen.tauri, 'undefinedundefined');
     // Section 37 (WP-U2b) adds the native OS actions; they too only navigate.
     // Section 39 (RD1) adds the window frame and its actions; they only navigate as well.
-    assert.deepEqual(seen.keys, ['ack', 'apiVersion', 'app', 'autoUpdates', 'changeServer', 'checkUpdates', 'codeCore', 'features', 'frame', 'notify', 'openChat', 'openCode', 'openComputer', 'openRecent', 'os', 'platform', 'quickReport', 'recentFolders', 'setAutoUpdates', 'setBadge', 'setOs', 'takePending', 'version', 'window']);
+    // Section 40 (RD3) adds openProject; it only navigates too. Section 41 (RD2) adds the update switches.
+    assert.deepEqual(seen.keys, ['ack', 'apiVersion', 'app', 'autoUpdates', 'changeServer', 'checkUpdates', 'codeCore', 'features', 'frame', 'notify', 'openChat', 'openCode', 'openComputer', 'openProject', 'openRecent', 'os', 'platform', 'quickReport', 'recentFolders', 'setAutoUpdates', 'setBadge', 'setOs', 'takePending', 'version', 'window']);
     assert.deepEqual(seen.ret, [null, null, null]);
     await ctx.close();
   }
@@ -270,7 +306,7 @@ test('app: Code entry points only with the v2 shim, and they only navigate', { s
       if (u.pathname === '/api/device/lnk1/approve') return route.fulfill({ json: { ok: true } });
       return route.fulfill({ status: 404, json: {} });
     });
-    await page.locator('#code-nav .code-recent').nth(0).click(); await settle();
+    await page.locator('#project-list .proj-folder').nth(0).click(); await settle();
     assert.deepEqual(asked, ['POST /api/device/start', 'GET /api/device/pending?user_code=ABCD-EFGH', 'POST /api/device/lnk1/approve']);
     assert.deepEqual(nav, ['http://tauri.localhost/__native/code?recent=0&link=tkd_test123']);
     await ctx.close();

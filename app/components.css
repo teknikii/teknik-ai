@@ -1,0 +1,75 @@
+/* Shared components: the one approval card (js/approval-card.js), the Waiting for you list (js/waiting.js) and the
+   Open a project sheet (js/open-project.js). Shared by the app and the Code view (desktop/scripts/build-code.mjs copies this file next to code/index.html). Tokens only. */
+.ap-card { margin: var(--sp-3) 0; border-radius: var(--r-pop); background: var(--surface); border: 1px solid var(--accent-line, var(--accent)); box-shadow: 0 0 0 4px var(--accent-soft, transparent); padding: var(--sp-4) var(--sp-5) var(--sp-3); color: var(--ink); font-family: var(--font-ui); font-size: var(--fs-md); line-height: var(--lh); outline: none; }
+.ap-card:focus-visible { box-shadow: 0 0 0 4px var(--accent-soft, transparent), 0 0 0 2px var(--accent); }
+.ap-card[data-state="done"] { border-color: var(--line); box-shadow: none; }
+.ap-card .ap-q { margin: 0 0 var(--sp-3); font-weight: var(--w-strong); overflow-wrap: anywhere; }
+.ap-card .ap-res { display: flex; flex-direction: column; gap: var(--sp-1); margin: 0 0 var(--sp-3); }
+.ap-card .ap-code { display: block; font-family: var(--font-mono); font-size: 12.5px; background: var(--code-bg); border: 1px solid var(--line-soft); border-radius: var(--r-ctl); padding: 7px 10px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.ap-card .ap-more { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); color: var(--ink-2); }
+.ap-card .ap-more summary { cursor: pointer; }
+.ap-card .ap-more pre { max-height: 220px; overflow: auto; font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code-bg); border-radius: var(--r-ctl); padding: 8px 10px; margin: var(--sp-2) 0 0; }
+.ap-card .ap-actions { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.ap-card .ap-btn { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--control); padding: 0 12px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: var(--fs-md); cursor: pointer; }
+.ap-card .ap-btn:hover { background: var(--surface-3); }
+.ap-card .ap-btn:disabled { opacity: .6; cursor: default; }
+.ap-card .ap-once { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: var(--w-medium); }
+.ap-card .ap-once:hover { background: var(--accent-hover, var(--accent)); }
+.ap-card .ap-refuse { margin-left: auto; border-color: transparent; background: transparent; }
+.ap-card .ap-btn kbd { font-family: var(--font-ui); font-size: var(--fs-xs); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; opacity: .75; line-height: 1.4; }
+.ap-card .ap-done { color: var(--ink-2); font-size: var(--fs-sm); }
+.ap-card .ap-where { margin: var(--sp-2) 0 0; color: var(--ink-3); font-size: var(--fs-sm); }
+.ap-card.compact { padding: var(--sp-3) var(--sp-4) var(--sp-2); }
+
+/* Waiting for you: everything that waits for a yes or no, in one list. */
+.waiting-page { max-width: 760px; margin: 0 auto; padding: var(--sp-7) var(--sp-8) var(--sp-9); }
+.waiting-page h1 { font-size: var(--fs-xl); font-weight: var(--w-strong); margin: 0 0 var(--sp-1); }
+.waiting-page > p { color: var(--ink-2); margin: 0 0 var(--sp-6); }
+.waiting-group { margin: 0 0 var(--sp-6); }
+.waiting-group h2 { font-size: var(--fs-sm); font-weight: var(--w-medium); color: var(--ink-3); margin: 0 0 var(--sp-2); }
+.waiting-item { margin: 0 0 var(--sp-4); }
+.waiting-item .waiting-meta { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-sm); color: var(--ink-2); margin: 0 0 var(--sp-1); }
+.waiting-item .waiting-meta .waiting-open { margin-left: auto; color: var(--accent); background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.waiting-item .waiting-meta .waiting-open:hover { text-decoration: underline; }
+.waiting-empty { color: var(--ink-2); padding: var(--sp-7) 0; text-align: center; }
+@media (pointer: coarse), (max-width: 640px) {
+  .ap-card .ap-btn { min-height: 40px; }
+  .ap-card .ap-btn kbd { display: none; }
+}
+body.waiting-view .composer-wrap, body.waiting-view .topbar-controls { display: none !important; }
+
+/* Open a project: a sheet attached under the title bar (js/open-project.js). */
+.op-scrim { position: fixed; inset: 0; z-index: 900; background: var(--scrim); display: flex; justify-content: center; align-items: flex-start; padding-top: calc(var(--titlebar) + var(--sp-4)); }
+.op-sheet { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - var(--titlebar) - 48px); overflow: auto; background: var(--pane); color: var(--ink); border-radius: var(--r-sheet); box-shadow: var(--e-sheet); padding: var(--sp-6) var(--sp-7) var(--sp-5); font-family: var(--font-ui); font-size: var(--fs-md); line-height: var(--lh); animation: op-in var(--dur-3) var(--ease-out); }
+@keyframes op-in { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .op-sheet { animation: none; } }
+:root[data-reduce-motion] .op-sheet { animation: none; }
+.op-sheet h2 { margin: 0; font-size: var(--fs-xl); font-weight: var(--w-strong); }
+.op-sheet .op-sub { margin: var(--sp-1) 0 var(--sp-5); color: var(--ink-2); max-width: 52ch; }
+.op-seg { display: flex; gap: 2px; padding: 3px; background: var(--surface-2); border-radius: var(--r-ctl); margin: 0 0 var(--sp-5); }
+.op-tab { flex: 1; border: 0; background: transparent; color: var(--ink-2); font: inherit; padding: 5px 10px; border-radius: calc(var(--r-ctl) - 1px); cursor: pointer; }
+.op-tab[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(15, 46, 42, .12); font-weight: var(--w-medium); }
+.op-body { min-height: 120px; }
+.op-label { font-size: var(--fs-sm); color: var(--ink-3); margin: 0 0 var(--sp-2); }
+.op-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-pop); overflow: hidden; background: var(--surface); }
+.op-row { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--row); padding: 0 var(--sp-4); border: 0; border-bottom: 1px solid var(--line-soft); background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.op-row:last-child { border-bottom: 0; }
+.op-row:hover, .op-row:focus-visible { background: var(--sel, var(--surface-3)); outline: none; }
+.op-row-where { margin-left: auto; color: var(--ink-3); font-size: var(--fs-sm); }
+.op-empty { color: var(--ink-2); margin: 0 0 var(--sp-3); }
+.op-link { margin-top: var(--sp-4); background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
+.op-link:hover { text-decoration: underline; }
+.op-grid { display: grid; grid-template-columns: 1.4fr 1fr 80px; gap: var(--sp-4); }
+.op-field { display: flex; flex-direction: column; gap: var(--sp-1); margin: 0 0 var(--sp-4); font-size: var(--fs-sm); color: var(--ink-2); }
+.op-input { height: var(--control); border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--surface); color: var(--ink); padding: 0 10px; font-family: var(--font-mono); font-size: var(--fs-sm); }
+.op-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft, transparent); }
+.op-info { display: flex; align-items: flex-start; gap: var(--sp-4); background: var(--surface-2); border: 1px solid var(--line-soft); border-radius: var(--r-pop); padding: var(--sp-3) var(--sp-4); color: var(--ink-2); font-size: var(--fs-sm); }
+.op-info p { margin: 0; flex: 1; }
+.op-error { color: var(--danger); font-size: var(--fs-sm); margin: var(--sp-3) 0 0; }
+.op-foot { display: flex; align-items: center; gap: var(--sp-3); border-top: 1px solid var(--line-soft); margin-top: var(--sp-5); padding-top: var(--sp-4); }
+.op-foot .op-note { margin: 0 auto 0 0; color: var(--ink-3); font-size: var(--fs-sm); max-width: 44ch; }
+.op-sheet .btn { min-height: var(--control); padding: 0 14px; border-radius: var(--r-ctl); font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.op-sheet .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: var(--w-medium); }
+.op-sheet .op-cancel { border-color: transparent; background: transparent; }
+.op-foot .btn { white-space: nowrap; flex: none; }
+@media (max-width: 640px) { .op-grid { grid-template-columns: 1fr; } .op-foot { flex-wrap: wrap; } }

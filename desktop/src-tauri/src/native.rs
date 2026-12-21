@@ -58,6 +58,12 @@ pub struct Features {
 pub struct RecentName {
     pub name: String,
     pub opened_at: String,
+    /// RD3: `ssh` for a folder over SSH; left out for a folder on this computer.
+    #[serde(rename = "where", skip_serializing_if = "Option::is_none")]
+    pub place: Option<&'static str>,
+    /// RD3: the server's host name (no user, no port, no path) for a folder over SSH.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -108,6 +114,10 @@ pub enum Action {
     /// Open the recent folder at this index (Rust's own list); `true`: in a window of its own (the person chose
     /// "Open in new window"), else in the main window.
     Recent(usize, bool),
+    /// RD3: a project (Rust's own list, by index or by its folder) at a file in it.
+    OpenProject { at: ProjectRef, file: Option<String>, line: Option<u32> },
+    /// RD3: the Code view's Open a project sheet on its SSH tab, filled in (nothing connects without a click there).
+    SshSheet { target: Option<String>, folder: Option<String> },
     /// "This computer" page at a section (in the main window).
     Computer(&'static str),
     /// Back to the chat the main window showed last: `Some(id)` that conversation, `new`: a new chat.
@@ -123,6 +133,16 @@ pub enum Action {
     Updates { check: bool, auto: Option<bool> },
     /// A `__native` address that means nothing: cancel and do nothing.
     Nothing,
+}
+
+/// Which project an `OpenProject` means.
+#[derive(Debug, PartialEq)]
+pub enum ProjectRef {
+    /// Index into the Projects list (`recentFolders`).
+    Recent(usize),
+    /// A folder the page knows (a conversation's `meta.folder`, and `meta.remote` for SSH). Opened at once only when
+    /// it is in the person's own list; otherwise the picker (or the SSH sheet) asks.
+    Folder { path: String, remote: Option<String> },
 }
 
 /// The bundled origin: `tauri://localhost` (Linux, macOS) or `http(s)://tauri.localhost` (Windows, Android).
@@ -144,9 +164,25 @@ pub fn parse(url: &tauri::Url) -> Option<Action> {
     let query = |key: &str| url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned());
     Some(match rest {
         "code" => {
-            if let Some(i) = query("recent") {
+            let file = query("file").filter(|f| valid_file(f));
+            let line = query("line").filter(|l| !l.is_empty() && l.len() <= 7 && l.bytes().all(|b| b.is_ascii_digit())).and_then(|l| l.parse::<u32>().ok()).filter(|n| *n > 0);
+            if query("sheet").as_deref() == Some("ssh") {
+                Action::SshSheet { target: query("target").filter(|t| valid_hint(t, 255)), folder: query("folder").filter(|f| valid_hint(f, 1024)) }
+            } else if let Some(open) = query("open") {
+                if valid_folder(&open) {
+                    Action::OpenProject { at: ProjectRef::Folder { path: open, remote: query("remote").filter(|t| valid_hint(t, 255)) }, file, line }
+                } else {
+                    Action::Nothing
+                }
+            } else if let Some(i) = query("recent") {
                 match i.parse::<usize>() {
-                    Ok(n) if i.bytes().all(|b| b.is_ascii_digit()) => Action::Recent(n, query("window").as_deref() == Some("new")),
+                    Ok(n) if i.bytes().all(|b| b.is_ascii_digit()) => {
+                        if file.is_some() {
+                            Action::OpenProject { at: ProjectRef::Recent(n), file, line }
+                        } else {
+                            Action::Recent(n, query("window").as_deref() == Some("new"))
+                        }
+                    }
                     _ => Action::Nothing,
                 }
             } else {
@@ -381,6 +417,53 @@ fn valid_folder(f: &str) -> bool {
     !f.is_empty() && f.len() <= 1024 && !f.chars().any(|c| c.is_control())
 }
 
+/// RD3: a file inside a project, from a page: relative, no `..` part, no drive or `:`, no control characters.
+pub fn valid_file(f: &str) -> bool {
+    !f.is_empty()
+        && f.len() <= 1024
+        && !f.starts_with(['/', '\\'])
+        && !f.contains(':')
+        && !f.chars().any(|c| c.is_control())
+        && !f.split(['/', '\\']).any(|p| p == "..")
+}
+
+/// RD3: a text the Code view only shows in a field (an ssh target or a remote folder): never used before a click.
+fn valid_hint(t: &str, max: usize) -> bool {
+    !t.is_empty() && t.len() <= max && !t.chars().any(|c| c.is_control())
+}
+
+/// `&file=<f>&line=<n>` for the Code view's address (form-encoded), or nothing.
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub fn file_query(file: Option<&str>, line: Option<u32>) -> String {
+    let Some(f) = file else { return String::new() };
+    let mut u = tauri::Url::parse("http://x/").expect("static url");
+    {
+        let mut q = u.query_pairs_mut();
+        q.append_pair("file", f);
+        if let Some(l) = line {
+            q.append_pair("line", &l.to_string());
+        }
+    }
+    format!("&{}", u.query().unwrap_or_default())
+}
+
+/// `code/index.html?sheet=ssh&target=..&folder=..`: the Open a project sheet on its SSH tab.
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub fn ssh_sheet_url(target: Option<&str>, folder: Option<&str>) -> String {
+    let mut u = tauri::Url::parse("http://x/code/index.html").expect("static url");
+    {
+        let mut q = u.query_pairs_mut();
+        q.append_pair("sheet", "ssh");
+        if let Some(t) = target {
+            q.append_pair("target", t);
+        }
+        if let Some(f) = folder {
+            q.append_pair("folder", f);
+        }
+    }
+    format!("code/index.html?{}", u.query().unwrap_or_default())
+}
+
 /// Last path part (folder names only ever leave Rust).
 fn folder_name(path: &str) -> String {
     let trimmed = path.trim_end_matches(['/', '\\']);
@@ -388,9 +471,24 @@ fn folder_name(path: &str) -> String {
     if name.is_empty() { path.to_string() } else { name.to_string() }
 }
 
-/// Folder names from `(path, opened_at)` pairs, newest first, at most 10.
+/// Folder names from `(path, opened_at)` pairs, newest first, at most 10 (RD3: the app uses `project_names`).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn names(recent: impl IntoIterator<Item = (String, String)>) -> Vec<RecentName> {
-    recent.into_iter().take(10).map(|(p, t)| RecentName { name: folder_name(&p), opened_at: t }).collect()
+    recent.into_iter().take(10).map(|(p, t)| RecentName { name: folder_name(&p), opened_at: t, place: None, host: None }).collect()
+}
+
+/// RD3: the Projects list for the page: names, and the host for a folder over SSH (never a path or a user).
+#[cfg(desktop)]
+pub fn project_names(list: &[crate::code::Project]) -> Vec<RecentName> {
+    list.iter()
+        .take(10)
+        .map(|p| match &p.place {
+            crate::code::Place::Local { path } => RecentName { name: folder_name(path), opened_at: p.opened_at.clone(), place: None, host: None },
+            crate::code::Place::Ssh { host, path, .. } => {
+                RecentName { name: folder_name(path), opened_at: p.opened_at.clone(), place: Some("ssh"), host: Some(host.clone()) }
+            }
+        })
+        .collect()
 }
 
 /// The shim with the data put in. `serde_json` output is valid JavaScript; `<` is escaped so the text is safe in
@@ -424,7 +522,7 @@ fn code_core<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
 /// The data for the shim right now.
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> Init {
     #[cfg(desktop)]
-    let recent = names(crate::code::recent(app).into_iter().map(|r| (r.path, r.opened_at)));
+    let recent = project_names(&crate::code::projects(app));
     #[cfg(not(desktop))]
     let recent = Vec::new();
     Init {
@@ -541,17 +639,40 @@ fn run<R: Runtime>(app: &AppHandle<R>, action: Action) {
     match action {
         #[cfg(desktop)]
         Action::Pick(folder) => crate::code::pick_and_open(app, folder.map(std::path::PathBuf::from)),
+        // RD3: one Projects list, folders here and over SSH.
         #[cfg(desktop)]
         Action::Recent(i, new_window) => {
-            if let Some(r) = crate::code::recent(app).get(i) {
-                let path = std::path::Path::new(&r.path);
-                if new_window {
-                    crate::code::open_new_window(app, path);
-                } else {
-                    crate::code::open_window(app, path);
+            if let Some(p) = crate::code::projects(app).get(i) {
+                crate::code::open_project(app, p, new_window, "");
+            }
+        }
+        #[cfg(desktop)]
+        Action::OpenProject { at, file, line } => {
+            let extra = file_query(file.as_deref(), line);
+            let list = crate::code::projects(app);
+            match at {
+                ProjectRef::Recent(i) => {
+                    if let Some(p) = list.get(i) {
+                        crate::code::open_project(app, p, false, &extra);
+                    }
+                }
+                ProjectRef::Folder { path, remote } => {
+                    let known = list.iter().find(|p| match (&p.place, &remote) {
+                        (crate::code::Place::Local { path: have }, None) => crate::code::same_folder(have, &path),
+                        (crate::code::Place::Ssh { target, path: have, .. }, Some(r)) => target == r && crate::code::same_folder(have, &path),
+                        _ => false,
+                    });
+                    match (known, remote) {
+                        (Some(p), _) => crate::code::open_project(app, p, false, &extra),
+                        // Not one of the person's projects: they choose (the picker there, or the SSH sheet filled in).
+                        (None, None) => crate::code::pick_and_open(app, Some(std::path::PathBuf::from(path))),
+                        (None, Some(r)) => show_bundled(app, &format!("{}{}", ssh_sheet_url(Some(&r), Some(&path)), code_ai_now(app))),
+                    }
                 }
             }
         }
+        #[cfg(desktop)]
+        Action::SshSheet { target, folder } => show_bundled(app, &format!("{}{}", ssh_sheet_url(target.as_deref(), folder.as_deref()), code_ai_now(app))),
         // One opener for This computer (core_here), same rule: on, the page; off, the first-run choice.
         #[cfg(desktop)]
         Action::Computer(section) => {
@@ -625,6 +746,41 @@ mod tests {
     }
 
     #[test]
+    fn projects_at_a_file_and_the_ssh_sheet() {
+        let base = "tauri://localhost/";
+        assert_eq!(
+            p(&format!("{base}__native/code?file=src%2Fa.ts&line=14&recent=2")),
+            Some(Action::OpenProject { at: ProjectRef::Recent(2), file: Some("src/a.ts".into()), line: Some(14) })
+        );
+        assert_eq!(p(&format!("{base}__native/code?recent=2&line=3")), Some(Action::Recent(2, false)), "a line without a file is the plain project");
+        assert_eq!(
+            p(&format!("{base}__native/code?open=%2Fhome%2Fme%2Fgarden&file=README.md")),
+            Some(Action::OpenProject { at: ProjectRef::Folder { path: "/home/me/garden".into(), remote: None }, file: Some("README.md".into()), line: None })
+        );
+        assert_eq!(
+            p(&format!("{base}__native/code?open=%2Fsrv%2Fshop&remote=me%40vps")),
+            Some(Action::OpenProject { at: ProjectRef::Folder { path: "/srv/shop".into(), remote: Some("me@vps".into()) }, file: None, line: None })
+        );
+        // Files that leave the folder, absolute paths, drives and odd lines are dropped (the project still opens).
+        for bad in ["..%2Fsecret", "a%2F..%2F..%2Fb", "%2Fetc%2Fpasswd", "C%3A%5Cx", "%5C%5Cserver%5Cx", "a%00b"] {
+            assert_eq!(
+                p(&format!("{base}__native/code?open=%2Fa&file={bad}&line=0")),
+                Some(Action::OpenProject { at: ProjectRef::Folder { path: "/a".into(), remote: None }, file: None, line: None }),
+                "{bad}"
+            );
+        }
+        assert_eq!(p(&format!("{base}__native/code?open=")), Some(Action::Nothing));
+        assert_eq!(
+            p(&format!("{base}__native/code?sheet=ssh&target=me%40vps%3A2222&folder=~%2Fsite")),
+            Some(Action::SshSheet { target: Some("me@vps:2222".into()), folder: Some("~/site".into()) })
+        );
+        assert_eq!(p(&format!("{base}__native/code?sheet=ssh")), Some(Action::SshSheet { target: None, folder: None }));
+        assert_eq!(file_query(Some("src/a b.ts"), Some(3)), "&file=src%2Fa+b.ts&line=3");
+        assert_eq!(file_query(None, Some(3)), "");
+        assert_eq!(ssh_sheet_url(Some("me@vps"), None), "code/index.html?sheet=ssh&target=me%40vps");
+    }
+
+    #[test]
     fn odd_input_does_nothing_but_is_still_cancelled() {
         assert_eq!(p("tauri://localhost/__native/code?recent=-1"), Some(Action::Nothing));
         assert_eq!(p("tauri://localhost/__native/code?recent=1x"), Some(Action::Nothing));
@@ -662,7 +818,7 @@ mod tests {
     #[test]
     fn only_names_leave_rust() {
         let n = names(vec![("/home/me/site".to_string(), "t1".to_string()), (r"C:\src\proj\".to_string(), "t2".to_string())]);
-        assert_eq!(n, vec![RecentName { name: "site".into(), opened_at: "t1".into() }, RecentName { name: "proj".into(), opened_at: "t2".into() }]);
+        assert_eq!(n, vec![RecentName { name: "site".into(), opened_at: "t1".into(), place: None, host: None }, RecentName { name: "proj".into(), opened_at: "t2".into(), place: None, host: None }]);
         let many: Vec<_> = (0..15).map(|i| (format!("/p/{i}"), String::new())).collect();
         assert_eq!(names(many).len(), 10);
     }

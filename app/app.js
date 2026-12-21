@@ -11,6 +11,8 @@ import { createCrew } from './js/crew.js';
 import { createStudio } from './js/studio.js';
 import { createLinkPage } from './js/link.js';
 import { createLive } from './js/live.js'; // WP-R5a: live sessions page + sidebar list
+import { createWaiting } from './js/waiting.js';
+import { openProjectSheet } from './js/open-project.js'; // RD3: Open a project (this computer, a linked computer, SSH) // RD3: Waiting for you, every pending approval in one list
 import { createComputerFiles, pathOf as computerPath } from './js/computer-files.js'; // WP-R4: a computer's folders
 import * as nos from './js/native-os.js'; // WP-U2b: desktop notifications, badge, Quick ask, Open in Teknik
 import * as commands from './js/commands.js'; // RD1: one command registry (palette, app menu, shortcuts, right-click)
@@ -26,6 +28,7 @@ let projectsUI = null; // set once the projects module is wired (below)
 let crewUI = null;     // Teknik Crew pages under /crew (core mode only)
 let studioUI = null;   // Image Studio under /images (core mode only)
 let linkUI = null;     // Link a device under /link (core mode only)
+let waitingUI = null;  // RD3: Waiting for you page (/waiting)
 let liveUI = null;     // WP-R5a: shared terminal sessions under /live/<id> (core mode only)
 let filesUI = null;    // WP-R4: a computer's folders under /computers/<name> (core mode, owner only)
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -418,7 +421,10 @@ async function codeLink(n) {
 }
 async function openCodeFolder(n, folder) { n.openCode(folder, await codeLink(n)); }
 async function openCodeRecent(n, i, newWindow) { n.openRecent(i, { ...(await codeLink(n)), newWindow: !!newWindow }); }
-function openInCode(c) { const n = nativeCode(); const f = convFolder(c); if (n && f) openCodeFolder(n, f); }
+function openInCode(c, file = null, line = null) {
+  const n = nativeCode(); const f = convFolder(c);
+  if (n && f) openProjectIn(n, { folder: f, remote: (c.meta && typeof c.meta.remote === 'string' && c.meta.remote) || null, file, line });
+}
 
 // "Open in new window" for a recent project (right-click): the one way to get a second window.
 function codeRecentMenu(e, n, i) {
@@ -437,24 +443,51 @@ function nativeComputer() {
   return n && n.apiVersion >= 2 && n.features && n.features.coreHere === true && typeof n.openComputer === 'function' ? n : null;
 }
 
-// Folders opened in the Code view (desktop app): a heading with "Open a folder" and the recent ones. This computer
-// moved to the "where your AI runs" strip at the foot of the sidebar (RD1).
+// RD3: folders opened as projects (this computer or over SSH) are in the one Projects list (js/projects.js), not a
+// list of their own. #code-nav stays empty.
 function renderCodeNav() {
   const nav = $('#code-nav');
+  nav.hidden = true; nav.replaceChildren();
+  if (projectsUI) projectsUI.render();
+}
+// The desktop app's projects (Rust keeps the full paths; the page sees names, and where they are).
+function folderProjects() {
   const n = nativeCode();
-  if (!n) { nav.hidden = true; nav.replaceChildren(); return; }
-  const items = [el('div', { class: 'sh' }, el('span', { text: 'Folders' }),
-    el('button', { type: 'button', class: 'ib code-nav-link', title: `Open a folder (${commands.keyLabel('mod+o')})`, 'aria-label': 'Open a folder', html: ICONS.plus, onclick: () => { setDrawer(false); openCodeFolder(n); } }))];
-  (n.recentFolders || []).slice(0, 5).forEach((r, i) => {
-    items.push(el('button', { type: 'button', class: 'nv code-recent', title: `Open ${r.name} in Code (right-click for a new window)`, onclick: () => { setDrawer(false); openCodeRecent(n, i, false); }, oncontextmenu: (e) => codeRecentMenu(e, n, i) },
-      el('span', { class: 'code-recent-icon', html: ICONS.folder }), el('span', { class: 'code-recent-name t', text: r.name }), el('span', { class: 'ct', text: 'Code' })));
+  if (!n) return [];
+  return (n.recentFolders || []).slice(0, 8).map((r, i) => ({
+    name: r.name, where: r.where === 'ssh' ? 'ssh' : 'local',
+    label: r.where === 'ssh' ? `${r.host || 'server'}, ssh` : 'this computer',
+    title: r.where === 'ssh' ? `${r.name} on ${r.host || 'a server'} (right-click for a new window)` : `${r.name} on this computer (right-click for a new window)`,
+    open: () => { setDrawer(false); openCodeRecent(n, i, false); },
+    menu: (e) => codeRecentMenu(e, n, i),
+  }));
+}
+// Linked computers that can share folders right now (Core: online and folders turned on).
+function linkedFolders() {
+  return backendKind() !== 'local' && filesUI ? ((state.computers && state.computers.data) || []).filter((c) => c.online && c.files) : [];
+}
+// Open a project: this computer (the desktop app's folder picker), a linked computer (its folders page, Core) or
+// over SSH (the Code view's ssh flow: fingerprint, password once, add my key). A project without a folder too.
+function openProjectChooser(start) {
+  const n = nativeCode();
+  const list = linkedFolders();
+  const linked = backendKind() !== 'local' && filesUI ? list : null;
+  openProjectSheet({
+    start,
+    local: n ? { recent: folderProjects().filter((f) => f.where === 'local').map((f) => ({ name: f.name, where: f.label, open: f.open })), choose: () => openCodeFolder(n) } : null,
+    linked: linked ? { computers: linked.map((c) => ({ name: c.name, detail: c.os || 'Browse folders' })), browse: (name) => filesUI.open(computerPath(name)) } : null,
+    ssh: n && typeof n.openProject === 'function' ? { open: ({ target, folder }) => openProjectIn(n, { remote: target, folder, ask: true }) } : null,
+    notes: projectsUI ? () => { setDrawer(true); projectsUI.startCreate(); } : null,
   });
-  if (items.length === 1) items.push(el('button', { type: 'button', class: 'nv nv-muted', onclick: () => openCodeFolder(n) }, el('span', { html: ICONS.folder }), el('span', { class: 't', text: 'Open a folder to work on it' })));
-  nav.replaceChildren(...items);
-  nav.hidden = false;
+}
+// A conversation's folder, or one of its files, as a project in this window (desktop app). Rust opens it directly
+// only when it is one of the person's projects already; otherwise the folder picker (or the SSH sheet) asks.
+async function openProjectIn(n, { folder, remote = null, file = null, line = null, ask = false }) {
+  if (typeof n.openProject !== 'function') { if (!remote) openCodeFolder(n, folder); return; }
+  n.openProject({ folder, remote, file, line, ask, ...(await codeLink(n)) });
 }
 // The app refreshes the recent folders when the window gets focus (a Code window may have opened meanwhile).
-window.addEventListener('teknik-native-change', () => { renderCodeNav(); renderConversations(); if (state.conv) setChatTitle(state.conv.title, state.conv.project_id); });
+window.addEventListener('teknik-native-change', () => { renderCodeNav(); renderConversations(); linkFiles(); if (state.conv) setChatTitle(state.conv.title, state.conv.project_id); });
 
 // What kind of work a conversation is, for its icon: Code, terminal, Hands-on or a plain conversation.
 function convIcon(c) {
@@ -494,7 +527,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(
 function openConvMenu(c, btn, at = null) {
   closeMenu();
   const node = el('div', { class: 'menu pop', role: 'menu' },
-    nativeCode() && convFolder(c) ? el('button', { role: 'menuitem', type: 'button', html: `${ICONS.terminal}<span>Open in Code</span>`, onclick: () => { closeMenu(); openInCode(c); } }) : null,
+    nativeCode() && convFolder(c) ? el('button', { role: 'menuitem', type: 'button', html: `${ICONS.folder}<span>Open in project</span>`, onclick: () => { closeMenu(); openInCode(c); } }) : null,
     el('button', { role: 'menuitem', type: 'button', html: `${ICONS.edit}<span>Rename</span>`, onclick: () => { closeMenu(); startRename(c); } }),
     el('button', { role: 'menuitem', type: 'button', class: 'danger', html: `${ICONS.trash}<span>Delete</span>`, onclick: () => { closeMenu(); deleteConversation(c); } }));
   document.body.append(node);
@@ -561,7 +594,7 @@ function projectName(id) { const p = id && projectsUI ? projectsUI.byId(id) : nu
 function setChatTitle(title, projectId) {
   const pn = projectName(projectId);
   setTitle(pn ? `${pn} / ${title || 'New conversation'}` : title);
-  // Chats that started in the terminal or the Code view carry a small badge in the header, and "Open in Code" in
+  // Chats that started in the terminal or the Code view carry a small badge in the header, and "Open in project" in
   // the desktop app when they know their folder. Elsewhere the folder name shows in the badge's tooltip.
   const c = state.conv;
   if (!c) return;
@@ -570,10 +603,51 @@ function setChatTitle(title, projectId) {
   if (c.source === 'cli') ui.title.append(' ', el('span', { class: 'src-badge', title: `Started in the terminal${where}`, text: 'Terminal' }));
   if (c.source === 'editor') ui.title.append(' ', el('span', { class: 'src-badge', title: `Started in the Code view${where}`, text: 'Code' }));
   if (folder && nativeCode()) {
-    ui.title.append(' ', el('button', { type: 'button', class: 'open-in-code', title: `Open ${folderBase(folder)} in Code`, onclick: () => openInCode(c) },
-      el('span', { class: 'code-nav-icon', html: ICONS.terminal }), el('span', { text: 'Open in Code' })));
+    ui.title.append(' ', el('button', { type: 'button', class: 'open-in-code', title: `Open ${folderBase(folder)} as a project, with the editor beside this conversation`, onclick: () => openInCode(c) },
+      el('span', { class: 'code-nav-icon', html: ICONS.folder }), el('span', { text: 'Open in project' })));
   }
 }
+
+// RD3: in a conversation that has a project folder (Code or terminal conversations, meta.folder), a file it names in
+// inline code is a link: the desktop app opens the project with that file in the editor beside the conversation.
+const FILE_RE = /^(?:\.\/)?(?:[\w@.-]+\/)*[\w@.-]+\.[A-Za-z0-9]{1,10}(?::(\d{1,7}))?$/;
+function fileRef(text, folder) {
+  let t = String(text || '').trim();
+  if (!t || t.length > 300 || /\s/.test(t)) return null;
+  const root = String(folder || '').replace(/[\\/]+$/, '');
+  if (root && (t.startsWith(`${root}/`) || t.startsWith(`${root}\\`))) t = t.slice(root.length + 1).replace(/\\/g, '/');
+  const m = FILE_RE.exec(t);
+  if (!m || t.split('/').includes('..') || /^\d+(\.\d+)+$/.test(t)) return null;
+  return { file: t.replace(/^\.\//, '').replace(/:\d+$/, ''), line: m[1] ? Number(m[1]) : null };
+}
+function linkFiles() {
+  const c = state.conv; const folder = c && convFolder(c);
+  if (!folder || !nativeCode()) { // Code turned off (or no folder): plain text again
+    for (const code of ui.thread.querySelectorAll('.md code.file-link')) {
+      code.classList.remove('file-link'); code.removeAttribute('role'); code.removeAttribute('tabindex'); code.removeAttribute('title');
+      delete code.dataset.file; delete code.dataset.line; delete code.dataset.fileChecked;
+    }
+    return;
+  }
+  for (const code of ui.thread.querySelectorAll('.md code:not(pre code):not([data-file-checked])')) {
+    code.dataset.fileChecked = '1';
+    const ref = fileRef(code.textContent, folder);
+    if (!ref) continue;
+    code.classList.add('file-link'); code.setAttribute('role', 'link'); code.tabIndex = 0;
+    code.title = `Open ${ref.file} in ${folderBase(folder)}, beside this conversation`;
+    code.dataset.file = ref.file; if (ref.line) code.dataset.line = String(ref.line);
+  }
+}
+let linkRaf = 0;
+new MutationObserver(() => { if (!linkRaf) linkRaf = requestAnimationFrame(() => { linkRaf = 0; linkFiles(); }); }).observe(ui.thread, { childList: true, subtree: true });
+const openFileLink = (e) => {
+  const code = e.target.closest && e.target.closest('code.file-link');
+  if (!code || !state.conv || (e.type === 'keydown' && e.key !== 'Enter')) return;
+  e.preventDefault();
+  openInCode(state.conv, code.dataset.file, code.dataset.line ? Number(code.dataset.line) : null);
+};
+ui.thread.addEventListener('click', openFileLink);
+ui.thread.addEventListener('keydown', openFileLink);
 
 const SUGGESTIONS = [
   { title: 'Explain something', text: 'How is Vulkan different from ROCm for running AI models on an AMD GPU?' },
@@ -602,7 +676,9 @@ function renderEmpty() {
 }
 
 function makeTurn() {
-  return new TurnView({ onSpeak: speak, onApproval: sendApproval });
+  const t = new TurnView({ onSpeak: speak, onApproval: sendApproval });
+  t.canAlways = backendKind() !== 'local'; // "Always allow here" goes through the approvals inbox (Teknik Core)
+  return t;
 }
 
 function nearBottom() { const s = ui.scroll; return s.scrollHeight - s.scrollTop - s.clientHeight < 120; }
@@ -672,6 +748,7 @@ function routeFromLocation(push) {
   else if (/^\/link(\/|$)/.test(location.pathname) && linkUI && backendKind() !== 'local') linkUI.open(location.pathname + location.search, { push });
   else if (/^\/crew(\/|$)/.test(location.pathname) && crewUI && backendKind() !== 'local') crewUI.open(location.pathname + location.search, { push });
   else if (/^\/live\/[A-Za-z0-9_-]{22}\/?$/.test(location.pathname) && liveUI && backendKind() !== 'local') liveUI.open(location.pathname, { push }); // WP-R5a
+  else if (/^\/waiting\/?$/.test(location.pathname) && backendKind() !== 'local') waitingUI.open({ push: false }); // RD3
   else if (/^\/computers\/[^/]+\/?$/.test(location.pathname) && filesUI && backendKind() !== 'local' && filesUI.open(location.pathname + location.search, { push })) { /* WP-R4 */ }
   else if (/^\/settings(\/|$)/.test(location.pathname) && settings.route(location.pathname, { push: false })) { /* RD2 */ }
   else if (/^\/models(\/|$)/.test(location.pathname) && computersUI.open(location.pathname, { push: false })) { /* RD2 */ }
@@ -863,10 +940,14 @@ function stopStreaming() {
   if (state.streaming) { state.streaming.controller.abort(); state.streaming = null; setStreamingUI(false); }
 }
 
-async function sendApproval(callId, approve) {
+async function sendApproval(callId, approve, decision) {
   const id = state.streaming ? state.streaming.convId : state.conv && state.conv.id;
-  try { await api.post(`/api/conversations/${id}/approvals`, { call_id: callId, approve }); }
-  catch (e) { toast(e.message, 'error'); throw e; }
+  try {
+    // Always allow here: the inbox stores the rule (the tool, on this computer) and allows this call (section 26).
+    if (decision === 'always') await api.post(`/api/approvals/${encodeURIComponent(`conv:${id}:${callId}`)}/decide`, { decision: 'always' });
+    else await api.post(`/api/conversations/${id}/approvals`, { call_id: callId, approve });
+    approvalWatch.poll();
+  } catch (e) { toast(e.status === 400 && /always_not_available/.test(`${e.type} ${e.message}`) ? 'This step cannot be always allowed. Allow it once instead.' : e.message, 'error'); throw e; }
 }
 
 /* ---------- voice ---------- */
@@ -966,6 +1047,10 @@ projectsUI = createProjects({
   // On a project page the composer starts a new chat in that project.
   onOpenPage: (p) => { if (crewUI) crewUI.leave(); if (studioUI) studioUI.leave(); stopStreaming(); state.conv = null; state.draftProject = p; state.projectPage = p.id; renderModelSelect(); renderBanner(); renderConversations(); },
   refreshChats: () => loadConversations(),
+  folderProjects: () => folderProjects(),
+  // Without the desktop app and without a linked computer sharing folders there is nothing to open: "+" makes a
+  // project for notes and files, as before.
+  openSheet: () => (nativeCode() || linkedFolders().length ? openProjectChooser() : projectsUI.startCreate()),
 });
 crewUI = createCrew({
   toast, thread: ui.thread, scroll: ui.scroll, setTitle, setDrawer, navEl: $('#crew-nav'), onSpeak: speak,
@@ -1040,20 +1125,23 @@ function renderWaiting(list) {
   ui.waitingCount.hidden = !waitingList.length;
   ui.waitingCount.textContent = String(waitingList.length);
   ui.waiting.classList.toggle('has', waitingList.length > 0);
+  if (waitingUI) waitingUI.update(waitingList);
 }
-function openWaiting() {
-  const r = ui.waiting.getBoundingClientRect();
-  const items = waitingList.length
-    ? waitingList.slice(0, 12).map((a) => ({ label: nos.approvalText(a), icon: a.kind === 'live' ? ICONS.live : a.kind === 'crew_task' ? ICONS.inbox : ICONS.hand, run: () => nativeOpen(nos.approvalTarget(a)) }))
-    : [{ label: 'Nothing is waiting for you', icon: ICONS.check, run: () => {} }];
-  commands.showMenu(items, { x: r.left, y: r.bottom + 4 }, { label: 'Waiting for you' });
-  approvalWatch.poll();
-}
+// RD3: Waiting for you is a page (/waiting) with the approval card for each item, not a menu.
+waitingUI = createWaiting({
+  thread: ui.thread, setTitle, setDrawer, toast,
+  onEnter: () => { if (crewUI) crewUI.leave(); if (studioUI) studioUI.leave(); if (linkUI) linkUI.leave(); stopStreaming(); state.conv = null; state.projectPage = null; state.draftProject = null; renderConversations(); ui.waiting.setAttribute('aria-current', 'page'); },
+  openTarget: (a) => nativeOpen(nos.approvalTarget(a)),
+  poll: () => approvalWatch.poll(),
+  getList: () => waitingList,
+  onLeave: () => ui.waiting.removeAttribute('aria-current'),
+});
+function openWaiting() { waitingUI.open(); }
 const inCore = () => backendKind() !== 'local';
 const currentProjectId = () => (state.conv && state.conv.project_id) || (state.draftProject && state.draftProject.id) || state.projectPage || null;
 const pendingApproval = (which) => {
   if (document.querySelector('dialog[open]') || palette.isOpen()) return null;
-  const all = [...ui.thread.querySelectorAll(`.tool-approve [data-approve="${which}"]:not(:disabled)`)];
+  const all = [...ui.thread.querySelectorAll(`.ap-card[data-state="waiting"] [data-approve="${which}"]:not(:disabled)`)];
   return all[all.length - 1] || null;
 };
 function lastAnswer() {
@@ -1082,7 +1170,8 @@ commands.registerAll([
   { id: 'palette.open', title: 'Search everything', keys: 'mod+k', icon: ICONS.search, palette: false, inFields: true, run: () => palette.open() },
   { id: 'go.conversation', title: 'Go to a conversation', icon: ICONS.chat, aliases: 'find search', run: () => palette.open({ filter: 'conversations' }) },
   { id: 'edit.find', title: 'Find in conversations', keys: 'mod+shift+f', icon: ICONS.search, palette: false, run: () => palette.open({ filter: 'conversations' }) },
-  { id: 'project.openFolder', title: 'Open a folder', hint: 'Work on it in Code', keys: 'mod+o', icon: ICONS.folder, when: () => !!nativeCode(), run: () => openCodeFolder(nativeCode()) },
+  { id: 'project.openFolder', title: 'Open a project', hint: 'A folder on this computer, a linked computer or over SSH', keys: 'mod+o', icon: ICONS.folder, when: () => !!nativeCode() || (inCore() && !!filesUI) || !!projectsUI, run: () => openProjectChooser('local') },
+  { id: 'project.openSsh', title: 'Open a project over SSH', icon: ICONS.globe, when: () => { const n = nativeCode(); return !!(n && typeof n.openProject === 'function'); }, run: () => openProjectChooser('ssh') },
   { id: 'project.new', title: 'New project', icon: ICONS.folder, when: () => !!projectsUI, run: () => { setDrawer(true); projectsUI.startCreate(); } },
   { id: 'conversation.stop', title: 'Stop', hint: 'Stop the answer or the work in progress', keys: 'mod+period', icon: ICONS.stopAudio, when: () => !!state.streaming, run: () => stopStreaming() },
   { id: 'conversation.handsOn', title: 'Hands-on mode on or off', menuTitle: 'Work on a computer', hint: 'The AI works on a computer and asks first', keys: 'mod+shift+h', icon: ICONS.hand, when: inCore, run: () => setMode(currentMode() === 'cowork' ? 'chat' : 'cowork') },
@@ -1122,7 +1211,7 @@ const palette = createPalette({
   projects: () => {
     const out = (projectsUI ? projectsUI.list : []).map((p) => ({ name: p.name, kind: 'Project', detail: p.chat_count ? `${p.chat_count} ${p.chat_count === 1 ? 'conversation' : 'conversations'}` : '', open: () => projectsUI.open(p.id) }));
     const n = nativeCode();
-    if (n) (n.recentFolders || []).forEach((r, i) => out.push({ name: r.name, kind: 'Code', detail: 'Folder', open: () => openCodeRecent(n, i, false) }));
+    if (n) folderProjects().forEach((f) => out.push({ name: f.name, kind: 'Project', detail: f.label, open: f.open }));
     return out;
   },
   searchServer: async (q) => ((await api.get(`/api/conversations?limit=20&q=${encodeURIComponent(q)}`)).data || []),

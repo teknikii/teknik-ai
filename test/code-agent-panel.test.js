@@ -108,10 +108,14 @@ test('a request creates a file, asks before a command, runs it and answers', { s
   assert.strictEqual(await write.locator('.dl.add').textContent(), '+console.log(1)');
   assert.ok(await page.locator(`${panel} button[aria-label="Stop"]`).isVisible(), 'Stop while the agent works');
   await shot('02-permission');
+  // RD3: the one approval card (as in Hands-on, live sessions and Waiting for you), with the keys on it.
+  assert.deepStrictEqual((await perm.locator('.ap-card .ap-btn').allTextContents()).map((t) => t.replace(/\s+/g, ' ').trim()), ['Allow onceEnter', 'Always allow here', 'RefuseEsc']);
+  assert.strictEqual(await perm.locator('.ap-card').getAttribute('data-state'), 'waiting');
   await perm.locator('.btn:has-text("Allow once")').click();
   await page.waitForFunction(() => [...document.querySelectorAll('#ai .ai-msg.assistant')].some((n) => /Created hello\.js and ran node hello\.js\./.test(n.textContent)));
   assert.deepStrictEqual(fake.seen.replies.map((r) => r.decision), ['once']);
   assert.match(await perm.textContent(), /Allowed once/);
+  assert.strictEqual(await perm.locator('.ap-card').getAttribute('data-state'), 'done');
   const shell = page.locator(`${panel} .agent-tool[data-tool="shell"]`);
   assert.match(await shell.locator('.agent-tool-head').textContent(), /Ran\s*node hello\.js/);
   assert.strictEqual((await shell.locator('.agent-output').textContent()).trim(), '1');
@@ -129,6 +133,17 @@ test('a follow-up continues the session and the open tab shows the edit', { skip
   await page.waitForFunction(() => [...document.querySelectorAll('#ai .ai-msg.assistant')].some((n) => /Changed 1 to 2 in hello\.js\./.test(n.textContent)));
   await page.waitForFunction(() => window.__teknik.editor.text() === 'console.log(2)\n');
   assert.ok(!(await page.locator('.tab.active.dirty').count()), 'the refreshed tab is not dirty');
+  // RD3: the changes are marked in place, and the review bar names the conversation that made them (this one created
+  // the file, then changed it: both show until kept). Keep (Ctrl+Enter) leaves the file as the agent wrote it.
+  await page.waitForSelector('#review-bar.agent:not([hidden])');
+  const title = (await page.textContent('#crumb-conv')).trim();
+  assert.ok(title && title !== 'New conversation', 'the conversation has its title in the title bar');
+  assert.strictEqual((await page.textContent('#review-text')).trim(), `Created in ${title}. Review it in place.`);
+  assert.match(await page.textContent('#review-accept'), /^Keep/);
+  assert.strictEqual(await page.textContent('#review-reject'), 'Undo');
+  await page.keyboard.press('Control+Enter');
+  await page.waitForSelector('#review-bar[hidden]', { state: 'attached' });
+  assert.strictEqual(await page.evaluate(() => window.__teknik.editor.text()), 'console.log(2)\n');
   const edit = page.locator(`${panel} .agent-tool[data-tool="edit"]`);
   assert.deepStrictEqual(await edit.locator('.dl.add, .dl.del').allTextContents(), ['-console.log(1)', '+console.log(2)']);
   // Same session, both answers kept, in order.
@@ -182,3 +197,56 @@ test('a reload opens the same session again', { skip, timeout: 45000 }, async ()
   assert.strictEqual(fake.seen.starts.length, 2, 'started again for the reloaded window');
   assert.deepStrictEqual(errors.filter((e) => !/favicon/.test(e)), []);
 });
+
+// RD3: the project page around the agent. The sidebar lists the session as the project's conversation, a tool card
+// opens the file it touched beside the conversation, a command card opens the AI terminal at that command (named for
+// its conversation), Ctrl+L quotes the editor selection into the next message, and the file menu lists the
+// conversations that changed a file.
+test('the project page: sidebar conversation, tool links, AI terminal, Ctrl+L quote, file menu', { skip, timeout: 60000 }, async () => {
+  const cur = page.locator('#ps-convs .ps-conv.cur');
+  await cur.waitFor();
+  assert.match(await cur.getAttribute('data-session'), /^ses_/);
+  const title = (await cur.textContent()).trim();
+  assert.strictEqual((await page.textContent('#crumb-conv')).trim(), title);
+  assert.strictEqual(await page.textContent('#crumb-project'), 'demo');
+  // The write card's file: opens beside the conversation.
+  assert.strictEqual(await page.getAttribute('#split', 'data-editor'), '0', 'the editor opens on demand');
+  await mockWrite('/demo/hello.js', 'console.log(2)\n');
+  await page.click(`${panel} .agent-tool[data-tool="write"] .agent-link`);
+  await page.waitForSelector('#split[data-editor="1"]');
+  await page.waitForFunction(() => document.querySelector('.tab.active .tab-name')?.textContent === 'hello.js');
+  // The command card: the AI terminal, at that command, with the conversation that ran it.
+  await page.click(`${panel} .agent-tool[data-tool="shell"] .agent-go`);
+  await page.waitForSelector('#ai-terminal:not([hidden]) .ait-run');
+  assert.strictEqual(await page.getAttribute('#term-tab-ai', 'aria-selected'), 'true');
+  assert.strictEqual(await page.textContent('#ai-terminal .ait-who'), `The AI ran this for "${title}".`);
+  assert.match(await page.textContent('#ai-terminal .ait-cmd'), /node hello\.js$/);
+  await shot('05-project');
+  await page.click('#pane-close');
+  assert.strictEqual(await page.getAttribute('#split', 'data-editor'), '0');
+  await page.click('#btn-ai');
+  assert.strictEqual(await page.getAttribute('#split', 'data-editor'), '1');
+  // Ctrl+L: the selection goes into the next message as a quote, and the message shows where it came from.
+  await page.click('.cm-content');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Control+l');
+  await page.waitForSelector(`${panel} .ai-quote-chip`);
+  assert.strictEqual((await page.textContent(`${panel} .ai-quote-chip`)).trim(), 'hello.js 1');
+  assert.ok(await page.evaluate(() => document.activeElement.classList.contains('ai-input')), 'the message box has the focus');
+  await page.keyboard.type('why 2?');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('#ai .ai-msg.user.quoted .ai-quote-head'));
+  assert.strictEqual(fake.seen.prompts.at(-1), '[hello.js, line 1]\n```\nconsole.log(2)\n```\n\nwhy 2?');
+  assert.strictEqual((await page.textContent('#ai .ai-msg.user.quoted .ai-quote-head')).trim(), 'hello.js, line 1');
+  assert.strictEqual((await page.textContent('#ai .ai-msg.user.quoted .ai-quote-text')).trim(), 'why 2?');
+  assert.strictEqual(await page.locator(`${panel} .ai-quote-chip`).count(), 0, 'the quote went with the message');
+  // The file menu: the conversations that changed the file, and asking about it.
+  await page.click('.tree-row[data-path="/demo/hello.js"]', { button: 'right' });
+  const items = await page.locator('.menu .menu-item').allTextContents();
+  assert.deepStrictEqual(items.slice(0, 3), ['Ask about this file', 'Add to the conversation', 'Conversations that changed it (1)']);
+  await page.click('.menu-item:has-text("Ask about this file")');
+  assert.match(await page.inputValue(`${panel} .ai-input`), /^About hello\.js: /);
+  await page.fill(`${panel} .ai-input`, '');
+  assert.deepStrictEqual(errors.filter((e) => !/favicon/.test(e)), []);
+});
+

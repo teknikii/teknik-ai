@@ -16,7 +16,9 @@ import { providerFrom } from '../settings.js';
 import { aiSetup, setupLabel } from './setup.js';
 import { AGENTS } from './config.js';
 import { AgentRunner, OPENCODE_VERSION } from './runner.js';
-import { emptyState, applyEvent, fromMessages, describeTool, toolDiffs, changedFiles, historyMessages } from './model.js';
+import { emptyState, applyEvent, fromMessages, describeTool, toolDiffs, changedFiles, historyMessages, beforeFromPatch, quoteText, splitQuote } from './model.js';
+// RD3: the one approval card, shared with the app (Hands-on, live sessions, Waiting for you).
+import { approvalCard } from '../../../../app/js/approval-card.js';
 
 const DIFF_LINES = 40;
 const LS = { session: (folder) => `teknik.code.agent.session:${folder}`, conv: (sid) => `teknik.code.agent.conv:${sid}`, mode: 'teknik.code.agent.mode' };
@@ -28,8 +30,13 @@ export const mb = (n) => (typeof n === 'number' && n > 0 ? `${Math.max(1, Math.r
 export class AgentPanel {
   // Same options as AiPanel (ai.js), plus makeSimple: () => an AiPanel in the same host, for "Use the simple assistant".
   constructor(opts) {
-    const { host, editor, getSettings, getRoot, openSettings, adapter, openFile, onFilesChanged, makeSimple } = opts;
+    const { host, editor, getSettings, getRoot, openSettings, adapter, openFile, onFilesChanged, makeSimple, project } = opts;
     Object.assign(this, { host, editor, getSettings, getRoot, openSettings, adapter, openFile, makeSimple });
+    // RD3: the project page around the panel (src/project.js): its sidebar lists the sessions, the editor pane opens
+    // the files the agent touched (with the change to review), the AI terminal shows the commands it ran, Waiting for
+    // you counts its questions. Every hook is optional (tests and the browser demo run without them).
+    this.project = project || {};
+    this.quotes = [];
     this.onFilesChanged = onFilesChanged || (() => {});
     this.mode = lsGet(LS.mode) === 'ask' ? 'ask' : 'build';
     this.state = null; this.sessions = []; this.nodes = new Map(); this.done = new Set(); this.polls = new Map();
@@ -47,6 +54,7 @@ export class AgentPanel {
     this.buildBtn = el('button', { type: 'button', class: 'seg', text: 'Build', title: 'The agent changes files and runs commands (it asks before each command)', onclick: () => this.setMode('build') });
     this.askBtn = el('button', { type: 'button', class: 'seg', text: 'Ask', title: 'The agent only reads and explains; it changes nothing', onclick: () => this.setMode('ask') });
     this.input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!this.busy()) this.send(); } });
+    this.quoteBox = el('div', { class: 'ai-quotes', hidden: true });
     this.input.addEventListener('focus', () => this.activate());
     this.root = el('div', { class: 'agent-panel' },
       el('div', { class: 'panel-head' }, el('span', { class: 'panel-title', text: 'AI' }), this.label,
@@ -54,7 +62,7 @@ export class AgentPanel {
         el('button', { class: 'icon-btn ghost', title: 'AI settings', 'aria-label': 'AI settings', onclick: () => this.openSettings() }, icon('gear'))),
       el('div', { class: 'agent-bar' }, this.picker),
       this.statusBox, this.list,
-      el('div', { class: 'ai-composer' }, el('div', { class: 'segs small' }, this.buildBtn, this.askBtn), el('div', { class: 'ai-row' }, this.input, this.sendBtn)));
+      el('div', { class: 'ai-composer' }, this.quoteBox, el('div', { class: 'ai-row' }, this.input, this.sendBtn), el('div', { class: 'ai-composer-bar' }, el('div', { class: 'segs small' }, this.buildBtn, this.askBtn))));
     host.append(this.root);
     this.setMode(this.mode);
     this.refresh();
@@ -118,6 +126,44 @@ export class AgentPanel {
     for (const s of this.sessions) opts.push(el('option', { value: s.id, text: s.title || 'Untitled conversation', selected: s.id === cur }));
     this.picker.replaceChildren(...opts);
     this.picker.hidden = !this.client;
+    this.notifySessions();
+  }
+
+  // The project's conversations for the sidebar: OpenCode's sessions in this folder, the open one marked.
+  sessionList() {
+    const cur = this.state && this.state.sessionID;
+    const list = this.sessions.map((s) => ({ id: s.id, title: s.title || 'Untitled conversation', current: s.id === cur, busy: s.id === cur && this.busy() }));
+    if (!cur) list.unshift({ id: '', title: 'New conversation', current: true, busy: false });
+    return list;
+  }
+  title() {
+    const cur = this.state && this.state.sessionID;
+    const s = cur && this.sessions.find((x) => x.id === cur);
+    return (this.state && this.state.title) || (s && s.title) || (cur ? 'Untitled conversation' : 'New conversation');
+  }
+  notifySessions() { if (this.project.onSessions) this.project.onSessions(this.sessionList(), this.title()); }
+
+  // Ctrl+L in the editor: the selection, quoted into the next message ("schedule.ts, lines 14 to 17").
+  quote(q) {
+    if (!q || !q.text) return;
+    this.quotes = this.quotes.filter((x) => !(x.file === q.file && x.from === q.from && x.to === q.to));
+    this.quotes.push(q);
+    this.renderQuotes();
+    this.input.focus();
+  }
+  renderQuotes() {
+    this.quoteBox.hidden = !this.quotes.length;
+    this.quoteBox.replaceChildren(...this.quotes.map((q, i) => el('span', { class: 'ai-quote-chip', title: q.text.slice(0, 400) }, icon('spark'),
+      el('span', { text: `${q.file} ${q.from === q.to ? q.from : `${q.from} to ${q.to}`}` }),
+      el('button', { type: 'button', class: 'ai-quote-x', 'aria-label': `Remove ${q.file} from the message`, onclick: () => { this.quotes.splice(i, 1); this.renderQuotes(); } }, icon('x')))));
+  }
+  // Questions the agent is waiting on, for Waiting for you.
+  pendingApprovals() {
+    if (!this.state) return [];
+    return this.state.items.filter((p) => p.kind === 'permission' && !p.decision).map((p) => ({
+      id: p.id, question: this.permissionText(p), resources: p.resources || [], where: `In ${this.title()}`,
+      decide: (d) => this.decide(p, d === 'refuse' ? 'reject' : d),
+    }));
   }
 
   async pick(id) { if (!id) return this.newSession(); return this.open(id); }
@@ -156,6 +202,7 @@ export class AgentPanel {
     this.polls.clear();
     this.renderPicker();
     this.render();
+    if (this.project.onPending) this.project.onPending();
   }
 
   onEvent(ev) {
@@ -165,6 +212,8 @@ export class AgentPanel {
     if (!applyEvent(this.state, ev)) return;
     if (ev.type === 'session.renamed') { const s = this.sessions.find((x) => x.id === this.state.sessionID); if (s) { s.title = this.state.title; this.renderPicker(); } }
     this.scheduleRender();
+    if (wasBusy !== this.state.busy) this.notifySessions();
+    if (ev.type === 'permission.asked' || ev.type === 'permission.replied') { if (this.project.onPending) this.project.onPending(); }
     if (wasBusy && !this.state.busy) this.turnEnded();
   }
 
@@ -177,7 +226,8 @@ export class AgentPanel {
   /* ---------- sending ---------- */
 
   async send() {
-    const text = this.input.value.trim(); if (!text) return;
+    const typed = this.input.value.trim(); if (!typed) return;
+    const text = this.quotes.length ? `${this.quotes.map(quoteText).join('\n\n')}\n\n${typed}` : typed;
     if (!aiSetup(this.getSettings())) { this.openSettings(); return; }
     if (!this.getRoot()) { toast('Open a folder first', 'bad'); return; }
     const client = await this.activate();
@@ -195,7 +245,7 @@ export class AgentPanel {
         await client.switchAgent(this.state.sessionID, agent);
         this.state.agent = agent;
       }
-      this.input.value = '';
+      this.input.value = ''; this.quotes = []; this.renderQuotes();
       this.state.busy = true; this.render();
       await client.prompt(this.state.sessionID, text);
     } catch (e) {
@@ -212,7 +262,7 @@ export class AgentPanel {
 
   async decide(item, decision) {
     try { await this.client.reply(this.state.sessionID, item.id, decision); }
-    catch (e) { toast(`Could not answer: ${e.message || e}`, 'bad'); }
+    catch (e) { toast(`Could not answer: ${e.message || e}`, 'bad'); throw e; }
   }
 
   turnEnded() {
@@ -259,13 +309,27 @@ export class AgentPanel {
   }
 
   async filesChanged(tool) {
+    const diffs = toolDiffs(tool);
     for (const f of changedFiles(tool)) {
       const abs = this.absPath(f);
       const tab = this.editor.tabs.find((t) => t.path === abs);
+      let after = null;
+      try { after = await this.adapter.readFile(abs); } catch { after = null; }
+      // RD3: what the file was before, so the editor can mark the change and offer Keep or Undo, naming this
+      // conversation. From the open tab when it has no edits of its own, else by undoing OpenCode's patch.
+      const d = diffs.find((x) => x.file && this.absPath(x.file) === abs) || diffs[0];
+      let before = null;
+      if (tab && !this.editor.isDirty(tab.path === this.editor.active ? { ...tab, state: this.editor.view.state } : tab)) before = tab.saved;
+      else if (tool.name === 'write') before = '';
+      else if (after !== null && d && d.patch) before = beforeFromPatch(after, d.patch);
+      if (after !== null && before !== null && before !== after && this.project.onAgentChange) {
+        this.project.onAgentChange({ path: abs, before, created: tool.name === 'write' && before === '', title: this.title(), sessionID: this.state && this.state.sessionID });
+      }
       if (!tab) continue;
       const cur = tab.path === this.editor.active ? { ...tab, state: this.editor.view.state } : tab;
       if (this.editor.isDirty(cur)) { toast(`${relPath(this.getRoot(), abs)} was changed by the agent; your unsaved edits are still in the editor`, 'bad'); continue; }
-      try { this.editor.externalWrite(abs, await this.adapter.readFile(abs)); } catch { /* removed */ }
+      if (after !== null) this.editor.externalWrite(abs, after);
+      if (this.project.afterExternalWrite) this.project.afterExternalWrite(abs);
     }
     this.onFilesChanged();
   }
@@ -350,6 +414,10 @@ export class AgentPanel {
   waitingOn(it) { return this.state.items.some((p) => p.kind === 'permission' && p.callID === it.id && !p.decision); }
 
   afterTool(it) {
+    if (describeTool(it).kind === 'shell' && (it.status === 'ok' || it.status === 'error') && !this.ranShown?.has(it.id)) {
+      (this.ranShown || (this.ranShown = new Set())).add(it.id);
+      if (this.project.aiTerminal) this.project.aiTerminal({ id: it.id, command: describeTool(it).target, output: it.output || it.live || '', exit: it.exit, title: this.title() });
+    }
     if (it.status === 'ok' && !this.done.has(it.id)) { this.done.add(it.id); if (changedFiles(it).length) this.filesChanged(it); }
     if (it.shellID && it.shellRunning && !this.polls.has(it.id)) this.pollShell(it);
   }
@@ -371,7 +439,14 @@ export class AgentPanel {
 
   renderItem(it) {
     switch (it.kind) {
-      case 'user': return el('div', { class: 'ai-msg user', text: it.text });
+      case 'user': {
+        // A message with a quoted selection (Ctrl+L): the quote's file and lines on top, a link to them.
+        const q = splitQuote(it.text || '');
+        if (!q) return el('div', { class: 'ai-msg user', text: it.text });
+        return el('div', { class: 'ai-msg user quoted' },
+          el('button', { type: 'button', class: 'ai-quote-head', title: `Open ${q.file} at line ${q.from}`, onclick: () => this.openAt(q.file, q.from) }, icon('spark'), el('span', { text: `${q.file}, ${q.from === q.to ? `line ${q.from}` : `lines ${q.from} to ${q.to}`}` })),
+          el('span', { class: 'ai-quote-text', text: q.rest }));
+      }
       case 'text': {
         const b = el('div', { class: `ai-msg assistant${it.done ? '' : ' streaming'}` });
         b.innerHTML = DOMPurify.sanitize(marked.parse(it.text || ''));
@@ -393,10 +468,19 @@ export class AgentPanel {
     const asking = this.waitingOn(it);
     const state = it.status === 'ok' ? '' : it.status === 'error' ? (it.error || 'failed') : asking ? 'waiting for your answer' : 'working';
     const card = el('div', { class: `agent-tool ${d.kind} ${it.status}`, dataset: { tool: it.name || '' } });
+    // RD3: the card links to what it touched: a file opens in the editor beside the conversation, a command in
+    // the AI terminal.
+    const fileTool = d.kind !== 'shell' && d.kind !== 'search' && d.kind !== 'web' && !!d.target;
+    const targetEl = !target ? null : fileTool
+      ? el('button', { type: 'button', class: 'agent-tool-target agent-link', text: target, title: `Open ${target} beside the conversation`, onclick: () => this.openFile(this.absPath(d.target), { beside: true }) })
+      : el('code', { class: 'agent-tool-target', text: target, title: target });
     const head = el('div', { class: 'agent-tool-head' },
       el('span', { class: 'agent-tool-verb', text: d.verb }),
-      target ? el('code', { class: 'agent-tool-target', text: target, title: target }) : null,
+      targetEl,
       state ? el('span', { class: `agent-tool-state ${it.status}`, text: state }) : null);
+    if (d.kind === 'shell' && (it.status === 'ok' || it.status === 'error') && this.project.showAiTerminal) {
+      head.append(el('button', { type: 'button', class: 'agent-go', title: 'Show it in the AI terminal', onclick: () => this.project.showAiTerminal(it.id) }, 'In the AI terminal', icon('chevron')));
+    }
     card.append(head);
     if (d.kind === 'write' || d.kind === 'edit') {
       const diffs = it.status === 'ok' || it.name === 'write' ? toolDiffs(it) : [];
@@ -408,7 +492,7 @@ export class AgentPanel {
         card.append(el('pre', { class: 'agent-diff', 'aria-label': `Changes to ${rel}` }, ...lines.map((l) => el('div', { class: `dl ${l.type}`, text: `${l.type === 'add' ? '+' : l.type === 'del' ? '-' : l.type === 'hunk' ? '' : ' '}${l.text}` }))));
         const actions = el('div', { class: 'agent-actions' });
         if (f.lines.length > DIFF_LINES && !it.open) actions.append(el('button', { class: 'btn small ghost', text: `Show all ${f.lines.length} lines`, onclick: () => { it.open = true; this.render(); } }));
-        if (it.status === 'ok') actions.append(el('button', { class: 'btn small', text: 'Open file', onclick: () => this.openFile(this.absPath(f.file)) }));
+        if (it.status === 'ok') actions.append(el('button', { class: 'btn small agent-open-beside', text: 'Open beside', title: 'Open the file beside the conversation, with the change marked', onclick: () => this.openFile(this.absPath(f.file), { beside: true }) }));
         if (actions.childElementCount) card.append(actions);
       }
     } else if (d.kind === 'shell') {
@@ -421,24 +505,28 @@ export class AgentPanel {
     return card;
   }
 
-  renderPermission(it) {
-    const what = it.action === 'shell' ? 'The agent wants to run a command' : it.action === 'edit' ? 'The agent wants to change a file'
+  permissionText(it) {
+    return it.action === 'shell' ? 'The agent wants to run a command' : it.action === 'edit' ? 'The agent wants to change a file'
       : it.action === 'external_directory' ? 'The agent wants to use a folder outside this project' : `The agent wants to use ${it.action}`;
-    const card = el('div', { class: `agent-card permission${it.decision ? ' answered' : ''}`, role: 'group', 'aria-label': what },
-      el('strong', { text: what }),
-      ...(it.resources || []).map((r) => el('code', { class: 'agent-resource', text: r })));
-    if (!it.decision) {
-      const always = it.save && it.save.length ? `Always allow ${it.save.join(', ')}` : 'Always allow';
-      card.append(el('div', { class: 'agent-actions' },
-        el('button', { class: 'btn small primary', text: 'Allow once', onclick: () => this.decide(it, 'once') }),
-        el('button', { class: 'btn small', text: 'Always allow', title: `${always} in this project`, onclick: () => this.decide(it, 'always') }),
-        el('button', { class: 'btn small', text: 'Refuse', onclick: () => this.decide(it, 'reject') })));
-    } else {
-      const said = { once: 'Allowed once', always: 'Always allowed', reject: 'Refused', expired: 'Not answered' }[it.decision] || 'Answered';
-      card.append(el('span', { class: 'agent-decision', text: said }));
-    }
-    return card;
   }
+
+  // The one approval card (app/js/approval-card.js): Allow once (Enter), Always allow here, Refuse (Esc).
+  renderPermission(it) {
+    const what = this.permissionText(it);
+    const always = it.save && it.save.length ? `Always allow ${it.save.join(', ')} in this project` : 'Always allow this in this project';
+    const card = approvalCard({
+      question: what, resources: it.resources || [], alwaysTitle: always,
+      onDecide: async (d) => { await this.decide(it, d === 'refuse' ? 'reject' : d); return false; },
+    });
+    for (const c of card.node.querySelectorAll('.ap-code')) c.classList.add('agent-resource');
+    if (it.decision) card.settle({ once: 'Allowed once', always: 'Always allowed here', reject: 'Refused', expired: 'Not answered' }[it.decision] || 'Answered');
+    const box = el('div', { class: `agent-card permission${it.decision ? ' answered' : ''}`, role: 'group', 'aria-label': what }, card.node);
+    if (!it.decision) setTimeout(() => { if (box.isConnected && !this.input.matches(':focus')) card.buttons.once.focus({ preventScroll: true }); }, 0);
+    return box;
+  }
+
+  // A file and line from a quote: open it beside the conversation.
+  openAt(file, line) { this.openFile(this.absPath(file), { beside: true, line }); }
 
   renderForm(it) {
     const card = el('div', { class: 'agent-card form' }, el('strong', { text: it.title || 'The agent has a question' }));

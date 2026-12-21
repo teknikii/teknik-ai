@@ -197,6 +197,20 @@ export class EditorManager {
   setWrap(on) { this.prefs.wrap = !!on; this.view.dispatch({ effects: this.wrapC.reconfigure(on ? EditorView.lineWrapping : []) }); }
   setIndent(tabSize, insertSpaces) { this.prefs.tabSize = tabSize; this.prefs.insertSpaces = insertSpaces; this.view.dispatch({ effects: this.indentC.reconfigure(this.indentExt()) }); }
 
+  // RD3: a change the coding agent already wrote to disk, marked in place against what the file was before. Keep
+  // ends the review (the file stays as the agent left it); Undo is rejectAll() then a save, which puts it back.
+  showAgentChange(before, info) {
+    const tab = this.activeTab(); if (!tab) return false;
+    if (tab.diff) this.closeDiff();
+    if (tab.review) return false;
+    if (this.view.state.doc.toString() === before) return false;
+    tab.review = { original: before, count: -1, agent: info || {} };
+    this.view.dispatch({ effects: this.mergeC.reconfigure(unifiedMergeView({ original: before, mergeControls: true, highlightChanges: true, gutter: true, syntaxHighlightDeletions: true })) });
+    this.onChange({ type: 'review' });
+    return true;
+  }
+  agentReview() { const t = this.activeTab(); return t && t.review && !t.diff && t.review.agent ? t.review.agent : null; }
+
   /* ---------- Diff against the last commit (read-only view of what changed) ---------- */
   showDiff(original) {
     const tab = this.activeTab(); if (!tab) return false;
