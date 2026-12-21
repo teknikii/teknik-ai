@@ -5,7 +5,7 @@
 // Only the Core decides what can be opened: GET /api/computers lists the signed-in person's own computers (owner
 // only), and every later call is checked again there. A computer that is not yours, not connected, or that does not
 // share that root gets the same answer as one that does not exist.
-import { coreJson, installSessionFetch, createWebHost } from './web-host.js';
+import { coreJson, installSessionFetch, installLinkFetch, createWebHost, linkLeaveTo } from './web-host.js';
 import { recentProjects, rememberProject, loadFolderHandle, canPickFolders } from '../../../app/js/web-projects.js';
 import { createComputerAdapter, createBrowserAdapter, createIdleAdapter } from './adapter-web.js';
 import { setWebHost } from './project.js';
@@ -26,9 +26,15 @@ export async function myComputers() {
 }
 
 // -> {adapter, project?, problem?, signedOut?, permission?: {handle, entry}, computers}
-export async function startWeb(params) {
-  installSessionFetch();
-  setWebHost(createWebHost());
+export async function startWeb(params, { link = false } = {}) {
+  if (link) {
+    // A phone linked to a computer: the Core is reached through the link (app/js/link-transport.js).
+    if (!installLinkFetch()) return { adapter: createIdleAdapter(), computers: { list: [] }, problem: 'This phone is not linked to a computer. Open Teknik and link it first.' };
+    setWebHost(createWebHost({ leaveTo: linkLeaveTo }));
+  } else {
+    installSessionFetch();
+    setWebHost(createWebHost());
+  }
   try { await coreJson('GET', '/api/me'); } catch (e) {
     if (e.status === 401) return { adapter: createIdleAdapter(), signedOut: true, computers: { list: [] } };
   }

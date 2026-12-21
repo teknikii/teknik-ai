@@ -11,8 +11,11 @@ const CHUNK = 192 * 1024; // body bytes per frame
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
+// Node 18 has no global WebCrypto; the name is built at run time so bundlers for the browser (the Code view,
+// desktop/scripts/build-code.mjs) leave it alone.
+const NODE_CRYPTO = ['node', 'crypto'].join(':');
 const WC = (globalThis.crypto && globalThis.crypto.subtle) ? globalThis.crypto
-  : (typeof process !== 'undefined' && process.versions && process.versions.node ? (await import('node:crypto')).webcrypto : null);
+  : (typeof process !== 'undefined' && process.versions && process.versions.node ? (await import(NODE_CRYPTO)).webcrypto : null);
 const subtle = () => {
   if (!WC || !WC.subtle) throw new Error('This app has no WebCrypto, which linking needs.');
   return WC.subtle;
@@ -434,6 +437,8 @@ export class Connection {
     new Headers(init.headers || {}).forEach((v, k) => { headers[k] = v; });
     const bytes = await bodyBytes(init.body);
     const head = new Promise((resolve, reject) => this.pending.set(id, { resolve, reject, ctrl: null }));
+    // If sending fails below, nobody awaits head; keep its later rejection from going unhandled.
+    head.catch(() => {});
     const signal = init.signal;
     if (signal) {
       if (signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });

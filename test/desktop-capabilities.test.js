@@ -21,9 +21,10 @@ const kebab = (cmd) => cmd.replace(/_/g, '-');
 
 function registeredCommands() {
   const lib = read('src', 'lib.rs');
-  const m = lib.match(/generate_handler!\[([\s\S]*?)\]/);
-  assert.ok(m, 'lib.rs has an invoke_handler with generate_handler!');
-  return m[1].split(',').map((s) => s.trim()).filter(Boolean).map((p) => p.split('::').pop());
+  // Every generate_handler! list: the desktop one and the phones' one (vault_*, cfg(mobile)).
+  const lists = [...lib.matchAll(/generate_handler!\[([\s\S]*?)\]/g)];
+  assert.ok(lists.length, 'lib.rs has an invoke_handler with generate_handler!');
+  return lists.flatMap((m) => m[1].split(',').map((s) => s.trim()).filter(Boolean).map((p) => p.split('::').pop()));
 }
 
 function manifestCommands() {
@@ -68,7 +69,7 @@ test('the main window: bundled pages only, and every app command goes through th
   // call against the calling page: Code commands on a bundled code/ page, core_here_* on the bundled app (RD2: This
   // computer is a row of its Computers and models, and the first-run sheet lives there too).
   const main = caps.filter((c) => c.windows.some((w) => globMatch(w, 'main')));
-  assert.deepEqual(main.map((c) => c.identifier).sort(), ['code', 'computer', 'default', 'notify'], 'notify: the download notice from This computer (WP-U2b)');
+  assert.deepEqual(main.map((c) => c.identifier).sort(), ['code', 'computer', 'default', 'notify', 'vault'], 'notify: the download notice from This computer (WP-U2b); vault: phones only');
   assert.deepEqual(cap('default').permissions, ['core:default']);
   const lib = read('src', 'lib.rs');
   assert.match(lib, /\.invoke_handler\(gate\(tauri::generate_handler!\[/, 'every app command passes the gate');
@@ -100,6 +101,7 @@ test('app commands are under the ACL: build.rs manifest matches the registered c
 
 const isCoreHere = (c) => c.startsWith('core_here_');
 const isOs = (c) => c.startsWith('os_'); // native OS features (src/os, WP-U2b): quick and notify capabilities
+const isVault = (c) => c.startsWith('vault_'); // phones only: the phone link key (src/vault.rs, contracts 46.8)
 
 test('Code commands are granted to code-* windows only', () => {
   const code = cap('code');
@@ -108,12 +110,12 @@ test('Code commands are granted to code-* windows only', () => {
   for (const other of ['main', 'computer', 'connect']) assert.ok(!globMatch('code-*', other), other);
   assert.ok(globMatch('code-1a2b3c4d', 'code-1a2b3c4d') && globMatch('code-*', 'code-1a2b3c4d'));
   assert.deepEqual(code.platforms.sort(), ['linux', 'macOS', 'windows'], 'no Code view on Android or iOS');
-  const want = registeredCommands().filter((c) => !isCoreHere(c) && !isOs(c)).map((c) => `allow-${kebab(c)}`).sort();
+  const want = registeredCommands().filter((c) => !isCoreHere(c) && !isOs(c) && !isVault(c)).map((c) => `allow-${kebab(c)}`).sort();
   const appPerms = code.permissions.filter((p) => !p.includes(':')).sort();
   assert.deepEqual(appPerms, want, 'code.json grants exactly the registered Code commands, none of core_here_* or os_*');
   assert.ok(code.permissions.includes('dialog:allow-open'), 'folder picker');
   for (const c of caps) {
-    if (['code', 'computer', 'quick', 'notify'].includes(c.identifier)) continue;
+    if (['code', 'computer', 'quick', 'notify', 'vault'].includes(c.identifier)) continue;
     const granted = c.permissions.filter((p) => typeof p === 'string' ? !p.includes(':') : true);
     assert.deepEqual(granted, [], `${c.file} grants app commands outside code.json and computer.json`);
   }
@@ -246,4 +248,25 @@ test('native OS features: the main window asks only by navigation (__native/os/.
   // The Windows entries are per user (HKCU) only.
   const win = read('src', 'os', 'win.rs');
   assert.ok(!/HKEY_LOCAL_MACHINE|HKEY_CLASSES_ROOT/.test(win), 'no machine-wide registry keys');
+});
+
+test('phone link key: vault_* on phones only, bundled pages only, never in a desktop build', () => {
+  const vault = cap('vault');
+  assert.ok(vault, 'capabilities/vault.json exists');
+  assert.deepEqual(vault.windows, ['main']);
+  assert.deepEqual(vault.platforms.sort(), ['android', 'iOS'], 'phones only');
+  assert.deepEqual(vault.permissions.sort(), ['allow-vault-delete', 'allow-vault-get', 'allow-vault-put']);
+  for (const c of caps) if (c.identifier !== 'vault') assert.ok(!c.permissions.some((p) => String(p).startsWith('allow-vault-')), `${c.file} grants vault_*`);
+  const lib = read('src', 'lib.rs');
+  assert.match(lib, /#\[cfg\(mobile\)\]\s*mod vault;/, 'the vault module is phones only');
+  assert.match(lib, /#\[cfg\(mobile\)\]\s*\{\s*builder = builder\.invoke_handler\(gate_mobile\(tauri::generate_handler!\[vault::vault_put, vault::vault_get, vault::vault_delete\]\)\);/);
+  assert.match(lib, /fn gate_mobile[\s\S]*?starts_with\("vault_"\)\s*&& webview\.url\(\)\.map_or\(false, \|u\| native::page_kind\(&u\) != native::Page::Other\)[\s\S]*?invoke\.resolver\.reject/, 'a remote page cannot read the key');
+  const rs = read('src', 'vault.rs');
+  assert.match(rs, /#\[cfg\(target_os = "ios"\)\]\s*fn get[\s\S]*?get_generic_password\(SERVICE, name\)/);
+  assert.match(read('Cargo.toml'), /\[target\.'cfg\(target_os = "ios"\)'\.dependencies\]\s*\nsecurity-framework = /, 'Keychain crate for iOS builds only');
+  // Android: the Keystore answers the page through MainActivity.kt, and only for the bundled origin.
+  const kt = fs.readFileSync(path.join(__dirname, '..', 'desktop', 'mobile', 'android', 'MainActivity.kt'), 'utf8');
+  assert.match(kt, /optJSONObject\("vault"\)\?\.let \{ if \(sourceOrigin\.host == "tauri\.localhost"\) vault\(it\) \}/);
+  assert.match(kt, /KeyStore\.getInstance\("AndroidKeyStore"\)/);
+  assert.match(kt, /setRandomizedEncryptionRequired\(true\)|KeyProperties\.ENCRYPTION_PADDING_NONE/);
 });

@@ -75,9 +75,11 @@ off with `CLOUD_RELAY=off`), not Core:
 - It keeps no state and needs no database, so it adds nothing to backups or quotas.
 - The same mailbox code runs inside Core for the network listener, so the phone has one transport.
 
-Neutral by rule (`test/no-hosted-defaults.test.js`): no relay is preselected. The picker offers the servers in
-`app/js/cloud-servers.js` as equal choices, plus any address; the Cloud server the owner already backs up to is
-offered first.
+Default (owner, 2026-12-21: "Preselect Teknik Cloud"): Teknik Cloud is preselected, so linking from mobile data
+needs no choices. This is the one recorded exception in `test/no-hosted-defaults.test.js`
+(`packages/phone-link/default-relay.cjs`); everything else stays neutral. The picker lists the default first, then
+the other servers in `app/js/cloud-servers.js`, any address, and "Only on the same Wi-Fi". Self-hosters set
+`TEKNIK_LINK_RELAY` to their own relay or `off`.
 
 ## 5. Threat model
 
@@ -92,9 +94,15 @@ offered first.
 | Lost phone | Unlink on the computer revokes its key at once (open streams close) |
 | Junk to fill the relay | Message, mailbox and per-id byte limits; per-address request limits; channels expire |
 
+| Stolen app storage on the phone | The private key is in the Android Keystore (wrapped) or the iOS Keychain; browsers and desktops keep it in app storage and Settings says so |
+
 Not covered: a phone that is already compromised; traffic analysis on the relay.
 
 ## 6. Left for a real device
 
 The camera and `BarcodeDetector` in the Android WebView, the `teknik://` intent filter, Windows' firewall prompt for
 the network listener, iPhone (WKWebView has no `BarcodeDetector`: the camera app path).
+
+Round 2 (owner answers, 2026-12-21), also for a real phone: the Android Keystore vault in `MainActivity.kt` and the
+iOS Keychain commands (`src/vault.rs`) compile only in CI; pictures and the Code view over the link in the Android
+and iOS app (contracts 46.6 to 46.8).

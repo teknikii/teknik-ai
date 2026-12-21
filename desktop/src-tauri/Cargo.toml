@@ -48,6 +48,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-global-shortcut = "2.4.1"
 
+# iPhone and iPad (src/vault.rs): the phone link key in the Keychain.
+[target.'cfg(target_os = "ios")'.dependencies]
+security-framework = "3"
+
 # Mica (Windows 11) and vibrancy (macOS) behind the main window (frame.rs, RD1)
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 window-vibrancy = "0.6"

@@ -711,6 +711,12 @@ Settings.prototype.panel_engines = function panelEngines() {
       el('button', { type: 'button', class: 'btn btn-primary btn-sm', 'data-action': 'open-computers', text: 'Open Computers and models', onclick: () => this.openComputers('/models') }))));
 };
 // Phone link (contracts section 46): on a Core, link a phone with a code; on a linked phone, which computer it uses.
+// Where this phone keeps its link key (contracts 46.8), in plain words.
+const KEY_PLACES = {
+  keystore: 'Kept in Android\'s secure key storage on this phone. It never leaves the phone.',
+  keychain: 'Kept in the iPhone Keychain on this device. It never leaves the phone.',
+  app: 'Kept in Teknik\'s own storage on this device. This device has no secure key storage that Teknik can use.',
+};
 /** The sheet with the code: "Use Teknik on your phone". */
 export function openPhoneLinkSheet(toast) {
   const p = computerPanel(coreLinkApi(api), { toast });
@@ -727,7 +733,8 @@ Settings.prototype.panel_phone = function panelPhone() {
         el('button', { type: 'button', class: 'btn btn-sm', 'data-action': 'phone.unlink', text: 'Unlink this phone', onclick: () => {
           if (!confirm(`Unlink this phone from ${rec.name}? To use it again, scan a new code.`)) return;
           linkTransport.forget(id); saveChoice(null); location.reload();
-        } }))));
+        } })),
+      srow('Link key', KEY_PLACES[linkTransport.keyStorage()] || KEY_PLACES.app)));
   }
   if (this.local) return null;
   return el('div', { class: 'panel', 'data-section-id': 'phone' }, el('h3', { text: 'Your phone' }), el('div', { class: 'sgroup' },

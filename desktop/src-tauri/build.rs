@@ -60,6 +60,10 @@ const COMMANDS: &[&str] = &[
     "os_quick_continue",
     "os_quick_hide",
     "os_notify",
+    // Phones only (src/vault.rs, capabilities/vault.json): the phone link key in the iOS Keychain.
+    "vault_put",
+    "vault_get",
+    "vault_delete",
 ];
 
 fn main() {

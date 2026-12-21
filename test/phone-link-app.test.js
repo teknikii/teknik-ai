@@ -46,6 +46,7 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
   });
   await new Promise((r) => relaySrv.listen(0, '127.0.0.1', r));
   const relayUrl = `http://127.0.0.1:${relaySrv.address().port}`;
+  process.env.TEKNIK_LINK_RELAY = relayUrl; // this computer's default relay (the shipped one is cloud.teknik.sh)
   const bundle = serveBundle([]);
   await new Promise((r) => bundle.listen(0, '127.0.0.1', r));
   const phoneUrl = `http://127.0.0.1:${bundle.address().port}`;
@@ -66,14 +67,14 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
     await pc.waitForSelector('#open-phone-link');
     await pc.click('#open-phone-link');
     await pc.waitForSelector('#phone-link-computer .pl-tile[data-state="waiting"] img.pl-qr');
-    assert.equal(await pc.locator('#pl-relay-none').isChecked(), true, 'no relay until the owner picks one');
+    // Zero choices: the default relay is preselected (owner, 2026-12-21) and already in the code.
+    assert.equal(await pc.locator('#pl-relay-0').isChecked(), true, 'the default relay is preselected');
+    assert.equal(await pc.locator('#pl-relay-none').isChecked(), false);
     assert.ok(!/\bnull\b|undefined/.test(await pc.locator('#phone-link-computer').innerText()), 'no stray null text');
-    await shot(pc, 'phone-link-computer-sheet');
-    // Away from home: another relay (the public list is one choice; nothing is preselected).
-    await pc.click('#pl-relay-other');
-    await pc.fill('#pl-relay-url', relayUrl);
-    await pc.click('#phone-link-computer button:has-text("Use it")');
     await pc.waitForSelector('#pl-relay-state:has-text("Connected to")', { timeout: 15000 });
+    await pc.waitForTimeout(2500); // two status polls later it is still connected
+    assert.match(await pc.locator('#pl-relay-state').innerText(), /^Connected to/);
+    await shot(pc, 'phone-link-computer-sheet');
     await pc.waitForFunction(() => { const t = document.querySelector('.pl-tile[data-state="waiting"]'); return t && /[?&]r=/.test(t.dataset.link); });
     const link = await pc.getAttribute('.pl-tile', 'data-link');
     assert.match(link, /^teknik:\/\/link\?v=1&/);
@@ -86,6 +87,23 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
     phone.on('pageerror', (e) => errors.push(`phone: ${e.message}`));
     if (process.env.PL_DEBUG) phone.on('console', (m) => console.log('phone console:', m.text()));
     await phone.addInitScript(shim({ platform: 'android', features: { code: false, coreHere: false, coreHereOn: false } }));
+    // The Android app's message channel, with the Keystore vault as MainActivity.kt answers it (kept here in a
+    // storage key of its own, standing in for the Keystore-encrypted preferences).
+    await phone.addInitScript(() => {
+      const ls = []; const KEY = '__test_keystore';
+      const box = () => JSON.parse(localStorage.getItem(KEY) || '{}');
+      window.teknikAndroid = {
+        addEventListener: (t, fn) => { if (t === 'message') ls.push(fn); },
+        postMessage(data) {
+          let m; try { m = JSON.parse(data); } catch { return; }
+          const v = m && m.vault; if (!v) return;
+          const b = box(); const out = { id: v.id, ok: true };
+          if (v.op === 'put') b[v.name] = v.value; else if (v.op === 'get') { if (v.name in b) out.value = b[v.name]; } else if (v.op === 'delete') delete b[v.name];
+          localStorage.setItem(KEY, JSON.stringify(b));
+          setTimeout(() => ls.forEach((fn) => fn({ data: JSON.stringify({ vault: out }) })), 5);
+        },
+      };
+    });
     await phone.goto(`${phoneUrl}/`);
     await phone.waitForSelector('#setup-sheet #choice-link');
     assert.equal(await phone.getAttribute('#choice-link', 'aria-checked'), 'true', 'on a phone, linking comes first');
@@ -109,6 +127,14 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
     assert.match(choice, /^link:/);
     const stored = await phone.evaluate(() => localStorage.getItem('teknik.phoneLink.v1'));
     assert.ok(!/tk_/.test(stored) && !stored.includes(PASSWORD), 'the phone keeps no API key and no password');
+    // The private half of the link key moves into the Keystore; the app's storage keeps the public half only.
+    await phone.waitForFunction(() => /"vault":true/.test(localStorage.getItem('teknik.phoneLink.v1') || ''), null, { timeout: 10000 });
+    const kept = await phone.evaluate(() => ({ rec: JSON.parse(localStorage.getItem('teknik.phoneLink.v1')), box: JSON.parse(localStorage.getItem('__test_keystore') || '{}') }));
+    const rec = Object.values(kept.rec.computers)[0];
+    assert.equal(rec.key.jwk, undefined, 'no private key in the app\'s storage');
+    assert.ok(rec.key.pub);
+    const boxed = JSON.parse(kept.box[`phone-link-${rec.device_id}`]);
+    assert.ok(boxed.d && boxed.kty === 'EC', 'the private key is in the Keystore');
     await shot(phone, 'phone-link-phone-linked');
 
     // The computer sees the phone.
@@ -123,9 +149,36 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
     assert.equal(rows[0].title, 'Made on the phone');
     const st = await phone.evaluate(async () => { const m = await import('/js/api.js'); const s = await m.api.status(); return { ok: !!s, linked: m.linked() }; });
     assert.deepEqual(st, { ok: true, linked: true });
+    // Pictures from the computer (uploads, generated images, screenshots) load through the link as blob: URLs,
+    // and the blob is let go when the picture leaves the page.
+    const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8Dwn4GBgYGJgYGBAQAk/wP9U0mJ7AAAAABJRU5ErkJggg==';
+    const pic = await phone.evaluate(async (b64) => {
+      const m = await import('/js/api.js'); const media = await import('/js/link-media.js'); media._setKeepMs(200);
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const f = await m.api.uploadFile(new File([bytes], 'dot.png', { type: 'image/png' }));
+      const img = document.createElement('img'); img.id = 'pl-test-pic'; img.src = f.url || `/api/files/${f.id}`;
+      document.querySelector('#thread').append(img);
+      for (let i = 0; i < 100 && !(img.complete && img.naturalWidth); i++) await new Promise((r) => setTimeout(r, 50));
+      const out = { url: f.url, src: img.getAttribute('src'), w: img.naturalWidth, held: media._held() };
+      img.remove();
+      await new Promise((r) => setTimeout(r, 600));
+      out.after = media._held();
+      out.revoked = await fetch(out.src).then(() => false, () => true);
+      return out;
+    }, PNG);
+    assert.match(pic.url, /^\/api\/files\//);
+    assert.match(pic.src, /^blob:/, 'shown from a blob, not asked of the app origin');
+    assert.equal(pic.w, 2);
+    assert.equal(pic.held, 1); assert.equal(pic.after, 0); assert.equal(pic.revoked, true, 'the blob URL is revoked');
+    // A link to a file on the computer downloads through the link too.
+    const dl = phone.waitForEvent('download');
+    await phone.evaluate((u) => { const a = document.createElement('a'); a.href = u; a.download = 'dot.png'; a.id = 'pl-test-dl'; a.textContent = 'dot'; document.querySelector('#thread').append(a); }, pic.url);
+    await phone.click('#pl-test-dl');
+    assert.equal((await dl).suggestedFilename(), 'dot.png');
     // Its Settings say which computer it uses.
     await phone.evaluate(() => { history.pushState({}, '', '/settings/computers'); dispatchEvent(new PopStateEvent('popstate')); });
     await phone.waitForSelector('[data-section-id="phone"]:has-text("Linked to studio")');
+    assert.match(await phone.locator('[data-section-id="phone"]').innerText(), /Android's secure key storage/);
     await shot(phone, 'phone-link-phone-settings');
     for (const plain of ['Made on the phone', '/api/conversations', PASSWORD]) assert.ok(!relayLog.join('\n').includes(plain), `the relay never sees ${plain}`);
 
@@ -133,6 +186,15 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
     await phone.goto(`${phoneUrl}/`);
     await phone.waitForFunction(() => document.body.classList.contains('linked-mode'), null, { timeout: 30000 });
     assert.equal(await phone.locator('#setup-sheet').count(), 0, 'no setup on the next start');
+    // A phone whose Keystore lost the key (a restored backup, the app reinstalled) is told to link again.
+    const saved = await phone.evaluate(() => localStorage.getItem('__test_keystore'));
+    await phone.evaluate(() => localStorage.setItem('__test_keystore', '{}'));
+    await phone.goto(`${phoneUrl}/`);
+    await phone.waitForSelector('#setup-sheet #choice-link', { timeout: 30000 });
+    assert.match(await phone.locator('#pl-msg').innerText(), /link key is gone/);
+    await phone.evaluate((v) => localStorage.setItem('__test_keystore', v), saved);
+    await phone.goto(`${phoneUrl}/`);
+    await phone.waitForFunction(() => document.body.classList.contains('linked-mode'), null, { timeout: 30000 });
 
     // Unlink on the computer: the phone is told and asks to link again on its next start.
     const id = await phone.evaluate(() => localStorage.getItem('teknik.coreUrl').slice(5));
@@ -142,6 +204,9 @@ test('link a phone with the code, then use the computer from it', { skip, timeou
     await phone.goto(`${phoneUrl}/`);
     await phone.waitForSelector('#setup-sheet #choice-link', { timeout: 30000 });
     assert.match(await phone.locator('#pl-msg').innerText(), /unlinked this phone/);
+    // Unlink on the phone too: the key leaves the Keystore.
+    await phone.evaluate(async () => { const t = await import('/js/link-transport.js'); for (const r of t.records()) t.forget(r.device_id); });
+    await phone.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('__test_keystore') || '{}')).length === 0);
     await shot(phone, 'phone-link-phone-unlinked');
 
     assert.deepEqual(errors, []);

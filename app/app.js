@@ -31,6 +31,7 @@ import { MODE_INFO as PERMISSION_INFO } from './js/permissions.js';
 import { isBundled, savedChoice, currentChoice, nativeGo, connectCore, saveChoice } from './js/connect.js';
 import * as linkTransport from './js/link-transport.js'; // Phase 19: this phone linked to a computer (contracts 46)
 import { setTransport } from './js/api.js';
+import { startLinkMedia, stopLinkMedia } from './js/link-media.js'; // pictures and downloads through the link (contracts 46.6)
 
 const $ = (sel) => document.querySelector(sel);
 let projectsUI = null; // set once the projects module is wired (below)
@@ -105,16 +106,19 @@ async function enterLinked(id, { conn = null } = {}) {
   linkTransport.use(rec);
   if (conn) linkTransport.adopt(conn);
   setTransport(linkTransport.linkFetch);
+  startLinkMedia((p) => linkTransport.linkFetch(p));
   setBackend('core'); document.body.classList.remove('local-mode'); document.body.classList.add('linked-mode');
   ui.boot.hidden = false;
   try { await linkTransport.ensure(); } catch (e) {
     ui.boot.hidden = true;
-    setTransport(null); setBackend('local'); document.body.classList.add('local-mode');
-    const why = e && e.code === 'unlinked' ? `${rec.name} unlinked this phone. Link it again.` : `Could not reach ${rec.name}. Check that it is on and Teknik is open on it, then try again.`;
+    setTransport(null); stopLinkMedia(); setBackend('local'); document.body.classList.add('local-mode');
+    const why = e && e.code === 'unlinked' ? `${rec.name} unlinked this phone. Link it again.` : e && e.code === 'key_missing' ? e.message : `Could not reach ${rec.name}. Check that it is on and Teknik is open on it, then try again.`;
     showSetup('change', { error: why, linkError: true });
     return;
   }
   ui.boot.hidden = true; ui.login.hidden = true;
+  // The private key into the phone's secure storage (Android Keystore, iOS Keychain), once; elsewhere it stays put.
+  linkTransport.secureRecord(linkTransport.record(id)).catch((err) => console.warn('[phone link] key stays in app storage:', err.message));
   await startApp();
 }
 function onPhoneLinked(record, conn) {
@@ -1494,6 +1498,9 @@ async function startApp() {
 const LAUNCHED = 'teknik.launched';
 async function launch({ again = false } = {}) {
   const hash = location.hash;
+  // A linked phone stays linked whatever page it comes back to (the Code view leaves to index.html#/models, ...).
+  const linkedFirst = linkTransport.idOfChoice(savedChoice());
+  if (linkedFirst && !again) { try { sessionStorage.setItem(LAUNCHED, '1'); } catch { /* ignore */ } await enterLinked(linkedFirst); takePendingLink(); return; }
   if (/^#\/(setup|models|settings)(\/|$)/.test(hash) && !again) { try { sessionStorage.setItem(LAUNCHED, '1'); } catch { /* ignore */ } enterLocal({ quiet: true }); return; }
   let first = false; try { first = !sessionStorage.getItem(LAUNCHED); sessionStorage.setItem(LAUNCHED, '1'); } catch { first = true; }
   const last = savedChoice();
