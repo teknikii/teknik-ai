@@ -107,7 +107,13 @@ Events, in order (`event: <name>\ndata: <json>`):
 - `tool_result` `{call_id, name, ok, result, file?:{id,url,mime}}` (result is text, truncated to 4000 chars for the event)
 - after tool results the model is called again: more `reasoning`/`delta`/`tool_call` events follow (max 8 rounds)
 - `done` `{message_id, content, usage, partial:false, model, via}` (message_id = final assistant message)
-- `error` `{message}` (stream ends)
+- `error` `{message}` (stream ends). When a model on a computer or on this Core stops (llama-server or llama-swap
+  failing: exited early, timed out, refused the connection, ran out of memory, model file not found), `message` is
+  plain words ("The model on <computer> stopped while loading." plus the likely next step) and the event adds
+  `detail` (the raw text), `computer` (its name), `local` (true when that computer is this Core's own) and `reason`
+  (`stopped`, `timeout`, `refused`, `memory` or `missing`; `core/backend-errors.js`). The non-stream answer carries
+  the same fields in `error` (type `model_failed`). The app shows the raw text on a details line, and a Logs button
+  (This computer > Logs) when the computer is the one the app runs on; otherwise it says where to look.
 
 Approval policy: `pc_shell`, `pc_write_file` always need approval unless the owner turned on auto-approve
 for that tool (`PATCH /api/settings {auto_approve:["pc_shell"]}`). Read-only tools never need approval.
@@ -949,6 +955,27 @@ Link object (pending list): `{id, user_code, name, client, host, scopes, ip, use
 client, host, address and requested scopes, lets the owner untick scopes, and has Approve and Deny. Settings > API keys
 lists waiting links at the top ("Link a device"). The desktop app may open `verify_url_complete` in its main window
 for one click. Signed out, `/link` keeps the code through sign-in.
+
+**Approve in the Teknik app (2026-12-22).** When the Core is the desktop app's own (`TEKNIK_DESKTOP_SECRET` is set)
+and the program asks from this same computer (loopback socket, no `X-Forwarded-For`), there is no password page:
+- `POST /api/device/start` adds `approve_in_app: true` to its answer (otherwise `false`). The program then says "Allow
+  this in the Teknik app on this computer" and shows its code, with no `/link` button.
+- `GET /api/device/here` (public) answers `{approve_in_app}` for the asking address. `/link` opened with no session on
+  such a Core shows "Approve this in the Teknik app on this computer" with the code instead of a password form.
+- The waiting link is an item of the approvals inbox (section 45, `GET /api/approvals`, session only): `{id:
+  'device:<uuid>', kind:'device', title, code, client, name, scopes, arguments:{code, program, client, computer,
+  address, scopes}, decisions:['once','refuse'], here, expires_at, ...}`. `title` is "Firefox wants to connect" (or
+  Chrome, Edge, Brave, Opera) when `client` is `extension` and `name` starts with the browser, else "<name> wants to
+  connect". `here` is true for a request from this computer to the desktop app's own Core: the app pops a sheet up
+  over whatever is open (with the code, Deny and Allow); other requests only wait in the list and on `/link`.
+- `POST /api/approvals/device:<uuid>/decide` with `{decision:'once'}` approves with the requested scopes,
+  `{decision:'refuse'}` denies, `always` is 400 `always_not_available`. Session only, like approve and deny above.
+  Answer `{id, decision, status:'allowed'|'refused', name, scopes}`.
+Any program can start a request; only the owner's Allow in the signed-in app completes it. The code must match on both
+screens, the link is single use and lives 10 minutes, as above.
+
+The browser extension names itself `Firefox extension` or `Chrome extension` (client `extension`), so the app asks
+"Firefox wants to connect". After the key arrives it pairs its own browser with that key (section 43).
 
 **Audit:** `device.approve`, `device.deny`, and `key.create` with details `{via:'device_link', link_id, client}`.
 Revoking works as for any key (section 17).
@@ -2188,6 +2215,13 @@ Pairing (public, rate limited like `/api/nodes/pair`):
   `POST /api/nodes/pair-codes` (single use, 10 minutes) and answers `201 {token: "tb_...", name, id}`. The name is
   "<Browser> on <the code's name, else the given name, else 'this computer'>". The browser belongs to the user who made
   the code.
+- With a key instead of a code (2026-12-22): `POST /api/browser/pair` with `Authorization: Bearer tk_...` and
+  `{browser}` pairs the browser of the extension that just signed in by approval (section 25). Only a key a device
+  link made for client `extension` may do this (any other key is 403 `forbidden`, a bad key 401). The name is
+  "<Browser> on <this Core's computer name>" when asked over loopback, else "<Browser> on <name or 'this computer'>".
+  Answer `201 {token, name, id}`, audit `browser.pair` with `via: 'extension_key'`. So one Allow in the Teknik app
+  both signs the extension in and lets Teknik use that browser. An older Core answers 401 or 404 here; the
+  extension then keeps the pairing code.
 
 Browser token routes (`Authorization: Bearer tb_...`; a `tn_` or `tk_` is 401):
 - `GET /api/browser/connect`: a server-sent event stream. Events: `hello {name}`, `cmd {id, tool, args}`,
@@ -2206,8 +2240,18 @@ Signed-in routes:
 - `GET /api/browser/sites`, `PUT /api/browser/sites` `{sites: ["example.com", ...]}` (scope `tools`): sites where the
   browser may press risky controls without asking (subdomains included). Secret fields always ask.
 
+**Side panel chats** (2026-12-22). A chat started in the extension's side panel names its own browser:
+`meta: {browser: 'your-browser', browser_endpoint: '<id>'}` (the `id` from pairing; the browser's name also works),
+set at create or with `PATCH /api/conversations/:id`. `browser_endpoint` is 1-120 printable characters, else 400.
+Such a chat has the `browser_*` tools in chat mode too (`tools.defaultTools(mode, conv)`), every call goes to that
+browser only (`ctx.browser`), and the chat's permission mode decides as in section 45 (passwords, cards and payments
+always ask). When that browser is not connected the tools are unavailable and the system prompt says so; another
+connected browser never stands in. When the owner presses Allow on a step that goes to a site, the side panel asks
+the browser for that site (`*://host/*` and its `www.` twin) in the same click.
+
 In Core: `execute(tool, args, ctx)` returns `{ok, result, file?}` and never throws; `ctx` is
-`{userId, convId?, conv?, signal?, emit?, approve?, browser?}`. Results for page tools are the snapshot between random
+`{userId, convId?, conv?, signal?, emit?, approve?, browser?}`; `browser` is an endpoint id or name (none: the browser
+connected most recently). Results for page tools are the snapshot between random
 `<<<page TAG>>>` and `<<<end page TAG>>>` markers with a line saying it is untrusted data. A screenshot is saved as the
 user's file and returned as `file`. Approvals emit `approval_required` with `name` = the tool, `arguments` = the args
 plus `why` and `site` (typed secrets shown as "(hidden, N characters)"), `computer` = the browser's name, and wait like
@@ -2235,15 +2279,21 @@ computer.
 - `{t:'tool_cancel', id}`: Stop in the chat. The engine ends that action; Core answers the call with
   `{ok:false, code:'stopped'}` at once. Older engines ignore it.
 - `{t:'browser_admin', id, op, args}` -> `{t:'browser_admin_result', id, ok, result?, error?}`; `op` is `status`,
-  `install`, `clear`, `show_window` (`args.on`) or `computer_use_off`. There is no way to turn computer use on from Core.
-- `hello.capabilities.browser`: `{ready, engine, label, show_window, can_show_window, sandbox, download: {name, size}}`
-  or null when the browser is off. `hello.capabilities.computer_use`: `{on, ready, platform, method, problem, hotkey,
+  `install` (`args.window: true` fetches the full Chromium that can show a window), `clear`, `show_window` (`args.on`:
+  true, false, or `'auto'`/null for the default) or `computer_use_off`. There is no way to turn computer use on from
+  Core.
+- `hello.capabilities.browser`: `{ready, engine, label, show_window, can_show_window, window, window_problem,
+  window_download, local, sandbox, download: {name, size}}` or null when the browser is off. `show_window` is the
+  effective choice; `window` is `'on'`, `'off'` or `'auto'`; `local` is true for the engine inside the desktop app's
+  own Core (the computer the owner sits at); `window_problem` says why no window can be shown (no display, or only the
+  headless build is there); `window_download` `{name, size}` is the full build to fetch for a window. `hello.capabilities.computer_use`: `{on, ready, platform, method, problem, hotkey,
   active}`. The engine sends a new hello when these change.
 
 **HTTP.**
 - `GET /api/computers/:name/browser` -> `{browser, computer_use}` (scope `computers`).
-- `POST /api/computers/:name/browser` `{action: 'install'|'clear'|'show_window'|'computer_use_off', on?, confirm: true}`;
-  without `confirm` it is 400. Logged as `browser.<action>`.
+- `POST /api/computers/:name/browser` `{action: 'install'|'clear'|'show_window'|'computer_use_off', on?, window?,
+  confirm: true}`; `on` for `show_window` is true, false or `'auto'`; `window: true` on install fetches the full
+  build. Without `confirm` it is 400. Logged as `browser.<action>`.
 - `GET /api/computers` items carry `browser` and `computer_use` (null when offline).
 - Settings: `browser_sites` (list of hosts, at most 500). A site there skips the new-site and submit questions for
   that site; passwords and card numbers still ask.
@@ -2264,7 +2314,8 @@ retries without them.
 Typed text is never stored.
 
 **Engine settings** (`teknik-core settings set <name> on|off`, engine.json): `browser` (on by default), `browser-window`
-(show the window, off by default), `computer-use` (off by default; only at the computer). The desktop app's engine has
+(`on`, `off` or `auto`; auto, the default since 2026-12-22, shows the window on the computer the owner sits at, which
+is the desktop app's own Core, and stays hidden elsewhere; with no display it is always hidden), `computer-use` (off by default; only at the computer). The desktop app's engine has
 no engine.json: these live in the app's settings.json (`browserWindow`, `computerUse`), and `computer_use_off` from
 Core lands there too (`startNode` `opts.onSwitch`).
 

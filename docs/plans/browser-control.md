@@ -100,6 +100,22 @@ Safety, both targets:
 - Not done here: the app's "your browser" choice in the chat and Settings > Computers listing browsers (they come from
   `GET /api/browser/endpoints`), which belong to the B0/B1 branch.
 
+### Owner test fixes (2026-12-22, branch `wp/browser-ux`, after testing v0.10.4 on CachyOS KDE with Firefox)
+
+- Pairing: the extension finds the desktop app's Core on 127.0.0.1 by itself, signs in as "Firefox extension" or
+  "Chrome extension", and the app asks "Firefox wants to connect" with the same code (sheet plus Waiting for you).
+  The same Allow pairs the browser with the extension's key (`POST /api/browser/pair` with `tk_`). No password page:
+  `/link` on such a Core says to approve in the app. Contracts sections 25 and 43, security 5d.
+- Side panel chats drive the browser they live in (`meta.browser_endpoint`), in chat mode too, with the permission
+  mode. Allow on a new site also asks the browser for that site. Not paired: one line in the panel.
+- The AI's own browser shows a window by default on the computer the owner sits at (`browser-window` auto, the
+  desktop app's own Core); hidden elsewhere and without a display. A window needs the full Chromium build, which the
+  engine downloads (pinned, checksummed) when asked.
+- Hands-on strip: "Works on" and "Browser: Its own / Yours", with the full meaning on hover and a short warning when
+  "Yours" cannot work yet. Model failures say "The model on <computer> stopped while loading." with a Logs button.
+- Extension 0.4.0. Still to check on a real desktop: the window on KDE Wayland and X11, the full Chromium download, the
+  Firefox sidebar's site permission prompt after Allow, and the sheet in the Tauri app.
+
 ## B3. Desktop computer use
 
 - Engine tools `computer_screenshot`, `computer_click(x, y, button?)`, `computer_type(text)`, `computer_key(keys)`, `computer_scroll(x, y, dy)`, `computer_move(x, y)`.

@@ -14,8 +14,11 @@ works on sites that need JavaScript, which `fetch_url` cannot read.
 - It uses Chrome or Edge if the computer has one. If not, Settings > Computers > your computer offers
   **Download the browser** (a Chromium headless shell, about 120 MB). The file is checked against a pinned checksum
   before it is used. Nothing downloads until you say yes, and the AI asks you first if it needs it during a chat.
-- It runs without a window. **Show window** in the same card opens a real window on a computer with a desktop, so you
-  can watch it.
+- On the computer you sit at (the Teknik app's own Core), it opens in a window you can watch. On a server or another
+  computer it runs hidden and you follow it through the pictures in the chat. A computer with no display never opens a
+  window. **Show window** in Settings > Computers > your computer changes this: on, off, or back to the default. A
+  window needs the full Chromium build (about 190 MB). When only the small hidden build is there, the card offers
+  **Download Chromium with a window**.
 - After each step a small picture of the page appears in the chat so you can follow along. A screenshot the AI
   asks for is shown full size and sent to the model.
 - To turn it off on a computer, run there: `teknik-core settings set browser off`.
@@ -24,10 +27,30 @@ works on sites that need JavaScript, which `fetch_url` cannot read.
 
 The Hands-on banner has a **Browser** menu:
 
-- **Its own, on the computer**: the browser above (the default).
+- **Its own**: the browser above, on the computer the chat works on (the default).
 - **Yours**: your own Chrome or Firefox, through the Teknik extension. It uses your sign-ins, so it works only in
   tabs the extension shows, with a Stop bar on the page. Pair the extension first; paired browsers are listed in
-  Settings > Computers under **Your browsers**, where you can unpair them.
+  Settings > Computers under **Your browsers**, where you can unpair them. Until then the banner says "Pair the
+  Teknik extension first". Hover over either choice for the full meaning.
+
+### The extension's side panel
+
+Chats in the extension's side panel (the sidebar in Firefox) use the browser the panel is in. Ask "go to google" and
+it opens Google there, then reads and clicks in Teknik tabs. It asks the same questions as above, and follows the
+chat's permission mode. Passwords, cards and payments always ask, in Bypass too. When you press **Allow** for a new
+site, the browser asks once whether Teknik may use that site.
+
+If this browser is not paired yet, the panel says "Teknik cannot use this browser yet" with a button to set it up.
+
+### Connecting the extension to Teknik on this computer
+
+With the Teknik app open on the same computer, choose **Connect to a Teknik Core** in the extension. It finds Teknik
+by itself. Press **Connect**: the Teknik app shows "Firefox wants to connect" (or Chrome) with a short code. Check
+that the extension shows the same code, then press **Allow**. That one Allow signs the extension in and lets Teknik use
+this browser. There is no password and no address to type. If you closed the message, it waits under **Waiting for
+you**.
+
+For a Teknik Core on another computer, type its address and approve the code in Teknik there, as before.
 
 ### What the AI asks you first
 
