@@ -151,7 +151,9 @@ async function remove(p) {
 
 // str::trim: Unicode White_Space at both ends (JS trim() additionally strips U+FEFF; Rust keeps it).
 function rustTrim(s) {
-  return s.replace(/^[\p{White_Space}]+/u, '').replace(/[\p{White_Space}]+$/u, '');
+  // White_Space written out (no \p{}: Node built without ICU cannot compile it); unlike \s it keeps U+FEFF and strips U+0085.
+  const WS = '[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]';
+  return s.replace(new RegExp(`^${WS}+`), '').replace(new RegExp(`${WS}+$`), '');
 }
 
 module.exports = {

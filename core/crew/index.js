@@ -33,11 +33,23 @@ function notify(userId, payload) {
 
 /* ---------------- members ---------------- */
 
+// Letters and numbers in any script. Node built without ICU (nodejs-mobile, Teknik Core on Android) cannot compile
+// \p{...} property escapes, so there the check falls back to ASCII letters and digits plus any non-ASCII character
+// that is not a space or punctuation from the general, CJK or full-width punctuation blocks.
+const NAME_RE = (() => { try { return new RegExp("^[\\p{L}\\p{N}][\\p{L}\\p{N} '._-]*$", 'u'); } catch { return null; } })();
+const NAME_PUNCT = /[\s\u00a0-\u00bf\u00d7\u00f7\u2000-\u206f\u2190-\u2bff\u3000-\u303f\uff00-\uff0f\uff1a-\uff20]/;
+const nameChar = (c) => /[0-9A-Za-z]/.test(c) || (c.codePointAt(0) > 0x7f && !NAME_PUNCT.test(c));
+function nameOk(name, { unicode = !!NAME_RE } = {}) {
+  if (unicode && NAME_RE) return NAME_RE.test(name);
+  const chars = [...name];
+  return chars.length > 0 && nameChar(chars[0]) && chars.every((c) => nameChar(c) || " '._-".includes(c));
+}
+
 function cleanName(n) {
   const name = String(n || '').trim().replace(/\s+/g, ' ');
   if (!name) throw bad('name required');
   if (name.length > 32) throw bad('name is too long (32 characters max)');
-  if (!/^[\p{L}\p{N}][\p{L}\p{N} '._-]*$/u.test(name)) throw bad('use letters, numbers, spaces, dots, dashes or apostrophes in the name');
+  if (!nameOk(name)) throw bad('use letters, numbers, spaces, dots, dashes or apostrophes in the name');
   if (ALL_WORDS.has(name.toLowerCase())) throw bad(`"${name}" is reserved for talking to the whole crew`);
   return name;
 }
@@ -617,7 +629,7 @@ function start() {
 }
 function stop() { clearInterval(timer); timer = null; }
 
-module.exports = {
+module.exports = { _nameOk: nameOk,
   // members
   listMembers, getMember, createMember, updateMember, deleteMember, memberThread, roomThread,
   // running
