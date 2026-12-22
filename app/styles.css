@@ -399,7 +399,7 @@ body.handson-working .tool-approve { box-shadow: 0 0 0 4px var(--accent-soft); }
 .place-menu .mi:hover svg, .place-menu .mi:focus-visible svg, .place-menu .mi:hover .d, .place-menu .mi:focus-visible .d { color: var(--on-accent); }
 /* Hands-on: which computer, inside the composer */
 .cowork-banner {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 7px 12px; border-bottom: 1px solid var(--line-soft); border-radius: 12px 12px 0 0;
+  display: flex; align-items: center; gap: 8px; margin: 0; padding: 7px 12px; border-bottom: 1px solid var(--line-soft); border-radius: 12px 12px 0 0;
   background: var(--accent-soft); color: var(--ink); font-size: var(--fs-sm);
 }
 .cowork-banner > svg { width: 15px; height: 15px; color: var(--accent); }
@@ -410,7 +410,7 @@ body.handson-working .tool-approve { box-shadow: 0 0 0 4px var(--accent-soft); }
 .cowork-banner.offline > svg { color: var(--warn); }
 .cowork-banner.offline #cowork-text { color: var(--warn); }
 /* One line: the folder takes what is left and ends in an ellipsis; the flag and Browse keep their size. */
-.cowork-banner #cowork-text { flex: 1 1 8em; min-width: 0; }
+.cowork-banner #cowork-text { flex: 1 1 auto; min-width: 0; }
 .cowork-banner #cowork-text:empty { display: none; }
 /* "Yours" cannot work yet (no extension paired, or it is not connected): one short line after the picker. */
 .cowork-banner .cowork-hint { flex: none; color: var(--warn); }
@@ -551,6 +551,7 @@ body.handson-working .tool-approve { box-shadow: 0 0 0 4px var(--accent-soft); }
   .chips { grid-template-columns: minmax(0, 1fr); }
   .chip:nth-child(n+4) { display: none; }
   .composer-hint { display: none; }
+  .cowork-banner { flex-wrap: wrap; row-gap: 4px; }
   .cowork-banner #cowork-text { white-space: normal; flex: 1 1 auto; }
   .cowork-pick select { max-width: 13em; }
   .sched-form { grid-template-columns: minmax(0, 1fr); }
