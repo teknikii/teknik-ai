@@ -244,11 +244,12 @@ export function engineDetail(root, name, { toast = () => {}, tab = 'overview', o
         out.push(el('p', { class: 'eng-muted', text: 'In Hands-on chats the AI can use a real browser on this computer. It has its own profile in the workspace, with none of your sign-ins. New sites and anything that submits, sends, buys or deletes ask you first; passwords and card numbers always ask.' }));
         out.push(kv([
           ['Browser', b.ready ? `${b.label || b.engine}${b.running ? ', running' : ''}` : (b.download ? `not installed yet (${b.download.name}, ${size(b.download.size)})` : (b.problem || 'not installed'))],
-          ['Window', b.show_window ? 'shown on this computer' : 'hidden (headless)'],
+          ['Window', b.show_window ? `shown on ${name}${b.window === 'auto' ? ', since Teknik Core runs there' : ''}` : (b.window_problem || (b.window === 'auto' ? 'hidden, since nobody watches this computer' : 'hidden'))],
           ['Sandbox', b.sandbox === 'bwrap' ? 'bubblewrap and Chromium\'s own' : b.sandbox === 'none' ? 'none' : 'Chromium\'s own'],
         ]));
         const row = el('div', { class: 'eng-row' });
         if (!b.ready && b.download) row.append(el('button', { class: 'btn btn-primary eng-browser-install', onclick: () => act({ action: 'install' }, 'Browser installed', `Download ${b.download.name} (${size(b.download.size)}) to ${name}? The files are checked against pinned checksums before they are used.`) }, `Download the browser (${size(b.download.size)})`));
+        if (b.window_download) row.append(el('button', { class: 'btn eng-browser-window-install', onclick: () => act({ action: 'install', window: true }, 'Chromium with a window installed', `Download ${b.window_download.name} (${size(b.window_download.size)}) to ${name} so you can watch the AI's browser? The files are checked against pinned checksums before they are used.`) }, `Download Chromium with a window (${size(b.window_download.size)})`));
         if (b.can_show_window) row.append(el('button', { class: 'btn eng-browser-window', onclick: () => act({ action: 'show_window', on: !b.show_window }, b.show_window ? 'The browser runs hidden from now on' : 'The browser window shows from now on') }, b.show_window ? 'Hide window' : 'Show window'));
         row.append(el('button', { class: 'btn eng-browser-clear', onclick: () => act({ action: 'clear' }, 'Browser data cleared', `Clear the AI browser's cookies, sign-ins and history on ${name}?`) }, 'Clear browser data'));
         out.push(row);

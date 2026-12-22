@@ -8,7 +8,8 @@
 //   Chrome or Edge (playwright `channel`), else a distro Chromium. With none, status() says what install() would
 //   download: a pinned Chromium headless shell (sha256 checked) and, when this install has no playwright-core next to
 //   it, the pinned playwright-core package from npm (sha512 checked). Nothing downloads until the owner says yes.
-// - Headless by default; "Show window" (engine.json browserWindow) opens a real window on a desktop.
+// - The window: shown by default on the computer the owner sits at (the one Teknik Core runs on, opts.settings().local,
+//   with a display), hidden elsewhere (a server, another computer). engine.json browserWindow true or false overrides.
 // - Sandbox: with bubblewrap on (the same policy as pc_shell), the browser runs inside it: the filesystem read-only
 //   except its profile, a private /tmp, its own process namespace. Chromium's own sandbox stays on as well.
 // - Only http and https pages. Dialogs (alert, confirm, leave page) are dismissed and reported. No downloads.
@@ -35,6 +36,20 @@ const SHELL = {
     'darwin-arm64': { url: `${CFT}/mac-arm64/chrome-headless-shell-mac-arm64.zip`, sha256: '302f82603be06683947594ecd60f849e362a8fe3dd82a89bd4408477c97e75a6', size: 98043456, exe: 'chrome-headless-shell' },
     'darwin-x64': { url: `${CFT}/mac-x64/chrome-headless-shell-mac-x64.zip`, sha256: 'a32029e1861329a431b712d5b864e213d9cf8ef51a82ce4c24b27e25f6605434', size: 103452247, exe: 'chrome-headless-shell' },
     'win32-x64': { url: `${CFT}/win64/chrome-headless-shell-win64.zip`, sha256: '5cfda0c763aa6a867ce2efad0c467e3220e9c5c01c4cba02fd57afe49ede5457', size: 119099822, exe: 'chrome-headless-shell.exe' },
+  },
+};
+
+// A full Chromium with a window (Chrome for Testing; Linux arm64 from Playwright's CDN), for "Show the window" on a
+// computer that has neither Chrome, Edge nor a distro Chromium. Same version as the headless shell. exe: the path
+// inside the unpacked zip.
+const FULL = {
+  version: SHELL.version,
+  builds: {
+    'linux-x64': { url: `${CFT}/linux64/chrome-linux64.zip`, sha256: '13113b963ac22fffdad898a677591028e4397c46c1daa9e61811258eed6e35b5', size: 185646494, exe: 'chrome-linux64/chrome' },
+    'linux-arm64': { url: 'https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1228/chromium-linux-arm64.zip', sha256: 'ec044b50ed065adeb4c5ffdb42d1529901cbaf897cdf542bfef8af01d6e0cc79', size: 196280473, exe: 'chrome-linux/chrome' },
+    'darwin-arm64': { url: `${CFT}/mac-arm64/chrome-mac-arm64.zip`, sha256: '311211b54c429245e2cec0314ee1e314085e9c00350215b95e1a879350786630', size: 179277110, exe: 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing' },
+    'darwin-x64': { url: `${CFT}/mac-x64/chrome-mac-x64.zip`, sha256: '4fff3b1bff4ab5acab495438d501fd56ecd326fc2e18670858930386dca864e6', size: 189658978, exe: 'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing' },
+    'win32-x64': { url: `${CFT}/win64/chrome-win64.zip`, sha256: 'ebc0c2b75e2ea98151a7f18ff47037bfcbab44a8660e79b9ffa6520f9b7607ab', size: 192511857, exe: 'chrome-win64/chrome.exe' },
   },
 };
 
@@ -120,7 +135,7 @@ function refFacts(el) {
 
 /**
  * opts: {wsReal, home, sandbox() -> {kind, bin}, log, env, platform, arch, settings() -> {showWindow}, saveSetting(key, value),
- *        onChange(), fetchImpl, playwright (a module, for tests)}
+ *        onChange(), fetchImpl, playwright (a module, for tests), systemBrowsers (a list, for tests)}
  */
 function createBrowser(opts) {
   const env = opts.env || process.env;
@@ -155,26 +170,54 @@ function createBrowser(opts) {
     };
     return find(dir);
   }
-  // Which browser launches: {engine, label, channel?, exe, headlessOnly}
-  function pick() {
-    if (env.TEKNIK_BROWSER_PATH) return isExe(env.TEKNIK_BROWSER_PATH) ? { engine: 'custom', label: path.basename(env.TEKNIK_BROWSER_PATH), exe: env.TEKNIK_BROWSER_PATH } : null;
-    const shell = shellExe();
-    if (shell) return { engine: 'headless-shell', label: `Chromium headless shell ${SHELL.version}`, exe: shell, headlessOnly: true };
-    for (const b of systemBrowsers(platform, env)) if (isExe(b.exe) || (platform === 'darwin' && fs.existsSync(b.exe))) return b;
-    return null;
+  // The full Chromium this module downloaded for a window, if any.
+  function fullExe() {
+    const k = platformKey(platform, opts.arch);
+    if (!k) return null;
+    const f = path.join(home, `chromium-${FULL.version}`, FULL.builds[k].exe);
+    return isExe(f) || (platform === 'darwin' && fs.existsSync(f)) ? f : null;
   }
-  const canShowWindow = (b) => !!b && !b.headlessOnly && (platform === 'win32' || platform === 'darwin' || !!(env.DISPLAY || env.WAYLAND_DISPLAY));
+  const hasDisplay = () => platform === 'win32' || platform === 'darwin' || !!(env.DISPLAY || env.WAYLAND_DISPLAY);
+  // Which browser launches: {engine, label, channel?, exe, headlessOnly}. With a window wanted, a browser that can
+  // show one comes first (the system's Chrome, Edge or Chromium, then a downloaded full Chromium); hidden, the small
+  // headless shell comes first.
+  function pick(window = false) {
+    if (env.TEKNIK_BROWSER_PATH) return isExe(env.TEKNIK_BROWSER_PATH) ? { engine: 'custom', label: path.basename(env.TEKNIK_BROWSER_PATH), exe: env.TEKNIK_BROWSER_PATH } : null;
+    const shell = shellExe(); const full = fullExe();
+    const shellB = shell ? { engine: 'headless-shell', label: `Chromium headless shell ${SHELL.version}`, exe: shell, headlessOnly: true } : null;
+    const fullB = full ? { engine: 'chromium', label: `Chromium ${FULL.version}`, exe: full } : null;
+    let sys = null;
+    for (const b of (opts.systemBrowsers || systemBrowsers(platform, env))) if (isExe(b.exe) || (platform === 'darwin' && fs.existsSync(b.exe))) { sys = b; break; }
+    return (window ? [sys, fullB, shellB] : [shellB, sys, fullB]).find(Boolean) || null;
+  }
+  const canShowWindow = (b) => !!b && !b.headlessOnly && hasDisplay();
+  // The window switch: true (show), false (hidden) or null (auto, the default). Auto shows the window only on the
+  // computer the owner sits at: the one Teknik Core runs on (the desktop app's own Core, settings().local), never on a
+  // server or another computer, and never without a display.
+  function windowMode() { const v = settings().showWindow; return v === true ? 'on' : v === false ? 'off' : 'auto'; }
+  function wantWindow() {
+    const m = windowMode();
+    if (m === 'off' || !hasDisplay()) return false;
+    return m === 'on' || !!settings().local;
+  }
 
   function status() {
-    const pw = playwright(); const b = pick();
+    const pw = playwright(); const want = wantWindow(); const b = pick(want);
     const missing = [];
     if (!pw) missing.push({ name: `playwright-core ${PLAYWRIGHT.version}`, size: PLAYWRIGHT.size });
     const k = platformKey(platform, opts.arch);
-    if (!b && k) missing.push({ name: `Chromium headless shell ${SHELL.version}`, size: SHELL.builds[k].size });
+    // Nothing to launch: a window wanted downloads the full Chromium, else the small headless shell.
+    if (!b && k) missing.push(want ? { name: `Chromium ${FULL.version}`, size: FULL.builds[k].size } : { name: `Chromium headless shell ${SHELL.version}`, size: SHELL.builds[k].size });
     const ready = !!pw && !!b;
+    const shown = want && canShowWindow(b);
+    // A window is wanted but only the headless shell is here: it runs hidden until the owner downloads one with a window.
+    const windowDownload = want && ready && !canShowWindow(b) && k && !env.TEKNIK_BROWSER_PATH ? { name: `Chromium ${FULL.version}`, size: FULL.builds[k].size } : null;
     return {
       ready, engine: b ? b.engine : null, label: b ? b.label : null,
-      show_window: !!settings().showWindow && canShowWindow(b), can_show_window: canShowWindow(b),
+      show_window: shown, can_show_window: hasDisplay() && (canShowWindow(b) || canShowWindow(pick(true)) || !!windowDownload),
+      window: windowMode(), local: !!settings().local,
+      window_problem: want && !shown ? (windowDownload ? 'The browser here can only run hidden. Download Chromium with a window to watch it.' : !b ? null : 'This browser can only run hidden.') : null,
+      window_download: windowDownload,
       sandbox: lastSandbox || (opts.sandbox && opts.sandbox().kind === 'bwrap' && platform === 'linux' ? 'bwrap' : 'chromium'),
       running: !!ctx, profile,
       download: ready ? null : (missing.length && (b || k) ? { name: missing.map((m) => m.name).join(' and '), size: missing.reduce((n, m) => n + m.size, 0) } : null),
@@ -183,8 +226,10 @@ function createBrowser(opts) {
   }
 
   // Download what is missing (asked first: the approval card in the chat or Settings > Computers).
-  async function install() {
+  // window: true downloads the full Chromium (a window) even when the headless shell is here.
+  async function install({ window = false } = {}) {
     if (installing) return installing;
+    const withWindow = window || wantWindow();
     installing = (async () => {
       fs.mkdirSync(home, { recursive: true });
       const tmp = fs.mkdtempSync(path.join(home, 'dl-'));
@@ -197,6 +242,19 @@ function createBrowser(opts) {
           const dest = path.join(home, 'node_modules', 'playwright-core');
           fs.rmSync(dest, { recursive: true, force: true }); fs.mkdirSync(path.dirname(dest), { recursive: true });
           fs.renameSync(path.join(out, 'package'), dest);
+        }
+        if (withWindow && !canShowWindow(pick(true)) && !env.TEKNIK_BROWSER_PATH) {
+          const k = platformKey(platform, opts.arch);
+          if (!k) throw new Error(`there is no Chromium build for ${platform}; install Chrome or Edge instead`);
+          const b = FULL.builds[k];
+          log(`browser: downloading Chromium ${FULL.version} (${Math.round(b.size / 1e6)} MB)`);
+          const f = path.join(tmp, 'chromium.zip');
+          await download(b.url, f, { sha256: b.sha256, size: b.size, fetchImpl: opts.fetchImpl });
+          const dest = path.join(home, `chromium-${FULL.version}`);
+          const out = path.join(tmp, 'chromium'); extract(f, out);
+          fs.rmSync(dest, { recursive: true, force: true }); fs.renameSync(out, dest);
+          const exe = path.join(dest, b.exe);
+          if (fs.existsSync(exe) && platform !== 'win32') fs.chmodSync(exe, 0o755);
         }
         if (!pick()) {
           const k = platformKey(platform, opts.arch);
@@ -220,16 +278,17 @@ function createBrowser(opts) {
 
   async function ensure() {
     if (ctx) {
-      const want = !!settings().showWindow && canShowWindow(pick());
+      const want = wantWindow() && canShowWindow(pick(true));
       if (want === launchedHeaded) return ctx;
       await close();
     }
     if (launching) return launching;
     launching = (async () => {
-      const pw = playwright(); const b = pick();
+      const want = wantWindow();
+      const pw = playwright(); const b = pick(want);
       if (!pw || !b) throw Object.assign(new Error('The browser is not installed on this computer yet.'), { code: 'browser_missing' });
       fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
-      const headed = !!settings().showWindow && canShowWindow(b);
+      const headed = want && canShowWindow(b);
       const args = String(env.TEKNIK_BROWSER_ARGS || '').split(/\s+/).filter(Boolean);
       if (platform === 'linux' && typeof process.getuid === 'function' && process.getuid() === 0 && !args.includes('--no-sandbox')) args.push('--no-sandbox'); // Chromium refuses its sandbox as root
       const launch = { headless: !headed, args, acceptDownloads: false, viewport: VIEWPORT, timeout: 60000 };
@@ -431,8 +490,9 @@ function createBrowser(opts) {
     fs.rmSync(path.dirname(profile), { recursive: true, force: true });
     return { cleared: true };
   }
+  // on: true (show), false (hidden) or null (auto: shown on the computer Teknik Core runs on).
   async function setShowWindow(on) {
-    if (opts.saveSetting) opts.saveSetting('browserWindow', !!on);
+    if (opts.saveSetting) opts.saveSetting('browserWindow', on === null || on === undefined || on === 'auto' ? null : !!on);
     await close(); // the next action starts it again the new way
     return status();
   }
@@ -452,4 +512,4 @@ function jpegSize(b) {
   return { width: 0, height: 0 };
 }
 
-module.exports = { createBrowser, systemBrowsers, platformKey, download, extract, bwrapWrapper, refFacts, jpegSize, PLAYWRIGHT, SHELL, SNAPSHOT_MAX };
+module.exports = { createBrowser, systemBrowsers, platformKey, download, extract, bwrapWrapper, refFacts, jpegSize, PLAYWRIGHT, SHELL, FULL, SNAPSHOT_MAX };

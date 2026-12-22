@@ -234,8 +234,12 @@ function sanitizeCaps(c) {
   // Phase 18: the AI's own browser on this computer, and desktop computer use (only ever turned on at the computer).
   if (c.browser && typeof c.browser === 'object') {
     const b = c.browser; const str = (v, n = 80) => (typeof v === 'string' ? v.slice(0, n) : null);
+    const dl = (d) => (d && typeof d === 'object' ? { name: str(d.name, 120), size: Number(d.size) || 0 } : null);
     out.browser = { ready: b.ready === true, engine: str(b.engine, 40), label: str(b.label, 120), show_window: b.show_window === true, can_show_window: b.can_show_window === true,
-      sandbox: str(b.sandbox, 20), download: b.download && typeof b.download === 'object' ? { name: str(b.download.name, 120), size: Number(b.download.size) || 0 } : null };
+      // window: on | off | auto (shown on the computer Core runs on); window_problem and window_download when a
+      // window is wanted but only the headless shell is there (older engines send neither).
+      window: ['on', 'off', 'auto'].includes(b.window) ? b.window : null, window_problem: str(b.window_problem, 300), window_download: dl(b.window_download),
+      sandbox: str(b.sandbox, 20), download: dl(b.download) };
   }
   if (c.computer_use && typeof c.computer_use === 'object') {
     const u = c.computer_use; const str = (v, n = 300) => (typeof v === 'string' ? v.slice(0, n) : null);

@@ -164,12 +164,12 @@ class App extends EventEmitter {
     // local: the Core this computer links to runs here too (the app may label it "this computer"). installed: the model
     // files in this app's store, the one count of "models" everywhere (the model server's ids also hold the roles).
     this.node = startNode({ core: core.replace(/\/$/, ''), token, backend: `http://127.0.0.1:${this.internalPort}`, name: this.computerName(), local: s.mode !== 'attach',
-      workspace: this.workspace, tools: true, sandbox: 'auto', mcp: true, browser: s.browser !== false, browserWindow: s.browserWindow === true, computerUse: s.computerUse === true },
+      workspace: this.workspace, tools: true, sandbox: 'auto', mcp: true, browser: s.browser !== false, browserWindow: typeof s.browserWindow === 'boolean' ? s.browserWindow : null, computerUse: s.computerUse === true },
     { onStatus: () => this.pushStatus(), admin: this.adminOps(), folders: () => this.settings.get().sharedFolders || [],
       installed: () => this.engine.store.list(), loaded: () => this.engine.refreshRunning(),
       // The browser and desktop control switches live in settings.json (this engine has no engine.json); Core turning
       // desktop control off lands here too.
-      onSwitch: (k, v) => { if (['browserWindow', 'computerUse'].includes(k)) { this.settings.patch({ [k]: v === true }); this.emit('changed'); } } });
+      onSwitch: (k, v) => { if (['browserWindow', 'computerUse'].includes(k)) { this.settings.patch({ [k]: k === 'browserWindow' && v === null ? null : v === true }); this.emit('changed'); } } });
   }
 
   // ---------- desktop control (contracts section 44) ----------
