@@ -324,6 +324,9 @@ async function waitingItems(req) {
       conversation_id: null, call_id: null, task_id: null, computer: x.host || null, member: null, live: true,
       created_at: new Date(x.created_at).toISOString(), expires_at: new Date(x.expires_at).toISOString(),
       decisions: ['once', 'refuse'],
+      // here: a program on this same computer asked the Teknik app's own Core, so the app pops the sheet up
+      // ("Firefox wants to connect"). Anything else waits in the list and on /link.
+      here: !!process.env.TEKNIK_DESKTOP_SECRET && LOOPBACK.has(String(l.ip || '')),
     };
   });
 }

@@ -1350,7 +1350,7 @@ let nativeReady = false;
 const webWaiting = webOs.createWebWaitingWatch((a) => [a.kind === 'live' ? 'session' : 'approval', nos.approvalText(a), `/${nos.approvalTarget(a) === 'new' ? '' : nos.approvalTarget(a)}`]);
 // "Firefox wants to connect" (a device waiting to sign in): a sheet over the app, once per request (js/device-ask.js).
 const deviceAsk = createDeviceAsk({ toast, onAnswered: () => approvalWatch.poll() });
-const approvalWatch = nos.createApprovalWatch({ get: (p) => api.get(p), onList: (list) => { renderWaiting(list); deviceAsk.offer(list); if (!nos.nativeOs()) webWaiting(list); } });
+const approvalWatch = nos.createApprovalWatch({ get: (p) => api.get(p), onList: (list) => { renderWaiting(list); if (location.pathname !== '/link') deviceAsk.offer(list); /* /link is already the approve page */ if (!nos.nativeOs()) webWaiting(list); } });
 // Coming back to the window (from the browser that asked to connect, say): look again at once, not in 15 seconds.
 window.addEventListener('focus', () => { if (backendKind() !== 'local' && !ui.shell.hidden) approvalWatch.poll(); });
 function nativeOpen(target) {

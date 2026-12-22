@@ -68,6 +68,7 @@ test('"Firefox wants to connect" waits in the app with the same code; only the s
   const item = inbox.json.data.find((a) => a.kind === 'device');
   assert.ok(item, inbox.text);
   assert.equal(item.title, 'Firefox wants to connect');
+  assert.equal(item.here, true, 'asked from this computer: the app pops the sheet up');
   assert.equal(item.code, code);
   assert.equal(item.id, `device:${(await db.query('SELECT id FROM device_links WHERE user_code = $1', [code])).rows[0].id}`);
   assert.deepEqual(item.decisions, ['once', 'refuse']);

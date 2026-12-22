@@ -15,7 +15,7 @@ const PW = process.env.PLAYWRIGHT_CORE || '/home/ubuntu/.cache/teknik-testvendor
 const CHROME = process.env.CHROMIUM || '/usr/bin/chromium';
 const have = fs.existsSync(PW) && fs.existsSync(CHROME);
 const SHOTS = process.env.SHOTS || '';
-const ITEM = { id: 'device:0b8f2f1e-6a51-4f0e-9a8e-2f1d0d7f4a11', kind: 'device', tool: null, title: 'Firefox wants to connect', code: 'PJPW-YX5M', client: 'extension',
+const ITEM = { id: 'device:0b8f2f1e-6a51-4f0e-9a8e-2f1d0d7f4a11', kind: 'device', here: true, tool: null, title: 'Firefox wants to connect', code: 'PJPW-YX5M', client: 'extension',
   name: 'Firefox extension', scopes: ['chat', 'conversations', 'files', 'tools'], arguments: { code: 'PJPW-YX5M', address: '127.0.0.1' }, computer: null,
   created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 600000).toISOString(), decisions: ['once', 'refuse'] };
 

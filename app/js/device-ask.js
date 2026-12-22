@@ -71,7 +71,8 @@ export function createDeviceAsk({ toast, onAnswered } = {}) {
   }
   return {
     offer(list) {
-      const waiting = (Array.isArray(list) ? list : []).filter((a) => a && a.kind === 'device');
+      // Only a program on this computer asking this Teknik app (here); others wait in the list and on /link.
+      const waiting = (Array.isArray(list) ? list : []).filter((a) => a && a.kind === 'device' && a.here);
       if (open && !waiting.some((a) => a.id === open.id)) close(); // answered elsewhere or expired
       if (open) return;
       const fresh = waiting.find((a) => !shown.has(a.id));
