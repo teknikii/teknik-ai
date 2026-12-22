@@ -4,9 +4,7 @@
 // this browser's extension storage. The background script (lib/endpoint.js) connects while it is turned on.
 'use strict';
 
-function browserKindHere() {
-  return typeof browser !== 'undefined' && browser.runtime && typeof browser.runtime.getBrowserInfo === 'function' ? 'firefox' : 'chrome';
-}
+function browserKindHere() { return TeknikApi.browserKind(); }
 
 async function renderBrowserSetup(container) {
   if (!container) return;
@@ -21,10 +19,24 @@ async function renderBrowserSetup(container) {
   container.append(box);
 
   if (!st.browserToken) {
-    box.append(el('p', 'muted small', `A Hands-on chat set to your browser can then open pages, read them, click and type, but only in tabs you share with Teknik${kind === 'Chrome' ? ' (the Teknik tab group)' : ''} and only on sites you allow. It asks you before it goes to a new site, sends a form, buys or deletes something, and before it types a password.`));
+    box.append(el('p', 'muted small', `Chats in this side panel, and Hands-on chats set to your browser, can then open pages, read them, click and type, but only in tabs you share with Teknik${kind === 'Chrome' ? ' (the Teknik tab group)' : ''} and only on sites you allow. It asks you before it goes to a new site, sends a form, buys or deletes something, and before it types a password.`));
     const core = st.browserCore || (st.mode !== 'local' ? coreUrl : '');
     if (!core) { box.append(el('p', 'small', 'Connect to a Teknik Core first. "Just chat" keeps everything in this browser, so there is nothing to pair with.')); return; }
-    box.append(el('p', 'small', `In Teknik, open Settings, then Computers, and make a pairing code. Type it here to pair this browser with ${core}.`));
+    // Signed in by approval: one click, no code (the Core checks that this key came from the extension's own sign-in).
+    const { apiKey } = await TeknikApi.settings();
+    const quickOk = !!(apiKey && st.mode !== 'local' && core === coreUrl);
+    if (quickOk) {
+      const qrow = el('div', 'row'); const quick = el('button', 'primary', 'Turn on'); quick.id = 'br-quick';
+      const qmsg = el('span', 'msg-line'); qmsg.setAttribute('role', 'status');
+      qrow.append(quick, qmsg); box.append(qrow);
+      quick.addEventListener('click', async () => {
+        quick.disabled = true; qmsg.className = 'msg-line'; qmsg.textContent = 'Turning on...';
+        const got = await TeknikApi.pairBrowser(core, apiKey);
+        if (got) { renderBrowserSetup(container); return; }
+        quick.disabled = false; qmsg.className = 'msg-line err'; qmsg.textContent = 'This Teknik Core needs a pairing code for that. Use the code below.';
+      });
+    }
+    box.append(el('p', 'small', `${quickOk ? 'Or pair with a code: in' : 'In'} Teknik, open Settings, then Computers, and make a pairing code. Type it here to pair this browser with ${core}.`));
     const lc = el('label', '', 'Pairing code'); lc.htmlFor = 'br-code';
     const code = el('input'); code.id = 'br-code'; code.type = 'text'; code.autocomplete = 'off'; code.spellcheck = false; code.placeholder = 'ABCD-EFGH';
     const ln = el('label', '', 'This computer\'s name'); ln.htmlFor = 'br-name';
@@ -43,7 +55,7 @@ async function renderBrowserSetup(container) {
         let j = {}; try { j = await r.json(); } catch { /* not json */ }
         if (r.status === 404) { say('This Teknik Core is too old to use a browser. Update it first.', 'err'); return; }
         if (!r.ok) { say((j.error && j.error.message) ? `${j.error.message[0].toUpperCase()}${j.error.message.slice(1)}.` : `Pairing failed (HTTP ${r.status}).`, 'err'); return; }
-        await chrome.storage.local.set({ browserToken: j.token, browserCore: core, browserName: j.name, browserOn: true });
+        await chrome.storage.local.set({ browserToken: j.token, browserCore: core, browserName: j.name, browserId: String(j.id), browserOn: true });
         renderBrowserSetup(container);
       } catch (e) { say(`Could not reach ${core}.`, 'err'); } finally { btn.disabled = false; }
     };
@@ -76,7 +88,7 @@ async function renderBrowserSetup(container) {
   unpair.addEventListener('click', async () => {
     unpair.disabled = true;
     try { await fetch(`${st.browserCore}/api/browser/unpair`, { method: 'POST', headers: { authorization: `Bearer ${st.browserToken}` } }); } catch { /* forget it here anyway */ }
-    await chrome.storage.local.remove(['browserToken', 'browserCore', 'browserName', 'browserOn']);
+    await chrome.storage.local.remove(['browserToken', 'browserCore', 'browserName', 'browserId', 'browserOn']);
     renderBrowserSetup(container);
   });
 

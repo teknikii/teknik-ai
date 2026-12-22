@@ -332,11 +332,40 @@ function setBusy(b) {
   $('input').disabled = false;
 }
 
+// A chat in this panel drives the browser the panel lives in once that browser is paired with this Core
+// (meta.browser your-browser + meta.browser_endpoint, contracts section 45): "go to google" opens Google here.
 async function ensureConversation() {
-  if (state.convId) return state.convId;
-  const c = await TeknikApi.json('POST', '/api/conversations', { body: { source: 'chrome', model: state.model } });
+  const own = await TeknikApi.ownBrowser().catch(() => null);
+  const meta = own && own.id ? { browser: 'your-browser', browser_endpoint: own.id } : null;
+  if (state.convId) {
+    // A chat opened from the list, or one started before pairing: tie it to this browser once.
+    if (meta && state.convBrowser !== own.id) {
+      await TeknikApi.json('PATCH', `/api/conversations/${state.convId}`, { body: { meta } }).catch(() => null);
+      state.convBrowser = own.id;
+    }
+    return state.convId;
+  }
+  const c = await TeknikApi.json('POST', '/api/conversations', { body: { source: 'chrome', model: state.model, ...(meta ? { meta } : {}) } });
   state.convId = c.id;
+  state.convBrowser = meta ? own.id : null;
   return c.id;
+}
+
+// Allow on a browser step that goes to a site: ask this browser for that site in the same click (a permission prompt
+// must come straight from the click), so the step runs instead of stopping at "this browser has not given Teknik
+// access". Only the site in the card, and its www twin.
+function siteOrigins(name, args) {
+  if (!/^browser_/.test(String(name || ''))) return [];
+  let host = '';
+  try { host = new URL(String((args && args.url) || '')).hostname; } catch { host = String((args && args.site) || '').replace(/:\d+$/, ''); }
+  if (!/^[a-z0-9.-]+$/i.test(host) || !host.includes('.')) return [];
+  const twin = host.startsWith('www.') ? host.slice(4) : `www.${host}`;
+  return [`*://${host}/*`, `*://${twin}/*`];
+}
+function askSite(name, args) {
+  const origins = siteOrigins(name, args);
+  if (!origins.length || !chrome.permissions || !chrome.permissions.request) return Promise.resolve(false);
+  try { return Promise.resolve(chrome.permissions.request({ origins })).catch(() => false); } catch { return Promise.resolve(false); }
 }
 
 async function send({ text, page } = {}) {
@@ -388,8 +417,10 @@ async function send({ text, page } = {}) {
         case 'delta': turn.delta(d.text || ''); break;
         case 'tool_call': turn.tool(d.call_id, d.name, d.arguments); break;
         case 'approval_required':
-          turn.approval(d.call_id, d.name, d.arguments, (approve) =>
-            TeknikApi.json('POST', `/api/conversations/${convId}/approvals`, { body: { call_id: d.call_id, approve } }));
+          turn.approval(d.call_id, d.name, d.arguments, (approve) => {
+            const site = approve ? askSite(d.name, d.arguments) : Promise.resolve(false); // still inside the click
+            return site.then(() => TeknikApi.json('POST', `/api/conversations/${convId}/approvals`, { body: { call_id: d.call_id, approve } }));
+          });
           break;
         case 'tool_result': turn.toolResult(d.call_id, d.name, d.ok, d.result, d.file); break;
         case 'error': turn.error(d.message || 'Something went wrong.'); break;
@@ -418,7 +449,7 @@ async function loadRecent() {
     const r = await TeknikApi.json('GET', '/api/conversations?limit=50');
     const mine = (r.data || []).filter((c) => c.source === 'chrome').slice(0, 10);
     nav.innerHTML = '';
-    if (!mine.length) { nav.appendChild(el('div', 'empty small muted', 'No chats from Chrome yet.')); return; }
+    if (!mine.length) { nav.appendChild(el('div', 'empty small muted', 'No chats from this side panel yet.')); return; }
     for (const c of mine) {
       const b = el('button', 'item' + (c.id === state.convId ? ' active' : ''), c.title || 'New chat');
       b.title = c.title || '';
@@ -433,6 +464,7 @@ async function openConversation(id) {
   try {
     const conv = await TeknikApi.json('GET', `/api/conversations/${id}`);
     state.convId = conv.id;
+    state.convBrowser = conv.meta && conv.meta.browser === 'your-browser' ? conv.meta.browser_endpoint || null : null;
     renderHistory(conv);
     $('recent').classList.add('hidden');
     loadRecent();
@@ -442,6 +474,7 @@ async function openConversation(id) {
 function newChat() {
   if (state.abort) state.abort.abort();
   state.convId = null;
+  state.convBrowser = null;
   state.attachments = [];
   state.tabIds = [];
   setUsePage(false);
@@ -587,11 +620,26 @@ async function openInTeknik() {
 
 // ---------- browser use (phase 18 B2) ----------
 // A line above the composer while Teknik may use this browser: share the tab you are on, or allow a site it asked for.
+let stripSeq = 0;
 async function renderBrowserStrip() {
+  const seq = ++stripSeq; // several storage changes at once: only the last render draws
   const strip = $('browser-strip');
   const { browserToken, browserOn } = await chrome.storage.local.get(['browserToken', 'browserOn']);
-  if (!browserToken || !browserOn) { strip.classList.add('hidden'); strip.innerHTML = ''; return; }
+  if (!browserToken || !browserOn) {
+    // Signed in to a Core but this browser is not paired (or turned off): one line that says so, and where to fix it.
+    const core = await TeknikApi.mode() === 'core' && await TeknikApi.configured();
+    if (seq !== stripSeq) return;
+    strip.innerHTML = '';
+    if (!core) { strip.classList.add('hidden'); return; }
+    strip.appendChild(el('span', 'muted', browserToken ? 'Teknik cannot use this browser: it is turned off.' : 'Teknik cannot use this browser yet.'));
+    const go = el('button', 'ghost', browserToken ? 'Turn on in settings' : 'Set up in settings'); go.id = 'btn-browser-setup';
+    go.addEventListener('click', () => showSetup(true));
+    strip.appendChild(go);
+    strip.classList.remove('hidden');
+    return;
+  }
   const { tkSiteRequest } = await chrome.storage.session.get('tkSiteRequest').catch(() => ({}));
+  if (seq !== stripSeq) return;
   strip.innerHTML = '';
   if (tkSiteRequest && Date.now() - tkSiteRequest.at < 10 * 60 * 1000) {
     strip.appendChild(el('span', '', `Teknik asked to use ${tkSiteRequest.host}.`));
@@ -678,7 +726,7 @@ async function init() {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'session' && changes.pending && changes.pending.newValue) takePending();
     if (area === 'local' && (changes.apiKey || changes.coreUrl || changes.mode || changes.local)) { if (changes.mode) newChat(); refreshStatus(); loadRecent(); showOpenApp(); }
-    if ((area === 'session' && (changes.tkSiteRequest || changes.tkStatus)) || (area === 'local' && (changes.browserOn || changes.browserToken))) renderBrowserStrip();
+    if ((area === 'session' && (changes.tkSiteRequest || changes.tkStatus)) || (area === 'local' && (changes.browserOn || changes.browserToken || changes.apiKey || changes.mode))) renderBrowserStrip();
   });
 
   if (!(await TeknikApi.configured())) { showSetup(true); return; }

@@ -114,7 +114,7 @@ async function renderLocalSetup(container, { onSaved } = {}) {
 function renderCoreSetup(container, { onSaved } = {}) {
   container.innerHTML = `
     <div class="setup">
-      <p class="muted small">You sign in by approving this browser in Teknik. No key to copy.</p>
+      <p class="muted small" id="setup-intro">You sign in by approving this browser in Teknik. No key to copy.</p>
       <label for="setup-url">Teknik Core address</label>
       <input id="setup-url" type="url" spellcheck="false" autocomplete="off" placeholder="https://teknik.example.com">
       <div class="row">
@@ -123,7 +123,7 @@ function renderCoreSetup(container, { onSaved } = {}) {
         <span class="msg-line" id="setup-msg" role="status"></span>
       </div>
       <div class="link-box hidden" id="link-box">
-        <p class="small">Approve this browser in Teknik. Check that Teknik shows this code:</p>
+        <p class="small" id="link-text">Approve this browser in Teknik. Check that Teknik shows this code:</p>
         <p class="link-code" id="link-code"></p>
         <div class="row">
           <a class="button primary" id="link-open" target="_blank" rel="noopener">Open Teknik to approve</a>
@@ -145,9 +145,17 @@ function renderCoreSetup(container, { onSaved } = {}) {
   let ctrl = null;
   const say = (text, kind = '') => { msg.className = `msg-line ${kind}`.trim(); msg.textContent = text; };
   const showKey = () => { keyBox.classList.remove('hidden'); $('use-key').parentElement.classList.add('hidden'); };
-  TeknikApi.settings().then((s) => {
+  TeknikApi.settings().then(async (s) => {
     url.value = s.coreUrl;
     key.value = s.apiKey;
+    if (s.coreUrl) return;
+    // Nothing typed yet: look for the Teknik app's Core on this computer by itself (Core allows any origin, so this
+    // needs no site permission). Found: the address is filled in and one press of Connect asks the Teknik app.
+    const found = await TeknikSetupLocal.find();
+    if (!found || url.value.trim() || ctrl) return;
+    url.value = found;
+    $('setup-intro').textContent = 'Teknik is running on this computer. Press Connect, then allow this browser in the Teknik app.';
+    say('Found Teknik on this computer.', 'ok');
   });
 
   // Checks the typed address and asks the browser for access to that one site. The permission prompt must
@@ -156,13 +164,15 @@ function renderCoreSetup(container, { onSaved } = {}) {
     const n = TeknikConnect.normalizeAddress(url.value);
     if (!n) { say('Type the address of your Teknik Core.', 'err'); return null; }
     if (n.error) { say(n.error, 'err'); return null; }
+    url.value = n.url;
+    // Teknik Core on this computer answers any origin (CORS), so it needs no site permission prompt.
+    if (['127.0.0.1', 'localhost', '[::1]'].includes(new URL(n.url).hostname)) return n.url;
     let granted = false;
     try {
       const origins = [`${new URL(n.url).protocol}//${new URL(n.url).hostname}/*`];
       granted = await chrome.permissions.contains({ origins }) || await chrome.permissions.request({ origins });
     } catch (e) { say(e.message, 'err'); return null; }
     if (!granted) { say('Teknik needs permission to talk to your Teknik Core.', 'err'); return null; }
-    url.value = n.url;
     return n.url;
   }
 
@@ -188,12 +198,19 @@ function renderCoreSetup(container, { onSaved } = {}) {
         signal: ctrl.signal,
         onCode: (c) => {
           $('link-code').textContent = c.user_code;
+          // The Teknik app on this computer asks the owner itself ("Firefox wants to connect"): nothing to open here.
+          const inApp = !!c.approve_in_app;
+          $('link-text').textContent = inApp ? 'Allow this in the Teknik app on this computer. Check that it shows this code:'
+            : 'Approve this browser in Teknik. Check that Teknik shows this code:';
+          $('link-open').classList.toggle('hidden', inApp);
           // Open the address this browser already reaches, not the Core's own idea of its address.
           $('link-open').href = `${core}/link?code=${encodeURIComponent(c.user_code)}`;
           linkBox.classList.remove('hidden');
+          say(inApp ? 'Waiting for you to allow it in the Teknik app...' : 'Waiting for approval...');
         },
       });
       connected(got.user);
+      if ((await chrome.storage.local.get('browserToken')).browserToken) msg.textContent += ' Teknik can use this browser too.';
       if (onSaved) onSaved(got);
     } catch (e) {
       const stopped = ctrl.signal.aborted;
@@ -229,9 +246,6 @@ function renderCoreSetup(container, { onSaved } = {}) {
   // Sign-in is the same approval by code as for any Core.
   async function useThisComputer() {
     if (ctrl) return;
-    let granted = false;
-    try { granted = await chrome.permissions.request({ origins: ['http://127.0.0.1/*'] }); } catch (e) { say(e.message, 'err'); return; }
-    if (!granted) { say('Teknik needs permission to talk to this computer.', 'err'); return; }
     say('Looking for Teknik Core on this computer...');
     const found = await TeknikSetupLocal.find();
     if (!found) { say('No Teknik Core answered on this computer. Start Teknik Core (or the Teknik app with Core on), or type its address.', 'err'); return; }

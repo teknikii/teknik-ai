@@ -145,7 +145,7 @@ test('Firefox build: device link sign-in against a real Teknik Core on PGlite', 
     // Firefox's promise-based chrome.* storage, with this build's manifest.
     const store = {};
     const chrome = {
-      runtime: { getManifest: () => manifest },
+      runtime: { getManifest: () => manifest, getBrowserInfo: async () => ({ name: 'Firefox' }) }, // Firefox has getBrowserInfo
       storage: { local: {
         get: async (keys) => Object.fromEntries([].concat(keys).filter((k) => k in store).map((k) => [k, store[k]])),
         set: async (o) => { Object.assign(store, o); },
@@ -163,7 +163,7 @@ test('Firefox build: device link sign-in against a real Teknik Core on PGlite', 
     for (let i = 0; i < 50 && !codes.length; i++) await new Promise((r) => setTimeout(r, 50));
     assert.equal(codes.length, 1, 'the code is shown');
     const [link] = (await asOwner('GET', `/api/device/pending?user_code=${codes[0].user_code}`)).json.data;
-    assert.equal(link.name, 'Teknik for Firefox');
+    assert.equal(link.name, 'Firefox extension', 'the Teknik app asks "Firefox wants to connect"');
     assert.equal(link.client, 'extension');
     assert.deepEqual(link.scopes, ['chat', 'conversations', 'files', 'tools']);
     assert.equal((await asOwner('POST', `/api/device/${link.id}/approve`)).status, 200);
@@ -176,6 +176,11 @@ test('Firefox build: device link sign-in against a real Teknik Core on PGlite', 
     assert.equal(await api.configured(), true);
     const me = await api.check(base, store.apiKey);
     assert.deepEqual(me.user, { name: 'owner' }, 'the collected key works through the extension client');
+    // The same approval paired this browser: no pairing code (contracts section 43).
+    assert.match(store.browserToken, /^tb_/);
+    assert.match(store.browserName, /^Firefox on /);
+    assert.equal(store.browserCore, base);
+    assert.equal(store.browserOn, true);
   } finally {
     core.closeAllConnections?.(); core.close();
     await auth.stopRevokeListener().catch(() => {});
