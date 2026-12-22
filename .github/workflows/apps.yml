@@ -123,7 +123,10 @@ jobs:
   macos:
     name: macOS (universal, unsigned)
     if: (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'macos') && (github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/wp/'))
-    runs-on: macos-latest
+    # The Intel pool: GitHub's Apple Silicon runners were often unavailable ("not acquired by Runner ... capacity
+    # constraints"), which cancelled the job and held back v0.10.4 twice and v0.10.5. An Intel Mac builds the
+    # universal app too (the aarch64 half is cross-compiled). macos-15-intel is supported until about August 2027.
+    runs-on: macos-15-intel
     defaults: { run: { working-directory: desktop } }
     steps:
       - uses: actions/checkout@v4
