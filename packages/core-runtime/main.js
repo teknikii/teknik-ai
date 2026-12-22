@@ -102,7 +102,7 @@ class App extends EventEmitter {
   async startLocalCoreNow() {
     const s = this.settings.get();
     const host = s.core.lan ? '0.0.0.0' : '127.0.0.1';
-    const lanIp = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
+    const lanIp = lanIPv4();
     Object.assign(process.env, {
       TEKNIK_DB: 'pglite', TEKNIK_PGLITE_DIR: path.join(this.data, 'db'), TEKNIK_FILES_DIR: path.join(this.data, 'files'),
       TEKNIK_ENV_FILE: path.join(this.data, 'core.env'), TEKNIK_HOST: host, TEKNIK_PORT: String(s.core.port),
@@ -418,7 +418,7 @@ class App extends EventEmitter {
     const roles = this.engine.roles();
     const live = hardware.merged(hardware.live(hardware.realSys, this.hw), this.gpuSampler.get());
     const ep = this.endpoint;
-    const lanIp = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
+    const lanIp = lanIPv4();
     return {
       setup: this.setupState || null,
       // The repo's (or the Core pack's teknik/) package.json: the same version as the app (version lock).
@@ -512,7 +512,7 @@ class App extends EventEmitter {
       return { mode: 'attach', core: s.attach.core, url: s.attach.core, tailscale: ts, ready: !!s.attach.core,
         steps: [`Your phone uses the Teknik Core this computer joined: open ${s.attach.core} in its browser and sign in.`] };
     }
-    const lanIp = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
+    const lanIp = lanIPv4();
     const p = remote.plan(ts, { port: s.core.port, lan: !!s.core.lan, publicUrl: s.core.publicUrl });
     return { mode: s.mode || null, ...p, lanUrl: s.core.lan && lanIp ? `http://${lanIp.address}:${s.core.port}` : null };
   }
@@ -558,6 +558,12 @@ class App extends EventEmitter {
   }
 }
 
+// The first network address of this device, or undefined. os.networkInterfaces() can throw where the system does
+// not let an app list its network interfaces (some Android versions): that must never stop a set-up or a status.
+function lanIPv4() {
+  try { return Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal); } catch { return undefined; }
+}
+
 function pick(o, keys) { const out = {}; for (const k of keys) if (o && k in o) out[k] = o[k]; return out; }
 
 // The ready event as a file (Android: the app reads it, contracts section 47). Written whole, then renamed, so a reader
@@ -569,9 +575,23 @@ function writeReady(file, info) {
   fs.renameSync(tmp, file);
 }
 
+// Android: stdout is the system log (tag TeknikCore) and the log file the app shows, and nothing else reads the
+// runtime's own log there. Its lines (not the model server's output) go to stdout too, as "teknik: ...", so a set-up
+// that failed says why in `adb logcat` and in the smoke test's report. Never a token: sign-in links and keys are cut.
+const quiet = (line) => String(line).replace(/([?&](t|token|key)=)[^&\s]+/gi, '$1...').replace(/\bhf_[A-Za-z0-9]{8,}/g, 'hf_...').replace(/(Bearer\s+)\S+/gi, '$1...');
+function echoLog(engine) {
+  const log = engine.log.bind(engine);
+  engine.log = (line, src = 'teknik') => {
+    const r = log(line, src);
+    if (src === 'teknik') { try { process.stdout.write(`teknik: ${quiet(line).replace(/\s+$/, '')}\n`); } catch { /* the log has gone */ } }
+    return r;
+  };
+}
+
 async function main() {
   if (READY_FILE) fs.rmSync(READY_FILE, { force: true });
   const app = new App();
+  if (READY_FILE) echoLog(app.engine);
   const control = createControl(app);
   const controlPort = await control.listen(Number(arg('control-port', 0)));
   await app.init();
@@ -609,4 +629,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch((e) => { emit({ event: 'fatal', message: e.message }); console.error(e); process.exit(1); });
-module.exports = { App, writeReady };
+module.exports = { quiet, App, writeReady };

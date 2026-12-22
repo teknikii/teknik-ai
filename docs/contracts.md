@@ -2446,15 +2446,26 @@ reinstalled). Link it again." Forgetting a computer deletes its vault entry.
 
 | `do` | Reply |
 |---|---|
-| `hello` | `{hello: true}`, plus `smoke: "core"` once in the smoke build when started with the extra `sh.teknik.app.SMOKE=core` |
+| `hello` | `{hello: true}`, plus `smoke: "core"` in the smoke build when started with the extra `sh.teknik.app.SMOKE=core`, to every page load until `smoke-done` (a page that reloaded while Teknik Core started goes on) |
 | `status` | `{state: off\|starting\|ready\|stopping\|failed, supported, engine, message?, control?, token?}`; `control` (always `http://127.0.0.1:<port>`) and `token` only when `ready` |
 | `start` | starts the foreground service (`sh.teknik.app.CORE_START`), then a status |
 | `stop` | `POST <control>/quit` with the token, then the `:core` process ends (Node starts once per process) |
 | `restart` | stop, wait up to 20 s for the `:core` process to go, start |
 | `log` | `{log: [line]}`, the last 200 lines of `core.log` |
+| `note` | no reply. `{text}`: how far the page got opening Teknik Core, written to logcat as `TeknikCore: page: <text>` (300 characters; the page never puts a token or sign-in address in it) |
+| `smoke-done` | no reply. The smoke test's page is on its way to Teknik Core: `hello` stops saying `smoke` |
 
 The page (`app/js/android-core.js`) maps the desktop app's `core_here_*` commands onto these (`here.js native()`), so
 This phone uses the same pages as This computer. There is no autostart on a phone.
+
+Opening this phone's Teknik Core (`openPhoneCore`: `openTeknik`, the app start with "On this phone" saved, and the
+smoke test): wait for `ready` (starting it when off, up to 5 minutes), `GET <control>/state`, `POST /setup/local`
+only in the smoke test when the mode is not `local` (elsewhere a phone that is not set up fails at once and the app
+shows This phone), then `GET /open` every second until it has an address (its chats start after the database, up to
+3 minutes), then go there. The model server plays no part: a stopped AI, or a build without one, still opens. Each
+step goes to `note` and to `window.__teknikCoreSteps` (the last 30); a failure names its step
+(`failed while <step>: <reason>`). Control calls have time limits and are tried again on a refused connection. After
+"Start my AI" on a phone, a model server that does not start shows its error and the chats open anyway.
 
 ### 47.2 The service and its files (CoreService.kt, process `:core`)
 
@@ -2480,6 +2491,13 @@ This phone uses the same pages as This computer. There is no autostart on a phon
   desktop).
 - On Android: hardware `{phone: true}`, the fit rule keeps max(4 GB, 40 percent) free, the phone defaults need an
   easy fit at 8K context (Qwen3 4B, 1.7B, 0.6B by memory; none on 4 GB), the LAN link listener is off by default.
+- With `--ready-file`, the runtime's own log lines (not the model server's output) also go to stdout as
+  `teknik: <line>`, with `t=`, `token=`, `key=` values, `hf_` keys and Bearer tokens cut, so logcat and `core.log`
+  say why a set-up or a control call failed (control errors are `teknik: error: <message>`).
+- The control API answers Chromium's Private Network Access preflight (`Access-Control-Request-Private-Network:
+  true`) with `Access-Control-Allow-Private-Network: true`; every call still needs the control token.
+- A device that may not list its network interfaces (`os.networkInterfaces()` throws) has no network address: status,
+  set-up and the phone link go on without one.
 
 ### 47.4 Build and smoke test
 
@@ -2487,7 +2505,17 @@ This phone uses the same pages as This computer. There is no autostart on a phon
   `teknikSmoke=true` (CI: `ORG_GRADLE_PROJECT_teknikSmoke`) sets `BuildConfig.TEKNIK_SMOKE`, which turns on the smoke
   start and WebView debugging. The release APK never sets it.
 - `android-smoke.sh` scenario `core-ready`; `android-smoke-report.mjs` passes it only with `state: ready` and the page
-  at `http://127.0.0.1:<port>/` with `GET /api/me` 200 (`android-smoke-page.mjs`, through DevTools).
+  at `http://127.0.0.1:<port>/` with `GET /api/me` 200 (`android-smoke-page.mjs`, through DevTools, up to 4 minutes).
+  When the page is still the app's own, the probe also reads `window.__teknikCoreSteps` and makes one plain request to
+  the control address from the log (`reach`: an HTTP status, or the WebView's network error); the report adds the
+  last step, whether the page could reach the control address, and annotations with the page's steps, the runtime's
+  `teknik:` errors and the WebView console lines.
+- Android builds in CI (`android-build-retry.sh`): Gradle's downloads are cached (`~/.gradle/caches/modules-2`) and
+  retried by Gradle (`org.gradle.internal.repository.max.retries=6`); a build that fails resolving or downloading a
+  dependency is run once more (annotation warning with the reason lines), any other failure is an error annotation
+  at once. `android-setup.mjs` writes `buildSrc/settings.gradle.kts` (pluginManagement: Maven Central, Google, then
+  the Gradle Plugin Portal), so Kotlin for Gradle's own build comes from Maven Central instead of only through the
+  portal.
 
 ### 47.5 A phone serving other devices ("Let other devices use this phone's AI")
 

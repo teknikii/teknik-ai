@@ -99,3 +99,41 @@ on the server: the Kotlin and C++ are checked by static tests here, and compiled
 - Autostart stays off (only when the owner starts it). Qwen3 1.7B stays in the shared list. Voice and images on the
   phone come later.
 
+### Round 3 (2026-12-22, wp/android-core-3, the first CI run on main bd08006, run 50928646465)
+
+- **Smoke `core-ready` broken: the page stayed on `http://tauri.localhost/`.** What the run shows: the smoke start
+  reached the page (the page asked for `CORE_START`), the runtime said ready in 5 s, and the page never got as far as
+  starting Teknik Core's chats (no Core lines in its log in the next 2 minutes). Which step stopped it could not be
+  read: the page sent its error to the console only, the runtime kept control errors in its own log, and neither
+  reaches logcat. The same steps pass under Node 18 with `process.platform = 'android'` (set-up 4 s, `/open` gives
+  an address). So this round makes every step say where it stopped, and removes each cause that fits:
+  - the smoke answer was given once per app start: a page that loaded again while Teknik Core started never went
+    on. It now lasts until the page says `smoke-done`, and a reloaded page continues (finds it set up, waits for
+    its chats).
+  - one try per control call and no wait for the chats: `GET /open` gave no address while the chats were still
+    starting. Calls now have time limits and retry a refused connection, and `/open` is asked until it has one.
+  - the control API did not answer Chromium's Private Network Access preflight; it does now.
+  - `os.networkInterfaces()` throwing (some Android versions) took down `GET /state` and the set-up; guarded.
+  - "Start my AI" on a phone no longer stops at a model server error: the chats open anyway. The model server
+    (stopped, or not in the x86_64 build) never blocks opening.
+  - Observability: page steps to logcat (`TeknikCore: page: ...`) and `window.__teknikCoreSteps`; runtime log lines
+    to stdout as `teknik: ...` on Android; the probe reads the steps and checks the page can reach the control
+    address; the report annotates the last step, reachability, the steps, runtime errors and console lines.
+- **Release build broken: `Could not resolve org.jetbrains.kotlin:kotlin-stdlib:2.4.21 ... buildscript of project
+  ':buildSrc' > kotlin-dsl 6.7.13`** (also once on the x86_64 build that day). Cause: Tauri's `buildSrc` has no
+  settings, so `kotlin-dsl` and all its Kotlin libraries come from the Gradle Plugin Portal alone, which forwards
+  them from Maven Central; that hand-off failed. Checked with Gradle 9.2.1 here: without settings `kotlin-stdlib`
+  is downloaded from `plugins.gradle.org/m2`, with the new `buildSrc/settings.gradle.kts` from
+  `repo.maven.apache.org`. Plus a Gradle cache in both Android jobs, Gradle's own download retries (6), and
+  `android-build-retry.sh`: one more try only after a resolution or download failure, each failure an annotation.
+- **The next CI run must show:** the Android release job passes (or, if a download fails, a warning annotation
+  "a download failed, trying once more" and a pass on the second try); smoke `core-ready: draws` with page
+  `http://127.0.0.1:<port>/` and `me 200`. If `core-ready` still fails, the annotations "page steps" and the
+  BROKEN line name the step (`failed while ...`) and whether the page reached the control address; that is the
+  next fix.
+- Tests: `android-core-pages` (+3: slow set-up and reload with no model server, a failed set-up says where, saved
+  On this phone opens once Core is ready), `android-core-build` (+5: buildSrc settings, CI cache and retry, the
+  retry script on a fake flaky build, the report's step lines, CoreBridge's smoke and note), `android-core-runtime`
+  (+2 and more checks: `teknik:` lines, the preflight, cut tokens, no network interfaces). Each was broken once on
+  purpose and failed.
+

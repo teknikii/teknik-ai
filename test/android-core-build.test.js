@@ -187,7 +187,13 @@ test('android-setup --check writes the Core files into a generated project', asy
   fs.writeFileSync(path.join(tmp, 'app', 'src', 'main', 'AndroidManifest.xml'), MANIFEST);
   fs.writeFileSync(path.join(tmp, 'app', 'build.gradle.kts'), 'android {\n}\ndependencies {\n}\n');
   fs.writeFileSync(path.join(java, 'MainActivity.kt'), 'package sh.teknik.app\n\nclass MainActivity : TauriActivity()\n');
+  fs.mkdirSync(path.join(tmp, 'buildSrc'));
+  fs.writeFileSync(path.join(tmp, 'buildSrc', 'build.gradle.kts'), 'plugins {\n    `kotlin-dsl`\n}\n');
   execFileSync(process.execPath, [path.join(ROOT, 'desktop/scripts/android-setup.mjs'), '--check', tmp]);
+  const bs = fs.readFileSync(path.join(tmp, 'buildSrc', 'settings.gradle.kts'), 'utf8');
+  assert.match(bs, /pluginManagement \{\s*repositories \{\s*mavenCentral\(\)\s*google\(\)\s*gradlePluginPortal\(\)/, 'buildSrc: Maven Central first');
+  execFileSync(process.execPath, [path.join(ROOT, 'desktop/scripts/android-setup.mjs'), '--check', tmp]);
+  assert.equal(fs.readFileSync(path.join(tmp, 'buildSrc', 'settings.gradle.kts'), 'utf8'), bs, 'running it twice changes nothing');
   for (const f of ['app/src/main/java/sh/teknik/app/CoreService.kt', 'app/src/main/java/sh/teknik/app/CoreBridge.kt', 'app/src/main/cpp/CMakeLists.txt',
     'app/src/main/cpp/teknik_core.cpp', 'app/src/main/res/xml/network_security_config.xml', 'app/teknik-core.pro']) assert.ok(fs.existsSync(path.join(tmp, f)), f);
   assert.match(fs.readFileSync(path.join(java, 'MainActivity.kt'), 'utf8'), /CoreBridge\.install/);
@@ -242,4 +248,104 @@ test('smoke test: core-ready starts the smoke build and passes only on ready + T
   assert.equal(p.pickPage([{ type: 'page', url: 'http://tauri.localhost/', webSocketDebuggerUrl: ws }, { type: 'page', url: 'http://127.0.0.1:5/', webSocketDebuggerUrl: ws }]).url, 'http://127.0.0.1:5/');
   assert.equal(p.pickPage([{ type: 'service_worker', url: 'x', webSocketDebuggerUrl: ws }]), null);
   assert.match(p.PROBE, /fetch\('\/api\/me'/);
+});
+
+test('buildSrc: Kotlin for Gradle\'s own build comes from Maven Central, not only through the Gradle Plugin Portal', async () => {
+  const s = await load('desktop/scripts/android-setup.mjs');
+  // The CI failure: "Could not resolve org.jetbrains.kotlin:kotlin-stdlib:... Required by: buildscript of project
+  // ':buildSrc' > org.gradle.kotlin.kotlin-dsl". Without settings, buildSrc's plugins and their libraries come from
+  // the portal alone.
+  const mine = s.buildSrcSettings(null);
+  const repos = mine.match(/pluginManagement \{\s*repositories \{([^}]*)\}/)[1].trim().split(/\s+/);
+  assert.deepEqual(repos, ['mavenCentral()', 'google()', 'gradlePluginPortal()'], 'the portal last: it still has the kotlin-dsl plugin itself');
+  assert.equal(s.buildSrcSettings(mine), mine);
+  assert.equal(s.buildSrcSettings(''), mine);
+  const theirs = 'pluginManagement {\n    repositories { gradlePluginPortal() }\n}\n';
+  assert.equal(s.buildSrcSettings(theirs), theirs, 'a settings file with its own pluginManagement is left alone');
+  assert.match(s.buildSrcSettings('rootProject.name = "buildSrc"\n'), /^\/\/ Teknik[\s\S]*mavenCentral\(\)[\s\S]*rootProject\.name = "buildSrc"\n$/);
+});
+
+test('CI: Android builds keep Gradle\'s downloads, retry them, and try the build once more only after a failed download', () => {
+  const yml = read('.github/workflows/apps.yml');
+  const job = (name) => { const i = yml.indexOf(`\n  ${name}:\n`); const j = yml.indexOf('\n  # ', i + 5); return yml.slice(i, j > i ? j : undefined); };
+  for (const name of ['android', 'android-smoke']) {
+    const j = job(name);
+    assert.match(j, /uses: actions\/cache@v4[\s\S]*~\/\.gradle\/caches\/modules-2/, `${name}: Gradle's downloads kept`);
+    assert.match(j, /systemProp\.org\.gradle\.internal\.repository\.max\.retries=6/, `${name}: Gradle retries a download itself`);
+    assert.match(j, /bash scripts\/android-build-retry\.sh \.\.\/android-(release|build)\.log "android (release )?build" -- /, `${name}: the build goes through the retry`);
+  }
+  assert.match(job('android'), /android-build-retry\.sh \.\.\/android-release\.log "android release build" -- npm run android:release/);
+  assert.match(job('android-smoke'), /android-build-retry\.sh \.\.\/android-build\.log "android build" -- npx tauri android build --apk --target x86_64/);
+});
+
+test('android-build-retry.sh: a failed download is tried once more (warning), a build error never (error)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-retry-'));
+  const script = path.join(ROOT, 'desktop/scripts/android-build-retry.sh');
+  const fake = path.join(tmp, 'build.sh');
+  const runs = path.join(tmp, 'runs');
+  // Fails as the CI run did the first time, then builds.
+  fs.writeFileSync(fake, `#!/bin/bash
+echo x >> "${runs}"
+if [ "$(wc -l < "${runs}")" -eq 1 ] || [ "$MODE" = always ]; then
+  if [ "$MODE" = rust ]; then echo 'error[E0425]: cannot find value \`x\` in this scope'; exit 101; fi
+  printf 'FAILURE: Build failed with an exception.\\n\\n* What went wrong:\\nA problem occurred configuring project %s.\\n> Could not resolve all artifacts for configuration %s.\\n   > Could not resolve org.jetbrains.kotlin:kotlin-stdlib:2.4.21.\\n      > Could not GET %s. Received status code 502 from server: Bad Gateway\\n' "':buildSrc'" "'classpath'" "'https://plugins.gradle.org/m2/x.pom'"
+  exit 1
+fi
+echo BUILD SUCCESSFUL
+`, { mode: 0o755 });
+  const run = (mode) => {
+    fs.rmSync(runs, { force: true });
+    const r = require('child_process').spawnSync('bash', [script, path.join(tmp, 'build.log'), 'android build', '--', fake], { env: { ...process.env, MODE: mode, RETRY_WAIT: '0' }, encoding: 'utf8' });
+    return { code: r.status, out: r.stdout, runs: fs.existsSync(runs) ? fs.readFileSync(runs, 'utf8').split('\n').filter(Boolean).length : 0 };
+  };
+  const once = run('once');
+  assert.equal(once.code, 0, once.out);
+  assert.equal(once.runs, 2, 'built on the second try');
+  assert.match(once.out, /^::warning title=android build: a download failed, trying once more::.*Could not resolve org\.jetbrains\.kotlin:kotlin-stdlib:2\.4\.21\..*Received status code 502/m, 'the warning names the download and why');
+  const always = run('always');
+  assert.equal(always.code, 1);
+  assert.equal(always.runs, 2, 'only one more try');
+  assert.match(always.out, /^::error title=android build::FAILURE: Build failed/m);
+  const rust = run('rust');
+  assert.equal(rust.code, 101, 'the build\'s own exit code');
+  assert.equal(rust.runs, 1, 'a build error is never tried again');
+  assert.match(rust.out, /^::error title=android build::error\[E0425\]/m);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('smoke test: when the page stays on the app, the report says where opening Teknik Core stopped', async () => {
+  const r = await load('desktop/scripts/android-smoke-report.mjs');
+  const p = await load('desktop/scripts/android-smoke-page.mjs');
+  assert.deepEqual(r.appProblems({ channel: true, steps: ['00:00:01 smoke: start', '00:00:09 failed while setting it up for this phone: POST /setup/local: boom'], reach: 401 }),
+    ['last step: 00:00:09 failed while setting it up for this phone: POST /setup/local: boom']);
+  assert.match(r.appProblems({ channel: true, steps: [], reach: 401 }).join(), /never started opening Teknik Core/);
+  assert.match(r.appProblems({ channel: false, steps: null, reach: 401 }).join(), /no teknikCore channel/);
+  assert.match(r.appProblems({ channel: true, steps: ['x'], reach: 'Failed to fetch' }).join(), /cannot reach the control address: Failed to fetch/);
+  assert.match(r.appProblems({ channel: true, steps: ['x'], reach: null }).join(), /control address was not in the log/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-smoke-')); const d = path.join(dir, 'core-ready'); fs.mkdirSync(d);
+  fs.writeFileSync(path.join(d, 'core-state.txt'), 'state: ready after 5 s\n');
+  fs.writeFileSync(path.join(d, 'page.json'), JSON.stringify({ ok: false, url: 'http://tauri.localhost/', me: 200, app: { channel: true, steps: ['00:00:02 waiting for Teknik Core'], reach: 'Failed to fetch' } }));
+  const problems = r.coreProblems(d).join(' | ');
+  assert.match(problems, /not Teknik Core on this phone \| last step: 00:00:02 waiting for Teknik Core \| the page cannot reach the control address: Failed to fetch/);
+  fs.rmSync(dir, { recursive: true, force: true });
+  // The probe's look at the app page: its steps and a plain request to the control address (from the log, checked).
+  const probe = p.appProbe('http://127.0.0.1:34563');
+  assert.match(probe, /window\.__teknikCoreSteps/);
+  assert.match(probe, /fetch\("http:\/\/127\.0\.0\.1:34563" \+ '\/state'\)/);
+  assert.match(p.appProbe(null), /if \(null\)/, 'no address, no request');
+  const sh = read('desktop/scripts/android-smoke.sh');
+  assert.match(sh, /grep -v 'page: ' \| grep -o 'state: \[a-z\]\[a-z\]\*'/, 'the page\'s steps never pass for the service\'s state');
+  assert.match(sh, /android-smoke-page\.mjs" http:\/\/127\.0\.0\.1:9333 "\$ctl"/);
+});
+
+test('CoreBridge: the smoke answer lasts until the page is on its way, and the page\'s steps reach the system log', () => {
+  const bridge = read('desktop/mobile/android/core/CoreBridge.kt');
+  const hello = bridge.match(/"hello" -> \{[^\n]*\n/)[0];
+  assert.match(hello, /if \(smoke\) o\.put\("smoke", "core"\)/);
+  assert.doesNotMatch(hello, /smoke = false/, 'a page that reloads while Teknik Core starts is told again');
+  assert.match(bridge, /"smoke-done" -> \{ smoke = false \}/);
+  assert.match(bridge, /"note" -> android\.util\.Log\.i\("TeknikCore", "page: \$\{m\.optString\("text"\)[^\n]*\.take\(300\)\}"\)/);
+  const page = read('app/js/android-core.js');
+  assert.match(page, /do: 'smoke-done'/);
+  assert.match(page, /do: 'note', text: line/);
 });

@@ -51,24 +51,30 @@ async function runtime(gb) {
 
 // The Android app's page: its shim (the platform comes from the user agent) and, when `core`, CoreBridge's caps and
 // channel answering like CoreService (off until "start", then ready with the runtime's control address and token).
-async function page(rt, { path: p, width = 390, height = 844, scheme = 'light', ua = ANDROID_UA, core = true, started = false, smoke = false } = {}) {
+// readyAfter: ms from Start until it says ready (the first start unpacks and sets up; "starting" meanwhile).
+// The smoke build says "smoke" to every hello until the page says smoke-done (CoreBridge.kt). notes: the page's steps.
+// before(ctx): runs before the page loads (saved choices in localStorage).
+async function page(rt, { path: p, width = 390, height = 844, scheme = 'light', ua = ANDROID_UA, core = true, started = false, smoke = false, readyAfter = 0, engine = true, before = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: SHOTS ? 2 : 1, colorScheme: scheme, userAgent: ua, isMobile: true, hasTouch: true });
-  const asked = [];
-  let on = started;
+  const asked = []; const notes = [];
+  let on = started; let since = started ? 0 : null; let smokeOn = smoke;
   await ctx.exposeFunction('__coreAsk', (raw) => {
     const m = JSON.parse(raw); asked.push(m.do);
-    if (m.do === 'start') on = true;
+    if (m.do === 'note') { notes.push(m.text); return null; }
+    if (m.do === 'smoke-done') { smokeOn = false; return null; }
+    if (m.do === 'start' && !on) { on = true; since = Date.now(); }
     if (m.do === 'stop') on = false;
-    const st = on ? { state: 'ready', control: rt.url, token: rt.ctl.token } : { state: 'off' };
-    const reply = m.do === 'hello' ? { hello: true, ...(smoke ? { smoke: 'core' } : {}) } : m.do === 'log' ? { log: ['a line'] } : { ...st, supported: true, engine: true };
+    const st = !on ? { state: 'off' } : Date.now() - since < readyAfter ? { state: 'starting' } : { state: 'ready', control: rt.url, token: rt.ctl.token };
+    const reply = m.do === 'hello' ? { hello: true, ...(smokeOn ? { smoke: 'core' } : {}) } : m.do === 'log' ? { log: ['a line'] } : { ...st, supported: true, engine };
     return JSON.stringify({ ...reply, id: m.id });
   });
+  if (before) await before(ctx);
   await ctx.addInitScript(bundleShim({ features: { code: false, coreHere: false, coreHereOn: false }, codeCore: null }));
   if (core) {
     await ctx.addInitScript(() => {
       window.teknikAndroidCore = Object.freeze({ supported: true, engine: true, abi: 'arm64-v8a' });
       const ch = new EventTarget();
-      ch.postMessage = (s) => { window.__coreAsk(s).then((r) => ch.dispatchEvent(new MessageEvent('message', { data: r }))); };
+      ch.postMessage = (s) => { window.__coreAsk(s).then((r) => { if (r) ch.dispatchEvent(new MessageEvent('message', { data: r })); }); };
       window.teknikCore = ch;
     });
   }
@@ -77,7 +83,7 @@ async function page(rt, { path: p, width = 390, height = 844, scheme = 'light', 
   const errors = []; pg.on('pageerror', (e) => errors.push(e.message));
   if (process.env.AC3_DEBUG) pg.on('console', (m) => console.log('page:', m.type(), m.text().slice(0, 300)));
   await pg.goto(`http://127.0.0.1:${bundle.address().port}${p}`);
-  return { p: pg, errors, ctx, asked };
+  return { p: pg, errors, ctx, asked, notes };
 }
 async function done(rt) { for (const c of open) await c.close().catch(() => {}); open.clear(); rt.ctl.server.close(); rt.ctl.server.closeAllConnections(); await rt.app.shutdown().catch(() => {}); }
 const shot = async (p, name) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await p.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: false }); } };
@@ -217,6 +223,55 @@ test('the smoke build: hello answers smoke, and the page starts Teknik Core, set
     await plain.p.locator('#choice-here').waitFor({ timeout: 30000 });
     await plain.p.waitForTimeout(1500);
     assert.ok(!plain.asked.includes('start'), 'no start without the smoke build');
+  } finally { await done(rt); }
+});
+
+test('the smoke build opens Teknik Core with the model server stopped and not in the build, after a slow set-up and a reload', { skip }, async () => {
+  const rt = await runtime(8);
+  const base = `http://127.0.0.1:${bundle.address().port}`;
+  let setup = 0; let chats = false;
+  // As the runtime does: the mode is saved at once, its chats start a while later (the database on a slow phone).
+  rt.app.setupLocal = async () => { setup++; rt.app.settings.patch({ mode: 'local' }); await new Promise((r) => setTimeout(r, 2500)); chats = true; rt.app.emit('changed'); return rt.app.snapshot(); };
+  rt.app.openUrl = async () => (chats ? `${base}/smoke-landed?t=secret-sign-in` : null);
+  try {
+    assert.equal(rt.app.engine.state.status, 'stopped', '"AI is stopped", as in the x86_64 build');
+    const { p, errors, asked, notes } = await page(rt, { path: '/index.html', smoke: true, engine: false, readyAfter: 1500 });
+    // The page loads again while Teknik Core is still starting: the smoke build still says smoke, so it goes on.
+    await p.waitForFunction(() => (window.__teknikCoreSteps || []).some((l) => /setting it up/.test(l)), null, { timeout: 30000 });
+    await p.reload();
+    await p.waitForURL(/\/smoke-landed/, { timeout: 60000 });
+    assert.equal(setup, 1, 'set up once: the reloaded page found it set up and waited for its chats');
+    assert.ok(asked.includes('smoke-done'), 'the page told the app it is on its way');
+    assert.ok(notes.includes('smoke: start') && notes.some((n) => n === 'waiting for its chats') && notes.includes('opening its chats'), notes.join(' | '));
+    assert.ok(!notes.join(' ').includes('secret-sign-in') && !notes.join(' ').includes(rt.ctl.token), 'no sign-in link or token in the log');
+    assert.deepEqual(errors, []);
+  } finally { await done(rt); }
+});
+
+test('the smoke build: a set-up that fails says where, in the app\'s log and on the page', { skip }, async () => {
+  const rt = await runtime(8);
+  rt.app.setupLocal = async () => { throw new Error('the database did not start'); };
+  try {
+    const { p, notes } = await page(rt, { path: '/index.html', smoke: true });
+    await p.waitForFunction(() => (window.__teknikCoreSteps || []).some((l) => /failed while/.test(l)), null, { timeout: 30000 });
+    const failed = notes.find((n) => n.startsWith('failed while'));
+    assert.match(failed || '', /^failed while setting it up for this phone: POST \/setup\/local: the database did not start$/);
+    assert.match(p.url(), /\/index\.html/, 'the page stays');
+  } finally { await done(rt); }
+});
+
+test('On this phone saved: the app opens Teknik Core once it is ready, however long it takes to start', { skip }, async () => {
+  const rt = await runtime(8);
+  const base = `http://127.0.0.1:${bundle.address().port}`;
+  rt.app.settings.patch({ mode: 'local' });
+  rt.app.openUrl = async () => `${base}/here-landed`;
+  try {
+    const before = (ctx) => ctx.addInitScript(() => { try { localStorage.setItem('teknik.coreUrl', 'here'); } catch { /* landed page */ } });
+    const { p, errors, asked } = await page(rt, { path: '/index.html', readyAfter: 5000, engine: false, before });
+    await p.waitForURL(/\/here-landed$/, { timeout: 60000 });
+    assert.ok(asked.includes('start'), 'started when it was off');
+    assert.ok(asked.filter((a) => a === 'status').length >= 4, 'it waited while Teknik Core said starting');
+    assert.deepEqual(errors, []);
   } finally { await done(rt); }
 });
 

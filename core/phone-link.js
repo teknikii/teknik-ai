@@ -72,7 +72,9 @@ async function identity() {
 
 /* ---------- addresses ---------- */
 // Private IPv4 addresses of this computer (home and office networks, and 100.64/10 for Tailscale-style VPNs).
-function lanAddresses(ifaces = os.networkInterfaces()) {
+function lanAddresses(ifaces) {
+  // Some Android versions do not let an app list its network interfaces: then there is no address to offer.
+  if (ifaces === undefined) { try { ifaces = os.networkInterfaces(); } catch { ifaces = {}; } }
   const out = [];
   for (const list of Object.values(ifaces)) for (const i of list || []) {
     if (!i || i.internal || i.family !== 'IPv4' && i.family !== 4) continue;

@@ -110,12 +110,7 @@ export async function androidNative(name, args = {}) {
       if (['start', 'stop', 'restart'].includes(args.action)) return control('POST', `/engine/${args.action}`);
       throw new Error('unknown action');
     case 'log': return (await ask('log')).log || [];
-    case 'openTeknik': {
-      await readyCore();
-      const { url } = await control('GET', '/open');
-      window.location.href = url;
-      return null;
-    }
+    case 'openTeknik': await openPhoneCore(); return null;
     // Starting Teknik Core with the phone is not offered yet: it runs while the person asks it to.
     case 'getAutostart': return false;
     case 'setAutostart': return null;
@@ -146,14 +141,94 @@ export function initPhoneCore({ smoke } = {}) {
   ask('hello').catch(() => {});
 }
 
-/** What the smoke test does (and what the first-run sheet does without the model step): start, set up, sign in. */
-export async function smokeCore() {
-  const C = await readyCore(300000);
-  const api = async (method, path) => { const r = await fetch(C.control + path, { method, headers: { 'x-teknik-control': C.token } }); if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`); return r.json(); };
-  const st = await api('GET', '/state');
-  if (st.mode !== 'local') await api('POST', '/setup/local');
-  const { url } = await api('GET', '/open');
-  window.location.href = url;
+// ---------- opening this phone's Teknik Core ----------
+// Every step goes to the app's log (CoreBridge.kt: tag TeknikCore, "page: ...") and to window.__teknikCoreSteps, so
+// the smoke test (android-smoke.sh core-ready) can say where it stopped. Never a token or a sign-in address in them.
+const STEPS_KEPT = 30;
+const clean = (t) => String(t == null ? '' : t).replace(/([?&](t|token)=)[^&\s]+/gi, '$1...').replace(/\s+/g, ' ').slice(0, 300);
+/** Say how far opening Teknik Core got (the app's log, and the page for the smoke test's DevTools look). */
+export function note(text) {
+  const line = clean(text);
+  if (typeof window !== 'undefined') {
+    const list = Array.isArray(window.__teknikCoreSteps) ? window.__teknikCoreSteps : (window.__teknikCoreSteps = []);
+    list.push(`${new Date().toISOString().slice(11, 19)} ${line}`);
+    if (list.length > STEPS_KEPT) list.splice(0, list.length - STEPS_KEPT);
+  }
+  const ch = channel();
+  if (ch) { try { ch.postMessage(JSON.stringify({ do: 'note', text: line, id: 0 })); } catch { /* the app has gone */ } }
+}
+// One control call with a time limit; the runtime has only just said ready, so a refused connection is tried again.
+async function call(C, method, path, ms) {
+  let last;
+  for (let i = 0; i < 3; i++) {
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    const t = ac ? setTimeout(() => ac.abort(), ms) : null;
+    try {
+      const r = await fetch(C.control + path, { method, headers: { 'x-teknik-control': C.token }, signal: ac ? ac.signal : undefined });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw Object.assign(new Error(`${method} ${path}: ${j.error || `HTTP ${r.status}`}`), { answered: true });
+      return j;
+    } catch (e) {
+      if (e.answered) throw e;
+      last = e && e.name === 'AbortError' ? new Error(`${method} ${path}: no answer in ${Math.round(ms / 1000)} s`) : new Error(`${method} ${path}: ${e && e.message || e}`);
+      if (e && e.name === 'AbortError') throw last;
+      await sleep(1500);
+    } finally { if (t) clearTimeout(t); }
+  }
+  throw last;
+}
+
+/**
+ * Open this phone's Teknik Core, signed in: wait until it is ready (starting it when it is off), set it up for this
+ * phone when `setup` (the smoke test; the first-run sheet did it already otherwise), wait for its address, go there.
+ * The model server is not needed: the x86_64 build has none, and a stopped AI ("AI is stopped") still has its
+ * chats. -> never returns when it opens; throws with the step that failed.
+ */
+export async function openPhoneCore({ setup = false, wait = 300000, openWait = 180000 } = {}) {
+  let step = 'waiting for Teknik Core';
+  try {
+    note(step);
+    const C = await readyCore(wait);
+    step = 'reading its settings'; note(`ready; ${step}`);
+    const st = await call(C, 'GET', '/state', 20000);
+    if (st.mode !== 'local') {
+      if (!setup) throw new Error('Teknik Core on this phone is not set up yet. Set it up under This phone.');
+      step = 'setting it up for this phone'; note(step);
+      await call(C, 'POST', '/setup/local', 300000);
+    }
+    // Its chats start with the runtime (or with the set-up just above): /open has no address until they run.
+    step = 'waiting for its chats'; note(step);
+    const end = Date.now() + openWait;
+    let url = null;
+    for (;;) {
+      ({ url } = await call(C, 'GET', '/open', 20000));
+      if (url) break;
+      if (Date.now() > end) throw new Error('its chats did not start. Open Logs under This phone.');
+      await sleep(1000);
+    }
+    step = 'opening its chats'; note(step);
+    if (smokeRun) { smokeRun = false; try { channel().postMessage(JSON.stringify({ do: 'smoke-done', id: 0 })); } catch { /* gone */ } }
+    window.location.href = url;
+    return null;
+  } catch (e) {
+    note(`failed while ${step}: ${e && e.message || e}`);
+    throw e;
+  }
+}
+
+let smokeRun = false;
+let smokeOnce = null;
+/**
+ * What the smoke test does (and what the first-run sheet does without the model step): start, set up, sign in.
+ * The smoke build says "smoke" to every page load until the page is on its way to Teknik Core (smoke-done), so a page
+ * that reloaded meanwhile starts again; within one page it runs once.
+ */
+export function smokeCore() {
+  if (smokeOnce) return smokeOnce;
+  smokeRun = true;
+  note('smoke: start');
+  smokeOnce = openPhoneCore({ setup: true }).finally(() => { smokeOnce = null; });
+  return smokeOnce;
 }
 
 // ---------- the words: "this computer" becomes "this phone" ----------

@@ -431,8 +431,13 @@ export function createSetup(ctx) {
     s.step = 4; watch(); render();
   }
   async function startAi() {
-    try { await s.api('POST', '/engine/start'); } catch (e) { ctx.toast(e.message, 'error'); return; }
     const local = s.state && s.state.mode === 'local';
+    try { await s.api('POST', '/engine/start'); } catch (e) {
+      ctx.toast(e.message, 'error');
+      // On a phone its chats open anyway: the AI can be started again under This phone, and a phone build without the
+      // model server (the emulator's) still has its chats. A computer stays on this step to try again.
+      if (!(local && phoneHere())) return;
+    }
     if (s.es) s.es.close();
     close();
     // Teknik Core on this computer: its conversations, signed in, in this window. Lending: back to that Core.

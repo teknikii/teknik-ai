@@ -182,6 +182,18 @@ jobs:
         with: { node-version: 20 }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
+      # Gradle's own downloads (its plugins, Kotlin, the Android Gradle plugin) kept between runs, and retried a few
+      # times by Gradle itself: a server that hiccuped there failed whole release runs (android-build-retry.sh then
+      # tries the build once more, only for a failed download).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-android-${{ runner.os }}-${{ hashFiles('desktop/package.json') }}
+          restore-keys: gradle-android-${{ runner.os }}-
+      - name: Gradle tries a failed download again by itself
+        run: mkdir -p ~/.gradle && printf '%s\n' systemProp.org.gradle.internal.repository.max.retries=6 systemProp.org.gradle.internal.repository.initial.backoff=2000 systemProp.org.gradle.internal.http.connectionTimeout=60000 systemProp.org.gradle.internal.http.socketTimeout=60000 >> ~/.gradle/gradle.properties
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: 'aarch64-linux-android' }
       - uses: Swatinem/rust-cache@v2
@@ -213,10 +225,7 @@ jobs:
         run: node scripts/android-core.mjs fetch --abis arm64-v8a --swap "$RUNNER_TEMP/libllama-swap.so" --cache "$RUNNER_TEMP/android-core-cache"
       # Release build for arm64 only (every phone from the last ~8 years): optimized and stripped.
       - name: Build the release APK (errors shown as annotations)
-        run: |
-          set -o pipefail
-          CARGO_TERM_COLOR=never npm run android:release 2>&1 | tee ../android-release.log || {
-            grep -E -A6 '(^error(\[E[0-9]+\])?:|^e: |FAILURE:|What went wrong|npm ERR!)' ../android-release.log | head -150 | awk '{ printf "%s%%0A", $0 }' | sed 's/^/::error title=android release build::/'; echo; exit 1; }
+        run: CARGO_TERM_COLOR=never bash scripts/android-build-retry.sh ../android-release.log "android release build" -- npm run android:release
       - name: Sign the APK with the Teknik release key
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
@@ -261,6 +270,18 @@ jobs:
         with: { node-version: 20 }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
+      # Gradle's own downloads (its plugins, Kotlin, the Android Gradle plugin) kept between runs, and retried a few
+      # times by Gradle itself: a server that hiccuped there failed whole release runs (android-build-retry.sh then
+      # tries the build once more, only for a failed download).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-android-${{ runner.os }}-${{ hashFiles('desktop/package.json') }}
+          restore-keys: gradle-android-${{ runner.os }}-
+      - name: Gradle tries a failed download again by itself
+        run: mkdir -p ~/.gradle && printf '%s\n' systemProp.org.gradle.internal.repository.max.retries=6 systemProp.org.gradle.internal.repository.initial.backoff=2000 systemProp.org.gradle.internal.http.connectionTimeout=60000 systemProp.org.gradle.internal.http.socketTimeout=60000 >> ~/.gradle/gradle.properties
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: 'x86_64-linux-android' }
       - uses: Swatinem/rust-cache@v2
@@ -281,8 +302,7 @@ jobs:
         run: |
           set -o pipefail
           npm run prepare-app
-          CARGO_TERM_COLOR=never npx tauri android build --apk --target x86_64 2>&1 | tee ../android-build.log || {
-            grep -E -A6 '(^error(\[E[0-9]+\])?:|^e: |FAILURE:|What went wrong)' ../android-build.log | head -150 | awk '{ printf "%s%%0A", $0 }' | sed 's/^/::error title=android build::/'; echo; exit 1; }
+          CARGO_TERM_COLOR=never bash scripts/android-build-retry.sh ../android-build.log "android build" -- npx tauri android build --apk --target x86_64
       - name: Sign it with a throwaway key
         run: |
           set -euo pipefail

@@ -50,6 +50,16 @@ test('Android start: no stdin, the ready file, programs from --bin, POST /quit r
   const health = await (await fetch(`${info.control}/health`, { headers: h })).json();
   const runtime = health.checks.find((c) => c.id === 'runtime');
   assert.equal(runtime.ok, true, 'llama-server and llama-swap found in --bin: nothing to download');
+  // The runtime's own log goes to stdout too (the system log on a phone), so a set-up that fails says why there.
+  const bad = await fetch(`${info.control}/folders/add`, { method: 'POST', headers: { ...h, 'content-type': 'application/json' }, body: JSON.stringify({ path: path.join(tmp, 'no-such-folder') }) });
+  assert.ok(bad.status >= 400, `an error answer (${bad.status})`);
+  await waitFor(() => /^teknik: error: /m.test(out), 5000);
+  assert.ok(!out.includes(info.token), 'still no token on stdout');
+  // Chromium asks before a page that is not on 127.0.0.1 (http://tauri.localhost) may call it: allowed, token still needed.
+  const pre = await fetch(`${info.control}/state`, { method: 'OPTIONS', headers: { origin: 'http://tauri.localhost', 'access-control-request-method': 'GET', 'access-control-request-headers': 'x-teknik-control', 'access-control-request-private-network': 'true' } });
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get('access-control-allow-private-network'), 'true');
+  assert.equal((await fetch(`${info.control}/state`)).status, 401);
   assert.equal((await fetch(`${info.control}/quit`, { method: 'POST' })).status, 401, 'quit needs the token');
   const q = await fetch(`${info.control}/quit`, { method: 'POST', headers: h });
   assert.deepEqual(await q.json(), { quitting: true });
@@ -135,4 +145,30 @@ test('extras on Android: voice and pictures say plainly that there is no Android
   assert.equal(a.images.ok, false);
   assert.match(JSON.stringify(a), /Android/);
   assert.doesNotMatch(JSON.stringify(a), /android ARM/);
+});
+
+test('the runtime log on a phone never carries a sign-in link, a key or a token', () => {
+  const { quiet } = require(MAIN);
+  assert.equal(quiet('open http://127.0.0.1:47320/api/auth/desktop?t=abc.def-123&x=1'), 'open http://127.0.0.1:47320/api/auth/desktop?t=...&x=1');
+  assert.equal(quiet('hf: hf_abcdefghijklmnop failed'), 'hf: hf_... failed');
+  assert.equal(quiet('Authorization: Bearer sk-123'), 'Authorization: Bearer ...');
+  assert.equal(quiet('GET /x?token=secret'), 'GET /x?token=...');
+});
+
+test('a phone that may not list its network interfaces still gets a status and sets up', async () => {
+  const os = require('os');
+  const real = os.networkInterfaces;
+  os.networkInterfaces = () => { throw Object.assign(new Error('uv_interface_addresses returned Unknown system error 13'), { code: 'ERR_SYSTEM_ERROR' }); };
+  try {
+    const { App } = require(MAIN);
+    const { dataDir, workspace, BIN } = require('./core-app-helpers');
+    const a = new App({ data: await dataDir({}), resources: ROOT, hw: { platform: 'android', arch: 'arm64', backend: 'cpu', gpu: null, ramTotal: 8 * GiB, cpuCores: 8, phone: true, note: '' }, binDir: BIN, workspace: workspace(),
+      releases: { llamaCpp: () => { throw new Error('no'); }, llamaSwap: () => { throw new Error('no'); }, hfFile: () => { throw new Error('no'); } } });
+    try {
+      const snap = a.snapshot();
+      assert.ok(snap.hardware.phone, 'the status answers');
+      await a.setupLocal(); // what "On this phone" and the smoke test do: Teknik Core's chats start
+      assert.match(await a.openUrl(), /^http:\/\/127\.0\.0\.1:\d+\/api\/auth\/desktop\?t=/);
+    } finally { await a.shutdown().catch(() => {}); }
+  } finally { os.networkInterfaces = real; }
 });

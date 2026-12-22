@@ -9,8 +9,9 @@
 //   coreGradle, coreFiles): the :core foreground service, its permissions, plain http to 127.0.0.1 only, the JNI shim
 //   (CMake, desktop/mobile/android/core), CoreService.kt and CoreBridge.kt. scripts/android-core.mjs fetch then puts
 //   Node, the model server and the Core bundle in place.
+// - buildSrc/settings.gradle.kts: where buildSrc's own plugins and their libraries come from (buildSrcSettings).
 // Run with --check <dir> to apply it to a copy of a generated project (test/android-setup.test.js).
-import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { jniName } from './android-core.mjs';
@@ -139,6 +140,31 @@ android {
 `;
 }
 
+// ---------- Gradle's own build (buildSrc) ----------
+// Tauri's buildSrc (the Rust plugin) applies `kotlin-dsl` and has no settings of its own, so Gradle fetches that
+// plugin AND its Kotlin libraries (kotlin-stdlib, the Kotlin compiler) from the Gradle Plugin Portal alone, which
+// passes them on from Maven Central. When that hand-off fails the build stops before anything compiles ("Could not
+// resolve org.jetbrains.kotlin:kotlin-stdlib:... Required by: buildscript of project ':buildSrc'"), seen twice in
+// one day in CI. With Maven Central and Google first, the libraries come straight from where they live and the portal
+// serves only the plugin itself, as everywhere else in the build.
+export const BUILDSRC_MARK = '// Teknik (desktop/scripts/android-setup.mjs buildSrcSettings)';
+export const BUILDSRC_SETTINGS = `${BUILDSRC_MARK}: Kotlin's libraries straight from Maven Central, the
+// kotlin-dsl plugin from the Gradle Plugin Portal.
+pluginManagement {
+    repositories {
+        mavenCentral()
+        google()
+        gradlePluginPortal()
+    }
+}
+`;
+/** buildSrc/settings.gradle.kts as it should be: ours when there is none (or ours already), else unchanged. */
+export function buildSrcSettings(existing) {
+  if (existing == null || existing.includes(BUILDSRC_MARK) || !existing.trim()) return BUILDSRC_SETTINGS;
+  if (/pluginManagement\s*\{/.test(existing)) return existing; // Tauri's own one day: theirs stands
+  return `${BUILDSRC_SETTINGS}\n${existing}`;
+}
+
 /** The JNI name of CoreService.startNode for the app's package. */
 export const jniStart = (pkg) => jniName(pkg.replace(/`/g, ''), 'CoreService', 'startNode');
 
@@ -187,5 +213,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     mkdirSync(dirname(to), { recursive: true });
     writeFileSync(to, text);
   }
-  console.log(`Android project set up: permissions, configChanges, share, WindowManager, ${ma.slice(at.length + 1)}, Teknik Core (service, shim, network)`);
+  // Gradle's own build: buildSrc's plugins and their libraries (see buildSrcSettings)
+  const bs = join(at, 'buildSrc');
+  if (existsSync(bs)) {
+    const f = join(bs, 'settings.gradle.kts');
+    writeFileSync(f, buildSrcSettings(existsSync(f) ? readFileSync(f, 'utf8') : null));
+  }
+  console.log(`Android project set up: permissions, configChanges, share, WindowManager, ${ma.slice(at.length + 1)}, Teknik Core (service, shim, network), buildSrc repositories`);
 }

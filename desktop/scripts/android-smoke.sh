@@ -136,23 +136,29 @@ core_ready() {
   sleep 2
   adb logcat -c
   adb shell am start -W -n "$ACT" --es sh.teknik.app.SMOKE core > "$OUT/start-core-ready.txt" 2>&1 || true
-  # The first start unpacks Teknik Core and sets up its database: up to 5 minutes on a slow emulator.
+  # The first start unpacks Teknik Core and sets up its database: up to 5 minutes on a slow emulator. The service's
+  # own lines only ("state: ..."); the page's steps are "page: ..." under the same tag.
   local t=0 st=""
   while [ $t -lt 60 ]; do
-    st="$(adb logcat -d -s TeknikCore:I 2>/dev/null | tr -d '\r' | grep -o 'state: [a-z]*' | tail -1)"
+    st="$(adb logcat -d -s TeknikCore:I 2>/dev/null | tr -d '\r' | grep -v 'page: ' | grep -o 'state: [a-z][a-z]*' | tail -1)"
     case "$st" in "state: ready"|"state: failed"|"state: off") break ;; esac
     t=$((t + 1)); sleep 5
   done
   echo "${st:-state: none} after $((t * 5)) s" > "$d/core-state.txt"
-  # The page: through DevTools (the smoke build only), up to 2 minutes for it to reach Teknik Core's signed-in page.
+  # The runtime's control address (the "ready" line; never the token): the probe checks the page can reach it.
+  local ctl
+  ctl="$(adb logcat -d -s TeknikCore:I 2>/dev/null | tr -d '\r' | grep -o '"control":"http://127\.0\.0\.1:[0-9]*"' | tail -1 | sed 's/.*"\(http[^"]*\)"/\1/')"
+  echo "${ctl:-none}" > "$d/core-control.txt"
+  # The page: through DevTools (the smoke build only), up to 4 minutes for it to reach Teknik Core's signed-in page
+  # (setting up its database the first time takes a while on an emulator).
   local pid tries=0
   pid="$(adb shell pidof "$PKG" | tr -d '\r' | awk '{ print $1 }')"
   echo "${pid:-none}" > "$d/core-app-pid.txt"
   adb shell ps -A -o PID,NAME 2>/dev/null | tr -d '\r' | grep -E "$PKG(:core)?$" > "$d/core-processes.txt" || true
   if [ -n "$pid" ]; then
     adb forward tcp:9333 "localabstract:webview_devtools_remote_$pid" > /dev/null 2>&1 || true
-    while [ $tries -lt 12 ]; do
-      node --experimental-websocket "$(dirname "$0")/android-smoke-page.mjs" http://127.0.0.1:9333 > "$d/page.json" 2> "$d/page-err.txt" || true
+    while [ $tries -lt 24 ]; do
+      node --experimental-websocket "$(dirname "$0")/android-smoke-page.mjs" http://127.0.0.1:9333 "$ctl" > "$d/page.json" 2> "$d/page-err.txt" || true
       grep -q '"ok":true' "$d/page.json" && break
       tries=$((tries + 1)); sleep 10
     done
@@ -160,6 +166,8 @@ core_ready() {
   fi
   adb shell dumpsys activity services "$PKG" 2>/dev/null | tr -d '\r' | grep -E "ServiceRecord|isForeground|foregroundId|app=" | head -12 > "$d/service.txt" || true
   adb logcat -d -v brief -s TeknikCore:V > "$d/core-log.txt" 2>&1 || true
+  # The WebView's own console lines for the app (errors the page logged), when the WebView writes them.
+  adb logcat -d -v brief 2>/dev/null | tr -d '\r' | grep -E "chromium.*(CONSOLE|Uncaught)|Console" > "$d/console.txt" || true
   capture core-ready
 }
 core_ready

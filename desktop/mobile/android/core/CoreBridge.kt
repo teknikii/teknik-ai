@@ -12,6 +12,10 @@ package __PACKAGE__
 //   onIntent(ctx, intent)  in onCreate and onNewIntent: the smoke test's start (only in a build made with
 //     -PteknikSmoke=true, never in a release)
 // Messages: {"do": "hello"|"status"|"start"|"stop"|"restart"|"log", "id": n} -> {"id": n, ...}
+//   {"do": "note", "text": ...}  no answer: how far the page got opening Teknik Core, into the system log (tag
+//                                TeknikCore, "page: ..."; the page never puts a token or sign-in address in it)
+//   {"do": "smoke-done"}         no answer: the smoke test's page is on its way to Teknik Core (until then every
+//                                page load is told "smoke", so a page that reloaded meanwhile starts again)
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
@@ -71,7 +75,9 @@ object CoreBridge {
     val ui = Handler(Looper.getMainLooper())
     val reply = { o: JSONObject -> ui.post { try { proxy.postMessage(o.put("id", id).toString()) } catch (e: Exception) { /* the page has gone */ } }; Unit }
     when (m.optString("do")) {
-      "hello" -> { val o = JSONObject().put("hello", true); if (smoke) { smoke = false; o.put("smoke", "core") }; reply(o) }
+      "hello" -> { val o = JSONObject().put("hello", true); if (smoke) o.put("smoke", "core"); reply(o) }
+      "smoke-done" -> { smoke = false }
+      "note" -> android.util.Log.i("TeknikCore", "page: ${m.optString("text").replace(Regex("\\s+"), " ").take(300)}")
       "status" -> Thread { reply(status(app)) }.start()
       "log" -> Thread { reply(JSONObject().put("log", logTail(app))) }.start()
       "start" -> { start(app); Thread { reply(status(app)) }.start() }

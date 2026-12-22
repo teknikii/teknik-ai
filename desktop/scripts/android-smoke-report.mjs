@@ -63,10 +63,27 @@ export function coreProblems(dir) {
   if (!page) problems.push('the page could not be read through DevTools');
   else if (!page.ok) {
     if (page.error) problems.push(`page: ${page.error}`);
-    else if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(page.url || '')) problems.push(`the page is ${page.url || 'unknown'}, not Teknik Core on this phone`);
-    else problems.push(`Teknik Core's page is not signed in (/api/me answered ${page.me})`);
+    else if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(page.url || '')) {
+      problems.push(`the page is ${page.url || 'unknown'}, not Teknik Core on this phone`);
+      problems.push(...appProblems(page.app));
+    } else problems.push(`Teknik Core's page is not signed in (/api/me answered ${page.me})`);
   }
   return problems;
+}
+
+// Why the app's own page did not move (android-smoke-page.mjs appProbe): where opening Teknik Core stopped, and
+// whether the WebView may reach the runtime's control address at all.
+export function appProblems(app) {
+  if (!app) return [];
+  if (app.error) return [`the app's page could not be asked how far it got (${app.error})`];
+  const out = [];
+  const steps = Array.isArray(app.steps) ? app.steps : [];
+  if (!app.channel) out.push('the app\'s page has no teknikCore channel (CoreBridge.kt did not offer it)');
+  else if (!steps.length) out.push('the page never started opening Teknik Core (no steps: the smoke "hello" did not reach it)');
+  else out.push(`last step: ${steps[steps.length - 1]}`);
+  if (typeof app.reach === 'string') out.push(`the page cannot reach the control address: ${app.reach}`);
+  else if (app.reach == null) out.push('the control address was not in the log, so the page could not be checked against it');
+  return out;
 }
 
 function viewsOf(top) {
@@ -112,6 +129,17 @@ if (outDir && which === '--check') {
       `processes:\n${read(join(dir, 'core-processes.txt')).trim()}`, `service:\n${read(join(dir, 'service.txt')).trim()}`].join('\n'));
     const core = read(join(dir, 'core-log.txt')).split('\n').filter(Boolean).slice(-60).join('\n');
     if (core) note(r.ok ? 'notice' : 'warning', 'smoke core-ready: Teknik Core log', core.slice(-3500));
+    if (!r.ok) {
+      // The page's own steps (CoreBridge.kt "page: ..."), the runtime's errors (main.js "teknik: ..." on a phone)
+      // and the WebView's console: each failure path names itself here.
+      let page = null; try { page = JSON.parse(read(join(dir, 'page.json')) || 'null'); } catch { page = null; }
+      const steps = page && page.app && Array.isArray(page.app.steps) ? page.app.steps : [];
+      if (steps.length) note('error', 'smoke core-ready: page steps', steps.join('\n'));
+      const runtime = core.split('\n').filter((l) => /teknik: (error|.*failed|.*could not|.*not started)/i.test(l));
+      if (runtime.length) note('error', 'smoke core-ready: runtime errors', runtime.slice(-20).join('\n'));
+      const consoleLines = read(join(dir, 'console.txt')).split('\n').filter(Boolean);
+      if (consoleLines.length) note('warning', 'smoke core-ready: page console', consoleLines.slice(-30).join('\n').slice(-3500));
+    }
   }
   const exit = read(join(dir, 'exit.txt')).trim();
   if (!r.ok && exit) note('warning', `smoke ${which}: how the app last ended`, exit.slice(0, 3000));

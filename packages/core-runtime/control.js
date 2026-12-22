@@ -118,6 +118,9 @@ function createControl(app) {
     res.setHeader('access-control-allow-origin', '*');
     res.setHeader('access-control-allow-headers', 'x-teknik-control, content-type');
     res.setHeader('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    // Chromium's Private Network Access: a page that is not on this device's own address (the Android app's page is
+    // http://tauri.localhost, served by the app) asks first before it may call 127.0.0.1. Every call still needs the token.
+    if (req.headers['access-control-request-private-network'] === 'true') res.setHeader('access-control-allow-private-network', 'true');
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
     const url = new URL(req.url, 'http://x');
     const given = req.headers['x-teknik-control'] || url.searchParams.get('token') || '';
