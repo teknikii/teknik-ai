@@ -9,8 +9,9 @@ function json(res, status, obj) {
   res.end(body);
 }
 
-function error(res, status, message, type = 'error') {
-  json(res, status, { error: { message, type, code: status } });
+// extra: more fields for the error object (for example detail and computer for a model server that failed).
+function error(res, status, message, type = 'error', extra = null) {
+  json(res, status, { error: { message, type, code: status, ...(extra && typeof extra === 'object' ? extra : {}) } });
 }
 
 function readBody(req) {

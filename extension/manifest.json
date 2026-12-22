@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Teknik for Chrome",
   "short_name": "Teknik",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Your Teknik AI in a side panel: ask about a page, a selection, a screenshot or several tabs, and let Teknik work in tabs you share with it.",
   "minimum_chrome_version": "116",
   "action": {

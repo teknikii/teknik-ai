@@ -74,12 +74,42 @@ const TeknikApi = {
   // token answer once approved and the key is saved in this browser. The address kept is the typed one.
   async signIn(coreUrl, { onCode, signal } = {}) {
     const core = coreUrl.replace(/\/+$/, '');
-    let name = 'Teknik browser extension';
-    try { name = chrome.runtime.getManifest().name || name; } catch { /* not running as an extension */ }
+    // "Firefox extension" / "Chrome extension": the Teknik app then asks "Firefox wants to connect".
+    const name = `${this.browserKind() === 'firefox' ? 'Firefox' : 'Chrome'} extension`;
     const got = await TeknikConnect.deviceLink({ core, name, client: 'extension', scopes: TeknikConnect.DEFAULT_SCOPES, onCode, signal });
     await this.saveSettings(core, got.api_key);
     await chrome.storage.local.set({ mode: 'core' });
+    // The same Allow also lets Teknik use this browser: no pairing code needed (contracts section 43).
+    await this.pairBrowser(core, got.api_key).catch(() => null);
     return got;
+  },
+
+  browserKind() {
+    return typeof browser !== 'undefined' && browser.runtime && typeof browser.runtime.getBrowserInfo === 'function' ? 'firefox' : 'chrome';
+  },
+
+  // Pair this browser with the Core it just signed in to, using the key the device link gave it (POST /api/browser/pair
+  // with Bearer tk_). Resolves with {token, name, id} and turns "Let Teknik use this browser" on, or null when this
+  // Core cannot (an older Core answers 404, a key made by hand 403): the pairing code in settings still works then.
+  async pairBrowser(coreUrl, apiKey) {
+    const core = coreUrl.replace(/\/+$/, '');
+    let r;
+    try {
+      r = await fetch(`${core}/api/browser/pair`, { method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' }, body: JSON.stringify({ browser: this.browserKind() }) });
+    } catch { return null; }
+    if (r.status !== 201) return null;
+    const j = await r.json().catch(() => null);
+    if (!j || !j.token) return null;
+    await chrome.storage.local.set({ browserToken: j.token, browserCore: core, browserName: j.name, browserId: String(j.id), browserOn: true });
+    return j;
+  },
+
+  // The side panel's own browser, when it is paired with the Core this panel talks to: {id, name}, else null.
+  async ownBrowser() {
+    const st = await chrome.storage.local.get(['browserToken', 'browserCore', 'browserName', 'browserId', 'browserOn']);
+    const { coreUrl } = await this.settings();
+    if (!st.browserToken || !st.browserOn || (st.browserCore || '').replace(/\/+$/, '') !== coreUrl) return null;
+    return { id: st.browserId || st.browserName || '', name: st.browserName || '' };
   },
 
   // POST a message and call onEvent(name, data) for each SSE event. Resolves when the stream ends.

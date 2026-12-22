@@ -231,6 +231,18 @@ in Core (`core/browser-endpoint.js`) and in the extension (`extension/lib/endpoi
   API takes only `tk_`. A computer's token is refused on the browser routes. Revoking the row, Unpair in the
   extension or `DELETE /api/browser/endpoints/:id` disconnects at once (pg NOTIFY plus a 60 s recheck). A browser only
   ever serves the user who made the code.
+- **Pairing by approval (2026-12-22).** The extension can also pair with the `tk_` key it got from a device link
+  (contracts sections 25 and 43). Only a key that a device link made for client `extension` may do this, so a key
+  made by hand, or one the CLI or Code view got, cannot add a browser. The owner allowed that link in the signed-in
+  app, after checking the code on both screens.
+- **Approve in the Teknik app.** On the desktop app's own Core (`TEKNIK_DESKTOP_SECRET` set), a device link asked from
+  this computer (loopback, no `X-Forwarded-For`) is allowed in the app instead of on a password page. Any program on
+  the computer can start such a request, but only the owner's Allow in the signed-in app completes it (session only;
+  a key, even a full one, is 403), the code is shown on both screens, and the link is single use and lives 10
+  minutes. The pop-up sheet only appears for such local requests; anything else waits in the list and on `/link`.
+- **Side panel chats.** A chat in the extension's side panel is tied to that one browser (`meta.browser_endpoint`).
+  Its browser steps go only there, follow the chat's permission mode, and passwords, cards and payments ask in every
+  mode, Bypass included. Allow on a step that goes to a site asks the browser for that site and its `www.` twin only.
 - **Off unless turned on.** Nothing connects until the owner pairs and leaves "Let Teknik use this browser" on.
   Turning it off closes the connection.
 - **Which tabs.** Only Teknik tabs: the "Teknik" tab group in Chrome, tabs Teknik opened, and tabs the owner shared

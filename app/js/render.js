@@ -365,10 +365,17 @@ export class TurnView {
     }
   }
 
-  error(message, onRetry) {
+  // opts (a model server that failed, core/backend-errors.js): detail = the raw text, shown small under the words;
+  // onLogs = open This computer > Logs (only when that computer is the one this app runs on); where = a line that
+  // says where to look instead, for another computer.
+  error(message, onRetry, opts = {}) {
     this.hideTyping();
     this.endThinking();
-    const n = el('div', { class: 'notice', role: 'alert' }, el('div', { text: message }));
+    const words = el('div', {}, el('div', { text: message }));
+    if (opts.where) words.append(el('div', { class: 'notice-where', text: opts.where }));
+    if (opts.detail) words.append(el('div', { class: 'notice-detail', text: `Details: ${opts.detail}` }));
+    const n = el('div', { class: 'notice', role: 'alert' }, words);
+    if (opts.onLogs) n.append(el('button', { type: 'button', class: 'btn btn-sm', 'data-action': 'error-logs', text: 'Logs', onclick: () => opts.onLogs() }));
     if (onRetry) n.append(el('button', { type: 'button', class: 'btn btn-sm', html: `${ICONS.retry}<span>Retry</span>`, onclick: () => { n.remove(); onRetry(); } }));
     this.body.append(n);
   }

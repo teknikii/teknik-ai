@@ -1,5 +1,5 @@
 'use strict';
-// Which computer Hands-on uses, in the app (docs/contracts.md section 31, WP-R1): the "Hands-on on [computer]" picker
+// Which computer Hands-on uses, in the app (docs/contracts.md section 31, WP-R1): the "Works on [computer]" picker
 // in the banner, the "on <name>" chip on tool cards and "Run on <name>?" on approvals, the default computer row in
 // Settings, and the offline state with no fallback. Real Core on in-memory PGlite, two fake computers over the node
 // WebSocket, the mock model, the real app in Chromium at a phone size. Skips if playwright-core or Chromium is missing.
@@ -68,15 +68,15 @@ test('Hands-on picks the computer in the app: picker, chips, approvals, default,
     // Two computers online, nothing chosen: the banner asks to pick one.
     await page.waitForFunction(() => document.querySelector('#cowork-banner').dataset.target === 'ambiguous');
     const banner = page.locator('#cowork-banner');
-    assert.match(await banner.innerText(), /Hands-on on[\s\S]*Pick which computer Hands-on uses in this chat/);
+    assert.match(await banner.innerText(), /Works on[\s\S]*Pick which computer Hands-on uses in this chat/);
     const options = await page.locator('#cowork-computer option').allInnerTexts();
     assert.deepEqual(options, ['Pick a computer', 'laptop', 'vps']);
     if (shots) { await page.waitForTimeout(2800); await page.screenshot({ path: path.join(shots, 'hands-on-pick.png') }); }
 
     // Pick vps for this new chat, send, approve: the card says "on vps" and the approval "Run on vps?".
     await page.selectOption('#cowork-computer', 'vps');
-    await page.waitForFunction(() => /works in/.test(document.querySelector('#cowork-text').textContent));
-    assert.match(await banner.innerText(), /works in\s*\/home\/me\/vps-work/);
+    await page.waitForFunction(() => !!document.querySelector('#cowork-text code'));
+    assert.match(await banner.innerText(), /Works on[\s\S]*in\s*\/home\/me\/vps-work/);
     await page.fill('#input', 'please run hostname');
     await page.click('#send-btn');
     await page.waitForSelector('.tool-approve');

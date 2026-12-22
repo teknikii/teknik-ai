@@ -69,24 +69,28 @@ function loadConfig() {
     // edits the list (teknik-core settings folders add|rm|list); it is read again while running.
     folders: Array.isArray(fileCfg.folders) ? fileCfg.folders : [],
     browser: fileCfg.browser !== false,
-    browserWindow: fileCfg.browserWindow === true,
+    browserWindow: fileCfg.browserWindow === true ? true : fileCfg.browserWindow === false ? false : null, // null: auto
     computerUse: fileCfg.computerUse === true,
   };
 }
 
+// This engine runs on the computer its Teknik Core runs on (the desktop app's own Core, or an Engine next to its Core).
+function isLocalEngine(cfg) { return cfg.local !== undefined ? cfg.local === true : isLoopback(cfg.core); }
+
 // The Phase 18 switches, read from engine.json on every use (so a change applies without a restart). An engine with no
 // config file (the desktop app) passes them in cfg.
 function liveSwitches(cfg) {
-  if (!cfg.cfgFile) return { browser: cfg.browser !== false, browserWindow: cfg.browserWindow === true, computerUse: cfg.computerUse === true };
+  const tri = (v) => (v === true ? true : v === false ? false : null); // browserWindow null: auto (shown on Core's own computer)
+  if (!cfg.cfgFile) return { browser: cfg.browser !== false, browserWindow: tri(cfg.browserWindow), computerUse: cfg.computerUse === true };
   try {
     const j = JSON.parse(fs.readFileSync(cfg.cfgFile, 'utf8'));
-    return { browser: j.browser !== false, browserWindow: j.browserWindow === true, computerUse: j.computerUse === true };
-  } catch { return { browser: cfg.browser !== false, browserWindow: cfg.browserWindow === true, computerUse: false }; }
+    return { browser: j.browser !== false, browserWindow: tri(j.browserWindow), computerUse: j.computerUse === true };
+  } catch { return { browser: cfg.browser !== false, browserWindow: tri(cfg.browserWindow), computerUse: false }; }
 }
 function saveSwitch(cfg, key, value) {
   if (!cfg.cfgFile) { cfg[key] = value; return; }
   let j = {}; try { j = JSON.parse(fs.readFileSync(cfg.cfgFile, 'utf8')); } catch { /* new file */ }
-  j[key] = value;
+  if (value === null) delete j[key]; else j[key] = value;
   fs.mkdirSync(path.dirname(cfg.cfgFile), { recursive: true });
   fs.writeFileSync(cfg.cfgFile, JSON.stringify(j, null, 2), { mode: 0o600 });
 }
@@ -389,7 +393,7 @@ function startNode(cfg, opts = {}) {
   // An engine with no config file (the desktop app) keeps the switches in its own settings: opts.onSwitch(key, value).
   const save = (k, v) => { saveSwitch(cfg, k, v); if (!cfg.cfgFile && typeof opts.onSwitch === 'function') { try { opts.onSwitch(k, v); } catch { /* listener error */ } } };
   const browser = require('./engine/browser').createBrowser({ wsReal, log, sandbox: () => state.sandbox,
-    settings: () => ({ showWindow: liveSwitches(cfg).browserWindow }), saveSetting: save, onChange: () => capsChanged(), ...(opts.browser || {}) });
+    settings: () => ({ showWindow: liveSwitches(cfg).browserWindow, local: isLocalEngine(cfg) }), saveSetting: save, onChange: () => capsChanged(), ...(opts.browser || {}) });
   const computer = require('./engine/computer-use').createComputerUse({ log, isOn: () => !!cfg.tools && liveSwitches(cfg).computerUse, onChange: () => capsChanged(), ...(opts.computerUse || {}) });
   // Turning desktop control on, with the tools or permissions it needs (node/engine/computer-use-setup.js). Only on
   // the object startNode returns, for code on this computer (the desktop app's control API); no frame from Core
@@ -417,7 +421,7 @@ function startNode(cfg, opts = {}) {
     browser: cfg.tools && liveSwitches(cfg).browser ? browser.status() : null,
     computer_use: cfg.tools ? computer.status() : null,
     // The computer Teknik Core runs on (the desktop app's own models, or an Engine next to its Core).
-    local: cfg.local !== undefined ? cfg.local === true : isLoopback(cfg.core),
+    local: isLocalEngine(cfg),
     installed: null,
   };
   // Re-read the Phase 18 state; true when it changed (then hello goes out again).
@@ -558,9 +562,9 @@ function startNode(cfg, opts = {}) {
       let result;
       switch (msg.op) {
         case 'status': result = { browser: liveSwitches(cfg).browser ? browser.status() : null, computer_use: computer.status() }; break;
-        case 'install': await browser.install(); result = { browser: browser.status() }; break;
+        case 'install': await browser.install({ window: !!(msg.args && msg.args.window) }); result = { browser: browser.status() }; break;
         case 'clear': result = await browser.clear(); break;
-        case 'show_window': result = { browser: await browser.setShowWindow(!!(msg.args && msg.args.on)) }; break;
+        case 'show_window': result = { browser: await browser.setShowWindow(msg.args && (msg.args.on === 'auto' || msg.args.on === null) ? null : !!(msg.args && msg.args.on)) }; break;
         case 'computer_use_off': save('computerUse', false); computer.stop('turned off from Teknik'); result = { computer_use: computer.status() }; break;
         default: throw new Error(`unknown op ${msg.op}`);
       }

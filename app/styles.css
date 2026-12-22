@@ -342,6 +342,8 @@ body.handson-working .tool-approve { box-shadow: 0 0 0 4px var(--accent-soft); }
 .notice > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .notice .btn { flex: none; }
 .notice.soft { background: var(--panel-2); color: var(--muted); }
+.notice .notice-where { margin-top: 4px; color: var(--ink-2); }
+.notice .notice-detail { margin-top: 4px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 
 /* Empty state */
 .empty { min-height: calc(100% - 20px); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 40px 0 20px; }
@@ -409,13 +411,17 @@ body.handson-working .tool-approve { box-shadow: 0 0 0 4px var(--accent-soft); }
 .cowork-banner.offline #cowork-text { color: var(--warn); }
 /* One line: the folder takes what is left and ends in an ellipsis; the flag and Browse keep their size. */
 .cowork-banner #cowork-text { flex: 1 1 auto; min-width: 0; }
+.cowork-banner #cowork-text:empty { display: none; }
+/* "Yours" cannot work yet (no extension paired, or it is not connected): one short line after the picker. */
+.cowork-banner .cowork-hint { flex: none; color: var(--warn); }
+.cowork-banner .cowork-hint[hidden] { display: none; }
 .cowork-banner #cowork-text code { white-space: nowrap; }
 .cowork-banner .sandbox-flag { flex: none; margin-left: 0; padding: 1px 7px; border-radius: var(--r-chip); background: var(--warn-soft); color: var(--warn); font-size: var(--fs-xs, 11px); font-weight: var(--w-medium); }
 .cowork-banner .sandbox-flag + .cowork-browse, .cowork-banner #cowork-text + .cowork-browse { margin-left: 0; }
-.cowork-pick { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.cowork-pick { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 100%; }
 .cowork-pick > span { color: var(--ink); font-weight: var(--w-medium); }
 .cowork-pick[hidden] { display: none; }
-.cowork-pick select { height: 22px; max-width: 12em; padding: 0 4px; border: 1px solid var(--accent-line); border-radius: var(--r-chip); background: var(--surface); color: var(--ink); font: inherit; }
+.cowork-pick select { height: 22px; max-width: 16em; padding: 0 4px; text-overflow: ellipsis; border: 1px solid var(--accent-line); border-radius: var(--r-chip); background: var(--surface); color: var(--ink); font: inherit; }
 .attachments { display: flex; gap: 8px; flex-wrap: wrap; margin: 0; padding: 10px 12px 0; }
 .att { position: relative; width: 56px; height: 56px; border-radius: var(--r-pop); overflow: hidden; border: 1px solid var(--line); background: var(--surface-2); }
 .att img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -546,7 +552,8 @@ body.handson-working .tool-approve { box-shadow: 0 0 0 4px var(--accent-soft); }
   .chip:nth-child(n+4) { display: none; }
   .composer-hint { display: none; }
   .cowork-banner { flex-wrap: wrap; row-gap: 4px; }
-  .cowork-banner #cowork-text { white-space: normal; flex: 1 1 100%; }
+  .cowork-banner #cowork-text { white-space: normal; flex: 1 1 auto; }
+  .cowork-pick select { max-width: 13em; }
   .sched-form { grid-template-columns: minmax(0, 1fr); }
   .row { flex-wrap: wrap; }
   .row-actions { width: 100%; justify-content: flex-start; }
@@ -595,3 +602,25 @@ body.local-mode [data-core-only], body:not(.local-mode) [data-local-only] { disp
 /* Permission modes: the hint under the message box turns warning-coloured while Bypass is on. */
 .composer-hint.bypass { color: var(--warn); font-weight: var(--w-medium); }
 .composer-left .pm[hidden] { display: none; }
+
+/* /link on the Teknik app's own Core, opened from this computer: approve in the app, no password. */
+.login-card.link-here { text-align: center; }
+.login-card.link-here h1 { font-size: 20px; }
+.link-here-code { font-family: var(--font-mono); font-size: 22px; letter-spacing: 0.08em; color: var(--ink); margin: 8px 0; }
+
+/* A device that wants to connect (js/device-ask.js): the same code on both screens, Allow or Deny. */
+.device-ask { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.28); }
+.device-ask-sheet { width: 100%; max-width: 420px; padding: 20px 22px; border-radius: var(--r-sheet); background: var(--panel); border: 1px solid var(--border); box-shadow: var(--shadow); }
+.device-ask-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.device-ask-head h2 { flex: 1; margin: 0; font-size: 18px; }
+.device-ask-close { font-size: 20px; line-height: 1; }
+.device-ask-card { display: grid; gap: 8px; }
+.device-ask-card p { margin: 0; }
+.device-ask-code { font-family: var(--font-mono); font-size: 26px; letter-spacing: 0.1em; text-align: center; padding: 10px; border-radius: var(--r-pop); background: var(--panel-2); color: var(--ink); }
+.device-ask-check { color: var(--ink); }
+.device-ask-what, .device-ask-facts { color: var(--muted); font-size: var(--fs-sm); }
+.device-ask-error { color: var(--danger); font-size: var(--fs-sm); }
+.device-ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.waiting-item .device-ask-card { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-pop); background: var(--panel); }
+.waiting-item .device-ask-code { font-size: 20px; text-align: left; }
+.waiting-item .device-ask-actions { justify-content: flex-start; }

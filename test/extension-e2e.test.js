@@ -34,6 +34,15 @@ async function openRecent(panel) {
   await panel.click('#recent .item');
 }
 const EXT_SRC = path.join(__dirname, '..', 'extension');
+// A port nothing listens on: the settings page looks for Teknik Core on this computer by itself, and this machine may
+// run one on 47320 or 3420. The test points that look at a closed port so it finds nothing.
+async function closedPort() {
+  const srv = require('net').createServer();
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const p = srv.address().port; await new Promise((r) => srv.close(r));
+  return p;
+}
+const lookedHere = (e) => /net::ERR_CONNECTION_REFUSED/.test(e); // that look, finding nothing
 
 // Copy the extension and grant <all_urls> up front: a headless browser cannot click
 // Chrome's permission prompt, and the production manifest asks for it at runtime.
@@ -83,6 +92,7 @@ test('Chrome extension end to end against the mock core', { skip: !canRun && 'no
 
     // 1. Options page: the equal first-run choices with nothing picked. The mock is a Teknik Core from before the
     //    device link, so Connect falls back to pasting a key: a wrong key is refused, the right one is saved.
+    await sw.evaluate((p) => chrome.storage.local.set({ devLocalCorePorts: [p] }), await closedPort());
     const opts = await browser.newPage();
     watch(opts, 'options');
     await opts.setViewport({ width: 760, height: 560, deviceScaleFactor: 2 });
@@ -251,7 +261,7 @@ test('Chrome extension end to end against the mock core', { skip: !canRun && 'no
     await sleep(200);
     await shot(panel, '07-light');
 
-    const realErrors = errors.filter((e) => !/Failed to load resource: the server responded with a status of (401|404)/.test(e));
+    const realErrors = errors.filter((e) => !/Failed to load resource: the server responded with a status of (401|404)/.test(e) && !lookedHere(e));
     assert.deepEqual(realErrors, [], 'no console errors');
   } finally {
     await browser.close();
@@ -304,6 +314,7 @@ test('Chrome extension signs in to a real Teknik Core by device link', { skip: !
   const ext = await launchExtension();
   const errors = [];
   try {
+    await ext.sw((p) => chrome.storage.local.set({ devLocalCorePorts: [p] }), await closedPort());
     const opts = await ext.browser.newPage();
     opts.on('pageerror', (e) => errors.push(e.message));
     opts.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -347,7 +358,7 @@ test('Chrome extension signs in to a real Teknik Core by device link', { skip: !
     await shot('11-device-link-code');
     [link] = await pendingFor(code);
     assert.equal(link.client, 'extension');
-    assert.equal(link.name, 'Teknik for Chrome');
+    assert.equal(link.name, 'Chrome extension', 'the Teknik app asks "Chrome wants to connect"');
     assert.deepEqual(link.scopes, ['chat', 'conversations', 'files', 'tools']);
     assert.equal((await asOwner('POST', `/api/device/${link.id}/approve`, {})).status, 200);
     await opts.waitForFunction(() => /Connected as owner/.test(document.querySelector('#setup-msg').textContent), { timeout: 15000 });
@@ -367,7 +378,7 @@ test('Chrome extension signs in to a real Teknik Core by device link', { skip: !
     await opts.reload();
     await opts.waitForSelector('#choice-core[aria-checked="true"]');
     await opts.waitForFunction((u) => document.querySelector('#setup-url').value === u, {}, base);
-    assert.deepEqual(errors.filter((e) => !/status of (400|403|404|429)/.test(e)), [], 'no console errors');
+    assert.deepEqual(errors.filter((e) => !/status of (400|403|404|429)/.test(e) && !lookedHere(e)), [], 'no console errors');
   } finally {
     await ext.close();
     core.closeAllConnections?.(); core.close();

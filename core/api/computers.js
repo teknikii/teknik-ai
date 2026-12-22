@@ -59,7 +59,7 @@ async function setDefault(req, res) {
 
 // ---------- the AI's browser and computer use on one computer (Phase 18) ----------
 //   GET  /api/computers/:name/browser                 {browser, computer_use} as the computer reports them now
-//   POST /api/computers/:name/browser {action, confirm} install | clear | show_window {on} | computer_use_off
+//   POST /api/computers/:name/browser {action, confirm} install {window?} | clear | show_window {on: true|false|'auto'} | computer_use_off
 // install downloads the pinned browser (owner rule: installers ask, so confirm: true is required); clear deletes the
 // AI browser's cookies and history; computer_use_off turns desktop control off (turning it on is only possible at the
 // computer itself: This computer in the desktop app, or teknik-core settings set computer-use on).
@@ -80,8 +80,11 @@ async function browserAction(req, res, { name }) {
   if (b.confirm !== true) return error(res, 400, 'send confirm: true', 'confirm_required');
   const n = nodes.byName(name, { userId: req.user.userId });
   if (!n) return error(res, 404, `${name} is not connected`, 'not_found');
-  const r = await nodes.browserAdmin(n, action, { on: b.on === true }, action === 'install' ? 900 : 60);
-  audit.event(req, `browser.${action}`, `computer:${name}`, { name, ok: r.ok, ...(action === 'show_window' ? { on: b.on === true } : {}) });
+  // show_window: on true, false or 'auto' (shown on the computer Teknik Core runs on); install: window true downloads a
+  // Chromium with a window.
+  const on = action === 'show_window' && b.on === 'auto' ? 'auto' : b.on === true;
+  const r = await nodes.browserAdmin(n, action, { on, ...(action === 'install' && b.window === true ? { window: true } : {}) }, action === 'install' ? 900 : 60);
+  audit.event(req, `browser.${action}`, `computer:${name}`, { name, ok: r.ok, ...(action === 'show_window' ? { on } : {}), ...(action === 'install' && b.window === true ? { window: true } : {}) });
   if (!r.ok) return error(res, 502, r.error || 'the computer did not answer', 'computer_error');
   json(res, 200, r.result || {});
 }

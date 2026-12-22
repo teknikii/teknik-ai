@@ -211,7 +211,8 @@ const SETTINGS = {
   // Phase 18: the AI's own browser (on by default with tools), its window, and desktop computer use (off unless
   // turned on here; Core can turn it off, never on). Read while running, so no restart.
   browser: { get: (c) => (c.browser === false ? 'off' : 'on'), set: (v) => ({ browser: /^(on|true|1|yes)$/i.test(v) }) },
-  'browser-window': { get: (c) => (c.browserWindow === true ? 'on' : 'off'), set: (v) => ({ browserWindow: /^(on|true|1|yes)$/i.test(v) }) },
+  // auto (the default): the window shows on the computer Teknik Core runs on, hidden elsewhere; on or off overrides.
+  'browser-window': { get: (c) => (c.browserWindow === true ? 'on' : c.browserWindow === false ? 'off' : 'auto'), set: (v) => ({ browserWindow: /^auto$/i.test(v) ? null : /^(on|true|1|yes)$/i.test(v) }) },
   'computer-use': { get: (c) => (c.computerUse === true ? 'on' : 'off'), set: (v) => ({ computerUse: /^(on|true|1|yes)$/i.test(v) }) },
   'models-dir': { get: () => common.paths().models },
 };

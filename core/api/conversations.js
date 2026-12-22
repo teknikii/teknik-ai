@@ -42,7 +42,7 @@ function cleanTools(t) {
 // Hands-on computer, the default) or your-browser (the owner's browser through the Teknik extension).
 // `permission_mode` (docs/plans/permission-modes.md): the mode of a chat outside a project (ask, edits, auto, plan,
 // bypass); a chat in a project uses the project's mode. null = the owner's default.
-const META_KEYS = ['folder', 'computer', 'browser', 'permission_mode'];
+const META_KEYS = ['folder', 'computer', 'browser', 'browser_endpoint', 'permission_mode'];
 const CONTROL = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex
 const ABSOLUTE = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
 function cleanMeta(m) {
@@ -56,6 +56,13 @@ function cleanMeta(m) {
     if (k === 'browser') {
       if (!['computer', 'your-browser'].includes(v)) return { ok: false, message: 'meta.browser must be computer or your-browser' };
       patch[k] = v; continue;
+    }
+    // browser_endpoint: a chat started in the extension's side panel drives that same browser (its endpoint id, or
+    // its name "Firefox on <computer>"); the chat then has the browser_* tools for it in any mode.
+    if (k === 'browser_endpoint') {
+      const x = typeof v === 'number' ? String(v) : v;
+      if (typeof x !== 'string' || x.length < 1 || x.length > 120 || CONTROL.test(x)) return { ok: false, message: 'meta.browser_endpoint must be a paired browser\'s id or name' };
+      patch[k] = x; continue;
     }
     if (k === 'permission_mode') {
       if (!permissions.isMode(v)) return { ok: false, message: `meta.permission_mode is one of ${permissions.MODE_IDS.join(', ')}` };
@@ -75,7 +82,7 @@ const metaParam = (meta) => (meta.patch ? JSON.stringify(meta.patch) : null);
 // SQL: merge parameter $n (jsonb or null) into meta key by key, dropping keys set to null.
 const mergeMeta = (n) => `jsonb_strip_nulls(COALESCE(meta, '{}'::jsonb) || COALESCE($${n}::jsonb, '{}'::jsonb))`;
 
-function withTools(c) { return { ...c, tools: Array.isArray(c.tools) ? c.tools : tools.defaultTools(c.mode) }; }
+function withTools(c) { return { ...c, tools: Array.isArray(c.tools) ? c.tools : tools.defaultTools(c.mode, c) }; }
 // The conversation plus `permission`: {mode, source: 'project' | 'chat' | 'default', project_id}.
 async function withPermission(user, c) {
   return { ...withTools(c), permission: await permissions.modeFor(c, await settings.get(user.userId)) };
@@ -185,7 +192,7 @@ async function send(req, res, { id }) {
     });
   } catch (e) {
     if (e.status === 499 || signal.aborted) return;
-    return error(res, e.status || 502, e.message, e.type || 'upstream_error');
+    return error(res, e.status || 502, e.message, e.type || 'upstream_error', e.extra);
   }
   if (stream) return res.end();
   if (result.error) return error(res, 502, result.error, 'upstream_error');

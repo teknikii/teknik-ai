@@ -201,15 +201,16 @@ async function sendRaw(path, model, payload, contentType, signal, ctx = {}) {
 async function dispatch(r, path, payload, contentType, signal) {
   if (r.kind === 'node') {
     const res = await nodes.request(r.node, { method: 'POST', path, headers: { 'content-type': contentType }, body: payload }, signal);
-    return { ...res, via: r.node.name, requested: r.requested, target: r.target };
+    // kind and local: which computer to name when its model server fails (core/backend-errors.js).
+    return { ...res, via: r.node.name, requested: r.requested, target: r.target, kind: 'node', local: !!(r.node.capabilities && r.node.capabilities.local) };
   }
   if (r.kind === 'provider') {
     const res = await viaOpenAI(r.provider, path, payload, contentType, signal);
-    return { ...res, via: r.provider.name, requested: r.requested, target: r.target };
+    return { ...res, via: r.provider.name, requested: r.requested, target: r.target, kind: 'provider' };
   }
   const b = r.backend;
   const res = await fetch(`${b.url}${path}`, { method: 'POST', body: payload, signal, headers: { 'content-type': contentType, ...(b.apiKey ? { authorization: `Bearer ${b.apiKey}` } : {}) } });
-  return { status: res.status, headers: Object.fromEntries(res.headers), body: res.body, via: b.name, requested: r.requested, target: r.target };
+  return { status: res.status, headers: Object.fromEntries(res.headers), body: res.body, via: b.name, requested: r.requested, target: r.target, kind: 'direct', local: true };
 }
 
 // The context size the model runs with, when the computer that serves it says (installed.ctx, keyed by the model

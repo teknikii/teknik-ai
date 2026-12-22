@@ -1,8 +1,8 @@
 'use strict';
 // Approvals inbox (docs/contracts.md section 26): one list of everything waiting for the owner's yes or no.
 //   GET  /api/approvals?kind=conversation|crew_task   Hands-on tool calls held by a live stream + Crew tasks waiting
-//   POST /api/approvals/:id/decide {decision}          refuse | once | always
-// Ids: conv:<conversation_id>:<call_id>, task:<task_id> and live:<live_id>:<request_id> (kind live, WP-R5a). Conversation items live in Core's memory (core/agent.js)
+//   POST /api/approvals/:id/decide {decision}          refuse | once | always (device: once | refuse, browser session only)
+// Ids: conv:<conversation_id>:<call_id>, task:<task_id>, device:<device link id> (a program waiting to connect) and live:<live_id>:<request_id> (kind live, WP-R5a). Conversation items live in Core's memory (core/agent.js)
 // only while the stream that asked is waiting; crew items are rows in crew_tasks.
 const db = require('../db');
 const auth = require('../auth');
@@ -28,6 +28,8 @@ function parseId(id) {
   if (m) return { kind: 'crew_task', task_id: Number(m[1]) };
   m = /^live:([A-Za-z0-9_-]{22}):(.{1,200})$/.exec(String(id || ''));
   if (m) return { kind: 'live', live_id: m[1], request_id: m[2] };
+  m = /^device:([0-9a-f-]{36})$/i.exec(String(id || ''));
+  if (m) return { kind: 'device', link_id: m[1].toLowerCase() };
   return null;
 }
 
@@ -91,8 +93,12 @@ async function crewItems(user) {
 
 async function list(req, res, params, url) {
   const kind = url.searchParams.get('kind');
-  if (kind && !['conversation', 'crew_task', 'live'].includes(kind)) return error(res, 400, 'kind is conversation, crew_task or live', 'invalid_request');
+  if (kind && !['conversation', 'crew_task', 'live', 'device'].includes(kind)) return error(res, 400, 'kind is conversation, crew_task, live or device', 'invalid_request');
   const items = [];
+  // A program on one of the owner's devices that wants to connect (the browser extension, the teknik command): only a
+  // signed-in browser session sees and answers these (core/api/device.js).
+  if (!kind || kind === 'device') items.push(...await require('./device').waitingItems(req));
+  if (kind === 'device') return json(res, 200, { data: items, count: items.length });
   if (!kind || kind === 'live') items.push(...liveItems(req.user));
   if (kind === 'live') return json(res, 200, { data: items.sort((a, b) => a.created_at.localeCompare(b.created_at)), count: items.length });
   if (kind !== 'crew_task') items.push(...await conversationItems(req.user));
@@ -109,6 +115,13 @@ async function decide(req, res, { id }) {
   const decision = String((b && b.decision) || '');
   if (!DECISIONS.includes(decision)) return error(res, 400, 'decision must be refuse, once or always', 'invalid_request');
   if (ref.kind === 'live') return decideLive(req, res, ref, decision);
+  if (ref.kind === 'device') {
+    // Allow connects that program with the access it asked for; Deny turns it down. Never "always".
+    if (decision === 'always') return error(res, 400, 'a device is allowed once; it then keeps its own key', 'always_not_available');
+    const out = await require('./device').decideLink(req, ref.link_id, decision === 'once', {});
+    if (out.error) return error(res, out.status, out.error.message, out.error.type);
+    return json(res, 200, { id: `device:${ref.link_id}`, decision, status: out.body.status === 'approved' ? 'allowed' : 'refused', name: out.body.name || null, scopes: out.body.scopes || null });
+  }
 
   if (ref.kind === 'conversation') {
     const c = await db.query('SELECT id FROM conversations WHERE id = $1 AND user_id = $2 AND crew_id IS NULL AND NOT crew_room', [ref.conversation_id, req.user.userId]);
