@@ -37,16 +37,33 @@
     return CHOICES.filter(function (c) { return desktop || !c.desktopOnly; });
   }
 
-  var PRIVATE = [
-    /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i,
-    /^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./,
-    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, // Tailscale and other carrier-grade NAT addresses
-    /\.local$/i, /\.ts\.net$/i,
-  ];
+  // Plain http only inside the owner's own network (the same rule as packages/phone-link privateHost; a test keeps
+  // them equal): localhost, 127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10 (Tailscale and other
+  // carrier-grade NAT), ::1, fc00::/7, fe80::/10, IPv4-mapped forms, *.local and *.ts.net.
+  function v4(h) {
+    var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+    if (!m) return null;
+    var n = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+    for (var i = 0; i < 4; i++) if (n[i] > 255) return null;
+    return n;
+  }
   function isPrivateHost(host) {
-    host = String(host || '');
-    for (var i = 0; i < PRIVATE.length; i++) if (PRIVATE[i].test(host)) return true;
-    return false;
+    var h = String(host || '').toLowerCase().replace(/\.$/, '');
+    if (h.charAt(0) === '[' && h.charAt(h.length - 1) === ']') h = h.slice(1, -1);
+    if (!h) return false;
+    if (h === 'localhost' || /\.(localhost|local|ts\.net)$/.test(h)) return true;
+    var n = v4(h);
+    if (n) return n[0] === 127 || n[0] === 10 || (n[0] === 172 && n[1] >= 16 && n[1] <= 31) || (n[0] === 192 && n[1] === 168) || (n[0] === 169 && n[1] === 254) || (n[0] === 100 && n[1] >= 64 && n[1] <= 127);
+    if (h.indexOf(':') < 0) return false;
+    if (h === '::1') return true;
+    var mp = /^::ffff:(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/.exec(h);
+    if (mp) {
+      if (mp[1]) return isPrivateHost(mp[1]);
+      var hi = parseInt(mp[2], 16), lo = parseInt(mp[3], 16);
+      return isPrivateHost((hi >> 8) + '.' + (hi & 255) + '.' + (lo >> 8) + '.' + (lo & 255));
+    }
+    var first = h.indexOf('::') === 0 ? 0 : parseInt(h.split(':')[0], 16);
+    return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
   }
 
   // Turns what the user typed into an origin. Returns null for an empty field, {error} for something unusable,
@@ -126,7 +143,8 @@
         throw fail(err.type || 'failed', err.message || ('The Teknik Core said ' + start.status + '.'));
       }
       var s = start.json;
-      if (opts.onCode) opts.onCode({ user_code: s.user_code, verify_url: s.verify_url, verify_url_complete: s.verify_url_complete, expires_in: s.expires_in });
+      // approve_in_app: the Core runs in the Teknik app on this computer, which shows the request itself (no page to open).
+      if (opts.onCode) opts.onCode({ user_code: s.user_code, verify_url: s.verify_url, verify_url_complete: s.verify_url_complete, expires_in: s.expires_in, approve_in_app: s.approve_in_app === true });
       var interval = Math.max(1, Number(s.interval) || 5) * 1000;
       var deadline = Date.now() + (Number(s.expires_in) || 600) * 1000 + interval;
       function poll() {

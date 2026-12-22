@@ -13,6 +13,7 @@ import { createStudio } from './js/studio.js';
 import { createLinkPage } from './js/link.js';
 import { createLive } from './js/live.js'; // WP-R5a: live sessions page + sidebar list
 import { createWaiting } from './js/waiting.js';
+import { createDeviceAsk } from './js/device-ask.js';
 import * as webProjects from './js/web-projects.js'; // WP-W1: projects opened with Code in the browser
 import * as webOs from './js/web-os.js'; // WP-W1: browser notifications (opt-in) and the app badge
 import { openProjectSheet } from './js/open-project.js'; // RD3: Open a project (this computer, a linked computer, SSH) // RD3: Waiting for you, every pending approval in one list
@@ -93,10 +94,29 @@ function toast(message, kind = '') {
 /* ---------- auth ---------- */
 setUnauthorizedHandler(() => showLogin());
 
+// GET /api/device/here: this Core runs in the Teknik app on this computer (core/api/device.js).
+async function approveHere() {
+  try { const r = await fetch('/api/device/here', { headers: { accept: 'application/json' } }); return r.ok && (await r.json()).approve_in_app === true; } catch { return false; }
+}
+function showApproveHere() {
+  ui.boot.hidden = true; ui.shell.hidden = true; ui.login.hidden = false;
+  const code = new URLSearchParams(location.search).get('code') || '';
+  const card = el('div', { class: 'login-card link-here', role: 'status' },
+    el('div', { class: 'login-logo', 'aria-hidden': 'true' }, el('span', { class: 'logo-mark', 'aria-hidden': 'true' })),
+    el('h1', { text: 'Approve this in the Teknik app on this computer' }),
+    el('p', { class: 'muted', text: 'The Teknik app shows the request with the same code. Check the code and press Allow there. No password is needed.' }),
+    ...(/^[A-Z0-9-]{8,9}$/i.test(code) ? [el('p', { class: 'link-here-code', text: code.toUpperCase() })] : []),
+    el('p', { class: 'muted small', text: 'You can close this tab.' }));
+  $('#login-form').hidden = true;
+  ui.login.querySelector('.link-here')?.remove();
+  ui.login.append(card);
+}
+
 function showLogin() {
   stopStreaming();
   setBackend('core'); document.body.classList.remove('local-mode');
   ui.boot.hidden = true; ui.shell.hidden = true; ui.login.hidden = false; setupUI.close();
+  $('#login-form').hidden = false; ui.login.querySelector('.link-here')?.remove();
   setTimeout(() => $('#login-password').focus(), 50);
 }
 
@@ -1328,7 +1348,11 @@ let quickAsking = null;
 let nativeReady = false;
 // WP-W1: in a browser (no desktop app), the badge and opt-in notifications come from the web platform instead.
 const webWaiting = webOs.createWebWaitingWatch((a) => [a.kind === 'live' ? 'session' : 'approval', nos.approvalText(a), `/${nos.approvalTarget(a) === 'new' ? '' : nos.approvalTarget(a)}`]);
-const approvalWatch = nos.createApprovalWatch({ get: (p) => api.get(p), onList: (list) => { renderWaiting(list); if (!nos.nativeOs()) webWaiting(list); } });
+// "Firefox wants to connect" (a device waiting to sign in): a sheet over the app, once per request (js/device-ask.js).
+const deviceAsk = createDeviceAsk({ toast, onAnswered: () => approvalWatch.poll() });
+const approvalWatch = nos.createApprovalWatch({ get: (p) => api.get(p), onList: (list) => { renderWaiting(list); deviceAsk.offer(list); if (!nos.nativeOs()) webWaiting(list); } });
+// Coming back to the window (from the browser that asked to connect, say): look again at once, not in 15 seconds.
+window.addEventListener('focus', () => { if (backendKind() !== 'local' && !ui.shell.hidden) approvalWatch.poll(); });
 function nativeOpen(target) {
   const t = String(target || '');
   const local = backendKind() === 'local';
@@ -1562,6 +1586,9 @@ async function boot() {
   if (det.core && (savedMode() !== 'local' || /^\/link(\/|$)/.test(location.pathname))) {
     setBackend('core');
     if (det.signedIn) { await startApp(); return; }
+    // The Teknik app's own Core, opened from this computer (for example the extension's old "Open Teknik to approve"):
+    // the app approves the request, so there is no password to ask for.
+    if (/^\/link(\/|$)/.test(location.pathname) && await approveHere()) { showApproveHere(); return; }
     showLogin();
     return;
   }

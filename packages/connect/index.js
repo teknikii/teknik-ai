@@ -143,7 +143,8 @@
         throw fail(err.type || 'failed', err.message || ('The Teknik Core said ' + start.status + '.'));
       }
       var s = start.json;
-      if (opts.onCode) opts.onCode({ user_code: s.user_code, verify_url: s.verify_url, verify_url_complete: s.verify_url_complete, expires_in: s.expires_in });
+      // approve_in_app: the Core runs in the Teknik app on this computer, which shows the request itself (no page to open).
+      if (opts.onCode) opts.onCode({ user_code: s.user_code, verify_url: s.verify_url, verify_url_complete: s.verify_url_complete, expires_in: s.expires_in, approve_in_app: s.approve_in_app === true });
       var interval = Math.max(1, Number(s.interval) || 5) * 1000;
       var deadline = Date.now() + (Number(s.expires_in) || 600) * 1000 + interval;
       function poll() {

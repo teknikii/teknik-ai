@@ -6,8 +6,9 @@
 import { api } from './api.js';
 import { el, ICONS } from './render.js';
 import { approvalCard, questionFor, approvalPreview as preview } from './approval-card.js';
+import { deviceCard } from './device-ask.js';
 
-const KIND = { conversation: 'Conversations', crew_task: 'Crew', live: 'Terminal sessions' };
+const KIND = { device: 'Devices that want to connect', conversation: 'Conversations', crew_task: 'Crew', live: 'Terminal sessions' };
 
 // The question and the one-line preview come from approval-card.js, so the Code view's sheet words them the same.
 export { questionFor };
@@ -20,7 +21,7 @@ export function createWaiting(ctx) {
   function render(list) {
     if (!isOpen()) return;
     const items = Array.isArray(list) ? list : [];
-    const intro = el('p', { text: items.length ? 'Steps that wait for your yes or no, from every conversation, Crew task and shared terminal session.' : '' });
+    const intro = el('p', { text: items.length ? 'Steps that wait for your yes or no: devices that want to connect, and steps from every conversation, Crew task and shared terminal session.' : '' });
     const groups = [];
     for (const kind of Object.keys(KIND)) {
       const mine = items.filter((a) => a.kind === kind);
@@ -32,6 +33,12 @@ export function createWaiting(ctx) {
   }
 
   function item(a) {
+    // A device that wants to connect ("Firefox wants to connect"): the code and Allow or Deny.
+    if (a.kind === 'device') {
+      return el('div', { class: 'waiting-item', 'data-id': a.id },
+        el('div', { class: 'waiting-meta' }, el('span', { html: ICONS.hand }), el('span', { class: 'waiting-title', text: a.title || 'A device wants to connect' })),
+        deviceCard(a, { toast: ctx.toast, onDone: () => ctx.poll() }));
+    }
     const what = preview(a.arguments, a.tool);
     const card = approvalCard({
       question: questionFor(a),

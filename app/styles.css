@@ -601,3 +601,25 @@ body.local-mode [data-core-only], body:not(.local-mode) [data-local-only] { disp
 /* Permission modes: the hint under the message box turns warning-coloured while Bypass is on. */
 .composer-hint.bypass { color: var(--warn); font-weight: var(--w-medium); }
 .composer-left .pm[hidden] { display: none; }
+
+/* /link on the Teknik app's own Core, opened from this computer: approve in the app, no password. */
+.login-card.link-here { text-align: center; }
+.login-card.link-here h1 { font-size: 20px; }
+.link-here-code { font-family: var(--font-mono); font-size: 22px; letter-spacing: 0.08em; color: var(--ink); margin: 8px 0; }
+
+/* A device that wants to connect (js/device-ask.js): the same code on both screens, Allow or Deny. */
+.device-ask { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.28); }
+.device-ask-sheet { width: 100%; max-width: 420px; padding: 20px 22px; border-radius: var(--r-sheet); background: var(--panel); border: 1px solid var(--border); box-shadow: var(--shadow); }
+.device-ask-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.device-ask-head h2 { flex: 1; margin: 0; font-size: 18px; }
+.device-ask-close { font-size: 20px; line-height: 1; }
+.device-ask-card { display: grid; gap: 8px; }
+.device-ask-card p { margin: 0; }
+.device-ask-code { font-family: var(--font-mono); font-size: 26px; letter-spacing: 0.1em; text-align: center; padding: 10px; border-radius: var(--r-pop); background: var(--panel-2); color: var(--ink); }
+.device-ask-check { color: var(--ink); }
+.device-ask-what, .device-ask-facts { color: var(--muted); font-size: var(--fs-sm); }
+.device-ask-error { color: var(--danger); font-size: var(--fs-sm); }
+.device-ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.waiting-item .device-ask-card { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-pop); background: var(--panel); }
+.waiting-item .device-ask-code { font-size: 20px; text-align: left; }
+.waiting-item .device-ask-actions { justify-content: flex-start; }

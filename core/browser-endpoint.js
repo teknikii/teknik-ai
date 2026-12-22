@@ -361,12 +361,36 @@ function throttled(ip) {
 }
 const cleanName = (s) => String(s || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60); // eslint-disable-line no-control-regex
 
+// The computer Core runs on, when the extension is on that same computer (127.0.0.1 without a proxy).
+function hereName(req) {
+  const sock = (req.socket && req.socket.remoteAddress) || '';
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(sock) || req.headers['x-forwarded-for']) return null;
+  return require('./computer-name').safeComputerName(require('os').hostname(), 'this computer');
+}
+async function pairWithKey(req, res, b, ip) {
+  const k = await auth.checkApiKey(req);
+  if (!k) { fails.get(ip).push(Date.now()); return error(res, 401, 'that key is not accepted', 'unauthorized'); }
+  const link = await db.query(`SELECT id FROM device_links WHERE key_id = $1 AND client = 'extension'`, [k.keyId]);
+  if (!link.rowCount) return error(res, 403, 'only the Teknik extension, signed in by approval, can pair a browser with its key; use a pairing code', 'forbidden');
+  const kind = BROWSERS[String(b.browser || '').toLowerCase()];
+  if (!kind) return error(res, 400, `browser is one of ${Object.keys(BROWSERS).join(', ')}`, 'invalid_request');
+  const where = hereName(req) || cleanName(b.name) || 'this computer';
+  const name = `${kind} on ${where}`;
+  const t = await createToken(name, k.userId);
+  audit.record(req, 'browser.pair', { userId: k.userId, target: name, details: { name, id: t.id, key_id: String(k.keyId), via: 'extension_key' } });
+  json(res, 201, { token: t.token, name, id: t.id });
+}
+
 function register(router) {
   wire();
   router.add('POST', '/api/browser/pair', async (req, res) => {
     const ip = ipOf(req);
     if (throttled(ip)) return error(res, 429, 'too many attempts, wait 15 minutes', 'rate_limited');
     const b = await readJson(req);
+    // The extension that just signed in by approval (device link, client "extension") pairs its browser with its own
+    // key, so the owner allows it once ("Firefox wants to connect") and nothing more is needed. Only a key that a device
+    // link made for the extension can do this; any other key is 403.
+    if (/^Bearer\s+tk_/i.test(String(req.headers.authorization || ''))) return pairWithKey(req, res, b, ip);
     const pair = require('./api/pair');
     const code = pair.normalize(b.code);
     if (code.length !== 8) { fails.get(ip).push(Date.now()); return error(res, 400, 'the code has 8 letters and numbers', 'invalid_request'); }

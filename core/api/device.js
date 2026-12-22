@@ -5,6 +5,8 @@
 //   GET  /api/device/pending      (browser session)                       -> {data:[link]}
 //   POST /api/device/:id/approve  (browser session) {scopes?, name?}
 //   POST /api/device/:id/deny     (browser session)
+//   GET  /api/device/here         (public)  {approve_in_app}: this Core is the Teknik app's own and the caller is on
+//                                           this computer, so the app shows the request (no /link page, no password)
 // Shaped like OAuth device authorization (RFC 8628). Only a sha256 of the device code is stored, and the API key is
 // created when the program collects it, so an approved link that is never collected never becomes a key.
 const crypto = require('crypto');
@@ -85,6 +87,20 @@ function linkOut(r) {
   };
 }
 
+// The Teknik desktop app runs this Core, and the request comes from this same computer (not through a proxy): the app
+// shows the request itself ("Firefox wants to connect", Allow or Deny), so nobody needs the /link page or a password.
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+function approveInApp(req) {
+  return !!process.env.TEKNIK_DESKTOP_SECRET && LOOPBACK.has((req.socket && req.socket.remoteAddress) || '') && !req.headers['x-forwarded-for'];
+}
+
+// What the owner reads: "Firefox wants to connect" for the browser extension (its name starts with the browser),
+// else "<name> wants to connect".
+function askTitle(r) {
+  const m = r.client === 'extension' ? /^(Firefox|Chrome|Edge|Brave|Opera)\b/i.exec(r.name || '') : null;
+  return `${m ? m[1][0].toUpperCase() + m[1].slice(1).toLowerCase() : r.name} wants to connect`;
+}
+
 // Approve, deny and the pending list need a browser session: a key, even a full one, can never mint another key here.
 function sessionOnly(req, res) {
   if (req.user && req.user.via === 'session') return true;
@@ -138,6 +154,7 @@ async function start(req, res) {
     device_code: deviceCode, user_code: userCode,
     verify_url: `${core}/link`, verify_url_complete: `${core}/link?code=${userCode}`,
     interval: INTERVAL, expires_in: EXPIRES_IN,
+    approve_in_app: approveInApp(req),
   });
 }
 
@@ -226,40 +243,51 @@ function noteFilterFail(sid, res) {
   return json(res, 200, { data: [] });
 }
 
-// Loads the link for a decision. Returns the row, or answers with 404 / 409 / 410 and returns null.
-async function decidable(c, res, id) {
-  if (!UUID.test(id)) { fail(res, 404, 'not_found', 'no such device link'); return null; }
+// Loads the link for a decision. Returns the row, or {status, error} for 404 / 409 / 410.
+async function decidable(c, id) {
+  const no = (status, type, message) => ({ status, error: { type, message } });
+  if (!UUID.test(id)) return no(404, 'not_found', 'no such device link');
   const r = await c.query(`SELECT *, (expires_at <= now()) AS expired FROM device_links WHERE id = $1 FOR UPDATE`, [id]);
-  if (!r.rowCount) { fail(res, 404, 'not_found', 'no such device link'); return null; }
+  if (!r.rowCount) return no(404, 'not_found', 'no such device link');
   const row = r.rows[0];
-  if (row.status === 'expired' || (row.status === 'pending' && row.expired)) { fail(res, 410, 'expired_token', 'this sign-in request expired'); return null; }
-  if (row.status !== 'pending') { fail(res, 409, 'already_decided', `this device link was already ${row.status === 'delivered' ? 'approved' : row.status}`); return null; }
+  if (row.status === 'expired' || (row.status === 'pending' && row.expired)) return no(410, 'expired_token', 'this sign-in request expired');
+  if (row.status !== 'pending') return no(409, 'already_decided', `this device link was already ${row.status === 'delivered' ? 'approved' : row.status}`);
   return row;
 }
 
 async function decide(req, res, id, approve) {
   if (!sessionOnly(req, res)) return;
   const b = approve ? await readJson(req) : {};
+  const out = await decideLink(req, id, approve, b);
+  if (out.error) return fail(res, out.status, out.error.type, out.error.message);
+  return json(res, 200, out.body);
+}
+
+// Approve (with the scopes the program asked for unless b.scopes narrows them) or deny one waiting link, for a browser
+// session. Returns {body} or {status, error: {type, message}}. Also used by the approvals inbox (core/api/approvals.js).
+async function decideLink(req, id, approve, b = {}) {
+  const no = (status, type, message) => ({ status, error: { type, message } });
+  if (!req.user || req.user.via !== 'session') return no(403, 'session_required', 'approve devices from the Teknik app, signed in with your password');
   let name = null;
   if (approve && b.name !== undefined) {
     name = cleanName(b.name);
-    if (!name) return fail(res, 400, 'invalid_request', 'name must be 1-80 printable characters');
+    if (!name) return no(400, 'invalid_request', 'name must be 1-80 printable characters');
   }
   let wanted;
-  if (approve && b.scopes !== undefined) wanted = parseScopes(b.scopes);
+  if (approve && b.scopes !== undefined) { try { wanted = parseScopes(b.scopes); } catch (e) { return no(400, 'invalid_scope', e.message); } }
   const c = await db.pool.connect();
   let row; let granted = null;
   try {
     await c.query('BEGIN');
-    row = await decidable(c, res, id);
-    if (!row) { await c.query('ROLLBACK'); return; }
+    row = await decidable(c, id);
+    if (row.error) { await c.query('ROLLBACK'); return row; }
     if (approve) {
       const asked = row.requested_scopes; // null = full access
       granted = wanted === undefined ? asked : wanted;
-      if (asked && granted === null) { await c.query('ROLLBACK'); return fail(res, 400, 'invalid_scope', 'this device did not ask for full access'); }
+      if (asked && granted === null) { await c.query('ROLLBACK'); return no(400, 'invalid_scope', 'this device did not ask for full access'); }
       if (asked && granted.some((s) => !asked.includes(s))) {
         await c.query('ROLLBACK');
-        return fail(res, 400, 'invalid_scope', `only the scopes the device asked for can be given: ${asked.join(', ')}`);
+        return no(400, 'invalid_scope', `only the scopes the device asked for can be given: ${asked.join(', ')}`);
       }
       await c.query(
         `UPDATE device_links SET status = 'approved', user_id = $2, granted_scopes = $3, name = coalesce($4, name), decided_at = now() WHERE id = $1`,
@@ -275,10 +303,29 @@ async function decide(req, res, id, approve) {
   const finalName = name || row.name;
   if (approve) {
     audit.event(req, 'device.approve', `device:${row.id}`, { name: finalName, client: row.client, scopes: granted });
-    return json(res, 200, { id: row.id, status: 'approved', name: finalName, scopes: granted });
+    return { body: { id: row.id, status: 'approved', name: finalName, scopes: granted } };
   }
   audit.event(req, 'device.deny', `device:${row.id}`, { name: row.name, client: row.client });
-  json(res, 200, { id: row.id, status: 'denied' });
+  return { body: { id: row.id, status: 'denied' } };
+}
+
+// Waiting links for the approvals inbox ("Waiting for you") and the app's "Firefox wants to connect" sheet. Only for a
+// browser session, like the pending list.
+async function waitingItems(req) {
+  if (!req.user || req.user.via !== 'session') return [];
+  const r = await db.query(
+    `SELECT * FROM device_links WHERE status = 'pending' AND expires_at > now() AND created_at > now() - interval '10 minutes' ORDER BY created_at LIMIT 20`);
+  return r.rows.map((l) => {
+    const x = linkOut(l);
+    return {
+      id: `device:${x.id}`, kind: 'device', tool: null, title: askTitle(l),
+      arguments: { code: x.user_code, program: x.name, client: x.client, computer: x.host, address: x.ip, scopes: x.scopes },
+      code: x.user_code, client: x.client, name: x.name, scopes: x.scopes,
+      conversation_id: null, call_id: null, task_id: null, computer: x.host || null, member: null, live: true,
+      created_at: new Date(x.created_at).toISOString(), expires_at: new Date(x.expires_at).toISOString(),
+      decisions: ['once', 'refuse'],
+    };
+  });
 }
 
 let timer = null;
@@ -294,7 +341,10 @@ function register(router) {
   router.add('GET', '/api/device/pending', pending, { scope: null });
   router.add('POST', '/api/device/:id/approve', (req, res, { id }) => decide(req, res, id, true), { scope: null });
   router.add('POST', '/api/device/:id/deny', (req, res, { id }) => decide(req, res, id, false), { scope: null });
+  // Public: whether a sign-in here is approved in the Teknik app on this computer (the /link page then says so instead
+  // of asking for a password the owner never set).
+  router.add('GET', '/api/device/here', (req, res) => json(res, 200, { approve_in_app: approveInApp(req) }), { public: true });
   startSweep();
 }
 
-module.exports = { register, sweep, normalizeUserCode, _reset() { starts.clear(); badGrants.clear(); filterFails.clear(); } };
+module.exports = { register, sweep, normalizeUserCode, decideLink, waitingItems, approveInApp, _reset() { starts.clear(); badGrants.clear(); filterFails.clear(); } };
