@@ -55,7 +55,7 @@ function availability({ node, userId, conv } = {}) {
   // browser_*: the chat's browser (meta.browser): this computer's own browser, or the owner's browser when connected.
   const yours = browser.whereOf(conv) === 'your-browser';
   const ep = yours ? browser.endpoint() : null;
-  const epUp = !!(ep && userId !== undefined && userId !== null && safeAvailable(ep, userId));
+  const epUp = !!(ep && userId !== undefined && userId !== null && safeAvailable(ep, userId, conv && conv.meta && conv.meta.browser_endpoint));
   return {
     web_search: searchOk, fetch_url: true, remember: true, recall: true,
     // Image tools: only a computer this user may use for models (contracts section 31).
@@ -66,9 +66,15 @@ function availability({ node, userId, conv } = {}) {
     ...Object.fromEntries(COMPUTER_TOOLS.map((t) => [t, pc(t)])),
   };
 }
-function safeAvailable(ep, userId) { try { return !!ep.available(userId); } catch { return false; } }
+function safeAvailable(ep, userId, which) { try { return !!ep.available(userId, which || undefined); } catch { return false; } }
 
-function defaultTools(mode) { return (mode === 'cowork' || mode === 'hands-on') ? [...CHAT_TOOLS, ...PC_TOOLS, ...HANDS_TOOLS] : [...CHAT_TOOLS]; }
+// A chat from the extension's side panel that is tied to its own browser (meta.browser your-browser plus
+// meta.browser_endpoint) also gets the browser_* tools in chat mode: "go to google" opens Google in that browser.
+function sidePanelBrowser(conv) { const m = conv && conv.meta; return !!(m && m.browser === 'your-browser' && m.browser_endpoint); }
+function defaultTools(mode, conv) {
+  if (mode === 'cowork' || mode === 'hands-on') return [...CHAT_TOOLS, ...PC_TOOLS, ...HANDS_TOOLS];
+  return sidePanelBrowser(conv) ? [...CHAT_TOOLS, ...BROWSER_TOOLS] : [...CHAT_TOOLS];
+}
 
 // OpenAI `tools` array for the enabled + currently available tools.
 function schemaFor(enabled, opts = {}) {
@@ -193,9 +199,10 @@ async function routeBrowser(name, args, ctx) {
   if (where === 'your-browser') {
     const ep = browser.endpoint();
     if (!ep) return { ok: false, endpoint: true, result: 'Using your own browser needs the Teknik extension endpoint, which this Teknik Core does not have yet. Switch this chat to the browser on your computer.' };
-    if (!safeAvailable(ep, ctx.userId)) return { ok: false, endpoint: true, result: 'Your browser is not connected. Open the Teknik extension and turn on "Let Teknik use this browser", or switch this chat to the browser on your computer.' };
+    const which = ctx.conv && ctx.conv.meta && ctx.conv.meta.browser_endpoint ? ctx.conv.meta.browser_endpoint : undefined;
+    if (!safeAvailable(ep, ctx.userId, which)) return { ok: false, endpoint: true, result: 'Your browser is not connected. Open the Teknik extension and turn on "Let Teknik use this browser", or switch this chat to the browser on your computer.' };
     try {
-      const r = await ep.execute(name, args, { userId: ctx.userId, convId: ctx.convId, conv: ctx.conv, signal: ctx.signal, emit: ctx.emit, permission: ctx.permission });
+      const r = await ep.execute(name, args, { userId: ctx.userId, convId: ctx.convId, conv: ctx.conv, signal: ctx.signal, emit: ctx.emit, permission: ctx.permission, ...(which ? { browser: which } : {}) });
       if (!r || typeof r.result !== 'string') return { ok: false, endpoint: true, result: `${name} returned nothing` };
       return { ok: !!r.ok, endpoint: true, result: r.result, ...(r.file ? { file: r.file } : {}) };
     } catch (e) { return { ok: false, endpoint: true, result: String(e.message || e) }; }
@@ -321,4 +328,4 @@ function fitSize(w, h) {
   return { width: snap(w), height: snap(h) };
 }
 
-module.exports = { DEFS, CHAT_TOOLS, PC_TOOLS, BROWSER_TOOLS, COMPUTER_TOOLS, HANDS_TOOLS, NEEDS_APPROVAL, availability, targetProblem, defaultTools, schemaFor, run, approvalFor, routeBrowser, imageSize, fitSize, _setSearchOk: (v) => { searchOk = v; } };
+module.exports = { sidePanelBrowser, DEFS, CHAT_TOOLS, PC_TOOLS, BROWSER_TOOLS, COMPUTER_TOOLS, HANDS_TOOLS, NEEDS_APPROVAL, availability, targetProblem, defaultTools, schemaFor, run, approvalFor, routeBrowser, imageSize, fitSize, _setSearchOk: (v) => { searchOk = v; } };

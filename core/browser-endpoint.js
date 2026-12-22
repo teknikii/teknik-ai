@@ -90,10 +90,11 @@ function forUser(userId) {
 // The browser for this user: the named one, else the one connected most recently.
 function pick(userId, name) {
   const mine = forUser(userId);
-  if (name) return mine.find((e) => e.name === name) || null;
+  // name: the browser's endpoint id (a side panel chat names its own browser this way) or its name.
+  if (name) return mine.find((e) => String(e.tokenId) === String(name)) || mine.find((e) => e.name === name) || null;
   return mine.sort((a, b) => b.connectedAt - a.connectedAt)[0] || null;
 }
-const available = (userId) => forUser(userId).length > 0;
+const available = (userId, which) => (which ? !!pick(userId, which) : forUser(userId).length > 0);
 const list = ({ userId } = {}) => forUser(userId).map((e) => ({ id: e.tokenId, name: e.name, browser: e.browser, connected_at: e.connectedAt.toISOString() }));
 
 function send(ep, event, data) { sendEvent(ep.res, event, data); }
