@@ -8,7 +8,7 @@ export function setTransport(fn) { transport = typeof fn === 'function' ? fn : n
 export function coreFetch(path, init) { return transport ? transport(path, init) : fetch(path, init); }
 export const linked = () => !!transport;
 export class ApiError extends Error {
-  constructor(message, status, type) { super(message); this.status = status; this.type = type; }
+  constructor(message, status, type, extra) { super(message); this.status = status; this.type = type; if (extra) Object.assign(this, extra); }
 }
 
 let onUnauthorized = () => {};
@@ -16,8 +16,16 @@ export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
 
 async function parseError(res) {
   let msg = `Request failed (${res.status})`; let type = 'error';
-  try { const j = await res.json(); if (j && j.error) { msg = j.error.message || msg; type = j.error.type || type; } } catch { /* not json */ }
-  return new ApiError(msg, res.status, type);
+  let extra = null;
+  try {
+    const j = await res.json();
+    if (j && j.error) {
+      msg = j.error.message || msg; type = j.error.type || type;
+      // A model server that failed: the raw text and the computer (core/backend-errors.js).
+      if (typeof j.error.detail === 'string') extra = { detail: j.error.detail, computer: j.error.computer || null, local: j.error.local === true };
+    }
+  } catch { /* not json */ }
+  return new ApiError(msg, res.status, type, extra);
 }
 
 export async function request(method, path, body, opts = {}) {

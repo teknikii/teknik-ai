@@ -342,6 +342,8 @@ body.handson-working .tool-approve { box-shadow: 0 0 0 4px var(--accent-soft); }
 .notice > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .notice .btn { flex: none; }
 .notice.soft { background: var(--panel-2); color: var(--muted); }
+.notice .notice-where { margin-top: 4px; color: var(--ink-2); }
+.notice .notice-detail { margin-top: 4px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 
 /* Empty state */
 .empty { min-height: calc(100% - 20px); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 40px 0 20px; }
@@ -397,7 +399,7 @@ body.handson-working .tool-approve { box-shadow: 0 0 0 4px var(--accent-soft); }
 .place-menu .mi:hover svg, .place-menu .mi:focus-visible svg, .place-menu .mi:hover .d, .place-menu .mi:focus-visible .d { color: var(--on-accent); }
 /* Hands-on: which computer, inside the composer */
 .cowork-banner {
-  display: flex; align-items: center; gap: 8px; margin: 0; padding: 7px 12px; border-bottom: 1px solid var(--line-soft); border-radius: 12px 12px 0 0;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 7px 12px; border-bottom: 1px solid var(--line-soft); border-radius: 12px 12px 0 0;
   background: var(--accent-soft); color: var(--ink); font-size: var(--fs-sm);
 }
 .cowork-banner > svg { width: 15px; height: 15px; color: var(--accent); }
@@ -408,14 +410,18 @@ body.handson-working .tool-approve { box-shadow: 0 0 0 4px var(--accent-soft); }
 .cowork-banner.offline > svg { color: var(--warn); }
 .cowork-banner.offline #cowork-text { color: var(--warn); }
 /* One line: the folder takes what is left and ends in an ellipsis; the flag and Browse keep their size. */
-.cowork-banner #cowork-text { flex: 1 1 auto; min-width: 0; }
+.cowork-banner #cowork-text { flex: 1 1 8em; min-width: 0; }
+.cowork-banner #cowork-text:empty { display: none; }
+/* "Yours" cannot work yet (no extension paired, or it is not connected): one short line after the picker. */
+.cowork-banner .cowork-hint { flex: none; color: var(--warn); }
+.cowork-banner .cowork-hint[hidden] { display: none; }
 .cowork-banner #cowork-text code { white-space: nowrap; }
 .cowork-banner .sandbox-flag { flex: none; margin-left: 0; padding: 1px 7px; border-radius: var(--r-chip); background: var(--warn-soft); color: var(--warn); font-size: var(--fs-xs, 11px); font-weight: var(--w-medium); }
 .cowork-banner .sandbox-flag + .cowork-browse, .cowork-banner #cowork-text + .cowork-browse { margin-left: 0; }
-.cowork-pick { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.cowork-pick { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 100%; }
 .cowork-pick > span { color: var(--ink); font-weight: var(--w-medium); }
 .cowork-pick[hidden] { display: none; }
-.cowork-pick select { height: 22px; max-width: 12em; padding: 0 4px; border: 1px solid var(--accent-line); border-radius: var(--r-chip); background: var(--surface); color: var(--ink); font: inherit; }
+.cowork-pick select { height: 22px; max-width: 16em; padding: 0 4px; text-overflow: ellipsis; border: 1px solid var(--accent-line); border-radius: var(--r-chip); background: var(--surface); color: var(--ink); font: inherit; }
 .attachments { display: flex; gap: 8px; flex-wrap: wrap; margin: 0; padding: 10px 12px 0; }
 .att { position: relative; width: 56px; height: 56px; border-radius: var(--r-pop); overflow: hidden; border: 1px solid var(--line); background: var(--surface-2); }
 .att img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -545,8 +551,8 @@ body.handson-working .tool-approve { box-shadow: 0 0 0 4px var(--accent-soft); }
   .chips { grid-template-columns: minmax(0, 1fr); }
   .chip:nth-child(n+4) { display: none; }
   .composer-hint { display: none; }
-  .cowork-banner { flex-wrap: wrap; row-gap: 4px; }
-  .cowork-banner #cowork-text { white-space: normal; flex: 1 1 100%; }
+  .cowork-banner #cowork-text { white-space: normal; flex: 1 1 auto; }
+  .cowork-pick select { max-width: 13em; }
   .sched-form { grid-template-columns: minmax(0, 1fr); }
   .row { flex-wrap: wrap; }
   .row-actions { width: 100%; justify-content: flex-start; }

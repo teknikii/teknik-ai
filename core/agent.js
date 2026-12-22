@@ -175,6 +175,16 @@ async function rollingSummary(user, conv, older) {
   return text;
 }
 
+// core/backend-errors.js for a model server on a computer (a linked one, or the one Core runs on); a cloud provider's
+// own words stay as they are.
+function backendError(raw, up) {
+  if (!up || (up.kind !== 'node' && up.kind !== 'direct')) return null;
+  const computer = up.kind === 'node' ? up.via : require('./computer-name').safeComputerName(require('os').hostname(), 'this computer');
+  const ex = require('./backend-errors').explain(raw, { computer, local: !!up.local });
+  return ex ? require('./backend-errors').toError(ex) : null;
+}
+const plainExtra = (p) => ({ detail: p.detail, computer: p.computer, local: p.local, reason: p.reason });
+
 async function readError(up) {
   let text = ''; for await (const c of up.body) text += Buffer.from(c).toString('utf8');
   try { return JSON.parse(text).error.message || text; } catch { return text; }
@@ -265,10 +275,12 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
       // Too big for the model: now its context is known, fit the request and try once more.
       const over = contextFit.parseOverflow(raw);
       if (over && over.ctx && !overflowRetry) { overflowRetry = true; if (ctx && ctx <= over.ctx) shrink = 0.75; ctx = over.ctx; round--; continue; }
+      // A model server that failed (llama-swap, llama-server): plain words, the computer, the next step; raw text as detail.
+      const plain = over ? null : backendError(raw, up);
       const msg = over ? contextFit.tooLongMessage({ tokens: over.needed || contextFit.estimateTokens(sendMessages, body.tools), limit: over.ctx, ctx: over.ctx, model })
-        : `model backend error: ${raw}`.slice(0, 2000);
-      if (!started) throw Object.assign(new Error(msg), { status: over ? 400 : up.status, type: over ? 'context_too_long' : 'upstream_error' });
-      emit('error', { message: msg }); return { ...(last || {}), partial: true, error: msg, tool_events: toolEvents };
+        : plain ? plain.message : `model backend error: ${raw}`.slice(0, 2000);
+      if (!started) throw Object.assign(new Error(msg), { status: over ? 400 : up.status, type: over ? 'context_too_long' : plain ? 'model_failed' : 'upstream_error', ...(plain ? { extra: plainExtra(plain) } : {}) });
+      emit('error', { message: msg, ...(plain ? plainExtra(plain) : {}) }); return { ...(last || {}), partial: true, error: msg, tool_events: toolEvents };
     }
     if (!started) { started = true; if (onStart) onStart(up); }
 
@@ -305,7 +317,11 @@ async function runTurn({ user, conv, model, options = {}, emit = () => {}, signa
     await db.query('UPDATE conversations SET updated_at = now() WHERE id = $1', [conv.id]);
     last = { message_id: id, content: text, reasoning: reasoning || null, usage: totalUsage, partial: !!failed || aborted, model: up.target, via: up.via };
 
-    if (failed) { emit('error', { message: failed, ...last }); return { ...last, error: failed, tool_events: toolEvents }; }
+    if (failed) {
+      const plain = backendError(failed, up);
+      const msg = plain ? plain.message : failed;
+      emit('error', { message: msg, ...last, ...(plain ? plainExtra(plain) : {}) }); return { ...last, error: msg, tool_events: toolEvents };
+    }
     if (aborted || !stored) break;
 
     messages.push({ role: 'assistant', content: text, tool_calls: stored.map((t) => ({ id: t.id, type: 'function', function: { name: t.name, arguments: JSON.stringify(t.arguments) } })) });

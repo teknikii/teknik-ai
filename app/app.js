@@ -332,7 +332,7 @@ function handsOnTarget() {
   return { pc: null, name: null, reason: ready.length ? 'ambiguous' : 'none' };
 }
 
-// The "Hands-on on [computer]" picker: the default, then every computer (offline ones say so).
+// The "Works on [computer]" picker: the default, then every computer (offline ones say so).
 // Which browser the browser_* tools use in this chat (conversations.meta.browser, Phase 18): the AI's own browser on
 // the Hands-on computer, or the owner's browser through the Teknik extension.
 function renderBrowserPick() {
@@ -342,11 +342,24 @@ function renderBrowserPick() {
   sel.parentElement.hidden = backendKind() === 'local';
   sel.value = (state.conv ? meta.browser : state.draftBrowser) || 'computer';
   if (!sel.parentElement.hidden) loadBrowserEndpoints().then(() => {
+    // Short options ("Its own", "Yours") so the strip never cuts them; the full meaning is the option's tooltip,
+    // the select's tooltip, and a hint after it when "Yours" cannot work yet.
     const opt = sel.querySelector('option[value="your-browser"]');
-    if (!opt) return;
+    const own = sel.querySelector('option[value="computer"]');
+    if (!opt || !own) return;
     const eps = state.browserEndpoints;
     const on = (eps || []).filter((e) => e.connected);
-    opt.textContent = eps === null ? 'Yours (needs the Teknik extension)' : on.length ? `Yours: ${on.map((e) => e.name).join(', ')}` : eps.length ? 'Yours (your browser is not connected)' : 'Yours (pair the Teknik extension first)';
+    const t = handsOnTarget();
+    own.title = `The AI opens its own browser on ${t && t.name ? t.name : 'the computer it works on'}`;
+    opt.title = eps === null ? 'Your browser, through the Teknik extension (this Teknik Core cannot use it yet)'
+      : on.length ? `Your browser, through the Teknik extension: ${on.map((e) => e.name).join(', ')}`
+        : eps.length ? 'Your browser, through the Teknik extension (not connected right now)' : 'Your browser, through the Teknik extension (pair it first)';
+    sel.title = sel.value === 'your-browser' ? opt.title : own.title;
+    const hint = document.getElementById('cowork-browser-hint');
+    if (hint) {
+      const why = sel.value !== 'your-browser' || on.length ? '' : eps === null ? 'Needs the Teknik extension' : eps.length ? 'Your browser is not connected' : 'Pair the Teknik extension first';
+      hint.textContent = why; hint.hidden = !why; hint.title = why ? opt.title : '';
+    }
   });
 }
 // The owner's browsers paired through the extension (GET /api/browser/endpoints); null when this Core has none.
@@ -431,8 +444,8 @@ function renderBanner() {
   if (target.reason === 'offline') ui.bannerText.append(`${target.name} is offline right now. Hands-on does not use another computer instead.`);
   else if (target.reason === 'ambiguous') ui.bannerText.append('Pick which computer Hands-on uses in this chat.');
   else if (!node) ui.bannerText.append('Hands-on mode needs your computer, and it is offline right now.');
-  else if (ws) ui.bannerText.append('works in ', el('code', { text: ws }));
-  else ui.bannerText.append(`can use ${node.name}.`);
+  else if (ws) ui.bannerText.append('in ', el('code', { text: ws }));
+  // Nothing more to say when the computer has no workspace folder: the picker already names it.
   // WP-R4: "Browse" opens that computer's folders.
   let browse = ui.banner.querySelector('.cowork-browse');
   if (node && node.files && backendKind() !== 'local') {
@@ -446,7 +459,7 @@ function renderBanner() {
   const unsandboxed = !!node && node.sandbox === 'none';
   ui.banner.classList.toggle('offline', !node);
   ui.banner.toggleAttribute('data-unsandboxed', unsandboxed);
-  ui.bannerText.title = ws ? `Hands-on works in ${ws}` : ui.bannerText.textContent;
+  ui.bannerText.title = ws ? `The AI works in ${ws}` : ui.bannerText.textContent;
   let flag = ui.banner.querySelector('.sandbox-flag');
   if (unsandboxed) {
     if (!flag) flag = el('a', { class: 'sandbox-flag', href: 'https://github.com/teknikii/teknik-ai/blob/main/docs/security.md#pc-sandbox', target: '_blank', rel: 'noopener', text: 'No sandbox' });
@@ -1087,7 +1100,7 @@ async function sendMessage(retryContent) {
           case 'error':
             finished = true;
             if (qa) qa.error(friendlyError(d && d.message));
-            turn.error(friendlyError(d && d.message), () => { turn.root.remove(); sendMessage(content); });
+            turn.error(friendlyError(d && d.message), () => { turn.root.remove(); sendMessage(content); }, modelErrorOpts(d));
             turn.finish({ meta: model });
             break;
           default: break;
@@ -1099,7 +1112,7 @@ async function sendMessage(retryContent) {
   } catch (e) {
     if (qa) qa.error(e.name === 'AbortError' ? 'Stopped.' : friendlyError(e.message, e.type));
     if (e.name === 'AbortError') { turn.note('Stopped.'); turn.finish({ meta: model }); }
-    else { turn.error(friendlyError(e.message, e.type), () => { turn.root.remove(); sendMessage(content); }); turn.finish(); }
+    else { turn.error(friendlyError(e.message, e.type), () => { turn.root.remove(); sendMessage(content); }, modelErrorOpts(e)); turn.finish(); }
   } finally {
     state.streaming = null;
     setStreamingUI(false);
@@ -1113,6 +1126,17 @@ function friendlyError(msg, type) {
   if (backendKind() === 'local') return msg || 'Something went wrong.';
   if (type === 'backend_offline' || /offline/i.test(msg || '')) return 'No AI is available right now: your computer is offline and no provider answered. Start Teknik Core on it or add a provider in Settings.';
   return msg || 'Something went wrong.';
+}
+
+// A model server that failed (core/backend-errors.js sends detail, computer, local): the raw text as a detail line,
+// and the logs. "Logs" opens This computer > Logs only when that computer is the one this app runs on (Core is on
+// 127.0.0.1 here and the model runs next to it); for another computer the card says where to look.
+function modelErrorOpts(d) {
+  if (!d || typeof d.detail !== 'string') return {};
+  const hereLoopback = /^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
+  if (d.local && hereLoopback && (hereAvailable() || nativeComputer())) return { detail: d.detail, onLogs: () => openThisComputer('logs') };
+  const where = d.computer ? `The logs are on ${d.computer}: open Teknik there and go to This computer > Logs, or run teknik core logs in a terminal there.` : '';
+  return { detail: d.detail, where };
 }
 
 function notifyApproval(d, conv) {

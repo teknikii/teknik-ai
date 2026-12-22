@@ -185,7 +185,7 @@ async function send(req, res, { id }) {
     });
   } catch (e) {
     if (e.status === 499 || signal.aborted) return;
-    return error(res, e.status || 502, e.message, e.type || 'upstream_error');
+    return error(res, e.status || 502, e.message, e.type || 'upstream_error', e.extra);
   }
   if (stream) return res.end();
   if (result.error) return error(res, 502, result.error, 'upstream_error');

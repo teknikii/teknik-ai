@@ -46,8 +46,9 @@ test('browsing in a Hands-on chat: reasons on the approval card, passwords maske
   await page.waitForSelector('#cowork-banner:not([hidden])');
   // The chat's browser: the AI's own on the computer by default, or yours through the extension.
   await page.waitForSelector('#cowork-browser-pick:not([hidden])');
-  await page.waitForFunction(() => /Chrome on laptop/.test(document.querySelector('#cowork-browser option[value="your-browser"]').textContent));
-  assert.deepEqual(await page.locator('#cowork-browser option').allTextContents(), ['Its own, on the computer', 'Yours: Chrome on laptop'], 'only connected browsers are named');
+  await page.waitForFunction(() => /Chrome on laptop/.test(document.querySelector('#cowork-browser option[value="your-browser"]').title));
+  assert.deepEqual(await page.locator('#cowork-browser option').allTextContents(), ['Its own', 'Yours'], 'short options; the full meaning is the tooltip');
+  assert.match(await page.locator('#cowork-browser option[value="your-browser"]').getAttribute('title'), /Teknik extension: Chrome on laptop$/, 'only connected browsers are named');
   assert.equal(await page.inputValue('#cowork-browser'), 'computer');
 
   await page.fill('#input', 'browse the shop, no vision');
